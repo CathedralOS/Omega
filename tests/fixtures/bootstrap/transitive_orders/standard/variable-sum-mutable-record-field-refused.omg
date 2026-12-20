@@ -1,0 +1,13 @@
+data E [copy] { live: u64; }
+machine need_le(a: u64, b: u64) -> u64 requires a <= b { a }
+machine bad(acc: u64, exp: u64) -> u64 requires acc <= exp {
+    mutable e: E = E { live: 1u64 };
+    match e.live <= exp - acc {
+        false -> 0u64,
+        true -> {
+            e.live = 99u64;
+            need_le(acc + e.live, exp)
+        }
+    }
+}
+machine main() -> u8 { transition bad(1u64, 10u64) == 2u64 { true -> 42, _ -> 1 } }

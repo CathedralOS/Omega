@@ -1,0 +1,7 @@
+machine take_plus_one(count: u64, out: @[u64]) -> u64
+    requires count <= 1000u64 && count + 1u64 <= out.length { count }
+machine bad(count: u64) -> u64 requires count <= 65u64 {
+    mutable out: [u64; 65];
+    take_plus_one(count, @out[..])
+}
+machine main() -> u8 { 42u8 }

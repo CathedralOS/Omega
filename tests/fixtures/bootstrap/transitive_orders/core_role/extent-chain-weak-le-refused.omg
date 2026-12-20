@@ -1,0 +1,4 @@
+machine bad(count: u64, out: @mutable [u64], i: u64) -> u64 requires count <= 64u64 && count + 1u64 <= out.length {
+    transition i <= count + 1u64 { true -> out[i], _ -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

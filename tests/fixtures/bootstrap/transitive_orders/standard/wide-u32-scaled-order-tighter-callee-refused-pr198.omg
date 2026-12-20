@@ -1,0 +1,16 @@
+
+machine need_small_scale(index: u64, start: u64) -> u64
+    requires index <= 1000u64
+    requires start <= index * 100u64
+{
+    start
+}
+
+machine caller_wide_scale(index: u64, start: u64) -> u64
+    requires index <= 1000u64
+    requires start <= index * 4294967295u64
+{
+    need_small_scale(index, start)
+}
+
+public machine main() -> u8 { 42u8 }

@@ -1,0 +1,35 @@
+
+machine formal_positions(
+    widths: @[u32],
+    count: u64,
+    index: u64,
+    start: u64,
+    out_ends: @mutable [u64]
+) -> u64
+    requires count <= widths.length
+    requires count <= out_ends.length
+    requires count <= 4294967295u64
+    requires index <= count
+    requires start <= index * 4294967295u64
+    terminates by count - index
+{
+    transition index == count {
+        true -> start,
+        false -> {
+            let w: u64 = widths[index] as u64;
+            let end: u64 = start + w;
+            out_ends[index] = end;
+            formal_positions(widths, count, index + 1u64, end, out_ends)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let widths: [u32; 2] = [20u32, 22u32];
+    mutable ends: [u64; 2] = [0u64, 0u64];
+    let total: u64 = formal_positions(@widths[..], 2u64, 0u64, 0u64, @mutable ends[..]);
+    match total == 42u64 && ends[0u64] == 20u64 && ends[1u64] == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

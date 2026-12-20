@@ -1,0 +1,18 @@
+
+machine init_first_bad(block_count: u64, stack: @mutable [u8]) -> u8 {
+    let double_blocks: u64 = match block_count <= 2147483647u64 {
+        true -> block_count + block_count,
+        false -> 0u64
+    };
+    transition block_count >= 2147483647u64 || stack.length < double_blocks {
+        true -> 1u8,
+        false -> {
+            stack[0u64] = 42u8;
+            stack[0u64]
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable stack: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    init_first_bad(2u64, @mutable stack[..])
+}

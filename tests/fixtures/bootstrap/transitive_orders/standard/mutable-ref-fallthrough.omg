@@ -1,0 +1,10 @@
+data Req { flag: bool; a: u64; }
+machine bad(req: @mutable Req) -> u8 {
+    transition {
+        req.flag -> 1,
+        req.a > 10u64 -> 2,
+        _ -> accept(req)
+    }
+    machine accept(r: @mutable Req) -> u8 requires r.a <= 10u64 { 42 }
+}
+machine main() -> u8 { mutable r: Req; bad(@mutable r) }

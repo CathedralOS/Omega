@@ -1,0 +1,37 @@
+
+machine merge_step(
+    left: @[u64],
+    right: @[u64],
+    dst: @mutable [u64],
+    li: u64,
+    ri: u64,
+    count: u64
+) -> u64
+    requires li <= left.length && ri <= right.length
+{
+    transition {
+        li == left.length && ri == right.length -> count,
+        ri == right.length || (li < left.length && left[li] <= right[ri]) -> {
+            match count < dst.length {
+                true -> {
+                    dst[count] = left[li];
+                },
+                false -> {}
+            };
+            left[li]
+        },
+        _ -> right[ri]
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u64; 2] = [20u64, 22u64];
+    let b: [u64; 1] = [99u64];
+    mutable dst: [u64; 2] = [0u64, 0u64];
+    let v1: u64 = merge_step(@a[..], @b[..], @mutable dst[..], 0u64, 1u64, 0u64);
+    let v2: u64 = merge_step(@a[..], @b[..], @mutable dst[..], 1u64, 0u64, 1u64);
+    match v1 == 20u64 && v2 == 22u64 && dst[0u64] == 20u64 && dst[1u64] == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

@@ -1,0 +1,20 @@
+
+data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+
+machine advance(c: Cursor) -> Cursor { c }
+
+machine bad_step(c: Cursor) -> u64
+    terminates by c.end - c.pos
+    requires c.pos <= c.end
+{
+    let next: Cursor = advance(c);
+    transition next.pos <= next.end && next.end - next.pos <= c.end - c.pos {
+        true -> bad_step(next),
+        false -> c.pos
+    }
+}
+
+public machine main() -> u8 { 0u8 }

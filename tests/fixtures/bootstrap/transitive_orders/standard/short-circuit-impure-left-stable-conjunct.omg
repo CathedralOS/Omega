@@ -1,0 +1,16 @@
+
+machine is_digit(b: u8) -> bool terminates? { b >= 48 && b <= 57 }
+machine is_plain(src: @[u8], idx: u64) -> bool
+requires idx < src.length terminates? { src[idx] != 120 }
+
+machine next_is_digit(src: @[u8], idx: u64) -> u8
+requires idx < src.length terminates? {
+    transition src[idx] == 46 && is_plain(src, idx) && idx + 1 < src.length && is_digit(src[idx + 1]) {
+        true -> 42,
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? {
+    next_is_digit(".5", 0)
+}

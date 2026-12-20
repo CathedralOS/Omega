@@ -1,0 +1,12 @@
+
+public machine check_all(len: u64) -> u8 {
+    let wide: u128 = (len as u128) * (4u64 as u128);
+    let narrow: u64 = wide as u64;
+    match narrow == 40u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    check_all(10u64)
+}

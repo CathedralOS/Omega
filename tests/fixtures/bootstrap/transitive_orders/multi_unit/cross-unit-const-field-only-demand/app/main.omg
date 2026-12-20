@@ -1,0 +1,8 @@
+
+use defs.omg as defs;
+machine main() -> u8 reaches none {
+    match |defs|::EMPTY_SPAN.start_offset == 0u64 && |defs|::EMPTY_SPAN.end_offset == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

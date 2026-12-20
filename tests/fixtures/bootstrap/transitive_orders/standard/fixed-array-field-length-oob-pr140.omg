@@ -1,0 +1,12 @@
+data Prog { function_count: u64; functions: [u64; 16]; }
+machine check_prog(program: @Prog) -> u64
+    requires program.function_count <= program.functions.length
+{
+    program.function_count
+}
+machine main() -> u8 {
+    mutable p: Prog;
+    p.function_count = 17u64;
+    let _x: u64 = check_prog(@p);
+    42
+}

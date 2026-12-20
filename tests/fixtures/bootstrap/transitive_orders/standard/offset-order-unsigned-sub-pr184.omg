@@ -1,0 +1,17 @@
+
+machine walk(count: u64, sp: u64, steps: u64) -> u64
+    requires count <= 100u64
+    requires sp <= count + 1u64
+    terminates by steps
+{
+    transition sp == 0u64 || steps == 0u64 {
+        true -> sp,
+        false -> {
+            let top: u64 = sp - 1u64;
+            walk(count, top, steps - 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    match walk(5u64, 3u64, 10u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}

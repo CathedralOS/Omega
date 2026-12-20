@@ -1,0 +1,5 @@
+machine bad(raw: @[u8], nul_pos: u64, tab: u64) -> u8
+requires nul_pos <= raw.length {
+    transition tab <= nul_pos { true -> raw[tab], _ -> 0 }
+}
+machine main() -> u8 { bad("abc", 3, 3) }

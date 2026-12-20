@@ -1,0 +1,4 @@
+data Fraction [copy] requires numerator <= 10 { numerator: u32; }
+data Outer { frac: Fraction; }
+machine overwrite(v: @mutable u32) { $v = 42u32; }
+machine main() -> u8 { mutable o: Outer; overwrite(@mutable o.frac.numerator); 0 }

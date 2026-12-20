@@ -1,0 +1,6 @@
+data State { a: u8; }
+machine bad(flag: bool, s: @mutable State) -> u64 {
+    let x: u64 = match flag { true -> { s.a = 1; }, _ -> { s.a = 2; } } + 3;
+    x
+}
+machine main() -> u8 { mutable s: State; _ = bad(true, @mutable s); 0 }

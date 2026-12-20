@@ -1,0 +1,22 @@
+
+data Page [copy] {
+    len: u64;
+}
+
+machine capped_16(v: u64) -> Page
+    requires v <= 16u64
+    ensures result.len <= 16u64
+{
+    Page { len: v }
+}
+
+machine consume_interval(p: Page) -> u64
+    requires p.len >= 2u64 && p.len <= 16u64
+{
+    p.len - 2u64
+}
+
+public machine main() -> u8 {
+    let _x: u64 = consume_interval(capped_16(5u64));
+    42u8
+}

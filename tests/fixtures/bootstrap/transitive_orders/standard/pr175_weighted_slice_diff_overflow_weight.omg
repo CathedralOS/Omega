@@ -1,0 +1,26 @@
+
+machine scan_edges(
+    node_count: u64,
+    edges: @[u64],
+    edge_idx: u64,
+    alias_w: u64,
+    acc: u64
+) -> u64
+    requires node_count <= 257u64 && edges.length <= 1000u64 && edge_idx <= edges.length && alias_w <= node_count
+    terminates by 257u64 * (edges.length - edge_idx) + (node_count - alias_w)
+{
+    match edge_idx < edges.length {
+        false -> acc,
+        true ->
+            match alias_w >= node_count {
+                true -> scan_edges(node_count, edges, edge_idx + 1u64, 0u64, acc),
+                false -> scan_edges(node_count, edges, edge_idx, alias_w + 1u64, acc)
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let edges: [u64; 1] = [1u64];
+    let total: u64 = scan_edges(1u64, @edges[..], 0u64, 0u64, 0u64);
+    match total == 0u64 { true -> 42u8, false -> 1u8 }
+}

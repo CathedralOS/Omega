@@ -1,0 +1,11 @@
+data Tag [copy] {
+    case Alpha;
+    case Beta;
+}
+machine bad(a: Tag, b: Tag) -> u8 {
+    match (a, b) {
+        (Tag::Alpha, Tag::Alpha) -> 1u8,
+        (Tag::Beta, _) -> 2u8
+    }
+}
+public machine main() -> u8 { bad(Tag::Alpha, Tag::Beta) }

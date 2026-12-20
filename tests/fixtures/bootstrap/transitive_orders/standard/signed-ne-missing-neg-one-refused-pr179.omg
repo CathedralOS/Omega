@@ -1,0 +1,12 @@
+
+machine need_both(d: i64) -> i64
+    requires d != 0i64 && d != -1i64
+{
+    10i64 % d
+}
+machine caller(d: i64) -> i64
+    requires d != 0i64
+{
+    need_both(d)
+}
+public machine main() -> u8 { 42u8 }

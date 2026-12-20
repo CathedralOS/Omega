@@ -1,0 +1,12 @@
+
+public data Family [copy] { member_count: u64; }
+public data Meta [copy] { family: Family; }
+public data SetRes [copy] { ok: bool; meta: Meta; }
+
+public machine set_row(meta: Meta) -> SetRes
+    ensures result.meta.family.member_count == meta.family.member_count
+{
+    SetRes { ok: true, meta: meta }
+}
+
+public machine main() -> u8 { 0u8 }

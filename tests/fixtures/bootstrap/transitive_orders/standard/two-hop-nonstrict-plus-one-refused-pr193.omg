@@ -1,0 +1,10 @@
+
+data Edge [copy] { owner_idx: u64; }
+
+machine bad_case_span(num_types: u64, edge: Edge, first_case: @[u64]) -> u64
+    requires edge.owner_idx < num_types && first_case.length >= num_types
+{
+    first_case[edge.owner_idx + 1u64]
+}
+
+public machine main() -> u8 { 42u8 }

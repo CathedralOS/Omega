@@ -1,0 +1,9 @@
+const I64_MAX_128: i128 = 9223372036854775807i128;
+machine bad_narrow(a: i64, b: i64) -> i64 {
+    let sum: i128 = (a as i128) + (b as i128);
+    match sum <= I64_MAX_128 {
+        true -> sum as i64,
+        _ -> 0i64
+    }
+}
+public machine main() -> u8 { 42u8 }

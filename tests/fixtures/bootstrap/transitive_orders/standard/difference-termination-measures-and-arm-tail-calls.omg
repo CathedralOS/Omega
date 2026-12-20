@@ -1,0 +1,80 @@
+
+const LIMIT_CONST: u64 = 6u64;
+machine sum_to_lit(i: u64, acc: u64) -> u64
+    requires i <= 8u64
+    terminates by 8u64 - i
+{
+    transition i < 8u64 {
+        true -> sum_to_lit(i + 1u64, acc +% i),
+        _ -> acc
+    }
+}
+machine sum_to_const(i: u64, acc: u64) -> u64
+    requires i <= LIMIT_CONST
+    terminates by LIMIT_CONST - i
+{
+    transition i < LIMIT_CONST {
+        true -> sum_to_const(i + 1u64, acc +% i),
+        _ -> acc
+    }
+}
+machine sum_to_param(limit: u64, i: u64, acc: u64) -> u64
+    requires i <= limit
+    terminates by limit - i
+{
+    transition i < limit {
+        true -> sum_to_param(limit, i + 1u64, acc +% i),
+        _ -> acc
+    }
+}
+machine shrink_hi(lo: u64, hi: u64, acc: u64) -> u64
+    requires lo <= hi
+    terminates by hi - lo
+{
+    transition hi > lo {
+        true -> shrink_hi(lo, hi - 1u64, acc +% hi),
+        _ -> acc
+    }
+}
+machine copy_slice(out: @mutable [u8], pos: u64, src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> match pos < out.length {
+            true -> {
+                out[pos] = src[i];
+                copy_slice(out, pos + 1u64, src, i + 1u64)
+            },
+            _ -> pos
+        },
+        _ -> pos
+    }
+}
+machine match_expr_tail(src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> match src[i] != 0u8 {
+            true -> match_expr_tail(src, i + 1u64),
+            _ -> i
+        },
+        _ -> i
+    }
+}
+public machine main() -> u8 {
+    let a: u64 = sum_to_lit(0u64, 0u64);
+    let b: u64 = sum_to_const(0u64, 0u64);
+    let c: u64 = sum_to_param(5u64, 0u64, 0u64);
+    let d: u64 = shrink_hi(2u64, 5u64, 0u64);
+    mutable out: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 3] = [10u8, 20u8, 0u8];
+    let n: u64 = copy_slice(@mutable out[..], 0u64, @src[..], 0u64);
+    let z: u64 = match_expr_tail(@src[..], 0u64);
+    match a == 28u64 && b == 15u64 && c == 10u64 && d == 12u64 &&
+          n == 3u64 && out[0u64] == 10u8 && out[1u64] == 20u8 && z == 2u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

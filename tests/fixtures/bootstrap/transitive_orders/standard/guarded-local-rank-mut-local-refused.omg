@@ -1,0 +1,5 @@
+machine bad(n: u64) -> u64 requires n > 0u64 terminates by n {
+    mutable next: u64 = n - 1u64;
+    transition next < n { true -> { next = n; bad(next) }, false -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

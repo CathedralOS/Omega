@@ -1,0 +1,20 @@
+const MAX_BUF: u64 = 4u64;
+public data CodeBuf { ok: bool; len: u64; bytes: [u8; 4]; }
+
+public machine bad_push_byte(buf: @mutable CodeBuf, v: u8) -> u8
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    match buf.ok {
+        true -> {
+            buf.len = MAX_BUF + 1u64;
+            v
+        },
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable b: CodeBuf = CodeBuf { ok: true, len: 0u64, bytes: [0u8, 0u8, 0u8, 0u8] };
+    bad_push_byte(@mutable b, 42u8)
+}

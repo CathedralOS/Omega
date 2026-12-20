@@ -309,7 +309,7 @@ and its program slot. Revisiting the file restores the nested mappings.
 The permanent root slots stay assigned throughout compilation.
 The compiler releases retained syntax on success and refusal. A single file
 keeps its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
-and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/cases/returned_views.py)
+and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/cases/returned_views/main.omg)
 can borrow quoted image bytes or the signature’s single shared reference input.
 The call keeps the actual input borrowed while its result is in use. Terminal
 calls can lend a local to another state of the same machine in their shared
@@ -319,7 +319,7 @@ references. Transfers that need the local beyond that point retain the caller’
 frame, which the bootstrap checker refuses on a recursive cycle.
 [Terminal loan checks](../../../tests/fixtures/bootstrap/compiler_cases/terminal_backing)
 
-An [immutable local slice](../../../tests/bootstrap/independent/cases/local_views.py)
+An [immutable local slice](../../../tests/bootstrap/independent/cases/local_views/main.omg)
 copies the descriptor and preserves its backing through aliases and returns.
 Image bytes and shared incoming storage outlive that local. A slice into
 owned local storage or an exclusive input still requires a retained loan.
@@ -652,7 +652,7 @@ package names a direct dependency, or uses the toolchain's core mount in
 `use {omega}/language/core/types/never.omg;`. Cross-package selections require a
 public declaration. Public field and call-interface types cannot expose
 private records. Every supplied declaration is checked, including unused
-units and bodies. Run `python3 tests/bootstrap/independent/cases/directory_names.py CONSTRUCTOR`
+units and bodies. Run `omega run tests/bootstrap/independent/cases/directory_names/build.omg -- CONSTRUCTOR`
 to check file selection, visibility, path validation and rejection of retired
 imports. Successful cases execute the emitted Alpha tape.
 
@@ -1022,7 +1022,7 @@ are unchanged. Layout or arena overflow retains its existing `Incomplete`
 refusal before tape publication.
 
 The normal request controls in
-[`directory_names.py`](../../../tests/bootstrap/independent/cases/directory_names.py)
+[`directory_names`](../../../tests/bootstrap/independent/cases/directory_names/main.omg)
 cover the exact and first overflowing array, record, payload and arena extents;
 a product that would wrap `i32` multiplication; independent live regions; and
 borrowed-byte descriptors after relocation. Its complete `SyntaxTrees` customer
@@ -1162,7 +1162,7 @@ an element. See the [remaining slice capacity cases](../../../tests/fixtures/boo
 A fixed window such as `start + 3 <= bytes.length` also covers `bytes[start + 2]`.
 An earlier failed transition guard can bound `start` for the next guard when
 its value is immutable. The lexer uses both facts to classify integer suffixes.
-[Production lexer check](../../../tests/bootstrap/independent/cases/lexer_suffixes.py)
+[Production lexer check](../../../tests/bootstrap/independent/cases/lexer_suffixes/main.omg)
 
 A `u64` count can also equal the length of a specific slice. A call checks
 that equality in both directions. Inside the callee, `index < count` then
@@ -1237,7 +1237,7 @@ A single unconditional `crash Trap;` establishes the stronger `crashes Trap`
 guarantee and executes as an Alpha trap. Guarded routes, execution of Abort,
 and more general proofs of guaranteed crashing remain incomplete.
 [Crash contracts](../../../wiki/spec/language/effects.md#guarded-crashes) ·
-[Executable checks](../../../tests/bootstrap/independent/cases/crash_routes.py)
+[Executable checks](../../../tests/bootstrap/independent/cases/crash_routes/main.omg)
 
 A bare `blocks` or `blocks true` publishes a possible block on the machine
 that declares it. A public machine with an omitted bound and any machine
@@ -1351,7 +1351,7 @@ machines over a shared byte slice. `valid_utf8`, `no_nul`, `ascii_only` and
 `non_empty` inspect the selected range. Resolution verifies the toolchain
 package role, logical file path and complete source contents before selecting
 an implementation. An authored machine with a body and the same name follows
-ordinary resolution. [Byte observation cases](../../../tests/bootstrap/independent/cases/byte_observations.py)
+ordinary resolution. [Byte observation cases](../../../tests/bootstrap/independent/cases/byte_observations/main.omg)
 
 A machine can require `|bytes|::no_nul(path)` on a shared byte parameter.
 The caller must prove this for the actual view. A positive observation or
@@ -1418,7 +1418,7 @@ their backing arrays. Byte arrays use packed bytes, while the other supported
 plain scalars occupy one Alpha word per element. A string literal supplies
 `@[u8]`. The production level-parameter lookup takes `@[u16]`, compares an
 immutable local index with that slice's length, and returns the original
-16-bit handle. [Typed slice tests](../../../tests/bootstrap/independent/cases/typed_slices.py)
+16-bit handle. [Typed slice tests](../../../tests/bootstrap/independent/cases/typed_slices/main.omg)
 
 A shared slice of records retains the declared element identity across files.
 A range advances by the checked record size. Indexing it as a value requires a
@@ -1455,7 +1455,7 @@ helpers on a valid path, a traversal and an empty path component.
 ```sh
 python3 tests/bootstrap/independent/cases/compiler_cases.py \
   tests/fixtures/bootstrap/compiler_cases/shared_subranges "$constructor" "$output"
-python3 tests/bootstrap/independent/cases/directory_names.py "$constructor" \
+omega run tests/bootstrap/independent/cases/directory_names/build.omg -- "$constructor" \
   --case quoted-image-original-valid-path --case quoted-image-original-traversal \
   --case quoted-image-original-empty-component
 ```
@@ -1886,7 +1886,7 @@ scalar slices. Loading the
 declarations alone supplies no callable host endpoint. The regression executes
 an entry that imports the bundled streams, then checks refusal of an uninstalled
 write and malformed variants of those same declarations.
-[Stream declaration checks](../../../tests/bootstrap/independent/cases/abstract_requirements.py)
+[Stream declaration checks](../../../tests/bootstrap/independent/cases/abstract_requirements/main.omg)
 · [Service parameters](../../../tests/fixtures/bootstrap/compiler_cases/service_parameters/cases.tsv)
 
 In an ordinary subject package, a concrete implementation of a boundary

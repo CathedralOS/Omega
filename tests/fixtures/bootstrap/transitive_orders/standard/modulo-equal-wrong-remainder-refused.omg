@@ -1,0 +1,4 @@
+data Span [copy] { total: u64; }
+machine need(s: Span) -> u64 requires (s.total % 8u64) == 0u64 { s.total }
+machine bad(s: Span) -> u64 { match (s.total % 8u64) == 4u64 { true -> need(s), false -> 0u64 } }
+machine main() -> u8 { let _r: u64 = bad(Span { total: 4u64 }); 42 }

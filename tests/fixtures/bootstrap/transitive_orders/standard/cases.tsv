@@ -1,0 +1,1618 @@
+field-postcondition-slice-extent-and-shared-ref	exit	42
+mutable-ref-fallthrough	exit	42
+callee-exit-bounds-and-slice-length-sum	exit	42
+wide-u64-sum-and-slice-sum-successor	exit	42
+scalar-record-field-disjoint-borrow	exit	42
+guarded-slice-subrange-in-match	exit	42
+scalar-slice-extent-and-offset-arithmetic	exit	42
+signed-i64-range-and-arithmetic	exit	42
+dynamic-indexed-field-places	exit	42
+const-quoted-bytes-and-packed-simd	exit	42
+subword-bounded-add-and-mul	exit	42
+wide-scaled-radix-accumulate	exit	42
+offset-index-at-length	exit	42
+local-fixed-subrange-indexing	exit	42
+offset-sum-reassociation-and-order	exit	42
+sub-add-cancellation-and-guard-headroom	exit	42
+short-circuit-impure-left-stable-conjunct	exit	42
+impure-guard-transition-call-bounds	exit	42
+stable-shared-slice-read-guard	exit	42
+exact-u64-upper-mul-wide-and-sum	exit	42
+unsigned-div-and-shift-interval-bounds	exit	42
+signed-negation-sub-split-and-exit-contracts	exit	42
+shifted-mask-lower-and-tight-width	exit	42
+signed-composed-shift-subtraction	exit	42
+signed-i64-multiply-and-scaled-ranges	exit	42
+nested-block-match-transition-arm-and-suffixed-patterns	exit	42
+modulo-order-and-field-bounds	exit	42
+statement-arm-impure-conjunct-and-entry-u64	exit	42
+ordinary-call-stable-conjunct-and-mut-slice-len	exit	42
+block-armed-integer-match-and-mut-slice-chain	exit	42
+word-floor-and-wide-signed-i32-i64	exit	42
+effectful-stable-guard-entry-ceiling-and-field-sum	exit	42
+nested-match-arm-and-unsigned-midpoint	exit	42
+u32-field-order-soundness-and-forward-helper	exit	42
+cast-sub-indexed-u32-and-recursive-fwd-helper	exit	42
+double-offset-soundness-copy-let-match-and-match-lower	exit	42
+inner-let-match-indexed-arm-and-mut-index-at-length	exit	42
+case-arm-rewind-transition-row-stmt-places-and-param-exit	exit	42
+slice-read-bitand-midpoint-joined-match-and-transitive-length	exit	42
+word-ceiling-lit-add-ne-max-derived-lower-and-diff-order	exit	42
+transitive-floor-diff-index-lower-order-and-sum-diff	exit	42
+nested-block-armed-value-match-in-let	exit	42
+i8-i16-carriers-and-successor-transitive-slice	exit	42
+nested-value-match-outer-add	exit	0
+nested-value-match-inner-add	exit	0
+nested-value-match-call-arg	exit	0
+shifted-cast-entry-contracts-and-clause-boundary	exit	42
+integer-match-named-catchall-binder	exit	42
+const-fixed-array-shared-slices	exit	42
+readonly-match-call-condition-true-arm-fact	exit	0
+readonly-match-call-condition-fallback-fact	exit	5
+readonly-call-match-condition-and-subject	exit	42
+guarded-multi-term-sum-ceiling-narrow-and-wide	exit	42
+unsigned-sum-floor-slice-length-and-copy-call	exit	42
+slice-subrange-immutable-sum-local-endpoint	exit	42
+mutable-slice-write-after-call-under-sum-floor	exit	42
+zero-length-fixed-and-const-arrays-with-slices	exit	42
+match-and-direct-exact-subtraction-upper-bounds	exit	42
+difference-termination-measures-and-arm-tail-calls	exit	42
+guarded-place-snapshot-index-and-u64-add	exit	42
+joined-match-interval-word-slice-and-diff-ordered-rank	exit	42
+nway-literal-set-entry-bounds-and-subset-forwarding	exit	42
+linear-ranking-nested-transitions-and-nonzero-entry	exit	42
+word-shrink-ranking-call-arm-match-and-record-slice-bounds	exit	42
+diff-floor-stmt-arm-upper-lower-exit-alias-and-incl-ne	exit	42
+signed-cast-diff-rank-composite-extent-and-sub-ceiling	exit	42
+helper-rank-inherit-match-trans-and-slice-eq	exit	42
+word-exit-value-order-field-sum-and-record-rank	exit	42
+slice-field-store-result-field-const-transfer-exit-and-scaled-order	exit	42
+wildcard-match-guarded-chain-max-sub-slice-offset-split-sum-and-monotone-extent	exit	42
+nested-readonly-match-chained-rank-ne-slice-subrange-and-split-extent	exit	42
+bare-result-subrange-call-param-ceiling-place-ne-u64-upper-and-signed-i64-guard	exit	42
+subword-unsigned-literal-rank-derived-lower-guarded-strict-and-subrange-index	exit	42
+subrange-extent-chained-ceiling-shifted-call-u64-eq-and-offset-rank	exit	42
+stable-disjunct-and-weighted-pair-rank	exit	42
+record-field-orders-sums-modulo-and-ne-floor	exit	42
+result-field-lower-pair-bool-match-and-match-step	exit	42
+wide-sum-ceiling-and-mutable-midpoint	exit	42
+saturating-ops-diff-ceiling-sub-monotone-and-field-slice	exit	42
+saturating-multiply-unsigned	exit	0
+slice-ceiling-order-upper-nested-result-field-and-clamped-match	exit	42
+copy-sum-slices-and-arrays	exit	42
+weighted-rank-guard-aliases-neq-chain-and-sum-ceiling	exit	42
+full-subrange-reborrow-case-match-joined-lower-and-i64-min	exit	42
+case-arm-body-mutating-call	exit	42
+slice-local-floor-i64-min-add-diff-pair-and-result-sum-eq	exit	42
+cross-depth-guard-call-slice-match-sum-guard-and-midpoint-exit	exit	42
+equation-difference-and-general-case-arm-body	exit	42
+wide-mul-transitive-ceilings-scaled-order-converging-rank-and-bool-exits	exit	42
+joined-bound-subrange-ceil-offset-step-weighted-diff-and-field-bounds	exit	42
+wcd-bounded-nonrecursive	exit	42
+modulo-stable-zero-sum-field-eq-widened-order-and-varsum-mid	exit	42
+varsum-eq-field-sum-trans-scalar-plus-const-subrange-eq-and-slice-diff	exit	42
+guarded-local-rank-field-result-upper-trans-word-ceil-slice-len-eq-and-sub-sum	exit	42
+subject-match-mul-same-i64min-cmp-succ-neq-diff-floor-and-3hop	exit	42
+quotient-order-slice-floor-offset-extent-call-neq-and-wrap-match	exit	42
+const-field-upper-radix-ne-case-views-call-match-and-eq-index	exit	42
+diff-floor-carrier-ne-span-sum-slice-borrows-and-mut-slice-read	exit	42
+nested-case-coverage-conditional-contracts-and-match-order	exit	42
+zero-value-modus-tollens-and-bool-entry	exit	42
+subrange-exit-stable-call-and-affine-slice-borrow	exit	42
+subrange-lower-local-slice-and-monotone-extent	exit	42
+result-field-diff-and-weighted-triple-rank	exit	42
+shifted-guard-succ-slice-index-and-shared-record-extent	exit	42
+field-scalar-entry-local-subrange-index-and-result-slice-eq	exit	42
+record-match-call-slice-bounds-stmt-modus-ponens-and-slice-rank	exit	42
+mut-slice-guard-order-bsearch-diff-and-call-slice-ceiling	exit	42
+subrange-self-len-zero-field-and-guarded-weighted-rank	exit	42
+cast-sum-mut-rec-rank-and-assigned-bound	exit	42
+weighted-pair-field-and-triple-delta	exit	42
+record-field-exit-i64-half-window-and-pos-shr	exit	42
+transitive-signed-range-and-signed-div-mod	exit	42
+conditional-result-field-and-machine-shadowing	exit	42
+scalar-alias-guard-unsigned-interval-and-narrow-signed	exit	42
+alias-rank-guarded-div-mod-and-affine-discard	exit	42
+slice-len-div-and-wide-const-signed	exit	42
+signed-sub-sign-subword-sum-and-slice-guard	exit	42
+const-expr-array-lengths-and-subword-varsum	exit	42
+chained-sum-containment-upper-diff-and-joined-bool	exit	42
+mut-record-call-ensures-const-pr140	exit	42
+fixed-array-field-length-requires-pr140	exit	42
+bool-implication-multiarm-ensures-pr140	exit	42
+i64-subject-match-pr142	exit	42
+bool-impl-call-guard-nested-match-pr142	exit	42
+post-match-join-order-pr144	exit	42
+strict-ne-transitive-and-floor-pr144	exit	42
+transfer-tag14-param-field-ensures-pr144	exit	42
+subrange-extent-cancel-and-match-call-pr143	exit	42
+succ-slice-call-upper-and-mut-local-bound-pr143	exit	42
+const-array-borrow-and-wide-field-ensures-pr143	exit	42
+const-slice-diff-extent-and-comm-add-pr145	exit	42
+shifted-subrange-len-and-ne-ge-floor-pr145	exit	42
+pfield-eq-tag19-local-copy-pr145	exit	42
+snapshot-place-order-pr146	exit	42
+sub-slice-extent-slack-pr146	exit	42
+byval-record-u64-ceiling-pr146	exit	42
+quotient-halving-bsearch-pr147	exit	42
+shifted-sub-match-upper-pr147	exit	42
+bool-impl-param-sum-pr147	exit	42
+correlated-joined-match-ror-pr148	exit	42
+correlated-joined-match-add-arm-pr148	exit	42
+cursor-chain-pfield-eq-pr149	exit	42
+sum-midpoint-guard-upper-pr149	exit	42
+use-site-match-slice-floor-pr149	exit	42
+cond-pair-and-case-match-pr149	exit	42
+i64-const-add-sub-min-pr155	exit	42
+tuple-case-match-destructure-pr155	exit	42
+mut-record-call-ensures-precond-pr153	exit	42
+const-subrange-known-length-pr153	exit	42
+local-slice-len-alias-precond-pr153	exit	42
+add-sub-cancel-call-upper-pr153	exit	42
+add-sub-cancel-match-upper-pr153	exit	42
+sum-ceiling-match-expr-split-pr153	exit	42
+pr154_pfield_eq_chain_and_guard_diff	exit	42
+pr154_cond_field_pair_sub	exit	42
+pr154_preserved_mut_place_wire	exit	42
+terminates-wide-u64-and-cast-pr152	exit	42
+terminates-dyn-weight-pair-pr152	exit	42
+terminates-weighted-slice-diff-pr152	exit	42
+terminates-weighted-quad-pr152	exit	42
+cond-case-membership-eq-pr150	exit	42
+nested-imm-record-place-pr150	exit	42
+subrange-rf-len-transitive-pr150	exit	42
+record-field-cells-ne-pr150	exit	42
+exit-const-transfer-and-rev-scalar-pr150	exit	42
+slice-len-monotone-residual-pr150	exit	42
+pr156_mut_owned_record_disjoint_field	exit	42
+pr156_deep_operand_facts_preserved	exit	42
+pr156_modus_tollens_entry_strict_slice	exit	42
+pr156_imm_record_field_param_order_chain	exit	42
+signed-bitwise-i64-i32-pr158	exit	42
+deref-shared-slice-forward-pr158	exit	42
+bsearch-varsum-local-midpoint-pr158	exit	42
+mut-nested-array-slice-param-pr158	exit	42
+local-shared-ref-incoming-pr158	exit	42
+sum-and-indexed-u32-cast-pr158	exit	42
+pr157_const_div_requires	exit	42
+pr157_scalar_eq_order	exit	42
+pr157_cond_conj_slice_extent	exit	42
+pr157_u64_pos_const_mul_extent	exit	42
+pr157_wide_i64_ensures_match_cast	exit	42
+pr157_sentinel_slice_ensures_nested	exit	42
+pr159_lex_tuple_mutual_recursion	exit	42
+pr159_diff_triple_with_match_equal	exit	42
+pr159_diff_pair_mixed_slice_and_unparen	exit	42
+pr159_const_sub_pair_rank	exit	42
+pr159_neg_shifted_param_rank	exit	42
+pr159_descending_minus_const_rank	exit	42
+u128-consts-arrays-bitwise-shifts-casts-pr151	exit	42
+i128-consts-structs-arith-wrapping-casts-pr151	exit	42
+u128-terminates-by-ranking-pr151	exit	42
+fixed-array-data-alias-pr151	exit	42
+slice-mut-arg-length-metadata-pr161	exit	42
+slice-mut-arg-two-phase-copy-read-pr161	exit	42
+weighted-triple-wide-u64-rank-pr161	exit	42
+weighted-pair-wide-u64-and-u32-cast-rank-pr161	exit	42
+transitive-record-field-slice-rank-pr161	exit	42
+affine-record-tail-match-pr162	exit	42
+const-arith-match-pattern-pr162	exit	42
+mut-field-guarded-sub-pr162	exit	42
+mut-local-transition-wrapper-call-pr162	exit	42
+slice-extent-sub1-and-half-index-pr162	exit	42
+slice-extent-param-field-sum-index-pr162	exit	42
+pr163_transitive_word_ceiling_pos	exit	42
+pr163_record_literal_nested_copy_pos	exit	42
+pr163_u64_offset_order_pos	exit	42
+pr163_mut_slice_diff_eq_pos	exit	42
+pr163_call_param_plus_one_pos	exit	42
+pr165_u16_pow2_and_ctz	exit	42
+pr165_cyclic_wrap_strict_upper	exit	42
+pr165_wide_field_transfer_upper	exit	42
+pr165_param_field_call_forward	exit	42
+pr165_projected_call_slice_upper	exit	42
+pr165_mut_place_match_and_tail_call	exit	42
+pr165_u16_nested_transition_arm_join	exit	42
+pr164-signed-mul-and-narrow-casts	exit	42
+pr164-joint-div-rem-guard	exit	42
+pr164-field-order-strict-slice	exit	42
+pr164-widened-cast-snapshot	exit	42
+pr164-match-sentinel-call-index	exit	42
+pr164-sum-le-ne-upgrade	exit	42
+pr164-active-match-local-index	exit	42
+pr164-equation-word-upper	exit	42
+pr160-write-simd-and-slice	exit	42
+pr160-slice-minus-rec-field-rank	exit	42
+pr160-param-sub-one-lt-limit	exit	42
+pr160-dead-arm-joined-match-eq	exit	42
+pr160-guarded-u64-offset-order	exit	42
+mut-slice-local-subrange-write-pr167	exit	42
+u128-wide-sum-and-u64-bounded-sum-rank-pr167	exit	42
+u128-wide-diff-pair-rank-pr167	exit	42
+const-lhs-eq-and-val-field-sum-ceiling-pr167	exit	42
+weighted-param-plus-diff-rank-pr167	exit	42
+descending-record-field-rank-pr167	exit	42
+pr166-preserved-mut-bool-modus-tollens	exit	42
+pr166-widened-cast-match-index	exit	42
+pr166-narrowed-slice-len-index	exit	42
+forwarded-ref-nested-calls-pr167	exit	42
+projected-read-ensures-pr167	exit	42
+weighted-pair-u64-sub-rank-pr167	exit	42
+bitmask-or-alignment-pr167	exit	42
+widened-cast-literal-entry-pr167	exit	42
+transitive-entry-floor-pr168	exit	42
+noncopy-slice-copy-field-pr168	exit	42
+strict-order-word-upper-pr168	exit	42
+cond-entry-guard-gt-zero-pr168	exit	42
+pfield-upper-and-rank-pr168	exit	42
+chained-diff-add-pr169	exit	42
+alias-local-field-order-pr169	exit	42
+rec-field-entry-order-pr169	exit	42
+rfield-param-upper-pr169	exit	42
+rec-diff-rank-pr169	exit	42
+operand-facts-diff-rank-pr170	exit	42
+rf-len-alias-index-pr170	exit	42
+scoped-shared-slice-pr170	exit	42
+disj-nonzero-entry-pr170	exit	42
+widened-sum-ceiling-pr170	exit	42
+mut-rec-field-slice-pr171	exit	42
+offset-disj-equiv-pr171	exit	42
+widened-cast-sum-bound-pr171	exit	42
+nested-field-litset-pr171	exit	42
+diff-const-one-le-pr171	exit	42
+not-max-and-const-cast-pr171	exit	42
+pr173_pos_counts_match_field_order	exit	42
+pr173_pos_bsearch_variable_sum_upper	exit	42
+pr173_pos_lit_guard_clamp	exit	42
+pr173_pos_nested_field_cond_disj_transfer	exit	42
+pr173_pos_pfield_diff_const_guard	exit	42
+pr173_pos_pfield_sentinel_transfer	exit	42
+pr173_pos_sub_call_add_cancel	exit	42
+pr174_pos_lit_const_and_param_floor	exit	42
+pr174_pos_strict_ne_mid_and_sub1	exit	42
+pr174_pos_local_succ_ne_mid	exit	42
+pr174_pos_sub_add_cancel	exit	42
+pr174_pos_monotone_sum_mod_and_min_match	exit	42
+pr174_pos_guarded_mut_field_arm_and_shortcircuit	exit	42
+pr174_pos_deref_sub_local_snapshot	exit	42
+pr175_const_add_and_array_len_rank	exit	42
+pr175_u32_max_and_cast_rank	exit	42
+pr175_weighted_slice_diff_plus_diff_rank	exit	42
+pr175_shifted_record_field_rank	exit	42
+pr175_joined_match_call_bounds	exit	42
+pr175_subrange_slice_length_and_suffix_eq	exit	42
+pr175_bool_match_fallback_call_bounds	exit	42
+result-signed-field-mut-local-pr172	exit	42
+projected-read-narrowing-cast-pr172	exit	42
+bool-match-int-subject-cast-pr172	exit	42
+mut-record-enclosing-pos-and-alias-sum-pr172	exit	42
+sub-minus-one-const-local-mod-sum-pr172	exit	42
+signed-ne-requires-and-mod-pr179	exit	42
+nested2-nested3-const-and-signed-param-ensures-pr179	exit	42
+signed-enclosing-neg-and-i64-wrapping-pr179	exit	42
+guarded-bool-match-narrowing-cast-pr179	exit	42
+enclosing-unchanged-case-arm-index-pr179	exit	42
+folded-const-limit-sum-ceiling-pr179	exit	42
+pr183_pos_mut_field_reset_call_order	exit	42
+pr183_pos_bool_local_guard_nonzero_and_slice_index	exit	42
+pr183_pos_slice_len_eq_minus_one_guard	exit	42
+pr183_pos_subrange_pair_equal_length	exit	42
+pr181_pos_wide_linear_rank_bound	exit	42
+pr181_pos_not_equal_sub1_call_order	exit	42
+pr181_pos_diff_guard_and_local_field_slice_index	exit	42
+pr181_pos_diff_guard_ne_zero_slice_index	exit	42
+local-slice-const-bridge-pr180	exit	42
+slice-len-monotone-sum-pr180	exit	42
+mut-record-field-slice-guard-enclosing-pr180	exit	42
+recent-mut-record-field-write-pr180	exit	42
+subrange-exact-len-call-pr180	exit	42
+pr178_indexed_record_borrow_interval	exit	42
+pr178_mut_record_field_slice_order_match_expr	exit	42
+pr178_impure_conjunction_lhs_extract	exit	42
+pr178_case_arm_body_in_transition_block	exit	42
+pr178_tag27_bool_impl_field_sum	exit	42
+disj-bool-unfold-wide-floor-pr176	exit	42
+wide128-mul-and-signed-ne0-pr176	exit	42
+cond-result-field-diff-tag29-pr176	exit	42
+guarded-match-diff-upper-pr176	exit	42
+subslice-diff-sum-strict-pr176	exit	42
+transfer-pfield-varsum-nested-transition-pr176	exit	42
+param-slice-disj-tag30-pr176	exit	42
+guard-place-le-add-expr-pr176	exit	42
+signed-add-and-zero-sub-not-min-pr182	exit	42
+demorgan-modus-ponens-u32-cast-pr182	exit	42
+bool-resolution-merge-step-pr182	exit	42
+slice-len-peer-bridge-pr182	exit	42
+nonempty-guard-and-scaled-extent-pr182	exit	42
+sum-eq-sub-offset-and-offset-extent-pr182	exit	42
+offset-order-unsigned-sub-pr184	exit	42
+scope-eq-sum-ceiling-pr184	exit	42
+exhaustive-bool-match-sum-ceiling-pr184	exit	42
+tail-subrange-nonstrict-offset-sum-pr184	exit	42
+lit-one-le-slice-scaled-and-peer-pr184	exit	42
+immutable-local-snapshot-across-call-pr184	exit	42
+merge-conjunction-resolution-pr184	exit	42
+diff-pair-rank-via-index-at-length-pr185	exit	42
+nested-subrange-exact-length-ceiling-pr185	exit	42
+transitive-place-order-operand-facts-pr185	exit	42
+cond-known-cmp-use-site-zero-witness-pr185	exit	42
+equal-peer-local-snapshot-depth4-pr185	exit	42
+bounded-equation-term-slice-extent-floor-pr186	exit	42
+call-slice-length-upper-ne-successor-pr186	exit	42
+param-field-slice-exit-and-tail-transfer-pr186	exit	42
+distributive-scalar-sentinel-disjunction-pr186	exit	42
+mut-field-ceiling-sibling-rewind-and-transition-preserve-pr186	exit	42
+pr182-mod-ensures-and-shr-lower	exit	42
+pr182-slice-diff-and-imm-len-ensures	exit	42
+pr182-wide128-cast-const-cmp	exit	42
+pr182-slice-length-cond-requires	exit	42
+reversed-binary-const-entry-bound-pr188	exit	42
+shifted-slice-tail-extent-pr188	exit	42
+stepped-difference-sum-equation-pr188	exit	42
+result-field-const-lower-and-subject-match-order-pr188	exit	42
+guarded-match-expr-monotone-sum-ceiling-pr188	exit	42
+equal-field-ceiling-lower-and-order-pr189	exit	42
+sub-complement-scalar-order-pr189	exit	42
+slice-length-minus-result-exit-bound-pr189	exit	42
+sum-ceiling-diff-pair-rank-pr189	exit	42
+fixed-array-len-and-narrow-sum-ceiling-pr190	exit	42
+transition-arm-if-guard-pr190	exit	42
+affine-match-arm-move-pr190	exit	42
+signed-result-field-contract-pr190	exit	42
+mixed-field-scalar-equal-order-call-pr191	exit	42
+conditional-order-const-ceiling-pr191	exit	42
+result-pfield-lower-and-local-call-field-order-pr191	exit	42
+record-field-diff-pair-rank-pr191	exit	42
+nested-match-signed-and-add-split-pr192	exit	42
+conditional-slice-const-floor-pr192	exit	42
+tail-subslice-widened-and-diff-term-pr192	exit	42
+pattern-payload-imm-and-signed-mod-pr193	exit	42
+term-cancel-sub-add-and-guarded-tail-pr193	exit	42
+two-hop-plus-one-and-nested-sub-sum-pr193	exit	42
+mutable-local-slice-index-snapshot-pr194	exit	42
+shifted-sub-guard-ceiling-and-floor-pr194	exit	42
+sum-upper-entry-contract-and-word-ceiling-pr194	exit	42
+dual-weighted-linear-mutual-rank-pr194	exit	42
+transition-arm-crash-trap-pr195	exit	42
+u64-bounded-product-slice-extent-pr195	exit	42
+read-only-call-guard-mutable-field-pr195	exit	42
+guard-nonconst-sub-upper-bound-pr195	exit	42
+reversed-result-field-ensures-pr196	exit	42
+call-record-arg-ceiling-and-interval-pr196	exit	42
+projected-index-read-guard-same-read-pr196	exit	42
+widened-cast-const-entry-bound-pr196	exit	42
+match-min-slice-minus-extent-pr197	exit	42
+affine-record-field-overwrite-pr197	exit	42
+guarded-fixed-array-tail-subslice-pr197	exit	42
+unsigned-high-literal-floor-pr198	exit	42
+transitive-offset-order-slice-extent-pr198	exit	42
+disjunction-split-negated-conj-index-pr198	exit	42
+wide-u32-scaled-order-step-pr198	exit	42
+widened-cast-indexed-ceiling-and-floor-pr199	exit	42
+local-slice-descriptor-result-upper-pr199	exit	42
+indexed-record-field-snapshot-borrow-pr199	exit	42
+dyn-weighted-diff-sum-rank-pr199	exit	42
+pr200_slice_extent_u64_slack_offset_order	exit	42
+pr200_subrange_tail_diff_sum_ceiling	exit	42
+pr200_result_add_call_diff_cancel	exit	42
+pr200_post_match_join_both_reset_fields	exit	42
+pr200_slice_term_diff_const_cancel	exit	42
+exit-place-wrong-literal-refused	refuse	1
+exit-place-clobbered-by-call-refused	refuse	2
+exit-place-transfer-refused	refuse	2
+slice-extent-overflow-sub-refused	refuse	2
+slice-extent-at-most-strict-index-refused	refuse	2
+mutable-ref-fallthrough-refused	refuse	2
+callee-exit-bound-too-wide-refused	refuse	2
+callee-without-exit-bound-refused	refuse	2
+transfer-weaker-exit-bound-refused	refuse	2
+sum-ceiling-slice-length-too-tight-refused	refuse	2
+slice-length-order-strict-from-inclusive-refused	refuse	2
+u8-literal-left-add-overflow-refused	refuse	2
+guard-to-entry-inclusive-cannot-prove-strict-refused	refuse	2
+wide-u64-sum-64bit-overflow-refused	refuse	2
+slice-length-sum-without-extent-refused	refuse	2
+non-strict-slice-sum-plus-one-refused	refuse	2
+scalar-record-field-overlap-mut-refused	refuse	1
+scalar-record-field-overlap-shared-refused	refuse	1
+scalar-record-field-nested-invariant-refused	refuse	2
+scalar-record-field-sibling-invariant-refused	refuse	2
+guarded-slice-subrange-missing-upper-refused	refuse	2
+guarded-slice-subrange-disjunction-refused	refuse	2
+guarded-slice-subrange-mutated-end-refused	refuse	2
+scalar-slice-extent-unguarded-call-refused	refuse	2
+scalar-slice-extent-incl-to-strict-refused	refuse	2
+scalar-slice-extent-incl-plus-two-refused	refuse	2
+scalar-slice-extent-oob-plus-two-refused	refuse	2
+signed-i64-add-unbounded-refused	refuse	2
+signed-i64-sub-unbounded-refused	refuse	2
+signed-i64-cast-maybe-negative-refused	refuse	2
+signed-i64-entry-off-by-one-refused	refuse	2
+signed-i64-sub-shift-off-by-one-refused	refuse	2
+dynamic-indexed-field-oob-refused	refuse	2
+dynamic-indexed-field-immutable-refused	refuse	1
+dynamic-indexed-field-rhs-mut-overlap-refused	refuse	2
+const-quoted-bytes-wrong-length-refused	refuse	1
+const-quoted-bytes-non-u8-refused	refuse	2
+packed-simd-wrong-arity-refused	refuse	1
+packed-simd-wrong-lane-count-refused	refuse	1
+subword-const-add-overflow-refused	refuse	2
+subword-two-add-overflow-refused	refuse	2
+subword-mul-overflow-refused	refuse	2
+subword-mul-add-overflow-refused	refuse	2
+wide-scaled-radix-dec-overflow-refused	refuse	2
+wide-scaled-radix-hex-overflow-refused	refuse	2
+wide-scaled-radix-digit-overflow-refused	refuse	2
+wide-scaled-mul-overflow-refused	refuse	2
+transitive-slice-term-both-inclusive-refused	refuse	2
+transitive-slice-term-missing-upper-refused	refuse	2
+transitive-slice-term-wrong-var-refused	refuse	2
+offset-index-at-length-equal-incl-refused	refuse	2
+offset-index-at-length-zero-incl-refused	refuse	2
+offset-index-at-length-past-strict-refused	refuse	2
+offset-index-at-length-wrong-base-refused	refuse	2
+local-fixed-subrange-oob-literal-refused	refuse	2
+local-fixed-subrange-oob-dynamic-refused	refuse	2
+local-fixed-subrange-empty-read-refused	refuse	2
+local-fixed-subrange-mismatched-base-refused	refuse	2
+offset-sum-reassoc-short-guard-refused	refuse	2
+offset-sum-guard-ceiling-off-by-one-refused	refuse	2
+offset-sum-strict-from-incl-zero-refused	refuse	2
+offset-guard-plus-two-past-strict-refused	refuse	2
+sub-add-cancel-wrong-base-refused	refuse	2
+diff-guard-too-small-refused	refuse	2
+diff-guard-strict-from-incl-refused	refuse	2
+guard-u64-headroom-too-large-refused	refuse	2
+short-circuit-impure-left-volatile-refused	refuse	2
+short-circuit-impure-left-disjunction-refused	refuse	2
+impure-guard-volatile-call-bound-refused	refuse	2
+impure-guard-volatile-slice-call-refused	refuse	2
+mutable-slice-read-guard-not-stable-refused	refuse	2
+mutable-index-slice-read-guard-not-stable-refused	refuse	2
+exact-u64-upper-mul-wide-plus-one-refused	refuse	2
+exact-u64-upper-mul-wide-carry-three-refused	refuse	2
+exact-u64-upper-mul-overflow-by-one-refused	refuse	2
+exact-u64-upper-u32-sum-overflow-refused	refuse	2
+unsigned-div-interval-off-by-one-refused	refuse	2
+unsigned-div-scaled-ceiling-off-by-one-refused	refuse	2
+unsigned-shr-interval-off-by-one-refused	refuse	2
+signed-negation-without-i64-min-guard-refused	refuse	2
+signed-exit-contract-body-out-of-range-refused	refuse	2
+signed-exit-contract-caller-too-tight-refused	refuse	2
+signed-sub-split-unbounded-rhs-refused	refuse	2
+shifted-mask-zero-base-sub-underflow-refused	refuse	2
+shifted-mask-unbounded-base-sub-underflow-refused	refuse	2
+shifted-mask-chained-shift-overflow-refused	refuse	2
+signed-composed-shift-unbounded-bias-refused	refuse	2
+signed-mul-unbounded-refused	refuse	2
+signed-mul-neg-one-unguarded-refused	refuse	2
+signed-mul-pos-ceil-off-by-one-refused	refuse	2
+signed-mul-neg-floor-off-by-one-refused	refuse	2
+signed-mul-neg-factor-off-by-one-refused	refuse	2
+match-arm-mutable-slice-index-clobbered-refused	refuse	2
+match-suffixed-integer-pattern-mismatch-refused	refuse	1
+match-arm-inclusive-slice-index-refused	refuse	2
+modulo-mutable-divisor-refused	refuse	2
+compare-word-upper-mutable-rhs-refused	refuse	2
+same-unsigned-atom-mutable-field-refused	refuse	2
+match-slice-clamp-unbounded-else-refused	refuse	2
+statement-arm-mutable-leaf-clobbered-refused	refuse	2
+sum-ceiling-off-by-one-refused	refuse	2
+entry-u64-successor-unrelated-param-refused	refuse	2
+ordinary-call-mutable-conjunct-refused	refuse	2
+mut-slice-length-exceeded-after-write-refused	refuse	2
+literal-pair-middle-value-refused	refuse	2
+literal-pair-tighter-bound-refused	refuse	2
+wide-i32-inclusive-bound-refused	refuse	2
+mutable-bound-arg-with-sibling-call-refused	refuse	2
+statement-arm-slice-term-short-63-refused	refuse	2
+block-armed-integer-match-pattern-type-mismatch-refused	refuse	1
+block-armed-boolean-subject-integer-pattern-refused	refuse	1
+block-armed-integer-match-arm-type-mismatch-refused	refuse	1
+mut-slice-transitive-mutable-intermediate-refused	refuse	2
+mut-slice-transitive-off-by-one-refused	refuse	2
+word-floor-u64-off-by-one-refused	refuse	2
+word-floor-u32-off-by-one-refused	refuse	2
+i64-add-max-nonneg-overflow-refused	refuse	2
+i64-add-max-minus-one-cast-u64-refused	refuse	2
+i64-sub-max-sub-two-underflow-refused	refuse	2
+i32-mul-exceeds-46340-refused	refuse	2
+i32-negate-unguarded-min-refused	refuse	2
+effectful-volatile-guard-conjunct-refused	refuse	2
+effectful-disjunction-guard-refused	refuse	2
+entry-guard-ceiling-off-by-one-refused	refuse	2
+field-sum-ceiling-off-by-one-refused	refuse	2
+field-sum-mutated-before-snapshot-refused	refuse	2
+field-sum-mutable-snapshot-refused	refuse	2
+field-sum-effectful-sibling-refused	refuse	2
+nested-match-inner-arm-mutates-field-refused	refuse	2
+nested-match-inner-call-clobbers-field-refused	refuse	2
+midpoint-divisor-one-index-oob-refused	refuse	2
+midpoint-shift-zero-step-oob-refused	refuse	2
+midpoint-inclusive-lo-hi-index-oob-refused	refuse	2
+midpoint-wrong-subtrahend-refused	refuse	2
+midpoint-mutated-hi-after-snapshot-refused	refuse	2
+clamped-match-fallback-too-large-refused	refuse	2
+clamped-match-guard-too-large-refused	refuse	2
+clamped-match-mutable-local-refused	refuse	2
+clamped-match-inclusive-index-refused	refuse	2
+subrange-length-exceeds-target-refused	refuse	2
+by-value-record-field-order-off-by-one-refused	refuse	2
+mutable-record-offset8-top-clobber-refused	refuse	2
+mutable-record-offset8-direct-assign-refused	refuse	2
+mutable-record-offset8-effectful-sibling-refused	refuse	2
+u32-successor-from-u64-bound-refused	refuse	2
+u32-field-order-inclusive-refused	refuse	2
+stmt-match-mutable-record-field-sub-refused	refuse	2
+forward-helper-clobbers-same-field-refused	refuse	2
+pure-arg-mut-match-call-impure-arg-refused	refuse	2
+pure-arg-mut-match-call-sibling-impure-refused	refuse	2
+cast-sub-guard-inclusive-refused	refuse	2
+cast-sub-guard-mutable-var-clobbered-refused	refuse	2
+cast-sub-guard-narrowing-cast-refused	refuse	2
+indexed-u32-below-max-inclusive-refused	refuse	2
+indexed-u32-below-max-different-index-refused	refuse	2
+stmt-match-field-order-mutable-record-refused	refuse	2
+forward-recursive-helper-clobbers-same-field-refused	refuse	2
+double-offset-forward-sibling-clobber-refused	refuse	2
+copy-let-match-non-copy-record-refused	refuse	2
+copy-let-match-wrong-arm-type-refused	refuse	1
+match-lower-weak-fallback-refused	refuse	2
+match-lower-mutable-left-clobbered-refused	refuse	2
+transitive-stmt-arm-word-ceiling-too-wide-refused	refuse	2
+stmt-arm-indexed-clobbered-by-dynamic-write-refused	refuse	2
+stmt-arm-indexed-clobbered-by-literal-write-refused	refuse	2
+stmt-arm-indexed-clobbered-by-call-refused	refuse	2
+stmt-arm-indexed-mutable-selector-refused	refuse	2
+scoped-subtrahend-place-across-inner-guard-refused	refuse	2
+mut-field-index-at-length-clobbered-refused	refuse	2
+case-transition-arm-call-clobber-refused	refuse	2
+stmt-arm-mut-place-u64-below-max-write-clobber-refused	refuse	2
+stmt-arm-mut-place-u64-below-max-call-clobber-refused	refuse	2
+stmt-arm-mut-place-order-clobbered-refused	refuse	2
+result-param-upper-callee-arg-too-large-refused	refuse	2
+result-param-upper-strict-mismatch-refused	refuse	2
+result-param-upper-unproven-successor-refused	refuse	2
+slice-read-reflexive-mut-slice-refused	refuse	2
+slice-read-reflexive-mut-index-refused	refuse	2
+bitand-index-non-strict-mask-refused	refuse	2
+bitand-index-mut-mask-refused	refuse	2
+bitand-succ-unbounded-refused	refuse	2
+midpoint-index-non-strict-lo-le-hi-refused	refuse	2
+midpoint-succ-non-strict-lo-le-hi-refused	refuse	2
+joined-match-scalar-upper-bad-arm-refused	refuse	2
+joined-match-scalar-upper-mut-right-refused	refuse	2
+match-expr-scalar-upper-mut-right-refused	refuse	2
+transitive-index-at-length-nested-cycle-refused	refuse	2
+transitive-index-at-length-nested-strict-needed-refused	refuse	2
+word-ceil-lit-add-off-by-one-refused	refuse	2
+word-ceil-lit-add-non-strict-refused	refuse	2
+ne-u32-non-max-succ-refused	refuse	2
+ne-u64-max-plus-two-refused	refuse	2
+derived-lower-guard-mut-lo-refused	refuse	2
+derived-lower-guard-strict-from-incl-refused	refuse	2
+diff-order-entry-unguarded-refused	refuse	2
+diff-order-entry-mut-split-refused	refuse	2
+diff-order-entry-strict-mismatch-refused	refuse	2
+shifted-order-sub-mut-minuend-snapshot-refused	refuse	2
+order-base-add-mut-addend-snapshot-refused	refuse	2
+transitive-guard-floor-nonstrict-refused	refuse	2
+transitive-guard-floor-mut-subject-refused	refuse	2
+diff-index-at-length-weak-minuend-refused	refuse	2
+diff-index-at-length-mut-snapshot-refused	refuse	2
+lower-order-slice-both-weak-refused	refuse	2
+lower-order-slice-mut-index-refused	refuse	2
+lower-order-slice-mut-mid-refused	refuse	2
+sum-at-bounded-diff-both-weak-refused	refuse	2
+sum-at-bounded-diff-missing-upper-refused	refuse	2
+sum-at-bounded-diff-mut-sum-refused	refuse	2
+sum-at-bounded-diff-mut-diff-refused	refuse	2
+nested-value-match-bad-arm-type-refused	refuse	1
+i8-pos-literal-overflow-refused	refuse	1
+i8-neg-literal-overflow-refused	refuse	1
+i16-pos-literal-overflow-refused	refuse	1
+i16-neg-literal-overflow-refused	refuse	1
+i8-exit-contract-violated-refused	refuse	2
+i8-add-unsupported-refused	refuse	2
+succ-trans-slice-nonstrict-inner-refused	refuse	2
+succ-trans-slice-weak-outer-refused	refuse	2
+succ-trans-slice-plus2-refused	refuse	2
+succ-trans-slice-mut-snapshot-refused	refuse	2
+shifted-entry-narrowing-cast-refused	refuse	2
+shifted-entry-sub-2-refused	refuse	2
+shifted-entry-strict-lt-sub-1-refused	refuse	2
+cross-width-entry-uncast-le-refused	refuse	2
+cross-width-entry-uncast-sub-refused	refuse	2
+cross-width-entry-wrong-cast-target-refused	refuse	2
+shifted-entry-caller-zero-tag-refused	refuse	2
+shifted-entry-caller-equal-tag-refused	refuse	2
+cross-width-entry-narrow-overflow-refused	refuse	2
+integer-match-binder-mutate-refused	refuse	1
+integer-match-binder-shadow-refused	refuse	1
+integer-match-binder-escape-scope-refused	refuse	1
+integer-match-binder-nonempty-stack-refused	refuse	2
+boolean-match-named-binder-refused	refuse	2
+const-integer-match-binder-refused	refuse	2
+const-array-mutable-slice-refused	refuse	1
+const-array-oob-static-slice-refused	refuse	1
+const-array-reversed-static-slice-refused	refuse	1
+const-array-unproved-dynamic-slice-refused	refuse	2
+readonly-match-mutating-call-condition-refused	refuse	2
+readonly-match-mutating-call-subject-refused	refuse	2
+readonly-match-call-condition-true-arm-fact-refused	refuse	2	0	take_small(r)
+readonly-match-call-condition-fallback-fact-refused	refuse	2	0	take_small(r)
+guarded-three-term-sum-mutable-acc-refused	refuse	2
+guarded-three-term-sum-off-by-one-refused	refuse	2
+guarded-wide-three-term-sum-off-by-one-refused	refuse	2
+guarded-wide-three-term-sum-mutable-acc-refused	refuse	2
+mutable-slice-param-rebound-length-refused	refuse	1
+mutable-record-offset8-field-clobbered-refused	refuse	2
+mutable-total-clobbered-before-slice-floor-refused	refuse	2
+wrapping-sum-slice-floor-refused	refuse	2
+subtraction-slice-floor-refused	refuse	2
+off-by-one-sum-slice-floor-refused	refuse	2
+mutable-subrange-endpoint-clobbered-refused	refuse	2
+mutable-subrange-addend-clobbered-refused	refuse	2
+inclusive-sum-local-for-strict-slice-read-refused	refuse	2
+local-zero-array-literal-index-refused	refuse	2
+local-zero-array-dynamic-guarded-index-refused	refuse	2
+const-zero-array-literal-index-refused	refuse	1
+const-zero-array-dynamic-guarded-index-refused	refuse	1
+local-zero-array-oob-static-slice-refused	refuse	1
+const-zero-array-oob-static-slice-refused	refuse	1
+local-zero-array-unproved-dynamic-slice-refused	refuse	2
+zero-array-nonempty-literal-refused	refuse	1
+nonempty-array-empty-literal-refused	refuse	1
+mutable-slice-write-at-exact-length-after-call-refused	refuse	2
+match-diff-wrong-direction-refused	refuse	2
+match-diff-mutable-start-refused	refuse	2
+match-diff-mutable-take-refused	refuse	2
+match-diff-wrong-subtrahend-refused	refuse	2
+direct-diff-strict-slice-index-refused	refuse	2
+difference-rank-const-missing-requires-refused	refuse	1
+difference-rank-param-missing-requires-refused	refuse	1
+difference-rank-slice-missing-requires-refused	refuse	1
+difference-rank-slice-stalled-refused	refuse	2
+difference-rank-slice-swapped-refused	refuse	2
+difference-rank-shrink-stalled-refused	refuse	2
+nontail-arm-recursive-call-refused	refuse	2
+nonterminal-match-recursive-call-refused	refuse	2
+tail-arm-call-borrowing-local-refused	refuse	2
+guarded-place-mutated-before-snapshot-index-refused	refuse	2
+guarded-place-mutated-before-snapshot-add-refused	refuse	2
+guarded-place-mutable-snapshot-local-refused	refuse	2
+guarded-place-snapshot-mutated-slice-refused	refuse	2
+guarded-place-snapshot-inclusive-guard-refused	refuse	2
+guarded-place-snapshot-unrelated-field-refused	refuse	2
+joined-match-arm-exceeds-ceiling-refused	refuse	2
+joined-match-fallback-unguarded-refused	refuse	2
+joined-match-mutated-local-refused	refuse	2
+diff-ordered-zero-floor-rank-refused	refuse	2
+diff-ordered-fallback-arm-rank-refused	refuse	2
+literal-set-in-hull-not-member-refused	refuse	2
+literal-set-superset-forward-refused	refuse	2
+literal-set-mixed-params-refused	refuse	2
+literal-set-joined-arm-not-member-refused	refuse	2
+nested-pred-transition-missing-default-refused	refuse	2	0	-> 1u8,
+nested-bool-transition-nonexhaustive-refused	refuse	1	0	-> 1u8
+nested-int-transition-nonexhaustive-refused	refuse	1	0	-> 1u8,
+chained-zero-step-slice-rank-refused	refuse	2	0	loop_bad(bytes, i2),
+linear-rank-unbounded-u64-refused	refuse	1	0	machine bad(n: u64) -> u64
+linear-rank-u8-overflow-128-refused	refuse	1	0	machine bad(n: u8) -> u8
+linear-rank-diff-unbounded-lim-refused	refuse	1	0	machine bad(i: u64, lim: u64) -> u64
+linear-rank-const-u8-overflow-refused	refuse	1	0	machine bad(g: u8) -> u8
+linear-rank-nondecreasing-mutual-refused	refuse	2	0	a(k)
+linear-rank-overshoot-offset-refused	refuse	2	0	b(n - 1u64) }
+nonzero-entry-zero-call-refused	refuse	2	0	nz(0u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+mod-rank-wrong-divisor-refused	refuse	2	0	step(y, x % z, z) }
+div-rank-zero-possible-refused	refuse	2	0	step(x / 2)
+div-rank-by-one-refused	refuse	2	0	step(x / 1) }
+shr-rank-zero-possible-refused	refuse	2	0	step(x >> 1)
+shr-rank-by-zero-refused	refuse	2	0	step(x >> 0) }
+match-call-arm-unbounded-refused	refuse	2	0	out as u16
+owned-record-field-slice-unguarded-refused	refuse	2	0	use_span(s, sp) }
+owned-record-field-slice-mutable-refused	refuse	2	0	use_span(s, sp) },
+stable-slice-extent-mut-arg-refused	refuse	2	0	helper(s, b.start, len, bump(@mutable b)),
+diff-floor-insufficient-strict-refused	refuse	2	0	target(pos + 18, end), _ -> 0 }
+diff-floor-mutable-rem-refused	refuse	2	0	+ 18, end), _ -> 0 }
+stmt-arm-word-upper-mutable-local-refused	refuse	2	0	need(val * 10 + d), _ -> 0 } },
+stmt-arm-word-lower-mutable-local-refused	refuse	2	0	- 48u8) as u64; match val < 100000000000000000u64 { true -> need(val * 10 + d), _ -> 0 } },
+result-param-lower-unproved-exit-refused	refuse	2	0	ensures result >= i { 0 }
+result-param-lower-strict-from-incl-refused	refuse	2	0	need_gt(i, r) }
+result-param-upper-unproved-slice-refused	refuse	2	0	need_len(s, r) }
+immutable-alias-mutable-copy-refused	refuse	2	0	need(s, whole_start, whole_len)
+immutable-alias-separate-calls-refused	refuse	2	0	need(s, b, len)
+incl-order-ne-unguarded-plus-one-refused	refuse	2	0	+ 1 }
+i32-to-u32-unguarded-negative-refused	refuse	2	0	v as u32 }
+i32-to-u16-overflow-refused	refuse	2	0	v as u16, _ -> 0u16 } }
+i32-add-wide-unproved-ceiling-refused	refuse	2	0	+ 1i32, _ -> 0i32 } }
+diff-rank-non-strict-le-refused	refuse	2	0	bad(idx, end), _ -> 0u64 }
+diff-rank-mutable-next-refused	refuse	2	0	bad(nxt, end), _ -> 0u64 } },
+diff-rank-wrong-arg-refused	refuse	2	0	bad(idx, end), _ -> 0u64 }
+composite-extent-mutable-end-refused	refuse	2	0	need(dst, wo, count) },
+sub-ceiling-from-addition-refused	refuse	2	0	- x, _ -> 0u64 }
+helper-rank-inherit-non-decreasing-cycle-refused	refuse	2	0	step(i, limit), _ -> i }
+helper-rank-inherit-unproved-entry-refused	refuse	2	0	step(i, limit), _ -> i }
+helper-rank-inherit-diverging-helper-refused	refuse	2	0	step(i, limit), _ -> i }
+match-arm-transition-non-tail-let-refused	refuse	2	0	-> 1u64, _ -> 2u64 }
+match-arm-transition-non-exhaustive-refused	refuse	1	0	-> 1u64 }
+slice-eq-enclosing-mutable-count-refused	refuse	2	0	need_eq(n, s), _ -> 0u64 }
+word-exit-ceiling-unproved-return-refused	refuse	2	0	ensures result <= U32_MAX_U64 { acc + 1u64 }
+word-exit-ceiling-looser-callee-refused	refuse	2	0	ensures result <= U32_MAX_U64 { loose(acc) }
+value-order-inclusive-guard-plus-one-refused	refuse	2	0	need_le(idx + 1u64, n)
+value-order-mutable-bound-refused	refuse	2	0	need_le(idx + 1u64, n)
+variable-sum-mutable-record-field-refused	refuse	2	0	+ e.live, exp)
+record-field-rank-missing-entry-bound-refused	refuse	1	0	machine bad(s: S, i: u32) terminates by s.count - i {
+record-field-rank-non-decreasing-step-refused	refuse	2	0	bad(s, i), _ -> {} }
+record-field-rank-different-record-arg-refused	refuse	2	0	bad(other, s, i + 1u32), _ -> {} }
+slice-field-store-shared-slice-refused	refuse	1	0	rows[idx].live = false; }, false -> {} }
+slice-field-store-unproved-index-refused	refuse	2	0	rows[idx].live = false;
+result-field-const-unproved-return-refused	refuse	2	0	ensures result.carry <= 1u64 { C { carry: 2u64 } }
+result-field-const-looser-callee-refused	refuse	2	0	ensures result.carry <= 1u64 { let x: C = loose(); C { carry: x.carry } }
+transfer-exit-param-not-bounded-refused	refuse	2	0	ensures result <= lim terminates by steps {
+transfer-exit-field-different-slice-refused	refuse	2	0	ensures result.offset <= a.length terminates by a.length - off {
+scaled-order-step-too-large-refused	refuse	2	0	bad(words, idx + 1u64, total + bits), _ -> total } },
+scaled-order-unchanged-index-refused	refuse	2	0	bad(idx, total + 1u64, steps - 1u64), _ -> total }
+wildcard-only-match-wrong-return-type-refused	refuse	1	0	true } }
+guarded-chain-past-negated-length-refused	refuse	2	0	text[2u64] == 48u8 -> true,
+guarded-chain-weak-length-guard-refused	refuse	2	0	text[1u64] == 48u8 -> true,
+non-max-u64-subtraction-refused	refuse	2	0	- a
+slice-sub-offset-equal-subtrahend-refused	refuse	2	0	s[start + 6u64] == 0u8
+slice-sub-offset-exceeds-subtrahend-refused	refuse	2	0	+ 7u64] == 0u8
+nested-match-sum-ceiling-too-loose-refused	refuse	2	0	callee(a, b), _ -> 0u64 },
+split-sum-conservation-extra-addend-refused	refuse	2	0	tgt(mid + 2u64, rem - half) }
+monotone-slice-term-reversed-order-refused	refuse	2	0	walk(b, sb, la),
+monotone-slice-term-unrelated-len-refused	refuse	2	0	walk(b, sb, la),
+nested-match-arm-unbounded-u64-add-refused	refuse	2	0	+ 1u64
+chained-rank-zero-first-sub-refused	refuse	2	0	bad(rem - d, d),
+strict-slice-index-without-ne-refused	refuse	2	0	text[w] }
+strict-slice-index-ne-without-le-refused	refuse	2	0	text[w]
+slice-extent-zero-addend-unproved-order-refused	refuse	2	0	copy_b(root, out, 0u64) }
+slice-extent-nonzero-addend-not-zero-refused	refuse	2	0	copy_b(root, out, 1u64), _ -> 0u64 }
+slice-subrange-extent-past-end-refused	refuse	2	0	scan(@arr[0u64..count], 0u64, count + 1u64) }
+slice-subrange-nonzero-start-extent-refused	refuse	2	0	scan(@arr[1u64..count], 0u64, count) }
+sum-strict-within-carrier-inclusive-refused	refuse	2	0	+ 1u64 },
+slice-split-conservation-extra-addend-refused	refuse	2	0	scan(s, mid + 2u64, rem - half),
+bare-scalar-subrange-mut-refused	refuse	2	0	accept_slot(slot, count)
+call-param-upper-exceeds-const-refused	refuse	2	0	ensures result <= LIM
+place-sub-const-off-by-one-refused	refuse	2	0	machine bad(buf: @[u8; 32], s: u64) -> u8 {
+place-ne-ceiling-missing-ne-refused	refuse	2	0	machine bad(text: @[u8; 32], len: u64, pos: u64) -> u8 {
+place-ne-ceiling-mutated-peer-refused	refuse	2	0	machine bad(text: @[u8; 32], len: u64, pos: u64) -> u8 {
+signed-i64-max-sub-unguarded-b-refused	refuse	2	0	- b }
+signed-i64-min-sub-nonneg-b-refused	refuse	2	0	- b, _ -> 0i64 }
+signed-i64-add-without-max-diff-guard-refused	refuse	2	0	+ b, _ -> 0i64 }
+signed-i64-sub-without-min-sum-guard-refused	refuse	2	0	- b, _ -> 0i64 }
+signed-i64-mul-above-sqrt-refused	refuse	2	0	* b,
+u16-field-add-unguarded-refused	refuse	2	0	+ 1u16 }
+u16-mul-overflow-guard-refused	refuse	2	0	* 3u16, _ -> 0u16 } }
+rank-call-without-lower-ensures-refused	refuse	2	0	bad(after + 1u64, lim), _ -> after }
+rank-const-lit-without-zero-guard-refused	refuse	2	0	bad(1u64)
+rank-slice-lit-exceeding-proven-length-refused	refuse	2	0	bad(bytes, 2u64), false -> idx }
+derived-lower-order-missing-eq-link-refused	refuse	2	0	check_span(span_start, tok.end) }
+entry-guarded-strict-inclusive-guard-refused	refuse	2	0	out[written_count] = scan_index; written_count }
+subrange-index-exceeding-diff-refused	refuse	2	0	take_subrange(@arr[1u64..last], last)
+subrange-extent-rem-exceeds-diff-refused	refuse	2	0	find_slot(@arr[1u64..last], 0u64, last) }
+subrange-extent-nonzero-lo-refused	refuse	2	0	find_slot(@arr[1u64..last], 1u64, interior) }
+chained-clamp-unbounded-outer-refused	refuse	2	0	machine bad(arr: @[u64; 8], tlen: u64, sp: u64, ep: u64) -> u64 {
+sub-ceiling-off-by-one-index-refused	refuse	2	0	machine bad(arr: @[u64; 8], tlen: u64, slot: u64) -> u64 {
+shifted-call-order-without-ne-guard-refused	refuse	2	0	consume_step(lim, next + 1u64)
+u64-equation-mismatched-step-refused	refuse	2	0	u64_eq_succ(s, idx, idx + 2u64), false -> 0u64 }
+offset-order-unbounded-rhs-overflow-refused	refuse	2	0	callee(root, 0u64) }
+shifted-param-rank-unguarded-step-refused	refuse	2	0	bad(root, scan + 1u64)
+descending-place-non-strict-guard-refused	refuse	2	0	bad(nodes, n.left), false -> idx }
+call-disjunct-mutable-local-refused	refuse	2	0	machine bad(st: @mutable [u64; 64]) -> u64 {
+call-disjunct-true-arm-refused	refuse	2	0	machine bad(st: @mutable [u64; 64], top: u64) -> u64 requires top <= 64u64 {
+weighted-rank-missing-b-bound-refused	refuse	1	0	machine bad(rem: u64, sp: u64) -> u64 requires rem <= 16u64 terminates by 33u64 * rem + sp {
+weighted-rank-u8-overflow-bound-refused	refuse	1	0	machine bad(rem: u8, sp: u8) -> u8 requires rem <= 7u8 && sp <= 32u8 terminates by 33u8 * rem + sp {
+weighted-rank-b-exceeds-weight-refused	refuse	2	0	bad(rem - 1u64, 33u64), false -> 0u64 }
+weighted-rank-nondecreasing-call-refused	refuse	2	0	bad(rem, sp)
+record-field-order-missing-guard-refused	refuse	2	0	need(s) }
+record-field-sum-missing-guard-refused	refuse	2	0	need(s) }
+record-field-sum-wrong-fields-refused	refuse	2	0	+ s.total }
+modulo-equal-wrong-remainder-refused	refuse	2	0	need(s), false -> 0u64 } }
+modulo-equal-wrong-literal-refused	refuse	2	0	need(5u64); 42 }
+inclusive-order-sub-without-ne-guard-refused	refuse	2	0	- 1u64 }
+result-field-lower-unproved-refused	refuse	2	0	ensures result.next_index >= idx { R { next_index: idx - 1u64 } }
+result-field-pair-swapped-refused	refuse	2	0	ensures result.added <= result.next_index { R { next_index: idx, added: added + 1u64 } }
+result-param-upper-plus-one-non-strict-refused	refuse	2	0	ensures result <= limit { x + 1u64 }
+bool-match-guard-mutable-refused	refuse	2	0	s[x], false -> 0u32 }
+bool-match-guard-non-false-fallback-refused	refuse	2	0	s[x], false -> 0u32 }
+match-rank-non-strict-arm-refused	refuse	2	0	bad(s, next, flag)
+result-field-lower-mutable-arg-refused	refuse	2	0	need(scan.next_index, start) },
+wide-sum-ceiling-unguarded-call-refused	refuse	2	0	do_add(a, b) }
+wide-sum-ceiling-looser-bound-refused	refuse	2	0	need(a, b) }
+wide-sum-ceiling-u64-max-plus-one-refused	refuse	2	0	+ 1u64 }
+mutable-midpoint-mutable-lower-refused	refuse	2	0	+ rem
+mutable-midpoint-mutated-upper-as-live-bound-refused	refuse	2	0	need_le(start_index + take, state.item_count)
+mutable-midpoint-unbounded-match-arm-refused	refuse	2	0	+ take
+saturating-signed-carrier-refused	refuse	2	0	+| b }
+saturating-multiply-refused	refuse	2	0	*| b }
+diff-const-entry-too-wide-refused	refuse	2	0	callee(lo, hi) }
+diff-const-entry-missing-order-refused	refuse	2	0	callee(lo, hi) }
+diff-const-guard-too-wide-refused	refuse	2	0	need_le_64(d) },
+sub-monotone-different-subtrahend-refused	refuse	2	0	need_le(d1, d2)
+sub-monotone-mutated-subtrahend-refused	refuse	2	0	need_le(d1, d2)
+result-field-slice-bound-mutated-arg-refused	refuse	2	0	accept_len(s, out.end)
+slice-ceiling-too-wide-forward-refused	refuse	2	0	callee(masks) }
+slice-ceiling-fixed-array-too-long-refused	refuse	2	0	callee(@a[..]); 0 }
+order-ceiling-non-strict-mul-overflow-refused	refuse	2	0	+ 64u64
+nested-result-field-unproven-exit-refused	refuse	2	0	ensures result.inner.pos <= masks.length
+nested-result-field-shorter-slice-chain-refused	refuse	2	0	step(@small[..], o1.inner);
+nested-result-field-mutable-holder-refused	refuse	2	0	step(@a[..], o1.inner);
+clamped-match-weak-arm-slice-refused	refuse	2	0	accept_both(src, dst, c2)
+affine-sum-slice-refused	refuse	2	0	s[i], false -> A::X } }
+mutable-slice-length-alias-refused	refuse	2	0	s[0u64] = 1u32; s[0u64] } } }
+missing-neq-chain-index-refused	refuse	2	0	s[c] } }
+missing-second-exclusion-slice-refused	refuse	2	0	s[1u64] } }
+sum-ceiling-without-peer-positive-refused	refuse	2	0	g(d + 1u32) }
+weighted-rank-large-b-exceeds-weight-refused	refuse	1	0	machine f(w: @mutable [u32], d: u64, r: u64) -> u64 requires w.length <= 1048577u64 && d <= w.length && r <= 16u64 terminates by 1048577u64 * r + d { transition d == 0u64 { true -> 0u64, false -> f(w, d - 1u64, r) } }
+weighted-rank-large-u16-overflow-refused	refuse	2	0	terminates by 1048577u16 * a + b { transition b == 0u16 { true -> 0u16, false -> f(a, b - 1u16) } }
+weighted-rank-u16-exact-max-overflow-refused	refuse	1	0	machine f(a: u16, b: u16) -> u16 requires a <= 10u16 && b <= 10u16 terminates by 65535u16 * a + b { transition b == 0u16 { true -> 0u16, false -> f(a, b - 1u16) } }
+subrange-nonzero-start-length-refused	refuse	2	0	g(@k[1u64..], n) }
+joined-match-lower-weak-arm-refused	refuse	2	0	g(start, next_cur)
+case-match-upper-weak-arm-refused	refuse	2	0	g(next, idx + 1u64)
+i64-min-sub-one-underflow-refused	refuse	2	0	- 1i64 }
+i64-min-sub-positive-guard-refused	refuse	2	0	- r, false -> 0i64 } }
+transitive-mutable-record-field-slice-sub-refused	refuse	2	0	- r.start, false -> 0u64 }
+slice-local-floor-sibling-arm-refused	refuse	2	0	keys[0u64] }
+slice-local-floor-mutated-local-refused	refuse	2	0	keys[0u64], false -> 0u32 }
+i64-min-add-positive-right-refused	refuse	2	0	- right { true -> left + right, false -> 0i64 } }
+diff-pair-rank-no-upper-bound-refused	refuse	1	0	machine f(a: u64, b: u64, c: u64, d: u64) -> u64
+diff-pair-rank-no-progress-refused	refuse	2	0	f(a, b, c, d), false -> 0u64 } }
+result-sum-eq-wrong-param-refused	refuse	2	0	ensures result == a + s.length
+result-sum-eq-wrong-arm-refused	refuse	2	0	ensures result == a + s.length
+cross-depth-mutable-midpoint-refused	refuse	2	0	g(a, b), false -> 0u64 }
+call-arm-slice-bound-wrong-slice-refused	refuse	2	0	need(w, next_n)
+call-arm-slice-bound-weak-for-strict-refused	refuse	2	0	w[next_n]
+sum-guard-inclusive-zero-strict-refused	refuse	2	0	need_lt(i, len), _ -> 0u64 }
+sum-guard-oob-offset-refused	refuse	2	0	machine f(arr: @[u8; 8], i: u64, len: u64) -> u8 requires len <= 8u64 && i <= len {
+midpoint-exit-wrong-upper-refused	refuse	2	0	ensures result <= hi {
+eq-diff-zero-step-strict-refused	refuse	2	0	b[mask] }
+eq-diff-wrong-const-refused	refuse	2	0	need(b, b.length - 2u64) }
+eq-diff-wrong-slice-refused	refuse	2	0	need(a, b, a.length - 1u64) }
+eq-diff-noncommutative-refused	refuse	2	0	need(a, b, b - a) }
+case-arm-volatile-guard-after-write-refused	refuse	2	0	/ x }, K::B -> 1u64 },
+case-arm-aliasing-call-write-refused	refuse	2	0	machine f(k: K) -> u64 {
+case-arm-exit-contract-oob-refused	refuse	2	0	ensures result <= out.length {
+wide-mul-overflow-refused	refuse	2	0	* b }
+transitive-ceiling-missing-bound-refused	refuse	2	0	+ 1u64 }
+scaled-order-exceeds-scale-refused	refuse	2	0	need(x + 3u64, p + 1u64) }
+sub-one-right-off-by-one-refused	refuse	2	0	need(lo + 1u64, hi - 1u64) }
+converging-rank-decreasing-lo-refused	refuse	2	0	bad(lo - 1u64, hi - 1u64), false -> lo }
+result-bool-exit-wrong-flag-refused	refuse	2	0	ensures !result.flag { State { flag: true } }
+result-exact-const-wrong-val-refused	refuse	2	0	ensures result.count == 0u64 { State { count: 1u64 } }
+result-flag-disj-true-oob-refused	refuse	2	0	ensures !result.found || result.idx < s.length { Found { found: true, idx: s.length } }
+joined-bound-mutable-upper-refused	refuse	2	0	need_le(x, r + 1u64), false -> 0u64 }
+values-ne-missing-guard-refused	refuse	2	0	need_lt(s + 1u64, n) }
+subrange-missing-ceiling-refused	refuse	2	0	need_ceil(@out[..]) }
+subrange-partial-floor-refused	refuse	2	0	need_nonempty(@out[0u64..n]) }
+offset-order-plus-two-step-refused	refuse	2	0	need_off(v + 2u64, c + 1u64) }
+wcd-unbounded-b-refused	refuse	1	0	machine bad(a: u64, b: u64) -> u64 requires a <= 8u64 terminates by 17u64 * (8u64 - a) + b { a }
+wcd-increasing-step-refused	refuse	2	0	bad(a + 1u64, 20u64), _ -> a } }
+wcd-nonincreasing-a-refused	refuse	2	0	bad(a, b) }
+sum-below-cell-wrong-limit-refused	refuse	2	0	ensures result <= n { match half < m - low { true -> low + half, false -> n } }
+local-field-unbounded-slice-add-refused	refuse	2	0	+ 1u64 }
+local-field-exit-wrong-slice-refused	refuse	2	0	ensures result.count <= b.length { let p: Pair = mk(a); Pair { count: p.count } }
+modulo-divisor-overwritten-after-remainder-refused	refuse	2	0	need_lt(s, m) }, false -> 0u64 }
+zero-sum-exceeds-limit-refused	refuse	2	0	step(n, 0u64, m) }
+result-field-eq-param-wrong-zero-refused	refuse	2	0	ensures result.count == x { Pair { count: 0u64 } }
+result-field-eq-param-plus-one-refused	refuse	2	0	ensures result.count == x { Pair { count: x + 1u64 } }
+result-lit-one-without-guard-refused	refuse	2	0	ensures result.count <= n { Pair { count: 1u64 } }
+local-struct-slice-unbounded-refused	refuse	2	0	need_le(s, p.count) }
+widened-scalar-narrowing-refused	refuse	2	0	requires (a as u32) <= b { b }
+varsum-mid-unguarded-strict-refused	refuse	2	0	rows[mid]
+varsum-wrong-sum-defined-refused	refuse	2	0	step(lo, mid, span)
+eq-diff-unguarded-strict-mid-refused	refuse	2	0	rows[lo + half]
+eq-diff-wrong-zero-call-refused	refuse	2	0	step(1u64, count, count) }
+eq-diff-inv-add-wrong-sub-refused	refuse	2	0	step(other, mid, half)
+field-sum-trans-weak-inner-refused	refuse	2	0	s[sp.off + idx] }
+field-sum-trans-mutable-span-refused	refuse	2	0	+ idx] } }
+result-param-plus-const-wrong-const-refused	refuse	2	0	ensures result == x + 1u64 { x + 2u64 }
+result-param-plus-const-wrong-param-refused	refuse	2	0	ensures result == x + 1u64 { y + 1u64 }
+subrange-len-eq-wrong-start-refused	refuse	2	0	need_eq(@s[b..end], q), false -> 0u64 }
+slice-diff-eq-only-le-guard-refused	refuse	2	0	need_diff(c, o, e.length), false -> 0u64 }
+slice-diff-eq-oob-index-refused	refuse	2	0	o[p + c.length]
+guarded-local-rank-weak-le-refused	refuse	2	0	bad(next), false -> 0u64 }
+guarded-local-rank-mut-local-refused	refuse	2	0	bad(next) }, false -> 0u64 }
+field-result-upper-unguarded-refused	refuse	2	0	ensures result <= row_count { s.row_index }
+field-result-upper-mut-record-refused	refuse	2	0	ensures result <= row_count {
+trans-word-ceil-wrong-dir-refused	refuse	2	0	need_b(b) }
+other-slice-len-eq-only-le-refused	refuse	2	0	need_eq(a.length, b), false -> 0u64 } }
+sub-sum-add-instead-of-sub-refused	refuse	2	0	+ (rem + 1u64)
+sub-sum-missing-extent-refused	refuse	2	0	+ (rem - 1u64)
+subject-match-oob-arm-refused	refuse	2	0	c[1] == 46u8, _ -> false }
+mul-same-wrong-factor-refused	refuse	2	0	bytes[index * 3] }
+mul-same-wrong-addend-refused	refuse	2	0	bytes[index * 2 + 2] }
+i64min-cmp-weak-ge-min-refused	refuse	2	0	-value }
+succ-neq-missing-neq-refused	refuse	2	0	@103
+succ-neq-mut-local-refused	refuse	2	0	bytes[s1] }
+diff-floor-insufficient-k-refused	refuse	2	0	- 2u64], _ -> 0u8 }
+diff-floor-mut-len-refused	refuse	2	0	- 1u64], _ -> 0u8 }
+three-hop-eq-broken-chain-refused	refuse	2	0	need_eq(b, d) }
+three-hop-eq-wrong-dir-refused	refuse	2	0	need_eq(b, d) }
+quotient-strict-without-pos-refused	refuse	2	0	need_lt(h, n) }
+chained-sub-rank-zero-subtrahend-refused	refuse	2	0	bad(r - 0u64) } }
+slice-floor-reversed-order-refused	refuse	2	0	stack[0u64] = 1u64; 1u64 }, false -> 0u64 }
+slice-floor-unguarded-refused	refuse	2	0	stack[0u64] = 1u64; 1u64
+offset-extent-overstep-add-refused	refuse	2	0	+ 4u64 }
+offset-extent-inclusive-idx-index-refused	refuse	2	0	bytes[i2]
+call-neq-missing-guard-refused	refuse	2	0	+ 1u64 }
+call-neq-missing-ensures-refused	refuse	2	0	+ 1u64 } }
+wrap-match-wrong-arm-refused	refuse	2	0	buckets[next_slot]
+wrap-match-overstep-plus2-refused	refuse	2	0	+ 2u64 == buckets.length { true -> 0u64, false -> slot + 2u64 };
+const-field-upper-nonzero-without-slice-floor-refused	refuse	2	0	ensures result.out_len <= jobs.length { two() }
+const-field-upper-zero-strict-without-pos-refused	refuse	2	0	ensures result.out_len < jobs.length { zero() }
+radix-ne-wrong-max-rem-refused	refuse	2	0	+ digit } }
+radix-ne-mut-max-div-refused	refuse	2	0	* 10u64 }
+case-match-view-local-array-escape-refused	refuse	1	0	@158
+view-input-two-slices-ambiguous-refused	refuse	2	0	machine bad(a: @[u8], b: @[u8]) -> @[u8] { a }
+match-call-param-upper-oob-refused	refuse	2	0	items[idx]
+match-call-param-upper-no-ensures-refused	refuse	2	0	items[idx]
+slice-len-alias-mut-local-refused	refuse	2	0	..c_len], chunk)
+slice-len-alias-wrong-slice-refused	refuse	2	0	..c_len], chunk)
+eq-index-peer-wrong-polarity-refused	refuse	2	0	need_both(a, b, r1.out_len), _ -> 0u64 }
+eq-index-peer-mut-local-refused	refuse	2	0	need_both(a, b, r1.out_len) }
+diff-floor-off-by-one-refused	refuse	2	0	entries[2u64], false -> 0u8 } }
+diff-floor-zero-sub-refused	refuse	2	0	entries[1u64], false -> 0u8 }
+carrier-ne-max-wrong-const-refused	refuse	2	0	+ 1u64 }
+carrier-ne-max-add-two-refused	refuse	2	0	+ 2u64 }
+span-field-offset-le-index-refused	refuse	2	0	+ offset] }
+span-field-no-extent-refused	refuse	2	0	+ offset }
+slice-element-borrow-mut-from-shared-refused	refuse	1	0	xs[0u64]) }
+slice-element-borrow-oob-refused	refuse	2	0	xs[idx]) }
+slice-element-borrow-aliasing-mut-refused	refuse	1	0	machine bad(xs: @mutable [D]) -> u64 requires xs.length >= 2u64 { pair_use(@mutable xs[0u64], @xs[1u64]) }
+slice-element-borrow-field-bound-refused	refuse	2	0	need_b_pos(@xs[0u64]) }
+mut-slice-read-guard-clobbered-refused	refuse	2	0	- 1u64 },
+mut-slice-read-guard-off-by-one-refused	refuse	2	0	- 1u64; r },
+nested-case-missing-outer-arm-refused	refuse	1	0	-> 1u8,
+cond-ensures-recursive-wrong-slice-refused	refuse	2	0	ensures !result.found || result.index < bytes.length {
+cond-ensures-unguarded-index-refused	refuse	2	0	bytes[hit.index]
+cond-ensures-wrong-polarity-index-refused	refuse	2	0	bytes[hit.index], true -> 0u8 }
+cond-ensures-wrong-polarity-add-refused	refuse	2	0	+ 1u64, true -> 0u64 }
+cond-ensures-mut-local-refused	refuse	2	0	bytes[hit.index], false -> 0u8 }
+cond-requires-true-unproved-refused	refuse	2	0	callee(bytes, true, pos)
+cond-requires-body-unguarded-refused	refuse	2	0	bytes[pos]
+cond-requires-body-wrong-polarity-refused	refuse	2	0	bytes[pos], true -> 0u8 }
+cond-requires-scalar-unproved-refused	refuse	2	0	callee(true, x, limit)
+match-left-arm-exceeds-limit-refused	refuse	2	0	need_le(pos, count)
+zero-value-type-mismatch-refused	refuse	1	0	zero_value::<u64>(); x }
+zero-value-ref-refused	refuse	1	0	zero_value::<@Boxed>()) }
+zero-value-slice-refused	refuse	1	0	zero_value::<@[u8]>(); s.length }
+zero-value-record-with-requires-refused	refuse	1	0	zero_value::<Bounded>(); b.v }
+zero-value-array-of-requires-record-refused	refuse	1	0	zero_value::<[Bounded; 2]>(); a[0u64].v }
+modus-tollens-wrong-polarity-and-refused	refuse	2	0	indices[idx], false -> 0u64 }
+modus-tollens-unproved-conjunct-refused	refuse	2	0	s[b] }
+modus-tollens-or-without-negation-refused	refuse	2	0	s[b], false -> 0u8 }
+bool-entry-field-unproved-refused	refuse	2	0	need_done(s) }
+bool-entry-field-wrong-polarity-refused	refuse	2	0	need_done(s), true -> 0u8 } }
+bool-entry-field-mut-local-refused	refuse	2	0	need_done(@st) }
+subrange-exit-end-exceeds-param	refuse	2	0	ensures result.count <= cap
+subrange-transfer-end-exceeds-param	refuse	2	0	ensures result.count <= cap
+subrange-exit-strict-from-inclusive	refuse	2	0	ensures result.count < len
+subrange-bare-exit-unproved	refuse	2	0	ensures result <= cap
+stable-call-missing-ensures	refuse	2	0	scan_tail(kinds, bad_step(kinds, start))
+stable-call-mutable-inner-arg	refuse	2	0	target(bump(@mutable x), id_upper(x), limit)
+stable-call-unsatisfied-strict	refuse	2	0	scan_strict(kinds, following(kinds, start))
+affine-slice-value-copy-refused	refuse	2	0	facts[i];
+affine-slice-element-write-refused	refuse	2	0	facts[i] = zero_value::<AffineFact>();
+affine-slice-mut-borrow-refused	refuse	2	0	facts[i])
+affine-slice-oob-shared-borrow-refused	refuse	2	0	facts[i])
+subrange-lower-missing-nonzero-refused	refuse	2	0	scan(@mutable rows[0u64..len])
+subrange-lower-nonzero-start-refused	refuse	2	0	scan(@rows[1u64..len])
+subrange-lower-mid-not-strict-refused	refuse	2	0	scan(@rows[start..end])
+local-slice-subrange-start-exceeds-end-refused	refuse	2	0	next_sem(kinds, start)
+local-slice-subrange-strict-unproved-refused	refuse	2	0	read_at(kinds, start)
+local-slice-subrange-nonempty-unproved-refused	refuse	2	0	need_nonempty(kinds)
+monotone-extent-missing-eq-refused	refuse	2	0	loop_eq(pool, a_start, b_start, a_len)
+monotone-extent-wrong-direction-refused	refuse	2	0	need_fit(pool, start, big_len)
+monotone-extent-strict-unproved-refused	refuse	2	0	need_strict(pool, b_start, a_len)
+result-field-diff-unproved-start-refused	refuse	2	0	ensures result.count <= len - result.start
+result-field-diff-count-two-from-lt-refused	refuse	2	0	ensures result.count <= len - result.start
+result-field-diff-sub-unbounded-left-refused	refuse	2	0	ensures result.count <= len - result.start
+result-field-diff-strict-from-incl-refused	refuse	2	0	ensures result.count < len - result.start
+weighted-triple-entry-sum-overflow-refused	refuse	1	0	machine bad(rem: u16, p: u16, d: u16) -> u16
+weighted-triple-call-bc-exceeds-weight-refused	refuse	2	0	bad(rem - 1u64, 129u64, 128u64),
+weighted-triple-call-b-dec-c-inc-refused	refuse	2	0	bad(rem, p - 1u64, d + 1u64),
+weighted-triple-call-all-equal-refused	refuse	2	0	bad(rem, p, d)
+weighted-triple-call-a-inc-refused	refuse	2	0	bad(rem + 1u64, p - 1u64, d),
+shifted-guard-order-non-strict-guard-refused	refuse	2	0	part(edges, after_pair, last)
+shifted-guard-order-plus-three-refused	refuse	2	0	part(edges, too_far, last)
+shifted-guard-order-strict-needed-refused	refuse	2	0	part(edges, after_pair, last)
+succ-slice-index-mid-not-strict-len-refused	refuse	2	0	starts[value + 1u64]
+succ-slice-index-value-not-strict-mid-refused	refuse	2	0	starts[value + 1u64]
+succ-slice-index-plus-two-refused	refuse	2	0	starts[value + 2u64]
+shared-record-extent-missing-guard-refused	refuse	2	0	inner(span, pool)
+shared-record-extent-mutable-borrow-refused	refuse	2	0	requires span.start <= pool.length
+shared-record-extent-mut-local-borrow-refused	refuse	2	0	inner(@rec, pool),
+field-scalar-entry-unproved-call-refused	refuse	2	0	inner(counts, cap)
+field-scalar-entry-strict-from-incl-refused	refuse	2	0	inner(counts, cap)
+field-scalar-entry-mutable-param-refused	refuse	2	0	requires counts.written_count <= cap
+local-subrange-index-non-strict-refused	refuse	2	0	kinds[rest] == 7u8 {
+local-subrange-index-nonzero-start-refused	refuse	2	0	kinds[rest] == 7u8 {
+local-subrange-index-mutated-end-refused	refuse	2	0	kinds[rest] == 7u8 {
+result-slice-eq-wrong-arm-refused	refuse	2	0	ensures result == arr.length
+result-slice-eq-only-le-refused	refuse	2	0	ensures result == arr.length
+result-param-eq-wrong-param-refused	refuse	2	0	ensures result == b
+record-match-call-slice-wrong-arm-refused	refuse	2	0	take(out, next)
+record-match-call-slice-wrong-slice-refused	refuse	2	0	take(out, next)
+record-match-call-slice-strict-zero-refused	refuse	2	0	take_strict(out, OutputCounts { .. })
+stmt-modus-ponens-false-arm-refused	refuse	2	0	out_exec[exec_len] = 1u64;
+stmt-modus-ponens-wrong-flag-refused	refuse	2	0	out_exec[exec_len] = 1u64;
+stmt-modus-ponens-mutated-flag-refused	refuse	2	0	out_exec[exec_len] = 1u64;
+slice-len-rank-unchanged-refused	refuse	2	0	bad(slots)
+slice-len-rank-full-subrange-refused	refuse	2	0	bad(@slots[0u64..slots.length])
+slice-len-rank-unrelated-slice-refused	refuse	2	0	bad(other, slots)
+mut-slice-guard-clobbered-refused	refuse	2	0	- step.permits;
+mut-slice-guard-mutated-index-refused	refuse	2	0	- step.permits;
+mut-slice-guard-strict-from-incl-refused	refuse	2	0	need_lt(step.permits, available[target]),
+bsearch-diff-extra-add-refused	refuse	2	0	bad(rows, len, mid + 2u64, span_m1 - half),
+bsearch-diff-unmatched-sub-refused	refuse	2	0	bad(rows, len, mid + 1u64, span - half)
+bsearch-diff-wrong-minuend-refused	refuse	2	0	bad(rows, len, mid + 1u64, other_m1 - half, other)
+call-slice-ceiling-unguarded-refused	refuse	2	0	need_le_128(n)
+call-slice-ceiling-too-tight-refused	refuse	2	0	need_le_128(n)
+call-slice-ceiling-wrong-slice-refused	refuse	2	0	need_le_128(n)
+subrange-self-len-double-mut-borrow-refused	refuse	1	0	machine bad(buf: @mutable [u64]) -> u64 {
+subrange-self-len-start-past-end-refused	refuse	2	0	..buf.length])
+subrange-self-len-impure-end-refused	refuse	2	0	..get_len(@buf[..])])
+field-zero-strict-refused	refuse	2	0	need_lt(parts[i], 0u64)
+field-nonzero-slice-read-refused	refuse	2	0	need_le(parts[i], 1u64)
+field-struct-literal-exceeds-refused	refuse	2	0	need_le(Proto { step_len: 2u64 }, 3u64)
+weighted-pair-guard-nonstrict-refused	refuse	2	0	bad(sp, rem),
+weighted-pair-guard-wrong-weight-refused	refuse	2	0	bad(next_sp, next_rem),
+weighted-pair-unbounded-entry-refused	refuse	1	0	machine bad(sp: u64, rem: u64) -> u64
+cast-sum-u64-ceiling-exceeded-refused	refuse	2	0	need(shift, width),
+cast-sum-bounded-sum-exceeds-refused	refuse	2	0	need(0u8, width),
+cast-sum-signed-widening-refused	refuse	2	0	<= 64u64
+mut-rec-rank-mutated-limit-call-refused	refuse	2	0	bad(table, entry_index + 1u64)
+mut-rec-rank-mutated-limit-store-refused	refuse	2	0	bad(table, entry_index + 1u64)
+mut-rec-rank-unguarded-eq-refused	refuse	2	0	bad(table, entry_index + 1u64)
+assigned-bound-overshoot-refused	refuse	2	0	need_le8(table);
+assigned-bound-call-clobber-refused	refuse	2	0	need_le8(table);
+assigned-bound-sibling-arm-refused	refuse	2	0	need_le8(table);
+weighted-pair-field-missing-entry-bound-refused	refuse	1	0	machine bad(st: Stack8, rem: u64) -> u64
+weighted-pair-field-overshoot-field-refused	refuse	2	0	bad(big, rem - 1u64),
+weighted-pair-field-mutable-local-refused	refuse	2	0	bad(popped, rem)
+weighted-pair-field-wrong-field-guard-refused	refuse	2	0	bad(nxt, rem),
+weighted-triple-unbounded-c-refused	refuse	1	0	machine bad(buf: @[u64], sp: u64, rem_u: u64, rem_e: u64) -> u64
+weighted-triple-delta-exceeds-weight-refused	refuse	2	0	bad(buf, step.sp, rem_u - 1u64, rem_e),
+weighted-triple-delta-reversed-sub-refused	refuse	2	0	bad(buf, sp + 2u64, next_sp, rem_u - 1u64, rem_e),
+weighted-triple-delta-both-grow-refused	refuse	2	0	bad(a - 1u64, b + 1u64, c + 1u64),
+weighted-triple-delta-mutable-step-refused	refuse	2	0	bad(buf, step.sp, rem_u - 1u64, rem_e),
+record-field-exit-param-unbounded-refused	refuse	2	0	ensures result.len <= 8u64
+record-field-exit-param-too-wide-refused	refuse	2	0	ensures result.len <= 8u64
+record-field-exit-mutated-stack-length-refused	refuse	2	0	ensures result.len <= 8u64
+i64-half-window-add-exceeds-hi-refused	refuse	2	0	+ acc,
+i64-half-window-sub-exceeds-lo-refused	refuse	2	0	- b,
+i64-half-window-missing-lower-refused	refuse	2	0	+ acc,
+pos-shr-zero-allowed-cast-i64-refused	refuse	2	0	(x >> imm) as i64,
+pos-shr-mutable-shift-clobbered-refused	refuse	2	0	(x >> s) as i64
+pos-shr-entry-zero-allowed-refused	refuse	2	0	(x >> k) as i64
+trans-signed-range-missing-peer-bound-refused	refuse	2	0	ra.max_v as u64,
+trans-signed-range-wrong-direction-refused	refuse	2	0	ra.max_v as u64,
+trans-signed-range-mutable-peer-clobbered-refused	refuse	2	0	b as u64,
+signed-div-literal-zero-refused	refuse	1	0	/ 0i64
+signed-mod-literal-zero-refused	refuse	1	0	% 0i32
+signed-div-missing-neg-one-guard-refused	refuse	2	0	/ d
+signed-mod-missing-zero-guard-refused	refuse	2	0	% d
+signed-div-neg-one-unguarded-dividend-refused	refuse	2	0	/ -1i64
+signed-i32-div-missing-neg-one-refused	refuse	2	0	/ d,
+cond-result-field-unguarded-index-refused	refuse	2	0	items[lk.position]
+cond-result-field-wrong-flag-polarity-refused	refuse	2	0	items[lk.position],
+cond-result-field-non-strict-index-refused	refuse	2	0	items[lk.position],
+cond-result-field-mutable-local-refused	refuse	2	0	items[lk.position],
+cond-result-field-scalar-order-unguarded-refused	refuse	2	0	- lk.position
+local-shadows-machine-call-refused	refuse	1	0	shifted(2u64)
+param-shadows-machine-stmt-call-refused	refuse	1	0	bump();
+mutable-scalar-alias-guard-refused	refuse	2	0	- cur,
+mutable-source-scalar-alias-guard-refused	refuse	2	0	- base,
+unsigned-interval-only-lower-guard-refused	refuse	2	0	need_len_16(buf)
+u8-to-i8-unguarded-cast-refused	refuse	2	0	x as i8
+u8-to-i8-128-cast-refused	refuse	2	0	x as i8
+u16-to-i16-32768-cast-refused	refuse	2	0	x as i16
+i8-sub-from-zero-min-refused	refuse	2	0	- x
+i8-add-overflow-refused	refuse	2	0	+ 30i8
+i8-mul-overflow-refused	refuse	2	0	* y
+i8-div-neg1-unguarded-min-refused	refuse	2	0	/ -1i8
+mutable-alias-rank-guard-refused	refuse	2	0	bad(cnt, next_idx + 1u64),
+alias-rank-unguarded-refused	refuse	2	0	+ 1u64),
+div-guard-too-loose-ceiling-refused	refuse	2	0	need_64(q)
+div-guard-wrong-divisor-refused	refuse	2	0	need_64(q)
+div-guard-mutable-divisor-refused	refuse	2	0	need_64(q)
+div-guard-wrong-operator-mod-vs-div-refused	refuse	2	0	need_64(q)
+discard-linear-record-call-refused	refuse	2	0	machine make_tok() -> Token { Token { id: 1u64 } }
+discard-non-call-affine-refused	refuse	2	0	machine bad() -> u8 {
+slice-len-div-guard-wrong-slice-refused	refuse	2	0	need_64(count)
+slice-len-div-guard-mutable-divisor-refused	refuse	2	0	need_64(count)
+slice-len-div-guard-off-by-one-refused	refuse	2	0	need_64(count)
+wide-i64-const-neg-cast-to-u64-refused	refuse	2	0	NEG_WIDE as u64
+wide-i64-const-overflow-u32-cast-refused	refuse	2	0	BIG_WIDE as u32
+wide-i64-const-negate-i64-min-refused	refuse	2	0	-MIN64
+wide-u64-guard-exceeds-i64-max-cast-refused	refuse	2	0	mag as i64
+slice-sub-index-zero-underflow-refused	refuse	2	0	- 1u64]
+signed-sub-left-neg2-minus-nonneg-refused	refuse	2	0	- b
+signed-sub-zero-minus-nonpos-refused	refuse	2	0	- b
+signed-add-both-nonneg-refused	refuse	2	0	+ b
+signed-add-both-nonpos-refused	refuse	2	0	+ b
+subword-u8-sum-entry-violated-call-refused	refuse	2	0	need(40u8, 30u8)
+subword-u8-sum-entry-not-preserved-rec-refused	refuse	2	0	bad(acc + 2u8, rem - 1u8)
+subword-u16-sum-entry-violated-call-refused	refuse	2	0	need(600u16, 401u16)
+slice-offset-guard-too-tight-refused	refuse	2	0	work[top + 3u64],
+u64-sub-floor-off-by-one-to-i64-refused	refuse	2	0	off as i64
+array-len-sub-underflow-refused	refuse	2	0	data Bad { a: [u8; 2 - 5]; }
+array-len-div-by-zero-refused	refuse	2	0	data Bad { a: [u8; 8 / 0]; }
+array-len-mul-overflow-refused	refuse	2	0	data Bad { a: [u8; 100000 * 100000]; }
+array-len-signed-const-refused	refuse	2	0	data Bad { a: [u8; S + 1]; }
+array-len-signed-suffix-refused	refuse	2	0	4i64 + 1]; }
+array-len-unbalanced-paren-refused	refuse	2	0	]; }
+array-len-unknown-const-refused	refuse	2	0	data Bad { a: [u8; MISSING * 2]; }
+subword-u16-varsum-entry-violated-call-refused	refuse	2	0	need(80u16, 40u16, cap)
+subword-u8-varsum-entry-violated-call-refused	refuse	2	0	need(30u8, 25u8, cap)
+chained-sum-non-strict-index-refused	refuse	2	0	out[4u64 + lit.length] = 10u8; 1u8 },
+chained-sum-mutated-base-refused	refuse	2	0	out[base + lit.length] = 10u8; 1u8 },
+chained-sum-slice-term-off-by-one-refused	refuse	2	0	need_copy(out, 5u64, lit),
+chained-sum-wrong-slice-refused	refuse	2	0	out[4u64 + lit.length] = 10u8; 1u8 },
+upper-diff-zero-subtrahend-rank-refused	refuse	2	0	bad(s, idx + 1u64),
+upper-diff-unproven-subtrahend-rank-refused	refuse	2	0	bad(s, k, idx + 1u64),
+upper-diff-mutated-limit-snapshot-refused	refuse	2	0	need_lt(idx, lim),
+joined-bool-live-false-arm-refused	refuse	2	0	- 1u32,
+joined-bool-wrong-polarity-refused	refuse	2	0	- 1u32,
+joined-bool-mutated-cond-var-refused	refuse	2	0	- 1u32,
+mut-record-call-clobber-pr140	refuse	1	0	@357
+fixed-array-field-length-oob-pr140	refuse	2	0	check_prog(@p);
+bool-implication-unguarded-pr140	refuse	2	0	ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
+bool-impl-call-guard-wrong-arm-pr142	refuse	2	0	use_prog(program, program.function_count)
+i64-subject-match-bool-pattern-pr142	refuse	1	0	1u64 -> 1u8,
+post-match-reset-one-pr144	refuse	2	0	scan(s, limit)
+post-match-and-guard-pr144	refuse	2	0	scan(s, limit)
+post-match-false-arm-mutates-pr144	refuse	2	0	scan(cursor.byte_offset, limit)
+strict-ne-missing-guard-idx-pr144	refuse	2	0	additional_pages[split_index].generation
+strict-ne-missing-guard-sub-pr144	refuse	2	0	- 1u64].generation
+transfer-tag14-off-by-one-pr144	refuse	2	0	ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+const-array-mut-borrow-refused-pr143	refuse	1	0	@mutable MAGIC)
+mut-local-record-mutated-bound-refused-pr143	refuse	2	0	need_small(@frame)
+wide-field-ensures-overflow-refused-pr143	refuse	2	0	ensures result.count <= 4294967295u64
+subrange-extent-cancel-oob-refused-pr143	refuse	2	0	..rem];
+wide-sum-small-upper-unproved-refused-pr143	refuse	2	0	+ inc
+const-slice-diff-extent-oob-refused-pr145	refuse	2	0	encoded[HEADER_LEN + tag_index]
+shifted-subrange-oob-refused-pr145	refuse	2	0	sub[4u64]
+pfield-eq-tag19-broken-refused-pr145	refuse	2	0	ensures result.section_end == st.section_end
+ne-floor-missing-ge-refused-pr145	refuse	2	0	- 1u64,
+snapshot-mutated-before-let-pr146	refuse	2	0	- base;
+sub-slice-extent-too-tight-pr146	refuse	2	0	need_four(input, idx - 1u64),
+byval-record-u64-ceiling-too-loose-pr146	refuse	2	0	consume(roots)
+bsearch-span-no-descent-pr147	refuse	2	0	search(items, id, mid + 1u64, span - half),
+bsearch-mid-unbounded-pr147	refuse	2	0	+ half;
+shifted-sub-match-upper-oob-pr147	refuse	2	0	machine lookup(program: @Prog, id: u64) -> u64 {
+bool-impl-param-sum-unchecked-pr147	refuse	2	0	+ op.count];
+correlated-joined-match-overlap-arm-pr148	refuse	2	0	use_shift(op.shift_amount),
+correlated-joined-match-missing-ready-pr148	refuse	2	0	use_shift(op.shift_amount),
+correlated-joined-match-mutated-code-pr148	refuse	2	0	use_shift(op.shift_amount),
+correlated-joined-match-wrong-bound-pr148	refuse	2	0	use_shift(op.shift_amount),
+cursor-chain-pfield-modified-pr149	refuse	2	0	ensures result.section_end == state.section_end && result.cursor <= result.section_end
+cursor-chain-missing-pair-req-pr149	refuse	2	0	step(buf, state)
+sum-midpoint-unbounded-hi-pr149	refuse	2	0	ensures result.cursor <= buf.length
+use-site-match-floor-unguarded-pr149	refuse	2	0	output[47u64] = 99u8;
+use-site-match-floor-mut-cond-pr149	refuse	2	0	output[47u64] = 99u8; },
+cond-pair-undischarged-pr149	refuse	2	0	- p.lo
+i64-const-sub-underflow-pr155	refuse	1	0	- 1i64;
+i64-const-add-overflow-pr155	refuse	1	0	+ 1i64;
+tuple-case-match-non-exhaustive-pr155	refuse	1	0	match (a, b) {
+tuple-case-match-dup-binding-pr155	refuse	1	0	dup }) -> dup,
+mut-record-call-ensures-clobber-pr153	refuse	2	0	append_only(h)
+const-subrange-len-mismatch-pr153	refuse	2	0	copy_bytes(@mutable out[0u64..LEN], @fname[..], 0u64);
+local-slice-len-alias-missing-req-pr153	refuse	2	0	heapify(b, n, n / 2u64)
+add-sub-cancel-call-unbounded-pr153	refuse	2	0	emit(cursor + w, total, cnt + 1u64)
+add-sub-cancel-match-over-pr153	refuse	2	0	emit_match(cursor + w, total, cnt + 1u64)
+sum-ceiling-match-expr-over-pr153	refuse	2	0	count_bits(val >> 1u64, next_acc, rem - 1u64)
+pr154_neg_pfield_eq_missing_ensures	refuse	2	0	take_octet_weak(bytes, a)
+pr154_neg_cond_field_pair_unguarded	refuse	2	0	- env.start
+pr154_neg_wire_clobbered_after_guard	refuse	2	0	copy_loop(buf, off, bytes, 0u64);
+pr154_neg_wire_stale_snapshot	refuse	2	0	copy_loop(buf, off, bytes, 0u64);
+terminates-dyn-weight-sp-not-lt-pr152	refuse	1	0	machine bad_stride(stack: @[u64], stack_stride: u64, rem: u64, sp: u64) -> u64
+terminates-dyn-weight-mutated-pr152	refuse	2	0	bad_mut_stride(w + 1u64, rem - 1u64, 0u64),
+terminates-wide-u64-overflow-pr152	refuse	1	0	machine bad_wide(a: u64, b: u64) -> u64
+terminates-slice-diff-stall-pr152	refuse	2	0	bad_slice_diff(stack, stack_stride, stack_len, pool, pool_len)
+terminates-quad-d-not-lt-w2-pr152	refuse	2	0	bad_quad(pushes, edges, depth - 1u64, 2u64)
+cond-case-membership-mismatch-pr150	refuse	2	0	page_plan(3u64, Layout::Reuse, @flags[0..2]);
+nested-imm-record-unguarded-pr150	refuse	2	0	check_inner(outer.inner)
+subrange-rf-len-unguarded-pr150	refuse	2	0	buf[slot] = 42u64;
+record-field-cells-ne-missing-pr150	refuse	2	0	items[p.start]
+exit-const-missing-req-pr150	refuse	2	0	ensures result.edges == 0u64
+slice-len-monotone-missing-eq-pr150	refuse	2	0	cmp_loop(backing, span.offset, expected),
+pr156_neg_mut_owned_record_clobbered_field	refuse	2	0	consume_frame(frame)
+pr156_neg_mut_owned_record_clobbered_whole	refuse	2	0	consume_frame(frame)
+pr156_neg_volatile_guard_clobbered	refuse	2	0	s[frame.cursor]
+pr156_neg_modus_tollens_wrong_branch	refuse	2	0	s[root_slot]
+pr156_neg_field_param_order_mut_clobber	refuse	2	0	accept_top(pop_res.new_top, limit)
+deref-to-mut-slice-refused-pr158	refuse	2	0	machine wrap(values: @mutable [u64]) {
+bsearch-nonstrict-half-refused-pr158	refuse	2	0	machine bsearch(cache: @mutable Cache, limit: u64, low_index: u64, remaining_span: u64) -> u64
+shared-to-mut-nested-slice-refused-pr158	refuse	2	0	@buf[..]) == 2u64 { true -> 42u8, _ -> 1u8 }
+local-ref-from-mut-param-refused-pr158	refuse	2	0	let r: @Inner = @o.inner;
+sum-u32-cast-off-by-one-refused-pr158	refuse	2	0	pool_len as u32
+indexed-u32-cast-off-by-one-refused-pr158	refuse	2	0	vals[idx] as u32,
+pr157_neg_const_div_zero	refuse	2	0	<= 18446744073709551615u64 / 0u64
+pr157_neg_scalar_eq_mismatch	refuse	2	0	pair_matches(@a[0..2], @b[0..2], 2u64, 1u64, 0u64) { true -> 42u8, _ -> 1u8 }
+pr157_neg_cond_conj_unguarded	refuse	2	0	+ pos],
+pr157_neg_mul_zero_extent	refuse	2	0	>= items.length * 0u64
+pr157_neg_wide_i64_over_cap	refuse	2	0	ensures result >= 1i64 && result <= 4611686018427387904i64
+pr157_neg_sentinel_off_by_one	refuse	2	0	ensures result == NONE_SLOT || result < xs.length
+pr159_neg_lex_tuple_second_non_decreasing	refuse	2	0	stalled_lex(count, idx, depth)
+pr159_neg_lex_tuple_zero_to_nonzero_same_depth	refuse	2	0	walk_fields(2u64, 0u64, depth)
+pr159_neg_lex_tuple_entry_underflow	refuse	1	0	machine bad_lex_entry(count: u64, idx: u64, depth: u64) -> u64
+pr159_neg_diff_triple_all_equal	refuse	2	0	stalled_triple(a_len, ai, b_len, bi, c_len, ci)
+pr159_neg_diff_triple_overflow	refuse	1	0	machine unbounded_triple(a_len: u64, ai: u64, b_len: u64, bi: u64, c_len: u64, ci: u64) -> u64
+pr159_neg_const_sub_pair_underflow	refuse	1	0	machine bad_const_sub(a: u64, b: u64) -> u64
+pr159_neg_descending_minus_const_underflow	refuse	1	0	machine bad_rem_minus_20(rem: u64) -> u64
+u128-narrow-cast-unguarded-refused-pr151	refuse	2	0	wide as u64
+i128-narrow-cast-missing-lower-refused-pr151	refuse	2	0	sum as i64,
+i128-add-overflow-refused-pr151	refuse	2	0	+ b
+u128-shift-oob-refused-pr151	refuse	2	0	<< 128u128
+i128-lit-overflow-refused-pr151	refuse	1	0	170141183460469231731687303715884105728i128;
+public-array-alias-private-elem-refused-pr151	refuse	1	0	public data Leaked = [Secret; 4];
+slice-mut-double-alias-refused-pr161	refuse	1	0	machine bad_double(slots: @mutable [u64]) -> u64 {
+slice-mut-and-shared-alias-refused-pr161	refuse	1	0	machine bad_rw(slots: @mutable [u64]) -> u64 {
+slice-mut-arg-nested-mut-call-refused-pr161	refuse	1	0	machine bad_nested_mut(heads: @mutable [u32]) -> u32
+weighted-triple-wide-u64-overflow-refused-pr161	refuse	1	0	machine bad_wide_triple(
+weighted-pair-u32-overflow-refused-pr161	refuse	1	0	machine bad_u32_pair(
+transitive-record-field-wrong-field-refused-pr161	refuse	1	0	machine bad_field_order(
+affine-record-moved-before-match-refused-pr162	refuse	2	0	public machine bad(flag: bool) -> ReadU64Result {
+const-arith-match-overflow-refused-pr162	refuse	2	0	+ 1u64 -> 1u8,
+nonconst-arith-match-pattern-refused-pr162	refuse	2	0	match raw {
+mut-field-mutated-before-sub-refused-pr162	refuse	2	0	- cursor.buffered_count
+mut-local-unguarded-wrapper-call-refused-pr162	refuse	2	0	callee(next))
+slice-extent-half-without-nonzero-refused-pr162	refuse	2	0	domains[mid]
+slice-extent-field-without-strict-refused-pr162	refuse	2	0	segments[left.start + depth]
+pr163_transitive_word_ceiling_neg	refuse	2	0	place_slot(entry_index);
+pr163_record_literal_exceeds_neg	refuse	2	0	check_scan(Scan { count: 3u64, tag: 1u32 });
+pr163_nested_record_literal_exceeds_neg	refuse	2	0	check_outer(cand);
+pr163_u64_offset_order_unbounded_neg	refuse	2	0	accept_offset(root, cur + 1u64)
+pr163_mut_slice_diff_eq_wrong_neg	refuse	2	0	rehash_mut(slots, mask)
+pr163_call_param_plus_two_neg	refuse	2	0	collect(rows, out, i + 1u64, next)
+pr165_neg_u16_pow2_missing_gt0	refuse	2	0	ensures !result || alignment > 0u16
+pr165_neg_cyclic_wrap_missing_eq_cap	refuse	2	0	ensures result < cap
+pr165_neg_wide_field_over_cap	refuse	2	0	ensures result.rem_scans <= 1000000000000u64
+pr165_neg_param_field_strict_mismatch	refuse	2	0	ensures result < index.entry_count
+pr165_neg_projected_call_strict_mismatch	refuse	2	0	ensures result < out.length
+pr165_neg_mut_place_over_max	refuse	2	0	ensures buf.len <= MAX_BUF
+pr165_neg_u16_nested_transition_over_64	refuse	1	0	ensures result <= 64u16
+pr164-neg-i64-to-i32-missing-lo	refuse	2	0	total as i32,
+pr164-neg-i64-to-u32-above-max	refuse	2	0	value as u32,
+pr164-neg-div-rem-missing-min-guard	refuse	2	0	% lit
+pr164-neg-field-order-wrong-field	refuse	2	0	slots[slot_offset]
+pr164-neg-widened-cast-mutated-before-snapshot	refuse	2	0	terms[term_id as u64] = value;
+pr164-neg-match-sentinel-wrong-guard	refuse	2	0	table[slot],
+pr164-neg-sum-le-without-ne	refuse	2	0	pool[boundary]
+pr164-neg-active-match-local-wrong-arm	refuse	2	0	out[0u64] = owner_val;
+pr164-neg-equation-word-upper-unbounded	refuse	2	0	* unvisited + sp;
+pr160-write-simd-read-input	refuse	1	0	write_in, right;
+pr160-write-slice-read	refuse	1	0	dest[0u64]
+pr160-write-forward-to-shared	refuse	2	0	machine bad_forward(dest: @write [u8]) -> u8
+pr160-write-borrow-immutable	refuse	1	0	public machine main() -> u8 {
+pr160-write-alias-loan	refuse	2	0	public machine main() -> u8 {
+pr160-dead-arm-not-dead	refuse	2	0	+ 2u64,
+pr160-u64-offset-missing-below-max	refuse	2	0	+ 1u64),
+mut-slice-local-alias-read-refused-pr167	refuse	1	0	machine bad(out: @mutable [u8]) -> u8
+u64-rank-sum-unbounded-overflow-refused-pr167	refuse	1	0	machine bad(a: u64, b: u64) -> u8
+u128-rank-diff-missing-order-refused-pr167	refuse	1	0	machine bad(left: @[u8], right: @[u8], li: u64, ri: u64) -> u8
+weighted-param-plus-diff-missing-order-refused-pr167	refuse	1	0	machine bad(cur_len: u64, cursor: u64) -> u8
+weighted-param-plus-diff-nondecreasing-refused-pr167	refuse	2	0	bad(cur_len, cursor),
+descending-record-field-nondecreasing-refused-pr167	refuse	2	0	bad(table, next),
+pr166-preserved-mut-bool-mt-write-clobber-refused	refuse	2
+pr166-preserved-mut-bool-mt-call-clobber-refused	refuse	2
+pr166-widened-cast-match-unbounded-arm-refused	refuse	2
+pr166-narrowed-slice-len-non-strict-refused	refuse	2
+forwarded-ref-double-mut-alias-refused-pr167	refuse	1	0	machine bad(out: @mutable [u8]) -> u8 { pair(out, out) }
+forwarded-ref-explicit-subslice-nested-refused-pr167	refuse	1	0	machine bad(out: @mutable [u8]) -> u64
+projected-read-unbounded-field-refused-pr167	refuse	2	0	ensures result <= buf.length
+weighted-pair-u64-overflow-refused-pr167	refuse	1	0	machine walk(rem: u64, sp: u64) -> u64
+bitmask-align-missing-target-refused-pr167	refuse	2	0	patch(field, target),
+bitmask-align-non-pow2-mask-refused-pr167	refuse	2	0	== 0u64
+widened-cast-oob-call-refused-pr167	refuse	2	0	eval(p);
+entry-floor-missing-order-refused-pr168	refuse	2	0	- 1] = remaining - 1;
+noncopy-slice-whole-read-refused-pr168	refuse	2	0	formals[i]
+noncopy-slice-noncopy-field-refused-pr168	refuse	2	0	@164
+noncopy-slice-whole-write-refused-pr168	refuse	2	0	out[i] = row;
+strict-order-plus2-overflow-refused-pr168	refuse	2	0	ensures result <= len + 2u64
+cond-entry-guard-gt-zero-call-refused-pr168	refuse	2	0	page_end(plan, idx, splits)
+pfield-strict-from-weak-refused-pr168	refuse	2	0	ensures result.remaining < state.remaining
+pfield-rank-no-dec-refused-pr168	refuse	2	0	bad_loop(next)
+chained-diff-oob-refused-pr169	refuse	2	0	..c_end];
+alias-local-field-strict-refused-pr169	refuse	2	0	need_strict(entries, idx, count)
+rec-field-missing-upper-refused-pr169	refuse	2	0	dfs_node[top]
+rfield-param-upper-ovf-refused-pr169	refuse	2	0	ensures result.new_len <= len + 2u64
+rfield-param-upper-exceeds-refused-pr169	refuse	2	0	ensures result.new_len <= len + 1u64
+rec-diff-rank-missing-req-refused-pr169	refuse	1	0	machine bad_wf(c: Cursor) -> u64
+rec-diff-rank-not-strict-refused-pr169	refuse	2	0	bad_step(next),
+operand-facts-diff-not-strict-refused-pr170	refuse	2	0	bad_scan(next),
+rf-len-alias-not-strict-refused-pr170	refuse	2	0	entries[idx] = 1u64;
+scoped-shared-slice-alias-write-refused-pr170	refuse	1	0	machine bad_alias_write(stack: @mutable [u64], len: u64) -> u64
+scoped-shared-slice-alias-call-refused-pr170	refuse	1	0	machine bad_alias_call(stack: @mutable [u64], len: u64) -> u64
+disj-nonzero-bad-call-refused-pr170	refuse	2	0	need_guard(0u64, JoinEntry { type_handle: 5u32, tag: 1u32 })
+disj-nonzero-unguarded-sub-refused-pr170	refuse	2	0	- 1u64
+widened-sum-missing-req-refused-pr170	refuse	2	0	appended_count(used, items.length)
+mut-rec-field-slice-oob-refused-pr171	refuse	2	0	touch(@mutable h, @mutable buf[..]);
+offset-disj-over-refused-pr171	refuse	2	0	msx64_off(536870912u64);
+offset-disj-mismatch-refused-pr171	refuse	2	0	requires slot < 4u64 || slot - 5u64 <= 10u64
+widened-cast-sum-over-refused-pr171	refuse	2	0	append_span(4294967290u32, 10u64);
+nested-field-litset-bad-refused-pr171	refuse	2	0	extract_shape(ReadSpec { def: Def { shape_bytes: 3u32 } });
+diff-const-one-le-over-refused-pr171	refuse	2	0	check_raw(44u64, 42u64);
+not-max-refused-pr171	refuse	2	0	link_entry(42u32, UNSELECTED_SLOT);
+pr173_neg_counts_match_field_order_unproved	refuse	2	0	ensures result.written_count <= capacity
+pr173_neg_bsearch_variable_sum_missing_req	refuse	2	0	ensures result <= limit
+pr173_neg_lit_guard_clamp_wrong_bound	refuse	2	0	ensures result <= visited_len
+pr173_neg_nested_field_cond_disj_unbounded	refuse	2	0	ensures result.state.row_count <= rows.length || !result.ok
+pr173_neg_pfield_diff_const_missing_guard	refuse	2	0	ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start)
+pr173_neg_pfield_sentinel_wrong_field	refuse	2	0	ensures result < state.len || result == EMPTY_SLOT
+pr173_neg_sub_call_add_wrong_sub	refuse	2	0	ensures result <= len
+pr174_neg_lit_const_missing_floor	refuse	2	0	dist[ZERO_IDX]
+pr174_neg_strict_ne_mid_missing_guard	refuse	2	0	xs[idx + 1u64] >= xs[idx]
+pr174_neg_local_succ_missing_ne	refuse	2	0	xs[next]
+pr174_neg_sub_add_cancel_overshoot	refuse	2	0	pred_offsets[t_slot + 2u64]
+pr174_neg_monotone_sum_missing_extent	refuse	2	0	walk[start + src_off]
+pr174_neg_guarded_mut_field_modified	refuse	2	0	views[vi]
+pr174_neg_deref_sub_missing_len_guard	refuse	2	0	stack[idx]
+pr175_const_add_rank_missing_requires	refuse	1	0	machine step_pass(pass: u8, acc: u64) -> u64
+pr175_u32_max_rank_missing_requires	refuse	1	0	machine count_u64(index: u64, limit: u64, acc: u64) -> u64
+pr175_weighted_slice_diff_overflow_weight	refuse	2	0	scan_edges(node_count, edges, edge_idx + 1u64, 0u64, acc),
+pr175_shifted_rf_missing_overflow_guard	refuse	1	0	machine walk_row(base: @Row, idx: u64, acc: u64) -> u64
+pr175_joined_match_call_overflow_arm	refuse	2	0	walk_worklist(blocks, head_index + 1u64, next_tail)
+pr175_subrange_suffix_len_mismatch	refuse	2	0	bytes_eq(tail, b)
+pr175_bool_match_fallback_unbounded_inc	refuse	2	0	enqueue_preds(block_count, queue, next_tail, remaining - 1u64)
+result-signed-field-wrong-const-refused-pr172	refuse	2	0	ensures result.constant == 0i64
+result-nested-3level-unproved-refused-pr172	refuse	2	0	ensures result.meta.family.member_count == meta.family.member_count
+projected-read-cast-exceeds-u32-refused-pr172	refuse	2	0	ns[head].a as u32
+bool-match-int-wildcard-nonfalse-refused-pr172	refuse	2	0	byte_count as u8
+bool-match-int-arm-exceeds-u8-refused-pr172	refuse	2	0	byte_count as u8
+mut-record-mutated-before-sub-refused-pr172	refuse	2	0	- 1u64
+local-alias-mutated-before-guard-refused-pr172	refuse	2	0	+ 1u64,
+sub-minus-one-inclusive-only-refused-pr172	refuse	2	0	- pos
+signed-ne-missing-neg-one-refused-pr179	refuse	2	0	need_both(d)
+nested2-ensures-wrong-field-refused-pr179	refuse	2	0	ensures result.family.member_count == fam.member_count
+nested3-ensures-unproved-arm-refused-pr179	refuse	2	0	ensures result.meta.family.member_count == meta.family.member_count
+signed-neg-without-i64-min-guard-refused-pr179	refuse	2	0	- step.operand,
+guarded-bool-match-exceeds-u8-refused-pr179	refuse	2	0	width as u8
+enclosing-mutated-before-index-refused-pr179	refuse	2	0	machine bad_idx(st: @mutable St) -> u64 {
+folded-const-limit-exceeds-requires-refused-pr179	refuse	2	0	bad_budget(xs, idx + 1u64, acc + add)
+pr183_neg_mut_field_reset_nonzero	refuse	2	0	fill(eff, 0u64)
+pr183_neg_bool_local_guard_missing_zero	refuse	2	0	place_slot(slots, active)
+pr183_neg_slice_len_strict_guard	refuse	2	0	check(s, p, 0u64)
+pr183_neg_subrange_pair_wrong_length	refuse	2	0	copy_suffix(@rows[front..rows.length], @mutable out[base..out.length], 0u64)
+pr181_neg_wide_linear_rank_overflow	refuse	1	0	machine step_wide(rem: u64, acc: u64) -> u64
+pr181_neg_not_equal_sub1_missing_guard	refuse	2	0	walk_bad(entries, entry_count, cursor_index + 1u64)
+pr181_neg_diff_guard_ge_zero_not_strict	refuse	2	0	text[raw.start] == 48u8 {
+pr181_neg_local_field_missing_ensures	refuse	2	0	text[raw.start] == 48u8 {
+local-slice-const-bridge-short-refused-pr180	refuse	2	0	copy_bytes(out, domain, 0u64); HDR }
+slice-len-monotone-sum-unguarded-refused-pr180	refuse	2	0	cmp_loop(pool, start, text, 0u64)
+mut-record-field-mutated-before-call-refused-pr180	refuse	2	0	sum_entries(state, @entries[..]),
+recent-mut-record-field-write-exceeds-refused-pr180	refuse	2	0	step(out, rem - 1u64)
+recent-mut-record-field-write-closed-match-refused-pr180	refuse	2	0	step(out, flag, rem - 1u64)
+subrange-exact-len-call-wrong-refused-pr180	refuse	2	0	take_4(@bytes[off..end])
+pr178_indexed_record_borrow_over_limit_refused	refuse	2	0	check_row(@rows[idx]),
+pr178_mut_record_field_slice_missing_guard_refused	refuse	2	0	advance(steps, frontier, st),
+pr178_impure_conjunction_non_strict_refused	refuse	2	0	xs[idx],
+pr178_tag27_false_branch_unproved_sum_refused	refuse	2	0	+ s.count,
+disj-bool-missing-guard-refused-pr176	refuse	2	0	need_pos(slots)
+signed-missing-ne0-refused-pr176	refuse	2	0	wide as u64;
+cond-result-field-diff-unguarded-refused-pr176	refuse	2	0	use_span(s, m.start, m.len)
+guarded-match-diff-upper-oob-refused-pr176	refuse	2	0	+ pos;
+subslice-diff-sum-plus2-refused-pr176	refuse	2	0	+ 2u64;
+nested-transition-ensures-unproved-refused-pr176	refuse	2	0	ensures !result || (r.start <= r.end && r.end <= pool_len)
+param-slice-disj-missing-nonempty-refused-pr176	refuse	2	0	slots[m.slot_position] = 42u64;
+guard-place-le-add-expr-oob-refused-pr176	refuse	2	0	accept_step(step, idx + 1u64),
+signed-add-zero-negate-refused-pr182	refuse	2	0	- shifted
+demorgan-missing-ne-sentinel-refused-pr182	refuse	2	0	common as u32
+bool-resolution-missing-arm-refused-pr182	refuse	2	0	lhs[lhs_bound - rem_l]
+slice-len-peer-missing-eq-refused-pr182	refuse	2	0	matched[ord]
+nonempty-missing-entry-guard-refused-pr182	refuse	2	0	stack[0u64] = 42u8;
+offset-extent-exceeds-limit-refused-pr182	refuse	2	0	stack[top]
+offset-order-add-past-shift-refused-pr184	refuse	2	0	walk(count, next, steps - 1u64)
+scope-eq-missing-eq-refused-pr184	refuse	2	0	check_tail(@arr[..], r.offset, exp, 0u64),
+match-sum-missing-requires-refused-pr184	refuse	2	0	+ b
+tail-subrange-mismatched-start-refused-pr184	refuse	2	0	+ off2,
+lit-one-le-slice-unguarded-refused-pr184	refuse	2	0	run_stack(stack, 1u64)
+local-snapshot-after-mutation-refused-pr184	refuse	2	0	homes[slot] = val;
+merge-res-missing-arm-refused-pr184	refuse	2	0	@246
+diff-pair-rank-nonstrict-refused-pr185	refuse	2	0	merge_bad(a, b, i + 1u64, j),
+nested-subrange-len-too-wide-refused-pr185	refuse	2	0	need_small(inner)
+transitive-place-clobbered-refused-pr185	refuse	2	0	- start;
+cond-known-cmp-zero-allowed-refused-pr185	refuse	2	0	stack[0u64] = 42u8;
+equal-peer-local-snapshot-nonstrict-refused-pr185	refuse	2	0	scalars[existing] = 42u8;
+bounded-equation-term-oob-refused-pr186	refuse	2	0	read_block(chunk, idx * 64u64)
+call-slice-length-upper-unguarded-succ-refused-pr186	refuse	2	0	+ 1u64
+param-field-slice-exit-oversized-refused-pr186	refuse	2	0	ensures t.count <= 4u64
+distributive-scalar-sentinel-missing-clause-refused-pr186	refuse	2	0	ensures result <= a.length && result <= b.length || result == 18446744073709551615u64
+mut-field-step-by-two-refused-pr186	refuse	2	0	collect_bad(c, eff, idx + 1u64)
+pr182-neg-mod-divisor-exceeds-limit	refuse	2	0	ensures result < limit
+pr182-neg-shr-off-by-one-underflow	refuse	2	0	- 1u64
+pr182-neg-slice-diff-missing-requires	refuse	2	0	ensures active <= stack.length && added.length <= stack.length - active
+pr182-neg-wide128-cast-missing-upper	refuse	2	0	sum as i64,
+pr182-neg-slice-cond-order-unproved	refuse	2	0	read_if_present(@h[..], 5u64) == 1u32 { true -> 42u8, false -> 1u8 }
+pr182-neg-slice-cond-nonzero-unproved	refuse	2	0	check_slots(@loc[..], @empty[..]) == 0u32 { true -> 42u8, false -> 1u8 }
+reversed-binary-const-short-slice-refused-pr188	refuse	2	0	table[slot] = 1u8;
+shifted-slice-tail-oversized-lit-refused-pr188	refuse	2	0	bytes_eq(path, ns_end + 1u64, @suffix[0u64..8u64], 0u64)
+stepped-difference-sum-wrong-delta-refused-pr188	refuse	2	0	merge_bad(a, b, i + 1u64, j, rem - 2u64),
+subject-match-nondecreasing-arm-refused-pr188	refuse	2	0	bad_rank(half)
+result-field-const-lower-violated-refused-pr188	refuse	2	0	ensures result.size >= 4u32
+guarded-match-expr-flipped-guard-refused-pr188	refuse	2	0	copy_buf(buf, blen, data, 0u64, take);
+equal-field-ceiling-too-loose-refused-pr189	refuse	2	0	need_cap(func)
+equal-field-order-nonstrict-refused-pr189	refuse	2	0	need_lt(func, block_index)
+sub-complement-above-k-refused-pr189	refuse	2	0	- high_zeros
+slice-diff-exit-too-wide-refused-pr189	refuse	2	0	ensures result <= data.length && data.length - result < 64u64
+sum-diff-rank-missing-cap-refused-pr189	refuse	1	0	machine merge_missing_cap(a: @[u8], b: @[u8], li: u64, ri: u64) -> u64
+fixed-array-len-oob-refused-pr190	refuse	2	0	machine bad_read(f: @Frame, idx: u64) -> u8
+narrow-sum-ceiling-overflow-refused-pr190	refuse	2	0	+ span) + 1u8
+transition-guard-nonexhaustive-refused-pr190	refuse	1	0	-> 1u8,
+transition-guard-nonbool-refused-pr190	refuse	1	0	machine bad_guard_type(f: Flag, x: u64) -> u8 {
+transition-guard-no-leak-refused-pr190	refuse	2	0	@184
+affine-match-post-use-refused-pr190	refuse	2	0	machine bad_reuse(flag: bool) -> u8 {
+signed-result-field-violated-refused-pr190	refuse	2	0	ensures result.value >= 0i64
+mixed-field-eq-mutated-before-call-refused-pr191	refuse	2	0	walk_blocks(bc, @mutable f);
+mixed-field-eq-weak-guard-refused-pr191	refuse	2	0	bad_loop(block_count, block_index + 1u64, func),
+cond-const-upper-call-violated-refused-pr191	refuse	2	0	scan_bits(65u64, true);
+cond-const-upper-unguarded-body-refused-pr191	refuse	2	0	- ac
+result-pfield-lower-decrement-refused-pr191	refuse	2	0	ensures result.tail >= st.tail
+rec-field-diff-pair-unbounded-refused-pr191	refuse	1	0	machine bad_merge(left: Page, right: Page, li: u64, ri: u64) -> u64
+nested-match-signed-missing-guard-refused-pr192	refuse	2	0	bad_mul_step(cur_l + cur_l, next_r, upd.value, rem - 1u64)
+conditional-slice-const-floor-short-call-refused-pr192	refuse	2	0	policy_clobbers(POLICY_ALPHA, @mutable small[..]);
+conditional-slice-const-floor-wrong-branch-refused-pr192	refuse	2	0	write_alpha(out);
+tail-subslice-missing-extent-refused-pr192	refuse	2	0	append(@mutable page[(used as u64)..], exprs);
+diff-term-mutated-before-use-refused-pr192	refuse	2	0	+ (end - value_base)) as u32
+diff-term-u32-overflow-refused-pr192	refuse	2	0	((used as u64) + (end - value_base)) as u32
+i64-below-half-min-add-refused-pr192	refuse	2	0	+ x,
+pattern-payload-missing-guard-refused-pr193	refuse	2	0	- 1u64)
+signed-mod-unbounded-dividend-refused-pr193	refuse	2	0	need_nonneg(rem)
+term-cancel-unbound-hi-refused-pr193	refuse	2	0	appended_span(first as u32, index - first)
+guarded-tail-wrong-branch-refused-pr193	refuse	2	0	copy_tail(items, @mutable page[prefix..]);
+two-hop-nonstrict-plus-one-refused-pr193	refuse	2	0	first_case[edge.owner_idx + 1u64]
+nested-sub-unbounded-sum-refused-pr193	refuse	2	0	+ rev_offset
+mutable-local-slice-assigned-before-index-refused-pr194	refuse	2	0	stack[top]
+mutable-local-slice-mutcall-before-index-refused-pr194	refuse	2	0	stack[top]
+shifted-sub-guard-off-by-one-refused-pr194	refuse	2	0	needs_lt_16(page.len),
+shifted-sub-guard-mutated-field-refused-pr194	refuse	2	0	needs_lt_16(page.len),
+sum-upper-overstep-call-refused-pr194	refuse	2	0	bad_merge(oi + 1u64, old_count, ni, new_count, comps + 2u64),
+sum-upper-nonzero-init-refused-pr194	refuse	2	0	need_sum_upper(0u64, 0u64, 1u64) & 255u64) as u8
+dual-weighted-rank-offset-step-too-large-refused-pr194	refuse	2	0	bad_enter(rem, pend - 1u32, acc)
+dual-weighted-rank-b-jump-overflow-refused-pr194	refuse	2	0	bad_jump(rem - 1u32, pend + 3u32),
+transition-arm-crash-trap-undeclared-refused-pr195	refuse	2	0	machine missing_crashes(x: u64) -> u64 {
+transition-arm-crash-trap-trailing-stmt-refused-pr195	refuse	2	0	crash Trap;
+u64-unbounded-product-slice-extent-refused-pr195	refuse	2	0	<= rows.length
+u32-product-addend-zero-factor-refused-pr195	refuse	2	0	@137
+mutating-call-guard-expires-mutable-field-refused-pr195	refuse	2	0	- 1u64;
+read-only-call-guard-expires-after-write-refused-pr195	refuse	2	0	- 1u64;
+guard-nonconst-sub-strict-when-equal-refused-pr195	refuse	2	0	require_lt(byte_count, span.end),
+reversed-result-field-ensures-violated-refused-pr196	refuse	2	0	ensures cursor <= result.next_cursor
+reversed-result-field-ensures-strict-eq-refused-pr196	refuse	2	0	ensures cursor < result.next_cursor
+call-record-arg-ceiling-loose-refused-pr196	refuse	2	0	consume_16(capped_17(5u64));
+call-record-arg-missing-floor-refused-pr196	refuse	2	0	consume_interval(capped_16(5u64));
+projected-index-read-mut-slice-refused-pr196	refuse	2	0	need_le_max(bodies[cslot].def_count)
+projected-index-read-wrong-field-refused-pr196	refuse	2	0	need_le_max(bodies[cslot].def_count),
+widened-cast-const-caller-over-refused-pr196	refuse	2	0	step_scratch(16385u32);
+widened-cast-const-body-tighter-refused-pr196	refuse	2	0	need_le_100(rem as u64)
+match-min-slice-minus-wrong-arm-refused-pr197	refuse	2	0	need_dst(output, cursor, copy_length)
+affine-record-double-move-store-refused-pr197	refuse	2	0	machine bad_double_move(state: @mutable State) {
+linear-record-field-overwrite-refused-pr197	refuse	2	0	t: Token) {
+guarded-fixed-array-tail-overcap-refused-pr197	refuse	2	0	copy_entries(second, @mutable out.items[left_count..]);
+guarded-fixed-array-tail-wrong-branch-refused-pr197	refuse	2	0	copy_entries(second, @mutable out.items[left_count..]);
+signed-negative-literal-floor-refused-pr198	refuse	2	0	ensures result >= 1
+unsigned-high-literal-bounded-max-refused-pr198	refuse	2	0	ensures result <= 100u64
+transitive-offset-order-strict-when-eq-refused-pr198	refuse	2	0	out_owners[raw_end] = 1u64;
+disjunction-split-weak-right-refused-pr198	refuse	2	0	left[li],
+disjunction-split-missing-arm1-refused-pr198	refuse	2	0	left[li],
+wide-u32-scaled-order-overstep-refused-pr198	refuse	2	0	formal_step(count, index + 1u64, start + 4294967296u64)
+wide-u32-scaled-order-tighter-callee-refused-pr198	refuse	2	0	need_small_scale(index, start)
+widened-indexed-narrow-cast-refused-pr199	refuse	2	0	take_le_16(arr[0u64]),
+widened-indexed-off-by-one-refused-pr199	refuse	2	0	take_le(v)
+local-slice-desc-strict-eq-refused-pr199	refuse	2	0	ensures result.written < out.length
+local-slice-desc-wrong-slice-refused-pr199	refuse	2	0	ensures result.written <= out.length
+indexed-rec-field-assigned-refused-pr199	refuse	2	0	rewrite_fn(@mutable p.funcs[idx], bc)
+indexed-rec-field-mutcall-refused-pr199	refuse	2	0	rewrite_fn(@mutable p.funcs[idx], bc)
+dyn-weighted-diff-sum-sp-eq-stride-refused-pr199	refuse	2	0	bad_sp(stack_cap, stride, stride, st_cap, st_len, sc_cap, sc_len + 1u64),
+dyn-weighted-diff-sum-unbounded-overflow-refused-pr199	refuse	1	0	machine bad_overflow(
+pr200_slice_extent_u64_slack_missing	refuse	2	0	collect_step_bad(methods, method_index + 1u64, out_r, raw_end)
+pr200_subrange_tail_diff_wrong_skip	refuse	2	0	copy_digits(@text[skip..], @mutable out, sign, 0u64);
+pr200_result_add_call_diff_wrong_sub	refuse	2	0	ensures result <= count {
+pr200_result_add_call_diff_strict_needs_strict	refuse	2	0	ensures result < count {
+pr200_post_match_join_only_resets_other	refuse	2	0	scan_range(start_offset, start_line)
+pr200_post_match_join_overwrites_b_after_copy	refuse	2	0	scan_range(start_offset, start_line)
+pr200_slice_term_diff_const_wrong_shift	refuse	2	0	scan_sub(haystack, needle, haystack.length - needle.length + 2u64)
+pr200_slice_term_diff_const_wrong_slice	refuse	2	0	scan_sub(haystack, needle, haystack.length - other.length + 1u64)
+pr201_cond_nonzero_inherit	exit	42
+pr201_cond_nonzero_neg_conj_guard	exit	42
+pr201_field_equal_literal_store	exit	42
+pr201_nonzero_match_scalar_slice_len	exit	42
+pr201_mut_local_call_entry_slice_transit	exit	42
+pr201_cond_nonzero_missing_refused	refuse	2	0	fill_arms(rc, sym, 0u64)
+pr201_cond_nonzero_wrong_slice_refused	refuse	2	0	copy_and_index(locals, slots)
+pr201_field_equal_literal_too_high_refused	refuse	2	0	need_eq(state, 0u64)
+pr201_field_equal_literal_too_low_refused	refuse	2	0	need_eq(state, 3u64)
+pr201_nonzero_match_unguarded_refused	refuse	2	0	build_sparse(active, ord)
+pr201_mut_local_call_entry_slice_strict_refused	refuse	2	0	use_buf_strict(@buf[..], cnt)
+pr201_mut_local_call_entry_slice_wrong_buf_refused	refuse	2	0	use_buf(@buf[..], cnt)
+pr202_slice_flag_nonzero_divisor	exit	42
+pr202_assigned_field_equals_call_arg	exit	42
+pr202_transfer_slice_upper_via_param	exit	42
+pr202_slice_flag_nonzero_unguarded_refused	refuse	2	0	% slots.length
+pr202_slice_flag_nonzero_wrong_guard_refused	refuse	2	0	% slots.length
+pr202_assigned_field_other_expr_refused	refuse	2	0	need(state, idx + 1u64)
+pr202_assigned_field_clobbered_by_call_refused	refuse	2	0	need(state, idx)
+pr202_assigned_field_operand_changed_refused	refuse	2	0	need(state, k)
+pr202_assigned_field_nested_arm_refused	refuse	2	0	need(state, idx)
+pr202_transfer_slice_upper_missing_order_refused	refuse	2	0	ensures result <= out_buf.length {
+pr202_transfer_slice_upper_strict_refused	refuse	2	0	ensures result < out_buf.length {
+pr203_exit_slice_plus_const_ok	exit	42
+pr203_post_inc_slice_call_ok	exit	42
+pr203_entry_field_chain_match_ok	exit	42
+pr203_exit_slice_plus_const_no_overflow_guard	refuse	2	0	ensures result <= previous.length + 1u64 {
+pr203_exit_slice_plus_const_exceeds	refuse	2	0	ensures result <= previous.length + 1u64 {
+pr203_post_inc_slice_call_strict_need	refuse	2	0	accept_strict(out, count)
+pr203_post_inc_slice_call_weak_guard	refuse	2	0	accept_count(out, count)
+pr203_entry_field_chain_missing_hop	refuse	2	0	accept_next(index + 1u64, chosen)
+pr203_entry_field_chain_strict_need	refuse	2	0	accept_strict(index, chosen)
+pr203_entry_field_chain_mutated_field	refuse	2	0	accept_next(index + 1u64, chosen)
+deref-mutable-record-copy-entry-bound-pr204	exit	42
+ranking-guarded-call-local-widened-cell-pr204	exit	42
+unshifted-succ-local-field-order-pr204	exit	42
+record-match-bool-field-contrapositive-pr204	exit	42
+deref-mutable-record-copy-clobbered-refused-pr204	refuse	2	0	loop_rules(@mutable working, @mutable run_out);
+deref-mutable-record-copy-unguarded-refused-pr204	refuse	2	0	loop_rules(@mutable working, @mutable run_out);
+ranking-guarded-call-local-unguarded-refused-pr204	refuse	2	0	prep(next_w, rem_expands - 1u32, work_cap, stride)
+ranking-guarded-call-local-weak-cap-refused-pr204	refuse	2	0	prep(next_w, rem_expands - 1u32, work_cap, stride)
+unshifted-succ-local-field-order-unguarded-refused-pr204	refuse	2	0	step(table, 0u64, next_count)
+unshifted-succ-local-field-order-strict-refused-pr204	refuse	2	0	need_strict(table, next_count)
+record-match-bool-field-nondead-fallback-refused-pr204	refuse	2	0	schemas[sidx],
+record-match-bool-field-mutable-record-refused-pr204	refuse	2	0	schemas[sidx],
+record-match-bool-field-mutable-index-refused-pr204	refuse	2	0	schemas[sidx],
+dyn-weight-entry-bridge-widened-add-pr205	exit	42
+commutative-wide-weighted-triple-rank-pr205	exit	42
+chained-min-match-slice-bound-pr205	exit	42
+dyn-weight-entry-bridge-weak-add-guard-refused-pr205	refuse	2	0	prep(next_w, rem_expands - 1u32, work_cap, stride)
+dyn-weight-entry-bridge-nonstrict-stride-refused-pr205	refuse	1	0	machine prep(work_len: u32, rem_expands: u32, work_cap: u64, stride: u64) -> u32
+commutative-wide-weighted-triple-overflow-refused-pr205	refuse	1	0	machine walk_ovf(
+commutative-wide-weighted-triple-nondec-refused-pr205	refuse	2	0	walk_bad(stack_cap, stack_top + 1u64, remaining_seen, remaining_steps),
+chained-min-match-max-swap-refused-pr205	refuse	2	0	find_cap(@hashes[..], @entries[..], state.entry_count)
+chained-min-match-wrong-slice-refused-pr205	refuse	2	0	find_cap(@hashes[..], @entries[..], state.entry_count)
+chained-min-match-strict-when-le-refused-pr205	refuse	2	0	find_strict(@hashes[..], state.entry_count)
+pr206_slice_extent_slack_joined_ok	exit	42
+pr206_add_match_nested_conj_delta_ok	exit	42
+pr206_deref_scalar_rank_and_entry_ok	exit	42
+pr206_slice_extent_slack_exceeds_offset	refuse	2	0	out_values[arg_count + 2u64] = 99u64;
+pr206_slice_extent_slack_missing_peer_bound	refuse	2	0	out_values[arg_count] = 42u64;
+pr206_slice_extent_slack_tight_arm	refuse	2	0	out_values[arg_count] = 42u64;
+pr206_add_match_delta_exceeds_rem	refuse	2	0	step(byte_size, end)
+pr206_add_match_delta_missing_outer_lt	refuse	2	0	step(byte_size, end)
+pr206_deref_scalar_rank_missing_entry_order	refuse	1	0	machine scan_count(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+pr206_deref_scalar_rank_no_decrease	refuse	2	0	scan_count(entries, count, pos)
+pr206_deref_scalar_rank_mutated_before_recurse	refuse	2	0	scan_count(entries, count, pos + 1u64)
+widened-const-cast-entry-bound-pr207	exit	42
+straddled-field-forward-sibling-call-pr207	exit	42
+guarded-chained-min-slice-index-pr207	exit	42
+widened-const-narrowing-cast-refused-pr207	refuse	2	0	requires x <= (BIG64 as u32) {
+widened-const-signed-cast-refused-pr207	refuse	2	0	requires x <= (POS_I32 as u64) {
+widened-const-exceeds-bound-refused-pr207	refuse	2	0	need_u32(4294967296u64);
+straddled-field-written-by-forward-sibling-refused-pr207	refuse	2	0	+ 1u64;
+forward-callee-passes-mut-to-unknown-refused-pr207	refuse	2	0	+ 1u64;
+guarded-chained-min-mutated-before-index-refused-pr207	refuse	2	0	entries[existing_index] = 42u64;
+guarded-chained-min-nonstrict-index-refused-pr207	refuse	2	0	hashes[idx] = 42u64;
+guarded-chained-min-wrong-slice-refused-pr207	refuse	2	0	other[existing_index] = 42u64;
+pr208_deep_match_delta_add_ok	exit	42
+pr208_indirect_scalar_ref_guard_order_ok	exit	42
+pr208_disjoint_diff_conjunct_guard_ok	exit	42
+pr208_deep_match_delta_overshoot_bad	refuse	2	0	split_run_loop(cursor + step, run_end, max_width, acc + 1u64),
+pr208_deep_match_delta_missing_guard_bad	refuse	2	0	split_run_loop(cursor + step, run_end, max_width, acc + 1u64),
+pr208_indirect_scalar_ref_guard_mutated_bad	refuse	2	0	read_at(items, $len, 1u64)
+pr208_indirect_scalar_ref_guard_weak_bad	refuse	2	0	read_at(items, $len, 2u64)
+pr208_indirect_scalar_ref_guard_missing_len_bad	refuse	2	0	read_at(items, $len, 1u64)
+pr208_disjoint_diff_same_field_clobbered_bad	refuse	2	0	@426
+pr208_disjoint_diff_missing_second_conjunct_bad	refuse	2	0	@378
+pr208_disjoint_diff_call_clobbers_second_bad	refuse	2	0	+ delta;
+pr209_local_scalar_ref_snapshot_neq_index_ok	exit	42
+pr209_correlated_bool_match_pair_order_ok	exit	42
+pr209_guarded_place_weighted_slice_rank_ok	exit	42
+pr209_local_scalar_ref_snapshot_mutated_bad	refuse	2	0	entries[pos]
+pr209_local_scalar_ref_snapshot_no_neq_bad	refuse	2	0	entries[pos]
+pr209_local_scalar_ref_snapshot_missing_len_bound_bad	refuse	2	0	entries[pos]
+pr209_correlated_bool_match_mismatched_cond_bad	refuse	2	0	span_width(next_start, next_end)
+pr209_correlated_bool_match_reversed_true_arm_bad	refuse	2	0	span_width(next_start, next_end)
+pr209_correlated_bool_match_missing_entry_order_bad	refuse	2	0	span_width(next_start, next_end)
+pr209_guarded_place_rank_eq_no_progress_bad	refuse	2	0	dfs_step(visited, ins.len, calls, clen)
+pr209_guarded_place_rank_exceeds_weight_bad	refuse	2	0	dfs_step(visited, ins.len, calls, calls.length)

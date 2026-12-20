@@ -1,0 +1,18 @@
+public data WriteOut { written: u64; }
+
+machine write_helper(out: @mutable [u64]) -> WriteOut
+    ensures result.written <= out.length
+{
+    WriteOut { written: out.length }
+}
+
+public machine bad_write_count(out: @mutable [u64]) -> u64
+    ensures result < out.length
+{
+    write_helper(out).written
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    match bad_write_count(@mutable buf[..]) == 0u64 { true -> 42u8, false -> 1u8 }
+}

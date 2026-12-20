@@ -1,0 +1,7 @@
+machine bad(text: @[u8], pos: u64) -> u8 {
+    match pos < text.length {
+        false -> 0u8,
+        true -> { let w: u64 = pos + 1u64; text[w] }
+    }
+}
+machine main() -> u8 { let b: [u8; 2] = [1u8, 2u8]; bad(@b[..], 0u64) }

@@ -1,0 +1,2 @@
+machine bad(low: u64, half: u64, m: u64, n: u64) -> u64 requires low <= m ensures result <= n { match half < m - low { true -> low + half, false -> n } }
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,2 @@
+machine bad() -> u32 { let x: u32 = zero_value::<u64>(); x }
+machine main() -> u8 { 42u8 }

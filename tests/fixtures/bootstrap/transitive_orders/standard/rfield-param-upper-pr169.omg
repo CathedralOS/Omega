@@ -1,0 +1,33 @@
+
+data Upsert [copy] {
+    new_len: u64;
+    inserted: bool;
+}
+
+machine upsert_pair(pairs: @[u64], len: u64, add: bool) -> Upsert
+    requires len < pairs.length
+    ensures result.new_len <= len + 1u64
+{
+    match add {
+        false -> Upsert { new_len: len, inserted: false },
+        true -> Upsert { new_len: len + 1u64, inserted: true }
+    }
+}
+
+machine upsert_strict(pairs: @[u64], len: u64) -> Upsert
+    requires len <= 1000u64, len + 2u64 <= pairs.length
+    ensures result.new_len < len + 2u64
+{
+    Upsert { new_len: len + 1u64, inserted: true }
+}
+
+public machine main() -> u8 {
+    let pairs: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let u1: Upsert = upsert_pair(@pairs[0..4], 2u64, true);
+    let u2: Upsert = upsert_pair(@pairs[0..4], 2u64, false);
+    let u3: Upsert = upsert_strict(@pairs[0..4], 1u64);
+    transition u1.new_len == 3u64 && u2.new_len == 2u64 && u3.new_len == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,4 @@
+machine bad(bytes: @[u8], index: u64) -> u8 requires index <= 32 {
+    transition index * 2 >= bytes.length { true -> 0u8, false -> bytes[index * 3] }
+}
+machine main() -> u8 { 42u8 }

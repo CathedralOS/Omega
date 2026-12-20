@@ -1,0 +1,4 @@
+data Boxed [copy] { v: u64; }
+machine take_ref(r: @Boxed) -> u64 { r.v }
+machine bad() -> u64 { take_ref(zero_value::<@Boxed>()) }
+machine main() -> u8 { 42u8 }

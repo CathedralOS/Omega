@@ -1,0 +1,7 @@
+machine main() -> u8 { 42u8 }
+data Span [copy] { start: u64; count: u64; }
+machine bad(len: u64, start: u64) -> Span
+    ensures result.count <= len - result.start
+{
+    Span { start: start, count: 0u64 }
+}

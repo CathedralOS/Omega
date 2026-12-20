@@ -1,0 +1,24 @@
+
+machine copy_digits(
+    text: @[u8],
+    out: @mutable [u8; 32],
+    base: u64,
+    index: u64
+)
+    requires base <= out.length && text.length <= out.length - base && index <= text.length {
+}
+
+machine run_copy_bad(text: @[u8], skip: u64, other_skip: u64, sign: u64) -> u8 {
+    mutable out: [u8; 32];
+    transition skip <= text.length && other_skip <= text.length && sign <= out.length && text.length - other_skip <= out.length - sign {
+        false -> 0u8,
+        true -> {
+            copy_digits(@text[skip..], @mutable out, sign, 0u64);
+            42u8
+        }
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}

@@ -1,0 +1,6 @@
+data Slot [copy] { row_index: u64; }
+machine bad(row_count: u64, init: Slot) -> u64 ensures result <= row_count {
+    mutable s: Slot = init;
+    match s.row_index < row_count { true -> { s.row_index = 99u64; s.row_index }, false -> row_count }
+}
+machine main() -> u8 { 42u8 }

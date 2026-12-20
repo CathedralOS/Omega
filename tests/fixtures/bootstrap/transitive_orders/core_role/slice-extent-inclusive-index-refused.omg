@@ -1,0 +1,5 @@
+machine bad(s: @[u8], suf: @[u8], base: u64, i: u64) -> u8
+requires base <= s.length, suf.length <= s.length - base, i <= suf.length {
+    s[base + i]
+}
+machine main() -> u8 { bad("abcd", "cd", 2, 0) }

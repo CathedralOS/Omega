@@ -1,0 +1,10 @@
+data Res [copy] { out_len: u64; }
+machine helper(buf: @mutable [u8], off: u64) -> Res
+    requires off <= buf.length
+    ensures result.out_len <= buf.length
+{ Res { out_len: off } }
+machine bad(a: @mutable [u8], b: @mutable [u8], off: u64) -> Res
+    requires off <= b.length
+    ensures result.out_len <= a.length
+{ helper(b, off) }
+public machine main() -> u8 { mutable x: [u8; 2]; mutable y: [u8; 8]; let r: Res = bad(@mutable x[0..2], @mutable y[0..8], 0u64); match r.out_len == 0u64 { true -> 42u8, _ -> 1u8 } }

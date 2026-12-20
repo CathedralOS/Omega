@@ -1,0 +1,6 @@
+data Node [copy] { left: u64; }
+machine bad(nodes: @[Node], idx: u64) -> u64 requires idx < nodes.length terminates by idx {
+    let n: Node = nodes[idx];
+    transition n.left <= idx { true -> bad(nodes, n.left), false -> idx }
+}
+machine main() -> u8 { let nodes: [Node; 2] = [Node { left: 0u64 }, Node { left: 0u64 }]; let _r: u64 = bad(@nodes[..], 1u64); 42 }

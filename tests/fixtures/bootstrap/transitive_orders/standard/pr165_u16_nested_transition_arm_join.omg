@@ -1,0 +1,22 @@
+machine first_set_bit(bits: u64, idx: u16) -> u16
+    requires idx <= 64u16
+    ensures result <= 64u16
+    terminates by 64u16 - idx
+{
+    transition idx < 64u16 {
+        false -> 64u16,
+        true -> {
+            match (bits & (1u64 << ((idx as u64) & 63u64))) != 0u64 {
+                true -> idx,
+                false -> first_set_bit(bits, idx + 1u16)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    match first_set_bit(1u64 << 42u64, 0u16) == 42u16 && first_set_bit(0u64, 0u16) == 64u16 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

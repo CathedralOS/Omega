@@ -1,0 +1,8 @@
+
+machine bad(buf: @mutable [u8], i: u64, m: @mutable u64)
+    requires i < m && m <= buf.length
+{
+    m = 0;
+    buf[i] = 1u8;
+}
+machine main() -> u8 { mutable buf: [u8; 4]; mutable m: u64 = 2; bad(@mutable buf[..], 0, @mutable m); 0 }

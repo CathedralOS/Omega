@@ -1,0 +1,14 @@
+public machine bad_rem(val: i64, lits: @[i64], idx: u64) -> i64
+    requires idx < lits.length
+{
+    let lit: i64 = lits[idx];
+    transition lit == 0i64 {
+        true -> 0i64,
+        false -> val % lit
+    }
+}
+
+public machine main() -> u8 {
+    let lits: [i64; 1] = [2i64];
+    match bad_rem(84i64, @lits[..], 0u64) == 0i64 { true -> 42u8, false -> 1u8 }
+}

@@ -1,0 +1,111 @@
+
+data OptWord [copy] {
+    some: bool;
+    val: u64;
+}
+
+data Pool {
+    buf: [u32; 512];
+    len: u64;
+}
+
+machine peek8(bytes: @[u8], pos: u64) -> OptWord
+    requires pos <= bytes.length
+{
+    match pos < bytes.length && bytes.length - pos >= 8u64 {
+        true -> OptWord { some: true, val: (bytes[pos] as u64) + 1u64 },
+        _ -> OptWord { some: false, val: 0u64 }
+    }
+}
+
+machine mix_word(h: u64, v: u64) -> u64 {
+    (h ^ v) & 65535u64
+}
+
+machine hash_chunks(h: u64, bytes: @[u8], pos: u64) -> u64
+    requires pos <= bytes.length
+    terminates?
+{
+    let w: OptWord = peek8(bytes, pos);
+    transition w.some && bytes.length - pos >= 8u64 {
+        true -> hash_chunks(mix_word(h, w.val), bytes, pos + 8u64),
+        _ -> h
+    }
+}
+
+machine dedup_step(arr: @mutable [u32; 256], start: u64, end: u64, read_i: u64, write_i: u64) -> u64
+    requires start < write_i && write_i <= read_i && read_i <= end && end <= 256u64
+    terminates?
+{
+    transition read_i < end {
+        true -> {
+            let cur: u32 = arr[read_i];
+            let prev: u32 = arr[write_i - 1u64];
+            match cur == prev {
+                true -> dedup_step(arr, start, end, read_i + 1u64, write_i),
+                _ -> {
+                    arr[write_i] = cur;
+                    dedup_step(arr, start, end, read_i + 1u64, write_i + 1u64)
+                }
+            }
+        },
+        _ -> write_i
+    }
+}
+
+machine append_pool(ws: @mutable Pool, src: @[u32]) -> u32
+    terminates?
+{
+    transition ws.len <= 512u64 && src.length <= 512u64 - ws.len {
+        true -> do_append(ws, src),
+        _ -> 0u32
+    }
+
+    machine do_append(ws: @mutable Pool, src: @[u32]) -> u32
+        requires ws.len <= 512u64 && src.length <= 512u64 - ws.len
+        terminates?
+    {
+        let start: u64 = ws.len;
+        copy_items(ws, src, start, 0u64);
+        let end: u64 = start + src.length;
+        ws.len = end;
+        end as u32
+    }
+
+    machine copy_items(ws: @mutable Pool, src: @[u32], base: u64, i: u64)
+        requires base <= 512u64 && src.length <= 512u64 - base && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                ws.buf[base + i] = src[i];
+                copy_items(ws, src, base, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine main() -> u8
+    terminates?
+{
+    mutable raw: [u8; 16];
+    raw[0] = 3u8; raw[7] = 4u8; raw[8] = 5u8; raw[15] = 6u8;
+    let h: u64 = hash_chunks(0u64, @raw[0..16], 0u64);
+
+    mutable arr: [u32; 256];
+    arr[0] = 10u32; arr[1] = 10u32; arr[2] = 20u32; arr[3] = 20u32; arr[4] = 30u32;
+    let unique: u64 = dedup_step(@mutable arr, 0u64, 5u64, 1u64, 1u64);
+
+    mutable pool: Pool;
+    pool.len = 2u64;
+    mutable items: [u32; 3];
+    items[0] = 7u32; items[1] = 8u32; items[2] = 9u32;
+    let new_len: u32 = append_pool(@mutable pool, @items[0..3]);
+
+    match h == (4u64 ^ 6u64) && unique == 3u64 && arr[1] == 20u32 && arr[2] == 30u32 &&
+        new_len == 5u32 && pool.len == 5u64 && pool.buf[4] == 9u32 {
+        true -> 42,
+        _ -> 1
+    }
+}

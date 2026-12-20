@@ -1,0 +1,16 @@
+data Out [copy] { count: u64; other: u64; }
+machine step(buf: @mutable [u32]) -> Out
+    ensures result.count <= buf.length
+{
+    Out { count: 0u64, other: 99u64 }
+}
+machine bad(buf: @mutable [u32]) -> u64
+    ensures result <= buf.length
+{
+    step(buf).other
+}
+public machine main() -> u8 {
+    mutable buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let _n: u64 = bad(@mutable buf[..]);
+    42u8
+}

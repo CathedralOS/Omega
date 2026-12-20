@@ -1,0 +1,187 @@
+use {compiler_cases}/buffer.omg as buf;
+use {compiler_cases}/runner.omg as run;
+use {compiler_cases}/sources.omg as src;
+use {compiler_cases}/wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Exercise numbered records, cases and payloads through normal Alpha construction.
+
+machine add_replaced_single(
+    store: |run|::CaseStore,
+    encoder: |wire|::PacketEncoder,
+    name: @[u8],
+    base_src: @[u8],
+    needle: @[u8],
+    replacement: @[u8],
+    tail_src: @[u8],
+    is_exit: bool,
+    code: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+        |buf|::BufferOpenOutcome::Ok { buffer as init_buf } -> {
+            let replaced: |buf|::BufferGrowOutcome = match needle.length > 0u64 {
+                true -> |buf|::buffer_replace_all(base_src, needle, replacement, move init_buf),
+                false -> |buf|::buffer_push_slice(move init_buf, base_src)
+            };
+            transition replaced {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |buf|::buffer_close(move kept_buffer);
+                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                },
+                |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                    match |buf|::buffer_push_slice(move b1, tail_src) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
+                            let res: |run|::StoreAndEncoderOutcome = submit_buf(@src_buf, move store, move encoder, name, is_exit, code);
+                            |buf|::buffer_close(move src_buf);
+                            res
+                        }
+                    }
+            }
+        }
+    }
+
+    machine submit_buf(
+        src_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        name: @[u8],
+        is_exit: bool,
+        code: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+        transition src_buf.length <= raw.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true ->
+                match is_exit {
+                    true -> |run|::case_store_add_single_exit(move store, move encoder, name, @raw[0..src_buf.length], code),
+                    false -> |run|::case_store_add_single_refuse(move store, move encoder, name, @raw[0..src_buf.length], code)
+                }
+        }
+    }
+}
+
+machine populate(
+    store: |run|::CaseStore,
+    encoder: |wire|::PacketEncoder
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let choice_def: @[u8] = "\ndata Choice [copy] {\n    #0xffff_ffff_ffff_ffff case Empty;\n    #29 case Item(#0xFFFF code: u8, #0 tag: u8);\n}\nmachine select(input: Choice) -> u8 {\n    match input { Choice::Item { code as answer, tag as _ } -> answer, Choice::Empty -> 7 }\n}\n";
+    let record_def: @[u8] = "\ndata Pair [copy] { #99 first: u8; #0 second: u8; }\nmachine main() -> u8 { let pair: Pair = Pair { first: 7, second: 42 }; pair.second }\n";
+    let selected_driver: @[u8] = "machine main() -> u8 { select(Choice::Item { tag: 7, code: 42 }) }";
+    let empty_driver: @[u8] = "machine main() -> u8 { select(Choice::Empty) }";
+    transition add_replaced_single(move store, move encoder, "sparse-case-payload", choice_def, "", "", selected_driver, true, 42i32) {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store as s1, encoder as e1 } ->
+            match add_replaced_single(move s1, move e1, "max-numbered-case", choice_def, "", "", empty_driver, true, 7i32) {
+                |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+                    |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+                |run|::StoreAndEncoderOutcome::Ok { store as s2, encoder as e2 } ->
+                    match add_replaced_single(move s2, move e2, "sparse-record", record_def, "", "", "", true, 42i32) {
+                        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+                            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+                        |run|::StoreAndEncoderOutcome::Ok { store as s3, encoder as e3 } ->
+                            match add_replaced_single(move s3, move e3, "duplicate-payload", choice_def, "#0 tag", "#65535 tag", selected_driver, false, 1i32) {
+                                |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+                                |run|::StoreAndEncoderOutcome::Ok { store as s4, encoder as e4 } ->
+                                    match add_replaced_single(
+                                            move s4,
+                                            move e4,
+                                            "duplicate-case",
+                                            choice_def,
+                                            "#29",
+                                            "#18446744073709551615",
+                                            selected_driver,
+                                            false,
+                                            1i32
+                                        ) {
+                                        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+                                        |run|::StoreAndEncoderOutcome::Ok { store as s5, encoder as e5 } ->
+                                            match add_replaced_single(move s5, move e5, "mixed-record", record_def, "#0 second", "second", "", false, 1i32) {
+                                                |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+                                                    |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+                                                |run|::StoreAndEncoderOutcome::Ok { store as s6, encoder as e6 } ->
+                                                    add_replaced_single(
+                                                        move s6,
+                                                        move e6,
+                                                        "overflow-case",
+                                                        choice_def,
+                                                        "#29",
+                                                        "#18446744073709551616",
+                                                        selected_driver,
+                                                        false,
+                                                        1i32
+                                                    )
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+    mutable exit_code: i32 = 1i32;
+    match |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> {},
+        |buf|::BufferOpenOutcome::Ok { buffer as r_buf } ->
+            match blocks? |src|::find_repo_root(move r_buf) {
+                |src|::RootOutcome::Failed { buffer as kept_root } -> |buf|::buffer_close(move kept_root),
+                |src|::RootOutcome::Ok { buffer as root_buf } -> {
+                    let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+                    match root_buf.length <= root_raw.length {
+                        false -> {},
+                        true ->
+                            match |run|::case_store_open() {
+                                |run|::CaseStoreOutcome::Failed -> {},
+                                |run|::CaseStoreOutcome::Ok { store } ->
+                                    match |wire|::encoder_open() {
+                                        |wire|::EncoderOpenOutcome::Failed -> |run|::case_store_close(move store),
+                                        |wire|::EncoderOpenOutcome::Ok { encoder } -> {
+                                            match populate(move store, move encoder) {
+                                                |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } -> {
+                                                    |wire|::encoder_close(move kept_encoder);
+                                                    |run|::case_store_close(move kept_store);
+                                                },
+                                                |run|::StoreAndEncoderOutcome::Ok { store as ready_store, encoder as ready_enc } -> {
+                                                    |wire|::encoder_close(move ready_enc);
+                                                    exit_code = blocks? |run|::dispatch_runner_cli(@root_raw[0..root_buf.length], @ready_store, false);
+                                                    |run|::case_store_close(move ready_store);
+                                                }
+                                            };
+                                        }
+                                    }
+                            }
+                    };
+                    |buf|::buffer_close(move root_buf);
+                }
+            }
+    };
+    |proc_exit|::ProcessExit::exit_process(exit_code);
+}

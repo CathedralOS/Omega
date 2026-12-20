@@ -1,0 +1,3 @@
+machine need_pos(w: u64) -> u64 requires w >= 1u64 { w }
+machine bad_sum(w: u64) -> u64 requires w <= 10u64 { need_pos(w + w) }
+machine main() -> u8 { 0u8 }

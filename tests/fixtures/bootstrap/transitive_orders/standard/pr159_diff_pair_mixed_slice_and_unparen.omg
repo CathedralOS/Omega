@@ -1,0 +1,63 @@
+
+machine mix_slice(dst_len: u64, d_idx: u64, src: @[u8], s_idx: u64, acc: u64) -> u64
+    requires dst_len <= 1000u64 && src.length <= 1000u64
+    requires d_idx <= dst_len && s_idx <= src.length
+    requires acc <= 10000u64
+    terminates by dst_len - d_idx + (src.length - s_idx)
+{
+    match d_idx < dst_len {
+        true -> {
+            let next_acc: u64 = match acc <= 9990u64 {
+                true -> acc + 5u64,
+                false -> acc
+            };
+            mix_slice(dst_len, d_idx + 1u64, src, s_idx, next_acc)
+        },
+        false -> match s_idx < src.length {
+            true -> {
+                let next_acc: u64 = match acc <= 9990u64 {
+                    true -> acc + 4u64,
+                    false -> acc
+                };
+                mix_slice(dst_len, d_idx, src, s_idx + 1u64, next_acc)
+            },
+            false -> acc
+        }
+    }
+}
+
+machine unparen_wide(l_len: u64, l_idx: u64, r_len: u64, r_idx: u64, acc: u64) -> u64
+    requires l_len <= 4611686018427387903u64 && r_len <= 4611686018427387903u64
+    requires l_idx <= l_len && r_idx <= r_len
+    requires acc <= 10000u64
+    terminates by l_len - l_idx + r_len - r_idx
+{
+    match l_idx < l_len {
+        true -> {
+            let next_acc: u64 = match acc <= 9990u64 {
+                true -> acc + 3u64,
+                false -> acc
+            };
+            unparen_wide(l_len, l_idx + 1u64, r_len, r_idx, next_acc)
+        },
+        false -> match r_idx < r_len {
+            true -> {
+                let next_acc: u64 = match acc <= 9990u64 {
+                    true -> acc + 2u64,
+                    false -> acc
+                };
+                unparen_wide(l_len, l_idx, r_len, r_idx + 1u64, next_acc)
+            },
+            false -> acc
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = mix_slice(4u64, 0u64, "abc", 0u64, 0u64);
+    let b: u64 = unparen_wide(2u64, 0u64, 2u64, 0u64, 0u64);
+    match a == 32u64 && b == 10u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

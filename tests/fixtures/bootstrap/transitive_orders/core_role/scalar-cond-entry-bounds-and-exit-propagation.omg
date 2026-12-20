@@ -1,0 +1,77 @@
+
+const STATUS_OK: u8 = 2u8;
+
+data Scan [copy] {
+    count: u64;
+    index: u64;
+}
+
+machine find_unique_loop(
+    rows: @[u64],
+    target: u64,
+    pos: u64,
+    found_count: u64,
+    found_index: u64
+) -> Scan
+    requires pos <= rows.length
+    requires found_count <= 2u64
+    requires found_count == 0u64 || found_index < rows.length
+    ensures result.count == 0u64 || result.index < rows.length
+    terminates by rows.length - pos
+{
+    match pos == rows.length {
+        true -> Scan { count: found_count, index: found_index },
+        false ->
+            match rows[pos] == target {
+                false -> find_unique_loop(rows, target, pos + 1u64, found_count, found_index),
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_loop(rows, target, pos + 1u64, 1u64, pos),
+                        false -> Scan { count: 2u64, index: found_index }
+                    }
+            }
+    }
+}
+
+machine read_when_ok(rows: @[u64], status: u8, idx: u64) -> u64
+    requires status != STATUS_OK || idx < rows.length
+{
+    match status == STATUS_OK {
+        true -> rows[idx],
+        false -> 0u64
+    }
+}
+
+machine forward_when_not_ok(rows: @[u64], status: u8, idx: u64) -> u64 {
+    match status != STATUS_OK {
+        true -> read_when_ok(rows, status, idx),
+        false -> 0u64
+    }
+}
+
+machine scalar_bound_cond(tag: u32, a: u64, b: u64) -> u64
+    requires tag == 0u32 || a <= b
+{
+    match tag != 0u32 {
+        true -> b - a,
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 reaches none {
+    let rows: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let s1: Scan = find_unique_loop(@rows[..], 30u64, 0u64, 0u64, 99u64);
+    let v1: u64 = match s1.count != 0u64 {
+        true -> rows[s1.index],
+        false -> 0u64
+    };
+    let v2: u64 = read_when_ok(@rows[..], STATUS_OK, 1u64);
+    let v3: u64 = read_when_ok(@rows[..], 0u8, 999u64);
+    let v4: u64 = forward_when_not_ok(@rows[..], 1u8, 999u64);
+    let v5: u64 = scalar_bound_cond(1u32, 7u64, 12u64);
+    let v6: u64 = scalar_bound_cond(0u32, 99u64, 1u64);
+    match v1 == 30u64 && v2 == 20u64 && v3 == 0u64 && v4 == 0u64 && v5 == 5u64 && v6 == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

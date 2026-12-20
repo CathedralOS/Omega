@@ -1,0 +1,3 @@
+
+machine bad(a: u64, b: u64) -> u64 { a *| b }
+machine main() -> u8 { _ = bad(1u64, 2u64); 0 }

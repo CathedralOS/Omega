@@ -1,0 +1,10 @@
+data Span [copy] { start: u64; len: u64; }
+machine use_span(s: @[u8], sp: Span) -> u64 requires sp.start <= s.length && sp.len <= s.length - sp.start { sp.start }
+machine caller(s: @[u8]) -> u64 {
+    mutable sp: Span = Span { start: 0, len: 1 };
+    transition sp.start <= s.length && sp.len <= s.length - sp.start {
+        true -> { sp.start = 999; use_span(s, sp) },
+        _ -> 0
+    }
+}
+machine main() -> u8 { let buf: [u8; 4] = [1, 2, 3, 4]; transition caller(@buf[0..4]) == 0 { true -> 42, _ -> 1 } }

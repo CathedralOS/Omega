@@ -1,0 +1,3 @@
+data C [copy] { carry: u64; }
+machine bad() -> C ensures result.carry <= 1u64 { C { carry: 2u64 } }
+machine main() -> u8 { let c: C = bad(); transition c.carry == 2u64 { true -> 42, _ -> 1 } }

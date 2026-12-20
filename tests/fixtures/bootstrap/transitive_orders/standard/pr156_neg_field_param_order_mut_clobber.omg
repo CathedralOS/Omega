@@ -1,0 +1,24 @@
+data PopOutcome [copy] {
+    new_top: u64;
+}
+
+machine accept_top(top: u64, limit: u64) -> u64
+    requires top <= limit
+{
+    top
+}
+
+machine step_order_bad(tarjan_top: u64, limit: u64, raw: u64, unknown: u64) -> u64
+    requires tarjan_top <= limit
+{
+    mutable pop_res: PopOutcome = PopOutcome { new_top: raw };
+    transition pop_res.new_top <= tarjan_top {
+        false -> 0u64,
+        true -> {
+            pop_res.new_top = unknown;
+            accept_top(pop_res.new_top, limit)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }

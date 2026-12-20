@@ -1,0 +1,35 @@
+
+data RawResult {
+    raw_end: u64;
+}
+
+machine write_and_return(
+    methods: @[u64],
+    method_index: u64,
+    out_owners: @mutable [u64],
+    raw_end: u64
+) -> RawResult
+    requires out_owners.length >= 1u64
+    requires methods.length <= out_owners.length - 1u64
+    requires method_index <= methods.length
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+    ensures result.raw_end >= 1u64 && result.raw_end <= out_owners.length
+{
+    transition method_index < methods.length {
+        true -> {
+            out_owners[raw_end] = methods[method_index];
+            RawResult { raw_end: raw_end }
+        },
+        false -> RawResult { raw_end: raw_end }
+    }
+}
+
+public machine main() -> u8 {
+    let methods: [u64; 2] = [42u64, 7u64];
+    mutable out: [u64; 3] = [0u64, 0u64, 0u64];
+    let r: RawResult = write_and_return(@methods[..], 0u64, @mutable out[..], 1u64);
+    match r.raw_end == 1u64 && out[1u64] == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

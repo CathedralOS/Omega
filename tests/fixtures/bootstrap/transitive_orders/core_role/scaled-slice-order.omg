@@ -1,0 +1,25 @@
+machine walk_obs(visited: @mutable [u64], max_idx: u64, rem: u64) -> u64
+    requires max_idx <= visited.length * 32u64
+    requires rem <= visited.length * 64u64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> max_idx,
+        false -> walk_obs(visited, max_idx, rem - 1u64)
+    }
+}
+machine launch_obs(visited: @mutable [u64]) -> u64
+    requires visited.length <= 16u64
+{
+    let max_idx: u64 = visited.length * 32u64;
+    let rem: u64 = visited.length * 64u64;
+    walk_obs(visited, max_idx, rem)
+}
+machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    let got: u64 = launch_obs(@mutable buf[..]);
+    match got == 64u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

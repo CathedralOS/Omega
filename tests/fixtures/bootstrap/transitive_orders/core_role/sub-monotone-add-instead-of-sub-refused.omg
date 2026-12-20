@@ -1,0 +1,6 @@
+machine step(a: u64, b: u64) -> u64 requires a + b <= 2000000u64 { a + b }
+machine bad(a: u64, b: u64) -> u64 requires a + b <= 2000000u64 {
+    let next_a: u64 = a + 1u64;
+    step(next_a, b)
+}
+machine main() -> u8 { 42u8 }

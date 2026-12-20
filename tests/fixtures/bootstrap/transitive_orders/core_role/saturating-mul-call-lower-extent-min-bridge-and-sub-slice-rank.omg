@@ -1,0 +1,150 @@
+
+machine find_delim(input: @[u8], start: u64) -> u64
+    requires start <= input.length
+    ensures result >= start && result <= input.length
+    terminates by input.length - start
+{
+    transition start < input.length {
+        false -> start,
+        true ->
+            match input[start] == 10u8 {
+                true -> start,
+                false -> find_delim(input, start + 1u64)
+            }
+    }
+}
+
+machine strict_next(input: @[u8], start: u64) -> u64
+    requires start < input.length
+    ensures result > start && result <= input.length
+{
+    start + 1u64
+}
+
+machine read_before_delim(input: @[u8], offset: u64) -> u8
+    requires offset <= input.length
+{
+    let nl: u64 = find_delim(input, offset);
+    match nl >= input.length {
+        true -> 0u8,
+        false -> input[offset]
+    }
+}
+
+machine read_before_strict(input: @[u8], offset: u64) -> u8
+    requires offset < input.length
+{
+    let nxt: u64 = strict_next(input, offset);
+    match nxt <= input.length {
+        true -> input[offset],
+        false -> 0u8
+    }
+}
+
+machine require_nonempty(n: u64) -> u64
+    requires n >= 1u64
+{
+    n
+}
+
+machine init_csr(block_count: u64, offsets: @mutable [u64]) -> u64
+    requires block_count + 1u64 <= offsets.length
+{
+    offsets[0u64] = 7u64;
+    require_nonempty(offsets.length)
+}
+
+machine init_two(block_count: u64, offsets: @mutable [u64]) -> u64
+    requires block_count + 2u64 <= offsets.length
+{
+    offsets[1u64] = 9u64;
+    offsets[1u64]
+}
+
+machine accept_count(n: u64, count: u64) -> u64
+    requires n <= count
+{
+    n
+}
+
+machine bridge_match_count(count: u64, idx: u64, match_count: u64) -> u64
+    requires idx <= count && match_count <= 0u64
+{
+    transition idx == count {
+        true -> match_count,
+        false -> accept_count(match_count + 1u64, count)
+    }
+}
+
+machine check_sorted(blocks: @[u64], i: u64) -> bool
+    requires blocks.length > 1u64 && i <= blocks.length - 1u64
+    terminates by blocks.length - 1u64 - i
+{
+    transition i < blocks.length - 1u64 {
+        true ->
+            match blocks[i] >= blocks[i + 1u64] {
+                true -> false,
+                false -> check_sorted(blocks, i + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine check_sorted_shift2(blocks: @[u64], i: u64) -> bool
+    requires i + 2u64 <= blocks.length
+    terminates by blocks.length - 2u64 - i
+{
+    transition i + 2u64 < blocks.length {
+        true ->
+            match blocks[i] >= blocks[i + 2u64] {
+                true -> false,
+                false -> check_sorted_shift2(blocks, i + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine main() -> u8 {
+    let a8: u8 = 16u8 *| 16u8;
+    let b8: u8 = 12u8 *| 10u8;
+    let c8: u8 = 0u8 *| 255u8;
+    let a16: u16 = 256u16 *| 256u16;
+    let b16: u16 = 300u16 *| 100u16;
+    let a32: u32 = 65536u32 *| 65536u32;
+    let b32: u32 = 100000u32 *| 40000u32;
+    let c32: u32 = 0u32 *| 4294967295u32;
+    let a64: u64 = 4294967296u64 *| 4294967296u64;
+    let b64: u64 = 1000000u64 *| 56u64;
+    let c64: u64 = 0u64 *| 18446744073709551615u64;
+    let d64: u64 = 18446744073709551615u64 *| 1u64;
+    let e64: u64 = 18446744073709551615u64 *| 2u64;
+    let f64: u64 = 18446744073709551615u64 *| 0u64;
+    let mul_ok: bool = a8 == 255u8 && b8 == 120u8 && c8 == 0u8 &&
+        a16 == 65535u16 && b16 == 30000u16 &&
+        a32 == 4294967295u32 && b32 == 4000000000u32 && c32 == 0u32 &&
+        a64 == 18446744073709551615u64 && b64 == 56000000u64 &&
+        c64 == 0u64 && d64 == 18446744073709551615u64 &&
+        e64 == 18446744073709551615u64 && f64 == 0u64;
+
+    let buf: [u8; 4] = [65u8, 66u8, 10u8, 67u8];
+    let ch1: u8 = read_before_delim(buf[0u64..4u64], 1u64);
+    let ch2: u8 = read_before_strict(buf[0u64..4u64], 0u64);
+
+    mutable offs: [u64; 3] = [0u64, 0u64, 0u64];
+    let len1: u64 = init_csr(2u64, @mutable offs[0u64..3u64]);
+    let v2: u64 = init_two(1u64, @mutable offs[0u64..3u64]);
+
+    let br: u64 = bridge_match_count(3u64, 0u64, 0u64);
+
+    let sorted: [u64; 4] = [2u64, 5u64, 9u64, 12u64];
+    let unsorted: [u64; 4] = [2u64, 9u64, 5u64, 12u64];
+    let s1: bool = check_sorted(sorted[0u64..4u64], 0u64);
+    let s2: bool = !check_sorted(unsorted[0u64..4u64], 0u64);
+    let s3: bool = check_sorted_shift2(sorted[0u64..4u64], 0u64);
+
+    match mul_ok && ch1 == 66u8 && ch2 == 65u8 && len1 == 3u64 && offs[0u64] == 7u64 &&
+        v2 == 9u64 && br == 1u64 && s1 && s2 && s3 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

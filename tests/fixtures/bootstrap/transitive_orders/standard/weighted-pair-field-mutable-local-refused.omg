@@ -1,0 +1,20 @@
+machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; }
+machine bad(st: Stack8, rem: u64) -> u64
+    requires st.len <= 8u64 && rem <= 16u64
+    terminates by 9u64 * rem + st.len
+{
+    transition st.len == 0u64 {
+        true -> 0u64,
+        false -> {
+            mutable popped: Stack8 = Stack8 { len: st.len - 1u64 };
+            transition popped.len < st.len && 9u64 * rem + popped.len < 9u64 * rem + st.len {
+                true -> {
+                    popped.len = 8u64;
+                    bad(popped, rem)
+                },
+                false -> 0u64
+            }
+        }
+    }
+}

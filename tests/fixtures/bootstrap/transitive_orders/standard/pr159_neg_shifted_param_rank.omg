@@ -1,0 +1,24 @@
+
+machine walk_count_minus_one(count: u64, idx: u64, acc: u64) -> u64
+    requires count > 1u64 && idx <= count - 1u64 && acc <= 1000u64
+    terminates by count - 1u64 - idx
+{
+    match idx < count - 1u64 {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match acc <= 990u64 {
+                true -> acc + 7u64,
+                false -> acc
+            };
+            walk_count_minus_one(count, idx + 1u64, next_acc)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let total: u64 = walk_count_minus_one(7u64, 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

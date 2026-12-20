@@ -1,0 +1,8 @@
+
+machine bad(x: u8) -> u8 {
+    match x {
+        2u32 -> { 1u8 },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { bad(2u8) }

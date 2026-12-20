@@ -1,0 +1,23 @@
+
+machine postorder_weight(state: u8) -> u64
+    ensures result >= 1u64
+{
+    match state == 2u8 {
+        true -> 1u64,
+        false ->
+            match state == 1u8 {
+                true -> 2147483647u64,
+                false -> 4294967293u64
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = postorder_weight(0u8);
+    let b: u64 = postorder_weight(1u8);
+    let c: u64 = postorder_weight(2u8);
+    match a == 4294967293u64 && b == 2147483647u64 && c == 1u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

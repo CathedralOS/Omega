@@ -1,0 +1,13 @@
+
+data S { rem: u64; }
+machine bad(s: @mutable S, amount: u64) -> u64 {
+    match amount <= s.rem {
+        true -> {
+            s.rem = 0u64;
+            s.rem = s.rem - amount;
+            s.rem
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable s: S; let _: u64 = bad(@mutable s, 5u64); 0 }

@@ -1,0 +1,6 @@
+machine need_ge1(wc: u64) -> u64 requires wc >= 1u64 { wc }
+machine bad(n: u64) -> u64 requires n <= 256u64 {
+    let wc: u64 = (n + 63u64) / 64u64;
+    need_ge1(wc)
+}
+machine main() -> u8 { 42u8 }

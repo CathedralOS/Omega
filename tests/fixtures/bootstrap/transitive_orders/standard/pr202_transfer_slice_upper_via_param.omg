@@ -1,0 +1,28 @@
+
+machine compact(arr: @mutable [u64], len: u64) -> u64
+    requires len <= arr.length
+    ensures result <= len {
+    transition len > 0u64 {
+        true -> len - 1u64,
+        false -> 0u64
+    }
+}
+
+machine walk(out_buf: @mutable [u64], out_len: u64, budget: u64) -> u64
+    requires out_len <= out_buf.length
+    ensures result <= out_buf.length
+    terminates by budget {
+    transition budget == 0u64 {
+        true -> compact(out_buf, out_len),
+        false -> walk(out_buf, out_len, budget - 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 50];
+    let kept: u64 = walk(@mutable buf[..], 43u64, 3u64);
+    transition kept == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

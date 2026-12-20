@@ -1,0 +1,29 @@
+const NO_VAL_ID: u64 = 18446744073709551615u64;
+
+machine find_slot(table: @[u64], len: u64) -> u64
+    requires len <= table.length
+    ensures result == NO_VAL_ID || result < len
+{
+    match len == 0u64 {
+        true -> NO_VAL_ID,
+        false -> 0u64
+    }
+}
+
+public machine read_flag(table: @[u64], len: u64, enabled: bool) -> u64
+    requires len <= table.length
+{
+    let slot: u64 = match enabled {
+        true -> find_slot(table, len),
+        false -> NO_VAL_ID
+    };
+    match slot != NO_VAL_ID {
+        true -> table[slot],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let table: [u64; 2] = [42u64, 9u64];
+    match read_flag(@table[..], 2u64, true) == 42u64 { true -> 42u8, false -> 1u8 }
+}

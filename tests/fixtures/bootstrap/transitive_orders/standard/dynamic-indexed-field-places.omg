@@ -1,0 +1,64 @@
+
+data Inner [copy] {
+    tag: u8;
+    val: u64;
+}
+data Token [copy] {
+    kind: u16;
+    start: u64;
+    inner: Inner;
+}
+data Stream [copy] {
+    tokens: [Token; 8];
+    count: u64;
+}
+
+machine push_tok(s: @mutable Stream, kind: u16, start: u64, tag: u8) -> bool
+requires s.count < 7, start < 1000 terminates? {
+    let next: u64 = s.count + 1;
+    s.tokens[next].kind = kind;
+    s.tokens[next].start = start;
+    s.tokens[next].inner.tag = tag;
+    s.tokens[next].inner.val = (s.tokens[0].start & 255) + start;
+    s.count = next;
+    true
+}
+
+machine patch_at(s: @mutable Stream, idx: u64, kind: u16) terminates? {
+    match idx < 8 {
+        true -> { s.tokens[idx].kind = kind; },
+        _ -> {}
+    };
+}
+
+machine main() -> u8 terminates? {
+    mutable s: Stream;
+    s.count = 0;
+    s.tokens[0].start = 100;
+    s.tokens[0].kind = 7;
+    transition s.count < 7 {
+        true -> step1(@mutable s),
+        _ -> 1
+    }
+    machine step1(s: @mutable Stream) -> u8
+    requires s.count < 7 terminates? {
+        let ok1: bool = push_tok(s, 11, 20, 3);
+        transition s.count < 7 {
+            true -> step2(s, ok1),
+            _ -> 1
+        }
+    }
+    machine step2(s: @mutable Stream, ok1: bool) -> u8
+    requires s.count < 7 terminates? {
+        let ok2: bool = push_tok(s, 22, 30, 9);
+        patch_at(s, 2, 55);
+        transition ok1 && ok2 && s.count == 2 &&
+            s.tokens[1].kind == 11 && s.tokens[1].start == 20 &&
+            s.tokens[1].inner.tag == 3 && s.tokens[1].inner.val == 120 &&
+            s.tokens[2].kind == 55 && s.tokens[2].inner.tag == 9 &&
+            s.tokens[2].inner.val == 130 {
+            true -> 42,
+            _ -> 1
+        }
+    }
+}

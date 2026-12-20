@@ -1,0 +1,41 @@
+
+machine copy_and_index(
+    locals: @[u64],
+    out: @mutable [u64],
+    slots: @mutable [u64],
+    idx: u64
+) -> u64
+    requires locals.length <= out.length && idx <= locals.length
+    requires locals.length == 0u64 || slots.length > 0u64
+    terminates by locals.length - idx {
+    transition idx < locals.length {
+        false -> idx,
+        true -> {
+            out[idx] = locals[idx];
+            copy_and_index(locals, out, slots, idx + 1u64)
+        }
+    }
+}
+
+machine merge_scopes(
+    locals: @[u64],
+    out: @mutable [u64],
+    slots: @mutable [u64]
+) -> u64 {
+    let l_len: u64 = locals.length;
+    transition out.length < l_len || (l_len > 0u64 && slots.length == 0u64) {
+        true -> 0u64,
+        false -> copy_and_index(locals, out, slots, 0u64)
+    }
+}
+
+public machine main() -> u8 {
+    let locals: [u64; 2] = [10u64, 42u64];
+    mutable out: [u64; 2];
+    mutable slots: [u64; 1];
+    let n: u64 = merge_scopes(@locals[..], @mutable out[..], @mutable slots[..]);
+    transition n == 2u64 && out[1] == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

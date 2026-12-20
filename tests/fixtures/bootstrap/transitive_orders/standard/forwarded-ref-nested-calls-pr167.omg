@@ -1,0 +1,26 @@
+machine push_byte(out: @mutable [u8], written: u64, byte: u8) -> u64
+    requires written <= out.length
+    ensures result <= out.length
+{
+    match written < out.length {
+        true -> {
+            out[written] = byte;
+            written + 1u64
+        },
+        false -> written
+    }
+}
+machine write_three(out: @mutable [u8], w: u64) -> u64
+    requires w <= out.length
+    ensures result <= out.length
+{
+    push_byte(out, push_byte(out, push_byte(out, w, 10u8), 20u8), 12u8)
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let w: u64 = write_three(@mutable buf[..], 0u64);
+    match w == 3u64 && buf[0] == 10u8 && buf[1] == 20u8 && buf[2] == 12u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

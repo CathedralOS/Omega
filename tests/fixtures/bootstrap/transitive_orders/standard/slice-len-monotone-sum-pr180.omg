@@ -1,0 +1,29 @@
+
+machine cmp_loop(pool: @[u8], start: u64, text: @[u8], idx: u64) -> bool
+    requires start <= pool.length && text.length <= pool.length - start && idx <= text.length
+    terminates by text.length - idx
+{
+    transition idx < text.length {
+        true -> match pool[start + idx] == text[idx] {
+            true -> cmp_loop(pool, start, text, idx + 1u64),
+            _ -> false
+        },
+        _ -> true
+    }
+}
+machine check_eq(pool: @[u8], start: u64, len: u64, text: @[u8]) -> bool
+    requires start <= pool.length && len <= pool.length - start
+{
+    match text.length == len {
+        true -> cmp_loop(pool, start, text, 0u64),
+        _ -> false
+    }
+}
+public machine main() -> u8 {
+    let pool: @[u8] = "hello_world";
+    let text: @[u8] = "world";
+    match check_eq(pool, 6u64, 5u64, text) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

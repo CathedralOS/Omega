@@ -1,0 +1,36 @@
+public const HEADER_LEN: u64 = 16u64;
+machine decode_tags(encoded: @[u8], tag_count: u64, tag_index: u64) -> u8
+    requires encoded.length >= HEADER_LEN && tag_count == encoded.length - HEADER_LEN && tag_index <= tag_count
+    terminates by tag_count - tag_index
+{
+    transition tag_index < tag_count {
+        true -> {
+            let tag: u8 = encoded[HEADER_LEN + tag_index];
+            match tag == 42u8 {
+                true -> 42u8,
+                _ -> decode_tags(encoded, tag_count, tag_index + 1u64)
+            }
+        },
+        _ -> 0u8
+    }
+}
+machine dispatch(encoded: @[u8], count: u64) -> u8
+    requires encoded.length >= HEADER_LEN && count <= 8u64
+{
+    let expected: u64 = HEADER_LEN + count;
+    match encoded.length < expected {
+        true -> 1u8,
+        _ -> match encoded.length > expected {
+            true -> 2u8,
+            _ -> decode_tags(encoded, count, 0u64)
+        }
+    }
+}
+machine main() -> u8 {
+    let buf: [u8; 18] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        7u8, 42u8
+    ];
+    dispatch(@buf[..], 2u64)
+}

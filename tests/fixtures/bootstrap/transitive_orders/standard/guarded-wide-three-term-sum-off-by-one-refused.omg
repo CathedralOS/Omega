@@ -1,0 +1,9 @@
+
+machine take_wide(v: u64) -> u64 requires v <= 5000000000u64 terminates? { v }
+machine bad(acc: u64, l: u64) -> u64 requires acc <= 5000000000u64, l <= 1000000000u64 terminates? {
+    match acc + 8u64 + l <= 5000000001u64 {
+        true -> take_wide(acc + 8u64 + l),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(4000000000u64, 999999993u64) & 255u64) as u8 }

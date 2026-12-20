@@ -1,0 +1,51 @@
+data Writer {
+    offset: u64;
+}
+
+machine copy_loop(dst: @mutable [u8], dst_off: u64, src: @[u8], idx: u64)
+    requires dst_off <= dst.length
+    requires src.length <= dst.length - dst_off
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[dst_off + idx] = src[idx];
+            copy_loop(dst, dst_off, src, idx + 1u64)
+        },
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine write_chunk(w: @mutable Writer, buf: @mutable [u8], bytes: @[u8]) -> u8 {
+    match w.offset <= buf.length && bytes.length <= buf.length - w.offset {
+        false -> 1u8,
+        true -> {
+            let off: u64 = w.offset;
+            copy_loop(buf, off, bytes, 0u64);
+            w.offset = off + bytes.length;
+            0u8
+        }
+    }
+}
+
+machine skip_two(w: @mutable Writer, buf: @[u8]) -> u8 {
+    match w.offset <= buf.length && 2u64 <= buf.length - w.offset {
+        false -> 1u8,
+        true -> {
+            let off: u64 = w.offset;
+            w.offset = off + 2u64;
+            0u8
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable w: Writer = Writer { offset: 0u64 };
+    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 3] = [10u8, 20u8, 30u8];
+    let s1: u8 = write_chunk(@mutable w, @mutable buf[0..8], @src[0..3]);
+    let s2: u8 = skip_two(@mutable w, @buf[0..8]);
+    match s1 == 0u8 && s2 == 0u8 && w.offset == 5u64 && buf[2] == 30u8 { true -> 42u8, _ -> 1u8 }
+}

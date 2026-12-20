@@ -1,0 +1,46 @@
+machine stride_dfs(stack: @[u64], stack_stride: u64, rem: u64, sp: u64, acc: u64) -> u64
+    requires stack.length <= 16u64
+    requires stack_stride == stack.length + 1u64
+    requires sp <= stack.length
+    requires rem <= 8u64
+    requires acc <= 100u64
+    terminates by stack_stride * rem + sp
+{
+    match sp > 0u64 {
+        true -> match acc <= 90u64 {
+            true -> stride_dfs(stack, stack_stride, rem, sp - 1u64, acc + 3u64),
+            false -> acc
+        },
+        false -> match rem > 0u64 {
+            true -> match acc <= 90u64 {
+                true -> stride_dfs(stack, stack_stride, rem - 1u64, stack.length, acc + 1u64),
+                false -> acc
+            },
+            false -> acc
+        }
+    }
+}
+machine cap_plus_one(cap: u64, rem: u64, sp: u64, acc: u64) -> u64
+    requires cap <= 8u64 && sp <= cap && rem <= 4u64 && acc <= 100u64
+    terminates by (((cap + 1u64) * rem) + sp)
+{
+    match sp > 0u64 {
+        true -> match acc <= 90u64 {
+            true -> cap_plus_one(cap, rem, sp - 1u64, acc + 2u64),
+            false -> acc
+        },
+        false -> match rem > 0u64 {
+            true -> match acc <= 90u64 {
+                true -> cap_plus_one(cap, rem - 1u64, cap, acc + 1u64),
+                false -> acc
+            },
+            false -> acc
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable st: [u64; 3] = [0u64, 0u64, 0u64];
+    let r1: u64 = stride_dfs(@st[0..3], 4u64, 2u64, 1u64, 0u64);
+    let r2: u64 = cap_plus_one(2u64, 2u64, 1u64, 0u64);
+    match r1 == 23u64 && r2 == 12u64 { true -> 42u8, _ -> 1u8 }
+}

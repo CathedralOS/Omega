@@ -1,0 +1,9 @@
+
+data Ws { a: u64; b: u64; }
+machine need_le(x: u64) -> u64 requires x <= 16 { x }
+machine outer(ws: @mutable Ws) -> u64 requires ws.b <= 16 {
+    ws.b = 99u64;
+    let d: u64 = ws.b;
+    need_le(d)
+}
+machine main() -> u8 { mutable ws: Ws; let _: u64 = match ws.b <= 16u64 { true -> outer(@mutable ws), _ -> 0u64 }; 0 }

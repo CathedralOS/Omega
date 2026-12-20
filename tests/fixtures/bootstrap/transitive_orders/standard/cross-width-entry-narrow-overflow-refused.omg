@@ -1,0 +1,5 @@
+
+machine bad(small: u8, big: u64) -> u8
+    requires big > small as u64
+{ small + 1u8 }
+machine main() -> u8 { bad(255u8, 300u64) }

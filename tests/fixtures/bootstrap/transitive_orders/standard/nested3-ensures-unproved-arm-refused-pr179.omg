@@ -1,0 +1,13 @@
+
+data Fam [copy] { member_count: u64; }
+data RowsMeta [copy] { family: Fam; }
+data SetRes [copy] { meta: RowsMeta; }
+machine bad_set(meta: RowsMeta, flag: bool) -> SetRes
+    ensures result.meta.family.member_count == meta.family.member_count
+{
+    match flag {
+        true -> SetRes { meta: meta },
+        false -> SetRes { meta: RowsMeta { family: Fam { member_count: 0u64 } } }
+    }
+}
+public machine main() -> u8 { 42u8 }

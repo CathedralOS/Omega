@@ -1,0 +1,17 @@
+data Roots { marker: u64; }
+machine consume(roots: Roots) -> u8
+    requires roots.marker <= 4294967295u64
+{
+    42u8
+}
+machine seal(roots: Roots) -> u8 {
+    transition roots.marker > 4294967296u64 {
+        true -> 1u8,
+        _ -> consume(roots)
+    }
+}
+public machine main() -> u8 {
+    mutable r: Roots;
+    r.marker = 42u64;
+    seal(r)
+}

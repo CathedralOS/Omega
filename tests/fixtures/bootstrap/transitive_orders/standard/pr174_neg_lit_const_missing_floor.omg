@@ -1,0 +1,10 @@
+
+const ZERO_IDX: u64 = 0u64;
+
+machine read_zero_bad(dist: @[u64], node_count: u64) -> u64
+    requires node_count <= dist.length
+{
+    dist[ZERO_IDX]
+}
+
+public machine main() -> u8 { 0u8 }

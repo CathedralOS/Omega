@@ -1,0 +1,8 @@
+
+machine inc(x: u32) -> u32 {
+    match x == 4294967294u32 {
+        true -> 0u32,
+        false -> x + 1u32
+    }
+}
+machine main() -> u8 { _ = inc(41u32); 0 }

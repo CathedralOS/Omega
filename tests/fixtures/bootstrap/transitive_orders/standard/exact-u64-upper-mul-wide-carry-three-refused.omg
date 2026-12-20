@@ -1,0 +1,15 @@
+
+machine bad_carry(a: u64, b: u64) -> u64 terminates? {
+    let a_lo: u64 = a & 4294967295u64;
+    let a_hi: u64 = a >> 32;
+    let b_lo: u64 = b & 4294967295u64;
+    let b_hi: u64 = b >> 32;
+    let p1: u64 = a_lo * b_hi;
+    let p2: u64 = a_hi * b_lo;
+    let p3: u64 = a_hi * b_hi;
+    p3 + (p1 >> 32) + (p2 >> 32) + 3
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_carry(6, 7);
+    42
+}

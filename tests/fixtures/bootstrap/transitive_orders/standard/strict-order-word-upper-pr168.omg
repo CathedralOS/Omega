@@ -1,0 +1,23 @@
+
+machine insert_at(entries: @mutable [u64], len: u64, val: u64) -> u64
+    requires len < entries.length
+    ensures result <= len + 1u64
+    ensures result <= entries.length
+{
+    match val == 0u64 {
+        true -> len,
+        false -> {
+            entries[len] = val;
+            len + 1u64
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let n: u64 = insert_at(@mutable buf[..], 0u64, 41u64);
+    match n == 1u64 && buf[0] == 41u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,27 @@
+
+const LIMIT: u64 = 100u64;
+
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine valid_span(s: Span) -> bool
+    requires s.start <= LIMIT
+    ensures !result || s.count <= LIMIT - s.start
+    reaches none
+{
+    s.count <= LIMIT - s.start
+}
+
+machine span_end_bad(s: Span) -> u64
+    requires s.start <= LIMIT
+    reaches none
+{
+    match valid_span(s) {
+        false -> s.start + s.count,
+        true -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

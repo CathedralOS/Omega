@@ -1,0 +1,11 @@
+machine skip_no_lower(pos: u64, lim: u64) -> u64 requires pos <= lim ensures result <= lim { pos }
+machine bad(pos: u64, lim: u64) -> u64 requires pos <= lim terminates by lim - pos {
+    transition pos < lim {
+        false -> pos,
+        true -> {
+            let after: u64 = skip_no_lower(pos + 1u64, lim);
+            transition after < lim { true -> bad(after + 1u64, lim), _ -> after }
+        }
+    }
+}
+machine main() -> u8 { let _r: u64 = bad(0u64, 2u64); 42 }

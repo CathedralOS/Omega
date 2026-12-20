@@ -1,0 +1,29 @@
+
+data Out { tag: u8; }
+
+machine scan_punct(src: @[u8], idx: u64, out: @mutable Out) -> u8
+requires idx < src.length terminates? {
+    let b: u8 = src[idx];
+    transition b {
+        43 -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) {
+            true -> suffix(src, idx, out),
+            _ -> single(out)
+        },
+        _ -> 0
+    }
+    machine suffix(src: @[u8], idx: u64, out: @mutable Out) -> u8
+    requires idx < src.length, idx + 1 < src.length terminates? {
+        out.tag = src[idx + 1];
+        42
+    }
+    machine single(out: @mutable Out) -> u8 terminates? {
+        out.tag = 1;
+        7
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable out: Out;
+    let r: u8 = scan_punct("+%", 0, @mutable out);
+    transition r == 42 && out.tag == 37 { true -> 42, _ -> 1 }
+}

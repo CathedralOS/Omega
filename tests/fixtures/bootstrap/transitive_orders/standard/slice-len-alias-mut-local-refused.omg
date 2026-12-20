@@ -1,0 +1,6 @@
+machine copy_eq(dst: @mutable [u8], src: @[u8]) -> u64 requires dst.length == src.length { src.length }
+machine bad(buf: @mutable [u8], chunk: @[u8]) -> u64 requires chunk.length <= buf.length {
+    mutable c_len: u64 = chunk.length;
+    copy_eq(@mutable buf[0u64..c_len], chunk)
+}
+machine main() -> u8 { 42u8 }

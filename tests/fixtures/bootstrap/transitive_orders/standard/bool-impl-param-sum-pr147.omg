@@ -1,0 +1,27 @@
+data CallArgs { rows: [u64; 16]; }
+data Prog { arguments: CallArgs; }
+data Op { start: u64; count: u64; }
+machine contains_args(table: @CallArgs, start: u64, count: u64) -> bool
+    ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
+{
+    transition {
+        start > table.rows.length || count > table.rows.length - start -> false,
+        _ -> true
+    }
+}
+machine slice_len(prog: @Prog, op: @Op) -> u64 {
+    transition {
+        !contains_args(@prog.arguments, op.start, op.count) -> 0u64,
+        _ -> {
+            let args: @[u64] = @prog.arguments.rows[op.start..op.start + op.count];
+            args.length
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable p: Prog;
+    mutable op: Op;
+    op.start = 2u64;
+    op.count = 3u64;
+    match slice_len(@p, @op) == 3u64 { true -> 42u8, _ -> 1u8 }
+}

@@ -1,0 +1,16 @@
+machine read_bad(
+    placed: @[u64],
+    use_common: bool,
+    start: u64,
+    count: u64,
+    pos: u64
+) -> u64
+    requires !use_common || (start <= placed.length && count <= placed.length - start)
+{
+    match pos < count {
+        true -> placed[start + pos],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

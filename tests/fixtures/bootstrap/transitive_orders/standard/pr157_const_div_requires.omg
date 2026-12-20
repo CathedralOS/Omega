@@ -1,0 +1,10 @@
+machine scaled_budget(rows: @[u64]) -> u64
+    requires rows.length <= 18446744073709551615u64 / 64u64
+{
+    rows.length * 64u64
+}
+
+public machine main() -> u8 {
+    let data: [u64; 2] = [10u64, 20u64];
+    match scaled_budget(@data[0..2]) == 128u64 { true -> 42u8, _ -> 1u8 }
+}

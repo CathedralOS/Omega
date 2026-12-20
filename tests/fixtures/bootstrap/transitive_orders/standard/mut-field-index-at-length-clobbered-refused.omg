@@ -1,0 +1,14 @@
+
+data Work { len: u64; }
+machine bad_index(ws: @mutable Work, out: @[u8]) -> u8 {
+    mutable r: u8 = 0u8;
+    match ws.len < out.length {
+        true -> {
+            ws.len = 999u64;
+            r = out[ws.len];
+        },
+        _ -> {}
+    };
+    r
+}
+machine main() -> u8 { mutable w: Work; let b: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _: u8 = bad_index(@mutable w, @b[0..4]); 0 }

@@ -1,0 +1,6 @@
+machine need_lt(a: u64, b: u64) -> u64 requires a < b { a }
+machine bad(n: u64, h: u64) -> u64 requires n > 0u64 {
+    mutable m: u64 = n;
+    match m > 0u64 { true -> { let s: u64 = h % m; m = 0u64; need_lt(s, m) }, false -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

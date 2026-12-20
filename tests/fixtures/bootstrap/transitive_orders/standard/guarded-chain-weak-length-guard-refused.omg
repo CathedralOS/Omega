@@ -1,0 +1,8 @@
+machine bad(text: @[u8]) -> bool {
+    match {
+        text.length < 1u64 -> false,
+        text[1u64] == 48u8 -> true,
+        _ -> false
+    }
+}
+machine main() -> u8 { let b: [u8; 2] = [48u8, 49u8]; match bad(@b[..]) { true -> 42, _ -> 1 } }

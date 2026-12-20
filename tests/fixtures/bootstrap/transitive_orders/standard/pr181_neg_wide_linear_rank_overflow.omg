@@ -1,0 +1,19 @@
+
+const OVERFLOW_BUDGET: u64 = 4611686018427387904u64;
+
+machine step_wide(rem: u64, acc: u64) -> u64
+    requires rem <= OVERFLOW_BUDGET
+    terminates by rem * 4u64 + 3u64
+{
+    match rem == 0u64 {
+        true -> acc,
+        false -> step_wide(rem - 1u64, acc +% 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    match step_wide(1u64, 0u64) == 1u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

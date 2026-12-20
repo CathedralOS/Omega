@@ -1,0 +1,9 @@
+machine bad(raw: u64, x: u64) -> u8
+    requires x < 100u64
+{
+    match raw {
+        x + 1u64 -> 1u8,
+        _ -> 2u8
+    }
+}
+public machine main() -> u8 { 42u8 }

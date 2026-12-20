@@ -1,0 +1,73 @@
+
+const MAX_ROWS: u64 = 64u64;
+const EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+machine find_step(xs: @[u64], pos: u64, count: u64, needle: u64) -> u64
+    reaches none
+    requires count <= MAX_ROWS
+    requires count <= xs.length
+    requires pos <= count
+    ensures result <= MAX_ROWS || result == EMPTY_SLOT
+    terminates by count - pos
+{
+    transition pos == count {
+        true -> EMPTY_SLOT,
+        false -> match xs[pos] == needle {
+            true -> pos,
+            false -> find_step(xs, pos + 1u64, count, needle)
+        }
+    }
+}
+
+machine find_wrapper(xs: @[u64], count: u64, needle: u64) -> u64
+    reaches none
+    requires count <= MAX_ROWS
+    requires count <= xs.length
+    ensures result == EMPTY_SLOT || result <= MAX_ROWS
+{
+    find_step(xs, 0u64, count, needle)
+}
+
+machine align_up_16(value: u64) -> u64
+    reaches none
+    requires value <= 1000u64
+    ensures result >= value && result <= value + 16u64
+{
+    let rem: u64 = value % 16u64;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (16u64 - rem)
+    }
+}
+
+machine strict_bump(value: u64) -> u64
+    reaches none
+    requires value <= 1000u64
+    ensures result < value + 16u64
+{
+    value + 15u64
+}
+
+machine need_le_wide(n: u64) -> u64
+    reaches none
+    requires n <= 2147483764u64
+{
+    n
+}
+
+machine main() -> u8 reaches none {
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let p1: u64 = find_wrapper(@arr[0..4], 4u64, 30u64);
+    let p2: u64 = find_wrapper(@arr[0..4], 4u64, 99u64);
+    let checked: u64 = match p1 == EMPTY_SLOT {
+        true -> 0u64,
+        false -> p1 + 1u64
+    };
+    let a1: u64 = need_le_wide(align_up_16(100u64));
+    let a2: u64 = align_up_16(32u64);
+    let sb: u64 = strict_bump(10u64);
+    match checked == 3u64 && p2 == EMPTY_SLOT && a1 == 112u64 && a2 == 32u64 && sb == 25u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

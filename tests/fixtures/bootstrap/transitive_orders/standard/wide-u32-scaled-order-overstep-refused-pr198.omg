@@ -1,0 +1,14 @@
+
+machine formal_step(count: u64, index: u64, start: u64) -> u64
+    requires count <= 4294967295u64
+    requires index <= count
+    requires start <= index * 4294967295u64
+    terminates by count - index
+{
+    transition index == count {
+        true -> start,
+        false -> formal_step(count, index + 1u64, start + 4294967296u64)
+    }
+}
+
+public machine main() -> u8 { 42u8 }

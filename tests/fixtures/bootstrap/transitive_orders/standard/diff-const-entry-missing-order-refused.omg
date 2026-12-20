@@ -1,0 +1,4 @@
+
+machine callee(lo: u64, hi: u64) -> u64 requires lo <= hi, hi - lo <= 64u64 { hi - lo }
+machine bad(lo: u64, hi: u64) -> u64 requires hi <= 64u64 { callee(lo, hi) }
+machine main() -> u8 { _ = bad(10u64, 5u64); 0 }

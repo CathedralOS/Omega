@@ -1,0 +1,13 @@
+machine main() -> u8 { 42u8 }
+data CountRec [copy] { count: u64; }
+machine scan_slice(rows: @mutable [u64]) -> CountRec
+    ensures result.count <= rows.length
+{
+    CountRec { count: rows.length }
+}
+machine bad(rows: @mutable [u64], len: u64) -> CountRec
+    requires len <= rows.length, len > 0u64
+    ensures result.count < len
+{
+    scan_slice(@mutable rows[0..len])
+}

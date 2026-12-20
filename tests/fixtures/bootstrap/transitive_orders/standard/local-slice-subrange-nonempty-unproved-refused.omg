@@ -1,0 +1,11 @@
+machine main() -> u8 { 42u8 }
+data Stream [copy] { kinds: [u8; 8]; token_len: u64; }
+machine need_nonempty(kinds: @[u8]) -> u64
+    requires kinds.length > 0u64
+{ kinds.length }
+machine bad(stream: @Stream, end: u64) -> u64
+    requires end <= stream.token_len && stream.token_len <= 8u64
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    need_nonempty(kinds)
+}

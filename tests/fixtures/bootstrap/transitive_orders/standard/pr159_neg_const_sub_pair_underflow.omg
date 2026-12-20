@@ -1,0 +1,15 @@
+
+machine bad_const_sub(a: u64, b: u64) -> u64
+    requires a <= 10u64 && b <= 10u64
+    terminates by 16u64 - a - b
+{
+    match a < 10u64 {
+        false -> 0u64,
+        true -> bad_const_sub(a + 1u64, b)
+    }
+}
+
+public machine main() -> u8 {
+    let x: u64 = bad_const_sub(0u64, 0u64);
+    match x == 0u64 { true -> 42u8, false -> 1u8 }
+}

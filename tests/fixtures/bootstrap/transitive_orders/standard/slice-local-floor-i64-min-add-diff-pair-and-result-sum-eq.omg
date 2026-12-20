@@ -1,0 +1,80 @@
+
+machine local_floor_head(keys: @mutable [u32], count: u64) -> u32 {
+    let limit: u64 = match count <= keys.length {
+        true -> count,
+        false -> keys.length
+    };
+    transition limit <= 1u64 {
+        true -> 0u32,
+        false -> keys[0u64]
+    }
+}
+machine param_floor_head(keys: @[u32], limit: u64) -> u32
+    requires limit <= keys.length
+{
+    transition limit <= 1u64 {
+        true -> 0u32,
+        false -> keys[0u64]
+    }
+}
+machine safe_add_nonpos(left: i64, right: i64) -> i64 {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    match right > 0i64 {
+        true -> 0i64,
+        false -> match left >= min_i64 - right {
+            true -> left + right,
+            false -> 0i64
+        }
+    }
+}
+machine merge_steps(a: @[u8], d_idx: u64, d_len: u64, b: @[u8], r_idx: u64, r_len: u64) -> u64
+    requires d_idx <= d_len && d_len <= a.length && d_len <= 64u64
+    requires r_idx <= r_len && r_len <= b.length && r_len <= 64u64
+    terminates by d_len - d_idx + (r_len - r_idx)
+{
+    transition d_idx < d_len && r_idx < r_len {
+        true -> match a[d_idx] == b[r_idx] {
+            true -> merge_steps(a, d_idx + 1u64, d_len, b, r_idx + 1u64, r_len),
+            false -> match a[d_idx] < b[r_idx] {
+                true -> merge_steps(a, d_idx + 1u64, d_len, b, r_idx, r_len),
+                false -> merge_steps(a, d_idx, d_len, b, r_idx + 1u64, r_len)
+            }
+        },
+        false -> (d_len - d_idx) + (r_len - r_idx)
+    }
+}
+machine append_step(dst: @mutable [u64], add: @[u64], base: u64, idx: u64) -> u64
+    requires base <= dst.length && add.length <= dst.length - base && idx <= add.length
+    ensures result == base + add.length
+    terminates by add.length - idx
+{
+    match idx >= add.length {
+        true -> base + add.length,
+        false -> {
+            dst[base + idx] = add[idx];
+            append_step(dst, add, base, idx + 1u64)
+        }
+    }
+}
+machine append_wrap(dst: @mutable [u64], base: u64, add: @[u64]) -> u64
+    requires base <= dst.length && add.length <= dst.length - base
+    ensures result == base + add.length
+{
+    append_step(dst, add, base, 0u64)
+}
+machine main() -> u8 {
+    mutable keys: [u32; 3];
+    keys[0u64] = 17u32;
+    let h1: u32 = local_floor_head(@mutable keys[..], 5u64);
+    let h2: u32 = param_floor_head(@keys[..], 2u64);
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    let s1: i64 = safe_add_nonpos(min_i64, 0i64);
+    let rem: u64 = merge_steps("ace", 0u64, 3u64, "bcde", 0u64, 4u64);
+    mutable dst: [u64; 5];
+    let add: [u64; 2] = [10u64, 20u64];
+    let n: u64 = append_wrap(@mutable dst[..], 2u64, @add[..]);
+    match h1 == 17u32 && h2 == 17u32 && s1 == min_i64 && rem == 0u64 && n == 4u64 && dst[2u64] == 10u64 && dst[3u64] == 20u64 {
+        true -> 42u8,
+        false -> 7u8
+    }
+}

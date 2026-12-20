@@ -1,0 +1,8 @@
+machine main() -> u8 { 42u8 }
+data OutputCounts [copy] { written_count: u64; }
+machine inner(counts: OutputCounts, cap: u64) -> u64
+    requires counts.written_count <= cap
+{ counts.written_count }
+machine bad(counts: OutputCounts, cap: u64) -> u64 {
+    inner(counts, cap)
+}

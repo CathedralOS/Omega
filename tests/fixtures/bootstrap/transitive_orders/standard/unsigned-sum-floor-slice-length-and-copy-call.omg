@@ -1,0 +1,44 @@
+
+machine get_cnt(x: u64) -> u64
+    ensures result <= 9u64
+    terminates?
+{
+    match x <= 9u64 { true -> x, _ -> 9u64 }
+}
+machine copy_head(out: @mutable [u8])
+    requires out.length >= 16u64
+    terminates?
+{
+    out[0u64] = 40u8;
+    out[15u64] = 2u8;
+}
+machine write_indirect(x: u64, out: @mutable [u8]) -> u64 terminates? {
+    let count: u64 = get_cnt(x);
+    let total: u64 = 16u64 + count;
+    match out.length >= total {
+        true -> {
+            copy_head(out);
+            total
+        },
+        _ -> 0u64
+    }
+}
+machine write_direct(x: u64, out: @mutable [u8]) -> u64 terminates? {
+    let count: u64 = get_cnt(x);
+    match out.length >= 16u64 + count {
+        true -> {
+            out[8u64] = 7u8;
+            16u64 + count
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? {
+    mutable b: [u8; 32];
+    let n1: u64 = write_indirect(3u64, @mutable b[..]);
+    let n2: u64 = write_direct(4u64, @mutable b[..]);
+    match n1 == 19u64 && n2 == 20u64 && b[0u64] == 40u8 && b[8u64] == 7u8 && b[15u64] == 2u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

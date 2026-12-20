@@ -1,0 +1,16 @@
+machine main() -> u8 { 42u8 }
+machine need_lt(a: u64, b: u64) -> u64 requires a < b { b - a }
+machine bad(idx: u64, lim0: u64) -> u64 {
+    mutable lim: u64 = lim0;
+    transition lim >= 2u64 {
+        true -> {
+            let cap: u64 = lim - 2u64;
+            lim = 0u64;
+            transition idx <= cap {
+                true -> need_lt(idx, lim),
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}

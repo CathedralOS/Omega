@@ -1,0 +1,45 @@
+data State { a: u64; b: u64; c: u64; }
+data Req { flag: bool; a: u64; b: u64; }
+machine touch_c(s: @mutable State) { s.c = 7u64; }
+machine reset_state(s: @mutable State)
+ensures s.a == 0u64 && s.b <= 4u64 {
+    s.a = 0u64;
+    s.b = 3u64;
+    touch_c(s);
+}
+machine skip_header(buf: @[u8], pos: u64, l: u64) -> u64
+requires pos < 1000u64, pos + 4u64 <= buf.length {
+    let next: u64 = pos + 4u64;
+    let mid: u64 = pos + 2u64;
+    let rem_mid: u64 = buf.length - mid;
+    transition l <= 1000u64 && l <= buf.length - next && rem_mid >= 2u64 {
+        true -> (next + l),
+        _ -> 0u64
+    }
+}
+machine validate_req(req: @Req) -> u8 {
+    transition {
+        req.flag -> 1,
+        req.a > 10u64 || req.b > 20u64 -> 2,
+        _ -> accept_req(req)
+    }
+    machine accept_req(r: @Req) -> u8
+    requires r.a <= 10u64, r.b <= 20u64 {
+        let sum: u64 = r.a + r.b;
+        transition sum == 15u64 { true -> 42, _ -> 3 }
+    }
+}
+machine main() -> u8 {
+    mutable s: State;
+    s.a = 9u64; s.b = 9u64; s.c = 0u64;
+    reset_state(@mutable s);
+    let buf: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    let end: u64 = skip_header(@buf[0..8], 1u64, 2u64);
+    mutable req: Req;
+    req.flag = false; req.a = 5u64; req.b = 10u64;
+    let ok: u8 = validate_req(@req);
+    transition s.a == 0u64 && s.b == 3u64 && s.c == 7u64 && end == 7u64 && ok == 42 {
+        true -> 42,
+        _ -> 1
+    }
+}

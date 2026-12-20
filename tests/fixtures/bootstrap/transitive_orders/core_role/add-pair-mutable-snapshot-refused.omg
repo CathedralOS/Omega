@@ -1,0 +1,18 @@
+machine main() -> u8 { 42u8 }
+machine need_le(x: u64, y: u64) -> u64 requires x <= y { x }
+machine bad(init: u64, idx: u64) -> u64
+    requires init <= 10u64 && idx <= 10u64
+{
+    mutable kept: u64 = init;
+    match kept <= 10u64 {
+        true -> {
+            let s: u64 = kept + 1u64;
+            kept = 0u64;
+            match kept <= idx {
+                true -> need_le(s, idx + 1u64),
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}

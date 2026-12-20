@@ -1,0 +1,13 @@
+
+machine accept_cap(n: u64) -> u64
+    requires n <= 100
+{
+    n
+}
+machine bad(start: u64, len: u64) -> u64 {
+    match start <= 101 && len <= 101 - start {
+        true -> accept_cap(start + len),
+        _ -> 0
+    }
+}
+machine main() -> u8 { let _: u64 = bad(50, 50); 0 }

@@ -1,0 +1,16 @@
+asm machine bad_simd_read(
+    out: @write [u8; 16],
+    write_in: @write [u8; 16],
+    right: @[u8; 16]
+) {
+    vpor $out, write_in, right;
+    ret;
+}
+
+public machine main() -> u8 {
+    let right: [u8; 16] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable a: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable b: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    bad_simd_read(@write a, @write b, @right);
+    42u8
+}

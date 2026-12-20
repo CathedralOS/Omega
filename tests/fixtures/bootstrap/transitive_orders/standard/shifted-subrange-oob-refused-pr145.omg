@@ -1,0 +1,7 @@
+machine bad_sub(buf: @[u8], off: u64) -> u8
+    requires off <= buf.length && buf.length - off >= 6u64
+{
+    let sub: @[u8] = @buf[(off + 2u64)..(off + 6u64)];
+    sub[4u64]
+}
+machine main() -> u8 { 42u8 }

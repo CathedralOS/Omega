@@ -1,0 +1,13 @@
+machine bad_quad(pushes: u64, edges: u64, depth: u64, phase: u64) -> u64
+    requires pushes <= 2u64 && edges <= 4u64 && depth <= 3u64 && phase <= 2u64
+    terminates by 4294967296u64 * pushes + 4u64 * edges + 2u64 * depth + phase
+{
+    match depth == 0u64 {
+        true -> 0u64,
+        false -> bad_quad(pushes, edges, depth - 1u64, 2u64)
+    }
+}
+public machine main() -> u8 {
+    let r: u64 = bad_quad(0u64, 0u64, 2u64, 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}

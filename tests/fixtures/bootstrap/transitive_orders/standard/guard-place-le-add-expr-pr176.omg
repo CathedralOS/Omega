@@ -1,0 +1,20 @@
+
+public data Step [copy] {
+    len: u64;
+}
+machine accept_step(step: Step, limit: u64) -> u8
+    requires step.len <= limit
+{
+    42u8
+}
+public machine check_step(step: Step, idx: u64) -> u8
+    requires idx < 100u64
+{
+    match step.len <= idx + 1u64 {
+        true -> accept_step(step, idx + 1u64),
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    check_step(Step { len: 3u64 }, 2u64)
+}

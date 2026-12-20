@@ -1,0 +1,9 @@
+machine main() -> u8 { 42u8 }
+machine bad(x: i32) -> i32
+    ensures result >= -10i32 && result <= 10i32
+{
+    transition x >= -10i32 && x <= 11i32 {
+        true -> x,
+        false -> 0i32
+    }
+}

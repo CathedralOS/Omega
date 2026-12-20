@@ -1,0 +1,7 @@
+public const HEADER_LEN: u64 = 16u64;
+machine bad_decode(encoded: @[u8], tag_count: u64, tag_index: u64) -> u8
+    requires encoded.length >= HEADER_LEN && tag_count == encoded.length - HEADER_LEN && tag_index <= tag_count
+{
+    encoded[HEADER_LEN + tag_index]
+}
+machine main() -> u8 { 42u8 }

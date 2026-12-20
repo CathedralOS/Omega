@@ -1,0 +1,7 @@
+machine bad(nodes: @[u64], idx: u32) -> u64
+    requires (idx as u64) < nodes.length
+{
+    mutable cur: u64 = idx as u64;
+    nodes[cur]
+}
+machine main() -> u8 reaches none { 42u8 }

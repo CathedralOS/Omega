@@ -1,0 +1,4 @@
+
+use consts.omg as c;
+machine need_cap(buf: @[u32]) -> u64 requires |c|::CAP <= buf.length { buf.length }
+machine main() -> u8 { mutable b: [u32; 255]; let _: u64 = need_cap(@b[..]); 0 }

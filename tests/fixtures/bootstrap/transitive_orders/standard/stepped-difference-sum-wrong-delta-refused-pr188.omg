@@ -1,0 +1,14 @@
+
+machine merge_bad(a: @[u8], b: @[u8], i: u64, j: u64, rem: u64) -> u64
+    requires i <= a.length
+    requires j <= b.length
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+{
+    match i < a.length && rem >= 2u64 {
+        true -> merge_bad(a, b, i + 1u64, j, rem - 2u64),
+        false -> rem
+    }
+}
+
+public machine main() -> u8 { 42u8 }

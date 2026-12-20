@@ -1,0 +1,5 @@
+machine bad(buf: @[u8], p: u64, lit: @[u8]) -> u64
+requires p <= buf.length {
+    p + lit.length
+}
+machine main() -> u8 { _ = bad("abcd", 1, "xy"); 0 }

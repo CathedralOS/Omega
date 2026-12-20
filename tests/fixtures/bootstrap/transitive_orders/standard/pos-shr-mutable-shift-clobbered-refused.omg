@@ -1,0 +1,11 @@
+machine main() -> u8 { 42u8 }
+machine bad(x: u64, imm: u64) -> i64 {
+    mutable s: u64 = imm;
+    transition s >= 1u64 && s <= 63u64 {
+        true -> {
+            s = 0u64;
+            (x >> s) as i64
+        },
+        false -> 0i64
+    }
+}

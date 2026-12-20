@@ -1,0 +1,4 @@
+machine bad(lo: u64, hi: u64) -> u64 requires lo <= hi terminates by hi - lo {
+    match lo > 0u64 && lo < hi { true -> bad(lo - 1u64, hi - 1u64), false -> lo }
+}
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,66 @@
+
+machine need_wide_window(cmin: i64, cmax: i64) -> i64
+    requires cmin >= -2147483648i64 && cmin <= 4294967295i64 && cmax >= -2147483648i64 && cmax <= 4294967295i64
+{
+    cmax - cmin
+}
+
+machine transitive_wide_caller(cmin: i64, cmax: i64) -> i64 {
+    match cmin > cmax || cmin < -2147483648i64 || cmax > 4294967295i64 {
+        true -> 0i64,
+        _ -> need_wide_window(cmin, cmax)
+    }
+}
+
+machine pow2_loop(k: u64, acc: i64) -> i64
+    requires k <= 62u64 && acc >= 1i64 && acc <= 4611686018427387904i64
+    terminates by k
+{
+    transition k == 0u64 {
+        true -> acc,
+        false -> {
+            transition acc <= 2305843009213693952i64 {
+                true -> pow2_loop(k - 1u64, acc * 2i64),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine asym_mul(mapped: i64, scale: i64) -> i64 {
+    match mapped < -2147483648i64 || mapped > 4294967295i64 || scale < -2147483647i64 || scale > 2147483647i64 {
+        true -> 0i64,
+        _ -> mapped * scale
+    }
+}
+
+machine shl_floor_div(mapped: i64, shift: i64) -> i64
+    requires mapped >= -1000000000000i64 && mapped <= 1000000000000i64
+{
+    match shift < 0i64 || shift >= 32i64 {
+        true -> 0i64,
+        _ -> {
+            let div: i64 = (1u64 << (shift as u32)) as i64;
+            match mapped < 0i64 && (mapped % div) != 0i64 {
+                true -> (mapped / div) - 1i64,
+                _ -> mapped / div
+            }
+        }
+    }
+}
+
+machine half_minus_one(v: i64) -> i64 {
+    (v / 2i64) - 1i64
+}
+
+machine main() -> u8 {
+    let a: i64 = transitive_wide_caller(-10i64, 32i64);
+    let b: i64 = pow2_loop(5u64, 1i64);
+    let c: i64 = asym_mul(21i64, 2i64);
+    let d: i64 = shl_floor_div(-5i64, 1i64);
+    let e: i64 = half_minus_one(86i64);
+    match a == 42i64 && b == 32i64 && c == 42i64 && d == -3i64 && e == 42i64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

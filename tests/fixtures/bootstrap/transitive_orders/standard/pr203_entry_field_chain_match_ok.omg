@@ -1,0 +1,23 @@
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+machine accept_next(limit: u64, value: u64) -> u64
+    requires value <= limit {
+    value
+}
+machine step_span(visible: Span, index: u64, pick_index: bool) -> u64
+    requires visible.start <= visible.end
+    requires visible.end <= index
+    requires index < 100u64 {
+    let chosen: u64 = match pick_index {
+        true -> index,
+        false -> visible.start
+    };
+    accept_next(index + 1u64, chosen)
+}
+public machine main() -> u8 {
+    let s: Span = Span { start: 40u64, end: 41u64 };
+    let v: u64 = step_span(s, 42u64, true);
+    match v == 42u64 { true -> 42u8, false -> 1u8 }
+}

@@ -1,0 +1,10 @@
+[
+  {
+    "name": "app",
+    "entry": "u1.omg",
+    "files": [
+      "u0.omg",
+      "u1.omg"
+    ]
+  }
+]

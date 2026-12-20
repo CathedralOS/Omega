@@ -1,0 +1,17 @@
+
+machine read_rotated_bad(
+    walk: @[u64],
+    start: u64,
+    cycle_len: u64,
+    rot: u64,
+    idx: u64
+) -> u64
+    requires cycle_len > 0u64 && cycle_len <= 1000u64
+    requires start <= walk.length && start <= 1000u64
+    requires rot < cycle_len && idx < cycle_len
+{
+    let src_off: u64 = (rot + idx) % cycle_len;
+    walk[start + src_off]
+}
+
+public machine main() -> u8 { 0u8 }

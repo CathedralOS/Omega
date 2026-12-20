@@ -1,0 +1,3 @@
+data R [copy] { token: u32; }
+const C: R = R { token: 1u32 };
+machine main() -> u8 reaches none { let _x: u32 = C.missing; 42u8 }

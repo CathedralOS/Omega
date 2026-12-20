@@ -1,0 +1,122 @@
+
+const STATUS_OK: u8 = 0u8;
+const STATUS_MISSING: u8 = 1u8;
+const STATUS_READY: u8 = 2u8;
+const STATUS_FAIL: u8 = 9u8;
+
+data RejoinRes [copy] {
+    status: u8;
+    matched_index: u64;
+}
+data CountRes [copy] {
+    count: u64;
+    index: u64;
+}
+data FlagRes [copy] {
+    flag: bool;
+    index: u64;
+}
+
+machine scan_rejoin(
+    rows: @[u64],
+    target: u64,
+    idx: u64,
+    found: bool,
+    found_idx: u64
+) -> RejoinRes
+    reaches none
+    requires idx <= rows.length
+    requires !found || found_idx < rows.length
+    ensures result.status != STATUS_OK || result.matched_index < rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> match found {
+            true -> RejoinRes { status: STATUS_OK, matched_index: found_idx },
+            false -> RejoinRes { status: STATUS_MISSING, matched_index: 0u64 }
+        },
+        true -> match rows[idx] == target {
+            true -> scan_rejoin(rows, target, idx + 1u64, true, idx),
+            false -> scan_rejoin(rows, target, idx + 1u64, found, found_idx)
+        }
+    }
+}
+
+machine wrapper_rejoin(rows: @[u64], target: u64) -> RejoinRes
+    reaches none
+    ensures result.status != STATUS_OK || result.matched_index < rows.length
+{
+    let r: RejoinRes = scan_rejoin(rows, target, 0u64, false, 0u64);
+    match r.status != STATUS_OK {
+        true -> r,
+        false -> {
+            let v: u64 = rows[r.matched_index];
+            match v == target {
+                true -> r,
+                false -> RejoinRes { status: STATUS_MISSING, matched_index: 0u64 }
+            }
+        }
+    }
+}
+
+machine find_nonzero_count(rows: @[u64]) -> CountRes
+    reaches none
+    ensures result.count == 0u64 || result.index < rows.length
+{
+    match rows.length > 0u64 {
+        true -> CountRes { count: 1u64, index: 0u64 },
+        false -> CountRes { count: 0u64, index: 0u64 }
+    }
+}
+
+machine find_ready_status(rows: @[u64]) -> RejoinRes
+    reaches none
+    ensures result.status != STATUS_READY || result.matched_index < rows.length
+{
+    match rows.length > 1u64 {
+        true -> RejoinRes { status: STATUS_READY, matched_index: 1u64 },
+        false -> RejoinRes { status: STATUS_FAIL, matched_index: 0u64 }
+    }
+}
+
+machine find_flag_ne(rows: @[u64]) -> FlagRes
+    reaches none
+    ensures result.flag != true || result.index < rows.length
+{
+    match rows.length > 0u64 {
+        true -> FlagRes { flag: true, index: 0u64 },
+        false -> FlagRes { flag: false, index: 0u64 }
+    }
+}
+
+machine main() -> u8 reaches none {
+    let rows: [u64; 3] = [10u64, 20u64, 12u64];
+    let r1: RejoinRes = wrapper_rejoin(@rows[..], 12u64);
+    let v1: u64 = match r1.status != STATUS_OK {
+        true -> 0u64,
+        false -> rows[r1.matched_index]
+    };
+    let r2: CountRes = find_nonzero_count(@rows[..]);
+    let v2: u64 = match r2.count > 0u64 {
+        true -> rows[r2.index],
+        false -> 0u64
+    };
+    let v2b: u64 = match r2.count != 0u64 {
+        true -> rows[r2.index],
+        false -> 0u64
+    };
+    let r3: RejoinRes = find_ready_status(@rows[..]);
+    let v3: u64 = match r3.status == STATUS_READY {
+        true -> rows[r3.matched_index],
+        false -> 0u64
+    };
+    let r4: FlagRes = find_flag_ne(@rows[..]);
+    let v4: u64 = match r4.flag {
+        true -> rows[r4.index],
+        false -> 0u64
+    };
+    match v1 == 12u64 && v2 == 10u64 && v2b == 10u64 && v3 == 20u64 && v4 == 10u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,39 @@
+
+const MAX_P: u8 = 4u8;
+
+data NameTable [copy] {
+    names: [u64; 4];
+}
+
+machine step_pass(pass: u8, acc: u64) -> u64
+    requires pass <= MAX_P + 1u8
+    terminates by MAX_P + 1u8 - pass
+{
+    match pass <= MAX_P && acc < 1000u64 {
+        true -> step_pass(pass + 1u8, acc + 6u64),
+        false -> acc
+    }
+}
+
+machine scan_table(table: @mutable NameTable, slot: u64, acc: u64) -> u64
+    requires slot <= table.names.length
+    terminates by table.names.length - slot
+{
+    match slot < table.names.length && acc < 1000u64 {
+        true -> {
+            table.names[slot] = slot + 1u64;
+            scan_table(table, slot + 1u64, acc + 3u64)
+        },
+        false -> acc
+    }
+}
+
+public machine main() -> u8 {
+    mutable t: NameTable = NameTable { names: [0u64, 0u64, 0u64, 0u64] };
+    let a: u64 = step_pass(0u8, 0u64);
+    let b: u64 = scan_table(@mutable t, 0u64, 0u64);
+    match a == 30u64 && b == 12u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

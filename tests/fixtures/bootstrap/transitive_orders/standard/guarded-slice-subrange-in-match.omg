@@ -1,0 +1,25 @@
+machine sum_slice(s: @[u8]) -> u64 {
+    transition s.length == 2 { true -> (s[0] as u64) + (s[1] as u64), _ -> 0 }
+}
+machine copy_first(dst: @mutable [u8; 4], s: @[u8]) {
+    transition s.length > 0 { true -> { dst[0] = s[0]; }, _ -> {} }
+}
+machine take_sub(src: @[u8], lim: u64, a: u32, b: u32, out: @mutable [u8; 4]) -> u64 {
+    let ns: u64 = a as u64;
+    let nl: u64 = b as u64;
+    let ne: u64 = match lim <= src.length && ns <= lim && nl <= lim - ns { true -> ns + nl, _ -> 0 };
+    match lim <= src.length && ns <= ne && ne <= src.length && nl > 0 {
+        true -> copy_first(out, @src[ns..ne]),
+        _ -> copy_first(out, "?")
+    };
+    match ns <= ne && ne <= src.length {
+        true -> sum_slice(@src[ns..ne]),
+        _ -> 0
+    }
+}
+machine main() -> u8 {
+    let data: [u8; 4] = [5, 20, 22, 9];
+    mutable out: [u8; 4];
+    let s: u64 = take_sub(@data[..], 4, 1, 2, @mutable out);
+    transition s == 42 && out[0] == 20 { true -> 42, _ -> 7 }
+}

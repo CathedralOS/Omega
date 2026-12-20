@@ -1,0 +1,18 @@
+
+data OutputCounts [copy] {
+    written_count: u64;
+    required_count: u64;
+    count_overflow: bool;
+}
+
+machine include_row(counts: OutputCounts, capacity: u64) -> OutputCounts
+    ensures result.written_count <= capacity
+{
+    let written: u64 = match counts.written_count < capacity {
+        true -> counts.written_count + 1u64,
+        false -> counts.written_count
+    };
+    OutputCounts { written_count: written, required_count: counts.required_count, count_overflow: false }
+}
+
+public machine main() -> u8 { 0u8 }

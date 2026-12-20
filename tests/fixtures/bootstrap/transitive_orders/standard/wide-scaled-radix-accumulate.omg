@@ -1,0 +1,36 @@
+
+machine acc_radix(acc: u64, radix: u64, d: u64) -> u64 terminates? {
+    transition {
+        radix == 16 && d < 16 && acc <= 1152921504606846975 -> acc * 16 + d,
+        radix == 10 && d < 10 && acc < 1844674407370955161 -> acc * 10 + d,
+        radix == 10 && acc == 1844674407370955161 && d <= 5 -> d + acc * 10,
+        radix == 8 && d < 8 && acc <= 2305843009213693951 -> acc * 8 + d,
+        radix == 2 && d < 2 && acc <= 9223372036854775807 -> acc * 2 + d,
+        _ -> 0
+    }
+}
+
+machine acc_u32_max(acc: u32, d: u32) -> u32 terminates? {
+    transition acc == 429496729 && d <= 5 {
+        true -> acc * 10 + d,
+        _ -> 0
+    }
+}
+
+machine main() -> u8 terminates? {
+    let h: u64 = acc_radix(1152921504606846975, 16, 15);
+    let d1: u64 = acc_radix(1844674407370955160, 10, 9);
+    let d2: u64 = acc_radix(1844674407370955161, 10, 5);
+    let o: u64 = acc_radix(2305843009213693951, 8, 7);
+    let b: u64 = acc_radix(9223372036854775807, 2, 1);
+    let w: u32 = acc_u32_max(429496729, 5);
+    transition h == 18446744073709551615 &&
+        d1 == 18446744073709551609 &&
+        d2 == 18446744073709551615 &&
+        o == 18446744073709551615 &&
+        b == 18446744073709551615 &&
+        w == 4294967295 {
+        true -> 42,
+        _ -> 1
+    }
+}

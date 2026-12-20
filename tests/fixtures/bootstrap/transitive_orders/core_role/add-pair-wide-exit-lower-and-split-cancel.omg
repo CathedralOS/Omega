@@ -1,0 +1,102 @@
+const MAX_PATH: u64 = 4u64;
+const WIDE_CAP: u64 = 5000000000u64;
+
+data PathLen [copy] {
+    len: u64;
+}
+
+machine popcount_step(mask: u64, bit: u64, acc: u64) -> u64
+    requires bit <= 64u64 && acc <= bit
+    ensures result <= 64u64
+    terminates by 64u64 - bit
+{
+    transition bit < 64u64 {
+        false -> acc,
+        true -> {
+            let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            popcount_step(mask, bit + 1u64, acc + inc)
+        }
+    }
+}
+
+machine commuted_add_need(x: u64, y: u64) -> u64
+    requires x <= y
+{ x }
+
+machine strict_add_need(x: u64, y: u64) -> u64
+    requires x < y
+{ x }
+
+machine test_add_pairs(kept: u64, idx: u64, flag: bool) -> u64
+    requires idx <= 10u64 && kept <= idx
+{
+    let inc: u64 = match flag { true -> 1u64, false -> 0u64 };
+    let a: u64 = commuted_add_need(inc + kept, idx + 1u64);
+    match kept < idx {
+        true ->
+            match a == 3u64 && strict_add_need(kept + inc, idx + 1u64) == 3u64 {
+                true -> 6u64,
+                false -> 0u64
+            },
+        false -> a
+    }
+}
+
+machine sat_add_u64(a: u64, b: u64) -> u64
+    ensures result >= a
+{
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine clamp_wide_ge(a: u64) -> u64
+    requires a <= WIDE_CAP
+    ensures result >= a
+{
+    match a < 10u64 {
+        true -> a + 1u64,
+        false -> WIDE_CAP
+    }
+}
+
+machine clamp_wide_gt(a: u64) -> u64
+    requires a < WIDE_CAP
+    ensures result > a
+{
+    WIDE_CAP
+}
+
+machine need_split(src_len: u64, suffix_len: u64) -> u64
+    requires src_len <= MAX_PATH
+    requires suffix_len <= MAX_PATH - src_len
+{
+    src_len + suffix_len
+}
+
+machine transport_len(loc: PathLen, source: PathLen) -> u64 {
+    match loc.len > MAX_PATH || source.len > loc.len {
+        true -> 0u64,
+        false -> {
+            let suffix_len: u64 = loc.len - source.len;
+            need_split(source.len, suffix_len)
+        }
+    }
+}
+
+machine main() -> u8 {
+    let pc: u64 = popcount_step(15u64, 0u64, 0u64);
+    let ap: u64 = test_add_pairs(2u64, 3u64, true);
+    let sa: u64 = sat_add_u64(18446744073709551610u64, 20u64);
+    let cw1: u64 = clamp_wide_ge(100u64);
+    let cw2: u64 = clamp_wide_gt(100u64);
+    let tl: u64 = transport_len(PathLen { len: 4u64 }, PathLen { len: 1u64 });
+    match pc == 4u64 && ap == 6u64 && sa == 18446744073709551615u64 && cw1 == WIDE_CAP && cw2 == WIDE_CAP && tl == 4u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

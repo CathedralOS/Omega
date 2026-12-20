@@ -1,0 +1,5 @@
+const MIN64: i64 = -9223372036854775808i64;
+machine main() -> u8 { 42u8 }
+machine bad() -> i64 {
+    -MIN64
+}

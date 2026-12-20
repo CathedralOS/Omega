@@ -1,0 +1,4 @@
+data K [copy] { case A; case B; }
+machine bump(s: @mutable [u32]) -> u32 { match s.length > 0u64 { true -> { s[0u64] = 1u32; 1u32 }, false -> 0u32 } }
+machine f(k: K, s: @mutable [u32]) -> u32 { match k { K::A -> { let v: u32 = bump(s); v }, K::B -> 0u32 } }
+machine main() -> u8 { mutable arr: [u32; 2] = [0u32, 0u32]; match f(K::A, @mutable arr[..]) == 1u32 && arr[0u64] == 1u32 { true -> 42u8, false -> 1u8 } }

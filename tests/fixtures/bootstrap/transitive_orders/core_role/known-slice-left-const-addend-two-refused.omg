@@ -1,0 +1,7 @@
+machine take_left_two(count: u64, out: @[u64]) -> u64
+    requires count <= 1000u64 && 2u64 + count <= out.length { count }
+machine bad(count: u64) -> u64 requires count <= 64u64 {
+    mutable out: [u64; 65];
+    take_left_two(count, @out[..])
+}
+machine main() -> u8 { 42u8 }

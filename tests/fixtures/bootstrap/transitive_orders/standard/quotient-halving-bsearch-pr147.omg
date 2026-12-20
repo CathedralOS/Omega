@@ -1,0 +1,24 @@
+machine search(items: @[u64], id: u64, lo: u64, span: u64) -> u64
+    terminates by span
+{
+    transition span == 0u64 || lo >= items.length || span > items.length - lo {
+        true -> items.length,
+        false -> {
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            let found: u64 = items[mid];
+            transition {
+                found == id -> mid,
+                found < id -> search(items, id, mid + 1u64, span - half - 1u64),
+                _ -> search(items, id, lo, half)
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable items: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    match search(@items[0..4], 30u64, 0u64, 4u64) == 2u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

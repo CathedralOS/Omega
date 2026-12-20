@@ -1,0 +1,19 @@
+
+machine bad(x: u32, lim: u32) -> u32
+    requires lim >= 1u32
+{
+    mutable y: u32 = 0u32;
+    mutable out: u32 = 0u32;
+    match y <= lim && x <= lim - y {
+        true -> {
+            y = 1u32;
+            match y >= 1u32 {
+                true -> { out = x + 1u32; },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    out
+}
+machine main() -> u8 { let _: u32 = bad(4294967295u32, 4294967295u32); 0 }

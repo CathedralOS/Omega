@@ -1,0 +1,26 @@
+
+const HDR: u64 = 10u64;
+machine copy_bytes(dst: @mutable [u8], src: @[u8], idx: u64)
+    requires src.length <= dst.length && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> { dst[idx] = src[idx]; copy_bytes(dst, src, idx + 1u64) }
+    }
+}
+public machine write_hdr(out: @mutable [u8]) -> u64 {
+    let domain: @[u8] = "abcdef";
+    match out.length >= HDR && domain.length == 6u64 {
+        false -> 0u64,
+        true -> { copy_bytes(out, domain, 0u64); HDR }
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 10];
+    let n: u64 = write_hdr(@mutable buf[..]);
+    match n == 10u64 && buf[0] == 97u8 && buf[5] == 102u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

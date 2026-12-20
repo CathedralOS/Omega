@@ -1,0 +1,7 @@
+machine bad(value: u64) -> u64
+    requires value <= 1000u64
+    ensures result <= value + 16u64
+{
+    value + 17u64
+}
+machine main() -> u8 reaches none { 42u8 }

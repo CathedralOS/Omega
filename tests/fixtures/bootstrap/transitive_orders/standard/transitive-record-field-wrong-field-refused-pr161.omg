@@ -1,0 +1,24 @@
+data StepState [copy] {
+    other: u64;
+    tail: u64;
+}
+
+machine bad_field_order(
+    items: @[u64],
+    head: u64,
+    st: StepState
+) -> u64
+    requires head <= st.other && st.tail <= items.length
+    terminates by items.length - head
+{
+    transition head < items.length {
+        false -> 0u64,
+        true -> bad_field_order(items, head + 1u64, st)
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 2] = [1u64, 2u64];
+    let st: StepState = StepState { other: 1u64, tail: 2u64 };
+    match bad_field_order(@arr[0..2], 0u64, st) == 0u64 { true -> 42u8, _ -> 1u8 }
+}

@@ -1,0 +1,14 @@
+
+data Flag [copy] {
+    case A;
+    case B;
+}
+
+machine bad_exhaust(f: Flag, x: u64) -> u8 {
+    transition f {
+        Flag::A if x > 0u64 -> 1u8,
+        Flag::B -> 2u8
+    }
+}
+
+public machine main() -> u8 { 42u8 }

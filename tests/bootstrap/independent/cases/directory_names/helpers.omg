@@ -1,0 +1,431 @@
+use {compiler_cases}/buffer.omg as buf;
+use {compiler_cases}/runner.omg as run;
+use {compiler_cases}/sources.omg as src;
+use {compiler_cases}/wire.omg;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Shared packet-encoding, declaration-extraction, and token-rewriting helpers for directory_names.
+public machine is_word_byte(
+    byte: u8
+) -> bool
+    reaches none {
+    (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || byte == 95u8
+}
+
+public machine push_ident_prefix(
+    fragment: @[u8],
+    symbol: @[u8],
+    alias: @[u8],
+    output: |buf|::ByteBuffer
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition symbol.length == 0u64 {
+        true -> |buf|::buffer_push_slice(move output, fragment),
+        false -> scan_replace(fragment, symbol, alias, 0u64, move output)
+    }
+
+    machine scan_replace(
+        fragment: @[u8],
+        symbol: @[u8],
+        alias: @[u8],
+        cursor: u64,
+        output: |buf|::ByteBuffer
+    ) -> |buf|::BufferGrowOutcome
+        requires cursor <= fragment.length && symbol.length > 0u64
+        terminates by fragment.length - cursor
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor < fragment.length {
+            false -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
+            true -> {
+                let fits: bool = symbol.length <= fragment.length - cursor;
+                let exact_match: bool = match fits {
+                    false -> false,
+                    true -> |buf|::bytes_equal(@fragment[cursor..cursor + symbol.length], symbol)
+                };
+                let left_ok: bool = match cursor == 0u64 {
+                    true -> true,
+                    false -> !is_word_byte(fragment[cursor - 1u64])
+                };
+                let right_pos: u64 = match fits {
+                    true -> cursor + symbol.length,
+                    false -> cursor
+                };
+                let right_ok: bool = match right_pos == fragment.length {
+                    true -> true,
+                    false -> !is_word_byte(fragment[right_pos])
+                };
+                let not_case_kw: bool = match cursor >= 5u64 {
+                    false -> true,
+                    true -> !|buf|::bytes_equal(@fragment[cursor - 5u64..cursor], "case ")
+                };
+                transition exact_match && left_ok && right_ok && not_case_kw {
+                    true -> emit_qualified(fragment, symbol, alias, cursor + symbol.length, move output),
+                    false ->
+                        match |buf|::buffer_push_byte(move output, fragment[cursor]) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> scan_replace(fragment, symbol, alias, cursor + 1u64, move b1)
+                        }
+                }
+            }
+        }
+    }
+
+    machine emit_qualified(
+        fragment: @[u8],
+        symbol: @[u8],
+        alias: @[u8],
+        next_cursor: u64,
+        output: |buf|::ByteBuffer
+    ) -> |buf|::BufferGrowOutcome
+        requires next_cursor <= fragment.length && symbol.length > 0u64
+        terminates by fragment.length - next_cursor
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buf|::buffer_push_byte(move output, 124u8) {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                match |buf|::buffer_push_two(move b1, alias, "|::") {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                        match |buf|::buffer_push_slice(move b2, symbol) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as b3 } -> scan_replace(fragment, symbol, alias, next_cursor, move b3)
+                        }
+                }
+        }
+    }
+}
+
+public machine push_import_types_one(
+    fragment: @[u8],
+    symbol: @[u8],
+    alias: @[u8],
+    output: |buf|::ByteBuffer
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |buf|::buffer_push_slice(move output, "use ") {
+        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
+            match |buf|::buffer_push_two(move b1, alias, ".omg;\n") {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |buf|::BufferGrowOutcome::Ok { buffer as b2 } -> push_ident_prefix(fragment, symbol, alias, move b2)
+            }
+    }
+}
+
+public machine push_copy_decl(
+    definitions: @[u8],
+    name: @[u8],
+    output: |buf|::ByteBuffer
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |buf|::buffer_open(256u64) {
+        |buf|::BufferOpenOutcome::Failed -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
+        |buf|::BufferOpenOutcome::Ok { buffer as h_init } ->
+            match |buf|::buffer_push_slice(move h_init, "public data ") {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |buf|::buffer_close(move kept_buffer);
+                    |buf|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |buf|::BufferGrowOutcome::Ok { buffer as h1 } ->
+                    match |buf|::buffer_push_two(move h1, name, " [copy] {") {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |buf|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as h_buf } -> {
+                            let res: |buf|::BufferGrowOutcome = extract_with_hdr(definitions, @h_buf, move output);
+                            |buf|::buffer_close(move h_buf);
+                            res
+                        }
+                    }
+            }
+    }
+
+    machine extract_with_hdr(
+        definitions: @[u8],
+        h_buf: @|buf|::ByteBuffer,
+        output: |buf|::ByteBuffer
+    ) -> |buf|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let h_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@h_buf.run);
+        transition h_buf.length <= h_raw.length {
+            false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
+            true -> |src|::push_declaration(definitions, @h_raw[0..h_buf.length], move output)
+        }
+    }
+}
+
+public machine submit_encoded_exit(
+    ready: |wire|::PacketEncoder,
+    store: |run|::CaseStore,
+    case_name: @[u8],
+    expected_exit: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let add_res: |run|::StoreAddOutcome = add_pkt(@ready, move store, case_name, expected_exit);
+    transition add_res {
+        |run|::StoreAddOutcome::Ok { store as ns } -> |run|::StoreAndEncoderOutcome::Ok { store: move ns, encoder: move ready },
+        |run|::StoreAddOutcome::Failed { store as kept_store } -> |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move ready }
+    }
+
+    machine add_pkt(
+        ready: @|wire|::PacketEncoder,
+        store: |run|::CaseStore,
+        case_name: @[u8],
+        expected_exit: i32
+    ) -> |run|::StoreAddOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        transition ready.packet.length <= pkt_raw.length {
+            false -> |run|::StoreAddOutcome::Failed { store: move store },
+            true -> |run|::case_store_add_exit(move store, case_name, @pkt_raw[0..ready.packet.length], expected_exit)
+        }
+    }
+}
+
+public machine submit_encoded_refuse_coord(
+    ready: |wire|::PacketEncoder,
+    store: |run|::CaseStore,
+    case_name: @[u8],
+    expected_status: i32,
+    unit_index: u64,
+    offset: u64,
+    use_path_offset: bool
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let add_res: |run|::StoreAddOutcome = add_pkt(@ready, move store, case_name, expected_status, unit_index, offset, use_path_offset);
+    transition add_res {
+        |run|::StoreAddOutcome::Ok { store as ns } -> |run|::StoreAndEncoderOutcome::Ok { store: move ns, encoder: move ready },
+        |run|::StoreAddOutcome::Failed { store as kept_store } -> |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move ready }
+    }
+
+    machine add_pkt(
+        ready: @|wire|::PacketEncoder,
+        store: |run|::CaseStore,
+        case_name: @[u8],
+        expected_status: i32,
+        unit_index: u64,
+        offset: u64,
+        use_path_offset: bool
+    ) -> |run|::StoreAddOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let base_u32: u32 = match use_path_offset {
+            true -> |wire|::encoder_unit_path_start(ready, unit_index),
+            false -> |wire|::encoder_unit_data_start(ready, unit_index)
+        };
+        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        let base: u64 = base_u32 as u64;
+        transition ready.packet.length <= pkt_raw.length && offset <= 4294967295u64 && base <= 4294967295u64 - offset {
+            false -> |run|::StoreAddOutcome::Failed { store: move store },
+            true -> |run|::case_store_add_refuse_coord(move store, case_name, @pkt_raw[0..ready.packet.length], expected_status, (base + offset) as u32)
+        }
+    }
+}
+
+public machine submit_encoded_frame(
+    ready: |wire|::PacketEncoder,
+    store: |run|::CaseStore,
+    case_name: @[u8],
+    expected_status: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let add_res: |run|::StoreAddOutcome = add_pkt(@ready, move store, case_name, expected_status);
+    transition add_res {
+        |run|::StoreAddOutcome::Ok { store as ns } -> |run|::StoreAndEncoderOutcome::Ok { store: move ns, encoder: move ready },
+        |run|::StoreAddOutcome::Failed { store as kept_store } -> |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move ready }
+    }
+
+    machine add_pkt(
+        ready: @|wire|::PacketEncoder,
+        store: |run|::CaseStore,
+        case_name: @[u8],
+        expected_status: i32
+    ) -> |run|::StoreAddOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        transition ready.packet.length <= pkt_raw.length {
+            false -> |run|::StoreAddOutcome::Failed { store: move store },
+            true -> |run|::case_store_add_refuse_frame(move store, case_name, @pkt_raw[0..ready.packet.length], expected_status)
+        }
+    }
+}
+
+public machine add_single_exit(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8],
+    expected_exit: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+            |run|::case_store_add_single_exit(move store, move encoder, case_name, source_text, expected_exit)
+    }
+}
+
+public machine add_single_refuse_at(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8],
+    status: i32,
+    marker: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
+            let offset: u64 = match marker.length == 0u64 {
+                true -> source_text.length,
+                false ->
+                    match |buf|::bytes_find_from(source_text, marker, 0u64) {
+                        |buf|::FindOutcome::Missing -> source_text.length,
+                        |buf|::FindOutcome::Found { offset as found } -> found
+                    }
+            };
+            mutable enc: |wire|::PacketEncoder = move encoder;
+            |wire|::encoder_reset(@mutable enc);
+            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                    match |wire|::encoder_add_unit(move e1, 0u32, source_text, "main.omg") {
+                        |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                        |wire|::AddRowOutcome::Ok { encoder as e2, index as _ } ->
+                            match |wire|::encoder_encode(move e2, 0u32, "main") {
+                                |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                |wire|::EncodeOutcome::Ok { encoder as ready } ->
+                                    submit_encoded_refuse_coord(move ready, move store, case_name, status, 0u64, offset, false)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine add_single_refuse_offset(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8],
+    status: i32,
+    offset: u64
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
+            mutable enc: |wire|::PacketEncoder = move encoder;
+            |wire|::encoder_reset(@mutable enc);
+            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                    match |wire|::encoder_add_unit(move e1, 0u32, source_text, "main.omg") {
+                        |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                        |wire|::AddRowOutcome::Ok { encoder as e2, index as _ } ->
+                            match |wire|::encoder_encode(move e2, 0u32, "main") {
+                                |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                |wire|::EncodeOutcome::Ok { encoder as ready } ->
+                                    submit_encoded_refuse_coord(move ready, move store, case_name, status, 0u64, offset, false)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine add_pair_case(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    u0_src: @[u8],
+    u0_path: @[u8],
+    u1_src: @[u8],
+    u1_path: @[u8],
+    is_exit: bool,
+    expected_code: i32,
+    coord_unit: u64,
+    coord_offset: u64
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
+            mutable enc: |wire|::PacketEncoder = move encoder;
+            |wire|::encoder_reset(@mutable enc);
+            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                    match |wire|::encoder_add_unit(move e1, 0u32, u0_src, u0_path) {
+                        |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                        |wire|::AddRowOutcome::Ok { encoder as e2, index as _ } ->
+                            match |wire|::encoder_add_unit(move e2, 0u32, u1_src, u1_path) {
+                                |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                |wire|::AddRowOutcome::Ok { encoder as e3, index as _ } ->
+                                    match |wire|::encoder_encode(move e3, 0u32, "main") {
+                                        |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                        |wire|::EncodeOutcome::Ok { encoder as ready } ->
+                                            match is_exit {
+                                                true -> submit_encoded_exit(move ready, move store, case_name, expected_code),
+                                                false ->
+                                                    submit_encoded_refuse_coord(
+                                                        move ready,
+                                                        move store,
+                                                        case_name,
+                                                        expected_code,
+                                                        coord_unit,
+                                                        coord_offset,
+                                                        false
+                                                    )
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}

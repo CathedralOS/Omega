@@ -1,0 +1,7 @@
+machine f(pool_len: u64, added: u64, cap: u64) -> u32 {
+    transition added == 0u64 || pool_len > cap || added > cap - pool_len || pool_len + added > 4294967296u64 {
+        true -> 0u32,
+        false -> pool_len as u32
+    }
+}
+public machine main() -> u8 { 42u8 }

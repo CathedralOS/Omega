@@ -1,0 +1,23 @@
+
+public data TermNode [copy] {
+    kind: u8;
+    a: u64;
+}
+
+machine extract_op(ns: @[TermNode], head: u64) -> u32 {
+    match head < ns.length && ns[head].kind == 1u8 && ns[head].a <= 4294967295u64 {
+        false -> 0u32,
+        true -> ns[head].a as u32
+    }
+}
+
+public machine main() -> u8 {
+    let nodes: [TermNode; 2] = [
+        TermNode { kind: 0u8, a: 10u64 },
+        TermNode { kind: 1u8, a: 42u64 }
+    ];
+    match extract_op(@nodes[..], 1u64) == 42u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

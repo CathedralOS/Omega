@@ -1,0 +1,2 @@
+machine bad(n: u8) -> u8 requires n < 16 { 250 + n }
+machine main() -> u8 { bad(1) }

@@ -1,0 +1,29 @@
+
+data Page [copy] {
+    len: u64;
+}
+
+machine needs_lt_16(cur: u64) -> u64
+    requires cur < 16u64
+{
+    cur
+}
+
+machine bad_guard(page: Page) -> u64
+    requires page.len <= 16u64
+{
+    match page.len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_idx: u64 = page.len - 1u64;
+            match last_idx <= 15u64 {
+                true -> needs_lt_16(page.len),
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    (bad_guard(Page { len: 16u64 }) & 255u64) as u8
+}

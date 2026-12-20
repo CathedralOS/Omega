@@ -1,0 +1,4 @@
+machine bad(idx: u64, total: u64, steps: u64) -> u64 requires idx <= 16u64 && total <= idx * 64u64 terminates by steps {
+    transition steps > 0u64 { true -> bad(idx, total + 1u64, steps - 1u64), _ -> total }
+}
+machine main() -> u8 { transition bad(0u64, 0u64, 1u64) == 1u64 { true -> 42, _ -> 1 } }

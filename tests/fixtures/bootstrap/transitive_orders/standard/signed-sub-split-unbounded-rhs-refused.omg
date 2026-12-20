@@ -1,0 +1,10 @@
+
+machine bad_sub(nb0: u64, db: i64) -> i64
+ensures result >= -2048 terminates? {
+    let nb: i64 = (match nb0 <= 1024 { true -> nb0, _ -> 1024 }) as i64;
+    nb - db
+}
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_sub(0, 0);
+    42
+}

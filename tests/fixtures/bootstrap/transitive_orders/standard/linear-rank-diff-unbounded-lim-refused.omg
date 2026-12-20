@@ -1,0 +1,10 @@
+machine bad(i: u64, lim: u64) -> u64
+    requires i <= lim
+    reaches none
+    terminates by 2 * (lim - i) + 1
+{
+    transition i == lim { true -> 0u64, _ -> bad(i + 1u64, lim) }
+}
+public machine main() -> u8 reaches none {
+    transition bad(0u64, 1u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}

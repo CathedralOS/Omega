@@ -1,0 +1,10 @@
+data K [copy] { case A; case B; }
+machine f(k: K) -> u64 {
+    mutable x: u64 = 10u64;
+    let y: u64 = match x > 0u64 {
+        true -> match k { K::A -> { x = 0u64; 10u64 / x }, K::B -> 1u64 },
+        false -> 0u64
+    };
+    y
+}
+machine main() -> u8 { 42u8 }

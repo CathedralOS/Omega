@@ -1,0 +1,15 @@
+
+const POLICY_ALPHA: u8 = 2u8;
+const ALPHA_REGS: u64 = 10u64;
+
+machine policy_clobbers(policy: u8, out: @mutable [u64]) -> u64
+    requires out.length >= 4u64 && (policy != POLICY_ALPHA || out.length >= ALPHA_REGS)
+{
+    4u64
+}
+
+public machine main() -> u8 {
+    mutable small: [u64; 4];
+    let _: u64 = policy_clobbers(POLICY_ALPHA, @mutable small[..]);
+    42u8
+}

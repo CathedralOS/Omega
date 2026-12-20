@@ -1,0 +1,5 @@
+machine bad(n: u64) -> u64 terminates by n {
+    let next: u64 = n;
+    transition next <= n { true -> bad(next), false -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

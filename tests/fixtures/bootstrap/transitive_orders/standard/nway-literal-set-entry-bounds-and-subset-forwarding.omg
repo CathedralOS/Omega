@@ -1,0 +1,27 @@
+
+machine use_radix(r: u8) -> u8
+    requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8
+{
+    let q: u64 = 100u64 / (r as u64);
+    (q as u8) + r
+}
+machine fwd_subset(r: u8) -> u8
+    requires r == 2u8 || r == 16u8
+{
+    use_radix(r)
+}
+machine pick_joined(k: u8) -> u8 {
+    mutable t: u8 = 0u8;
+    let r: u8 = match k == 0u8 {
+        true -> { t = 1u8; 8u8 },
+        _ -> 10u8
+    };
+    use_radix(r)
+}
+machine main() -> u8 {
+    let a: u8 = fwd_subset(2u8);
+    let b: u8 = fwd_subset(16u8);
+    let c: u8 = pick_joined(0u8);
+    let d: u8 = pick_joined(1u8);
+    match a == 52u8 && b == 22u8 && c == 20u8 && d == 20u8 { true -> 42, _ -> 1 }
+}

@@ -1,0 +1,4 @@
+
+machine callee(masks: @[u64]) -> u64 requires masks.length <= 288230376151711743u64 { masks.length }
+machine bad(masks: @[u64]) -> u64 requires masks.length <= 288230376151711744u64 { callee(masks) }
+machine main() -> u8 { let a: [u64; 1] = [0u64]; _ = bad(@a[..]); 0 }

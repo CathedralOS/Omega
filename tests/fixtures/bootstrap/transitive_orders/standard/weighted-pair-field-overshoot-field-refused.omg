@@ -1,0 +1,17 @@
+machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; }
+machine bad(st: Stack8, rem: u64) -> u64
+    requires st.len <= 8u64 && rem <= 16u64
+    terminates by 9u64 * rem + st.len
+{
+    transition rem == 0u64 {
+        true -> 0u64,
+        false -> {
+            let big: Stack8 = Stack8 { len: 9u64 };
+            transition big.len <= 9u64 {
+                true -> bad(big, rem - 1u64),
+                false -> 0u64
+            }
+        }
+    }
+}

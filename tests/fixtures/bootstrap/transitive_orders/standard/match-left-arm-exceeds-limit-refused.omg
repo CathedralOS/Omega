@@ -1,0 +1,6 @@
+machine need_le(pos: u64, count: u64) -> u64 requires pos <= count { count - pos }
+machine bad(count: u64, extra: u64, flag: bool) -> u64 {
+    let pos: u64 = match flag { true -> 0u64, false -> extra };
+    need_le(pos, count)
+}
+machine main() -> u8 { 42u8 }

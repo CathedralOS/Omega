@@ -1,0 +1,10 @@
+machine need(cmin: i64, cmax: i64) -> i64
+    requires cmin <= 4294967295i64 && cmax <= 4294967295i64
+{ cmax }
+machine bad(cmin: i64, cmax: i64) -> i64 {
+    match cmin < cmax || cmax > 4294967295i64 {
+        true -> 0i64,
+        _ -> need(cmin, cmax)
+    }
+}
+machine main() -> u8 { let _v: i64 = bad(2i64, 1i64); 0u8 }

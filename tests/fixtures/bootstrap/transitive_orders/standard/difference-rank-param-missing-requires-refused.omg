@@ -1,0 +1,10 @@
+
+machine loop_bad(limit: u64, i: u64) -> u64
+    terminates by limit - i
+{
+    transition i < limit {
+        true -> loop_bad(limit, i + 1u64),
+        _ -> i
+    }
+}
+public machine main() -> u8 { let _x: u64 = loop_bad(10u64, 0u64); 42u8 }

@@ -1,0 +1,7 @@
+machine bad(nodes: @[u64], idx: i32) -> u64
+    requires nodes.length > 0u64
+{
+    let cur: u64 = idx as u64;
+    nodes[cur]
+}
+machine main() -> u8 reaches none { 42u8 }

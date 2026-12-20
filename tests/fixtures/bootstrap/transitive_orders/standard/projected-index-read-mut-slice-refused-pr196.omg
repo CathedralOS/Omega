@@ -1,0 +1,31 @@
+
+const MAX_VALS: u64 = 16u64;
+
+data Body [copy] {
+    def_count: u64;
+    other_count: u64;
+}
+
+machine need_le_max(x: u64) -> u64
+    requires x <= MAX_VALS
+{
+    x
+}
+
+machine bad_mut_read(bodies: @mutable [Body], cslot: u64) -> u64
+    requires cslot < bodies.length
+{
+    transition !(bodies[cslot].def_count > MAX_VALS) {
+        true -> {
+            bodies[cslot].def_count = 99u64;
+            need_le_max(bodies[cslot].def_count)
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [Body; 1] = [Body { def_count: 1u64, other_count: 0u64 }];
+    let _x: u64 = bad_mut_read(@mutable arr[..], 0u64);
+    42u8
+}

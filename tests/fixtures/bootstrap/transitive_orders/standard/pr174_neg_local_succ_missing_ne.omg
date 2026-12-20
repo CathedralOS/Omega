@@ -1,0 +1,22 @@
+
+machine find_first(xs: @[u64], len: u64) -> u64
+    requires len <= xs.length
+    ensures result <= len
+{
+    0u64
+}
+
+machine check_pair_after_bad(xs: @[u64], len: u64) -> u64
+    requires len <= xs.length
+{
+    let start: u64 = find_first(xs, len);
+    match start == len {
+        true -> 0u64,
+        false -> {
+            let next: u64 = start + 1u64;
+            xs[next]
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }

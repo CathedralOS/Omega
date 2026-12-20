@@ -1,0 +1,64 @@
+const I64_MIN_128: i128 = -9223372036854775808i128;
+const I64_MAX_128: i128 = 9223372036854775807i128;
+
+public data Interval [copy] {
+    known: bool;
+    minimum: i128;
+    maximum: i128;
+}
+
+public data CheckedI64 [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine checked_add_i64(a: i64, b: i64) -> CheckedI64 {
+    let sum: i128 = (a as i128) + (b as i128);
+    transition sum >= I64_MIN_128 && sum <= I64_MAX_128 {
+        true -> CheckedI64 { ok: true, value: sum as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
+    }
+}
+
+machine checked_sub_i64(a: i64, b: i64) -> CheckedI64 {
+    let diff: i128 = (a as i128) - (b as i128);
+    transition diff >= I64_MIN_128 && diff <= I64_MAX_128 {
+        true -> CheckedI64 { ok: true, value: diff as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
+    }
+}
+
+machine checked_mul_i64(a: i64, b: i64) -> CheckedI64 {
+    let prod: i128 = (a as i128) * (b as i128);
+    transition prod >= I64_MIN_128 && prod <= I64_MAX_128 {
+        true -> CheckedI64 { ok: true, value: prod as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
+    }
+}
+
+machine make_interval(lo: u64, hi: u64) -> Interval {
+    Interval {
+        known: lo <= hi,
+        minimum: lo as i128,
+        maximum: hi as i128
+    }
+}
+
+public machine main() -> u8 {
+    let iv: Interval = make_interval(10u64, 42u64);
+    let r1: CheckedI64 = checked_add_i64(20i64, 22i64);
+    let r2: CheckedI64 = checked_add_i64(9223372036854775807i64, 1i64);
+    let r3: CheckedI64 = checked_sub_i64(100i64, 58i64);
+    let r4: CheckedI64 = checked_mul_i64(-6i64, -7i64);
+    let r5: CheckedI64 = checked_mul_i64(4294967296i64, 4294967296i64);
+    let sign_bit: i128 = (1u64 << 63u8) as i128;
+    let wrap_min: i128 = 0i128 -% sign_bit;
+    match iv.known && (iv.minimum == 10i128) && (iv.maximum == 42i128) &&
+        r1.ok && (r1.value == 42i64) && !r2.ok &&
+        r3.ok && (r3.value == 42i64) &&
+        r4.ok && (r4.value == 42i64) && !r5.ok &&
+        (wrap_min == I64_MIN_128) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

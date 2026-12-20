@@ -1,0 +1,143 @@
+
+data Pair [copy] {
+    count: u64;
+}
+
+machine need_lt_scalar(idx: u64, lim: u64) -> u64
+    requires idx < lim
+{
+    idx
+}
+
+machine need_lt_slice(s: @[u64], idx: u64) -> u64
+    requires idx < s.length
+{
+    s[idx]
+}
+
+machine need_le_slice(s: @[u64], count: u64) -> u64
+    requires count <= s.length
+{
+    count
+}
+
+machine check_modulo_stable(buckets: @[u64], slot_index: u64, h: u64) -> u64
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+{
+    let next_slot: u64 = (slot_index + 1u64) % buckets.length;
+    let a: u64 = need_lt_slice(buckets, next_slot);
+    let start_slot: u64 = h % buckets.length;
+    let b: u64 = need_lt_scalar(start_slot, buckets.length);
+    match a <= 100u64 && b <= 100u64 {
+        true -> a + b,
+        false -> 0u64
+    }
+}
+
+machine bsearch_zero_step(n: u64, low: u64, span: u64) -> u64
+    requires low <= n
+    requires span <= n - low
+{
+    span
+}
+
+machine check_zero_sum(n: u64) -> u64 {
+    bsearch_zero_step(n, 0u64, n)
+}
+
+machine keep_count(x: u64) -> Pair
+    ensures result.count == x
+{
+    match x == 0u64 {
+        true -> Pair { count: 0u64 },
+        false -> Pair { count: x }
+    }
+}
+
+machine forward_eq_to_slice(s: @[u64]) -> Pair
+    ensures result.count <= s.length
+{
+    keep_count(s.length)
+}
+
+machine dedup_like(raw_count: u64) -> Pair
+    ensures result.count <= raw_count
+{
+    match raw_count == 0u64 {
+        true -> Pair { count: 0u64 },
+        false -> {
+            let unique: u64 = match raw_count == 1u64 {
+                true -> 1u64,
+                false -> raw_count
+            };
+            Pair { count: unique }
+        }
+    }
+}
+
+machine check_local_struct_slice(out: @[u64], flag: bool) -> u64 {
+    let init_res: Pair = match flag {
+        true -> match out.length > 0u64 {
+            true -> Pair { count: 1u64 },
+            false -> Pair { count: 0u64 }
+        },
+        false -> Pair { count: 0u64 }
+    };
+    need_le_slice(out, init_res.count)
+}
+
+machine widened_scan(rows: @[u64], cursor: u64, exact_count: u32) -> u32
+    requires rows.length <= 1024u64
+    requires cursor <= rows.length
+    requires (exact_count as u64) <= cursor
+    terminates by rows.length - cursor
+{
+    transition cursor == rows.length {
+        true -> exact_count,
+        false -> match rows[cursor] > 15u64 {
+            true -> widened_scan(rows, cursor + 1u64, exact_count + 1u32),
+            false -> widened_scan(rows, cursor + 1u64, exact_count)
+        }
+    }
+}
+
+machine varsum_bsearch(rows: @[u64], lo: u64, hi: u64, span: u64, target: u64) -> u64
+    requires lo <= hi, hi <= rows.length, lo + span == hi
+    terminates by span
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let next_lo: u64 = mid + 1u64;
+                    let cur: u64 = rows[mid];
+                    transition cur < target {
+                        true -> next_lo,
+                        false -> varsum_bsearch(rows, lo, mid, half, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let m: u64 = check_modulo_stable(@arr[..], 1u64, 7u64);
+    let z: u64 = check_zero_sum(5u64);
+    let p1: Pair = forward_eq_to_slice(@arr[..]);
+    let p2: Pair = dedup_like(1u64);
+    let ls: u64 = check_local_struct_slice(@arr[..], true);
+    let wc: u32 = widened_scan(@arr[..], 0u64, 0u32);
+    let bs: u64 = varsum_bsearch(@arr[..], 0u64, 4u64, 4u64, 20u64);
+    transition (m == 33u64) && (z == 5u64) && (p1.count == 4u64) &&
+        (p2.count == 1u64) && (ls == 1u64) && (wc == 3u32) && (bs == 1u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

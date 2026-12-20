@@ -1,0 +1,7 @@
+machine bad_shrk(n: u64) -> u64 {
+    step(n)
+    machine step(x: u64) -> u64 terminates by x {
+        transition x == 0 { true -> 0, _ -> step(x >> 0) }
+    }
+}
+machine main() -> u8 { transition bad_shrk(5) == 0 { true -> 42, _ -> 1 } }

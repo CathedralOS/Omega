@@ -1,0 +1,4 @@
+machine bad(c: @[u64], o: @[u64], p: u64) -> u64 requires p <= o.length, c.length == o.length - p {
+    o[p + c.length]
+}
+machine main() -> u8 { 42u8 }

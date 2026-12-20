@@ -1,0 +1,12 @@
+
+data Flag { busy: u64; }
+machine consume_chunk(f: @mutable Flag, block: @[u8], base: u64)
+    requires base <= block.length && 64 <= block.length - base
+{ f.busy = 1; }
+machine bad(f: @mutable Flag, data: @[u8], pos: u64) requires pos < data.length {
+    match 63 <= data.length - pos {
+        true -> { consume_chunk(f, data, pos); },
+        _ -> {}
+    };
+}
+machine main() -> u8 { mutable f: Flag; mutable b: [u8; 64]; bad(@mutable f, @b[..], 0); 0 }

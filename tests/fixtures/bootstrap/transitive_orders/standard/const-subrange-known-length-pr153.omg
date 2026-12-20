@@ -1,0 +1,25 @@
+const LEN: u64 = 4u64;
+machine copy_bytes(dst: @mutable [u8], src: @[u8], i: u64)
+    requires dst.length == src.length
+    requires i <= src.length
+    terminates by src.length - i
+{
+    match i < src.length {
+        true -> { dst[i] = src[i]; copy_bytes(dst, src, i + 1u64) },
+        false -> {}
+    }
+}
+machine fmt(out: @mutable [u8]) -> u8 {
+    let fname: [u8; 4] = "abcd";
+    match out.length < LEN {
+        true -> 1u8,
+        false -> {
+            copy_bytes(@mutable out[0u64..LEN], @fname[..], 0u64);
+            match out[0] == 97u8 && out[3] == 100u8 { true -> 42u8, _ -> 3u8 }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    fmt(@mutable buf[..])
+}

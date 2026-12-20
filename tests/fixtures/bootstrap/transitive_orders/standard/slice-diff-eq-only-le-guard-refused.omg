@@ -1,0 +1,5 @@
+machine need_diff(c: @[u64], o: @[u64], p: u64) -> u64 requires p <= o.length, c.length == o.length - p { c.length }
+machine bad(e: @[u64], c: @[u64], o: @[u64]) -> u64 {
+    match e.length <= o.length && c.length <= o.length - e.length { true -> need_diff(c, o, e.length), false -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

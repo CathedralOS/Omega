@@ -1,0 +1,4 @@
+data Span [copy] { off: u64; width: u64; total: u64; }
+machine need(s: Span) -> u64 requires s.off <= s.total && s.width <= s.total - s.off { s.off + s.width }
+machine bad(s: Span) -> u64 requires s.off <= s.total { need(s) }
+machine main() -> u8 { let _r: u64 = bad(Span { off: 1u64, width: 2u64, total: 8u64 }); 42 }

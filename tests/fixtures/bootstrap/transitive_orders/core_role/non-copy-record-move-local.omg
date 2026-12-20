@@ -1,0 +1,3 @@
+data Boxed { len: u64; }
+machine init() -> Boxed { mutable b: Boxed; b.len = 1u64; b }
+machine main() -> u8 { let a: Boxed = init(); let b: Boxed = a; match b.len == 1u64 { true -> 42, _ -> 1 } }

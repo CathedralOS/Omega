@@ -1,0 +1,34 @@
+machine quad_dfs(pushes: u64, edges: u64, depth: u64, phase: u64, acc: u64) -> u64
+    requires pushes <= 2u64 && edges <= 4u64 && depth <= 3u64 && phase <= 1u64 && acc <= 200u64
+    terminates by 4294967296u64 * pushes + 4u64 * edges + 2u64 * depth + phase
+{
+    match phase == 1u64 {
+        true -> match acc <= 190u64 {
+            true -> quad_dfs(pushes, edges, depth, 0u64, acc + 1u64),
+            false -> acc
+        },
+        false -> match edges > 0u64 {
+            true -> match acc <= 190u64 {
+                true -> quad_dfs(pushes, edges - 1u64, depth, 1u64, acc + 2u64),
+                false -> acc
+            },
+            false -> match depth > 0u64 {
+                true -> match acc <= 190u64 {
+                    true -> quad_dfs(pushes, 0u64, depth - 1u64, 1u64, acc + 3u64),
+                    false -> acc
+                },
+                false -> match pushes > 0u64 {
+                    true -> match acc <= 190u64 {
+                        true -> quad_dfs(pushes - 1u64, 2u64, 1u64, 0u64, acc + 4u64),
+                        false -> acc
+                    },
+                    false -> acc
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let r: u64 = quad_dfs(1u64, 1u64, 1u64, 1u64, 0u64);
+    match r == 22u64 { true -> 42u8, _ -> 1u8 }
+}

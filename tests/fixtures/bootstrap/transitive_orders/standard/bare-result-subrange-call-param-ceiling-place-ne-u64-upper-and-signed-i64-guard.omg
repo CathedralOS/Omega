@@ -1,0 +1,132 @@
+const LIM: u64 = 16u64;
+const BUF_MAX: u64 = 32u64;
+
+machine find_slot(s: @[u8], target: u8) -> u64
+    ensures result <= s.length
+{
+    match s.length > 0u64 && s[0u64] == target {
+        true -> 0u64,
+        _ -> s.length
+    }
+}
+
+machine accept_slot(idx: u64, count: u64) -> u64
+    requires idx <= count
+{
+    idx
+}
+
+machine check_bare_subrange(arr: @[u8; 8], count: u64, target: u8) -> u64
+    requires count <= 8u64
+{
+    let slot: u64 = find_slot(@arr[0u64..count], target);
+    accept_slot(slot, count)
+}
+
+machine clamp_walk(pos: u64, limit: u64) -> u64
+    requires pos <= limit
+    ensures result <= limit
+{
+    pos
+}
+
+machine clamp_from_const(pos: u64, raw_limit: u64) -> u64
+    ensures result <= LIM
+{
+    let limit: u64 = match raw_limit <= LIM {
+        true -> raw_limit,
+        _ -> LIM
+    };
+    let start: u64 = match pos <= limit {
+        true -> pos,
+        _ -> limit
+    };
+    clamp_walk(start, limit)
+}
+
+machine match_four(buf: @[u8; 32], s: u64) -> bool {
+    match s <= BUF_MAX - 4u64 {
+        true -> buf[s] == 65u8 && buf[s + 1u64] == 66u8 && buf[s + 2u64] == 67u8 && buf[s + 3u64] == 68u8,
+        _ -> false
+    }
+}
+
+machine check_ne_ceiling(text: @[u8; 32], len: u64, pos: u64) -> u8 {
+    let clamped: u64 = match len <= BUF_MAX {
+        true -> len,
+        _ -> BUF_MAX
+    };
+    transition pos < clamped {
+        false -> 0u8,
+        _ -> {
+            let width_start: u64 = pos + 1u64;
+            transition width_start == clamped {
+                true -> 1u8,
+                _ -> text[width_start]
+            }
+        }
+    }
+}
+
+machine checked_add_i64(a: i64, b: i64) -> i64 {
+    match b >= 0i64 {
+        true ->
+            match a <= 9223372036854775807i64 - b {
+                true -> a + b,
+                _ -> 0i64
+            },
+        _ ->
+            match a >= -9223372036854775808i64 - b {
+                true -> a + b,
+                _ -> 0i64
+            }
+    }
+}
+
+machine checked_sub_i64(a: i64, b: i64) -> i64 {
+    match b >= 0i64 {
+        true ->
+            match a >= -9223372036854775808i64 + b {
+                true -> a - b,
+                _ -> 0i64
+            },
+        _ ->
+            match a <= 9223372036854775807i64 + b {
+                true -> a - b,
+                _ -> 0i64
+            }
+    }
+}
+
+machine checked_mul_i64(a: i64, b: i64) -> i64 {
+    match a >= -3037000499i64 && a <= 3037000499i64 && b >= -3037000499i64 && b <= 3037000499i64 {
+        true -> a * b,
+        _ -> 0i64
+    }
+}
+
+machine main() -> u8 {
+    let small: [u8; 8] = [9u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
+    let s1: u64 = check_bare_subrange(@small, 5u64, 9u8);
+    let s2: u64 = check_bare_subrange(@small, 5u64, 99u8);
+    let c1: u64 = clamp_from_const(12u64, 20u64);
+    let buf: [u8; 32] = [
+        65u8, 66u8, 67u8, 68u8, 54u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    let m4: bool = match_four(@buf, 0u64);
+    let ne: u8 = check_ne_ceiling(@buf, 5u64, 3u64);
+    let a1: i64 = checked_add_i64(100i64, 23i64);
+    let a2: i64 = checked_add_i64(-100i64, -23i64);
+    let d1: i64 = checked_sub_i64(50i64, 8i64);
+    let d2: i64 = checked_sub_i64(-50i64, -8i64);
+    let p1: i64 = checked_mul_i64(3000000000i64, 3000000000i64);
+    transition (s1 == 0u64) && (s2 == 5u64) && (c1 == 12u64) && m4 && (ne == 54u8)
+        && (a1 == 123i64) && (a2 == -123i64) && (d1 == 42i64) && (d2 == -42i64)
+        && (p1 == 9000000000000000000i64) {
+        true -> 42,
+        _ -> 1
+    }
+}

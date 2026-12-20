@@ -1,0 +1,17 @@
+machine main() -> u8 { 42u8 }
+data Table {
+    slots: [u16; 8];
+    entry_count: u64;
+}
+machine bad(table: @mutable Table, entry_index: u64)
+    requires entry_index <= table.entry_count && table.entry_count <= 8u64
+    terminates by table.entry_count - entry_index
+{
+    transition entry_index == table.entry_count {
+        true -> {},
+        false -> {
+            table.entry_count = 8u64;
+            bad(table, entry_index + 1u64)
+        }
+    }
+}

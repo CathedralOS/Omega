@@ -1,0 +1,2 @@
+machine need_ten(p: @[u8]) -> u8 requires p.length == 10 { p[0] }
+machine main() -> u8 { need_ten("short") }

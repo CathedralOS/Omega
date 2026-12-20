@@ -1,0 +1,50 @@
+data CursorState [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+
+machine take_octet(bytes: @[u8], st: CursorState) -> CursorState
+    requires st.section_end <= bytes.length && st.cursor <= st.section_end
+    ensures result.section_end == st.section_end && result.cursor <= result.section_end
+{
+    match st.ok && st.cursor < st.section_end {
+        false -> st,
+        true -> CursorState { ok: true, cursor: st.cursor + 1u64, section_end: st.section_end }
+    }
+}
+
+machine check_tail(inner_st: CursorState, parent_end: u64) -> CursorState
+    requires inner_st.section_end <= parent_end && inner_st.cursor <= inner_st.section_end
+    ensures result.section_end == parent_end
+    ensures result.cursor <= result.section_end
+{
+    CursorState { ok: inner_st.ok, cursor: inner_st.section_end, section_end: parent_end }
+}
+
+machine decode_chain(bytes: @[u8], st: CursorState, span: u64) -> CursorState
+    requires st.section_end <= bytes.length && st.cursor <= st.section_end
+    ensures result.section_end == st.section_end && result.cursor <= result.section_end
+{
+    let a: CursorState = take_octet(bytes, st);
+    let b: CursorState = take_octet(bytes, a);
+    let c: CursorState = match b.ok { true -> take_octet(bytes, b), _ -> b };
+    let parent_end: u64 = c.section_end;
+    let cur: u64 = c.cursor;
+    match cur <= parent_end && span <= parent_end - cur {
+        false -> c,
+        true -> {
+            let sub_end: u64 = cur + span;
+            let inner: CursorState = CursorState { ok: true, cursor: cur, section_end: sub_end };
+            let after: CursorState = take_octet(bytes, inner);
+            check_tail(after, parent_end)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    let st: CursorState = CursorState { ok: true, cursor: 0u64, section_end: 6u64 };
+    let out: CursorState = decode_chain(@buf[0..6], st, 2u64);
+    match out.ok && out.cursor == 5u64 && out.section_end == 6u64 { true -> 42u8, _ -> 1u8 }
+}

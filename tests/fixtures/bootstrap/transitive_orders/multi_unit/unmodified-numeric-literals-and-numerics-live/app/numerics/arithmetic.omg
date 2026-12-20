@@ -1,0 +1,92 @@
+// Arithmetic domains (`Exact`, `Wrapping`, `Saturating`, `Trapping`).
+// Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/arithmetic.rs` 1:1.
+
+public const ARITH_NONE: u8 = 0u8;
+public const ARITH_EXACT: u8 = 1u8;
+public const ARITH_WRAPPING: u8 = 2u8;
+public const ARITH_SATURATING: u8 = 3u8;
+public const ARITH_TRAPPING: u8 = 4u8;
+
+const NAME_WRAPPING: [u8; 8] = "Wrapping";
+const NAME_SATURATING: [u8; 10] = "Saturating";
+const NAME_TRAPPING: [u8; 8] = "Trapping";
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        true -> cmp_loop(a, b, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        a: @[u8],
+        b: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index {
+        transition byte_index < a.length {
+            true ->
+                match a[byte_index] == b[byte_index] {
+                    true -> cmp_loop(a, b, byte_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine arith_from_name(
+    name: @[u8]
+) -> u8 {
+    match bytes_eq(name, @NAME_WRAPPING[..]) {
+        true -> ARITH_WRAPPING,
+        _ ->
+            match bytes_eq(name, @NAME_SATURATING[..]) {
+                true -> ARITH_SATURATING,
+                _ ->
+                    match bytes_eq(name, @NAME_TRAPPING[..]) {
+                        true -> ARITH_TRAPPING,
+                        _ -> ARITH_NONE
+                    }
+            }
+    }
+}
+
+// Returns the single-byte operator suffix (0 for Exact, '%' for Wrapping, '|' for Saturating, '!' for Trapping).
+public machine arith_operator_suffix_byte(
+    domain: u8
+) -> u8 {
+    match domain {
+        2u8 -> 37u8, // '%'
+        3u8 -> 124u8, // '|'
+        4u8 -> 33u8, // '!'
+        _ -> 0u8
+    }
+}
+
+public machine arith_is_valid(
+    domain: u8
+) -> bool {
+    domain >= ARITH_EXACT && domain <= ARITH_TRAPPING
+}
+
+public machine arith_combine(
+    left: u8,
+    right: u8
+) -> u8 {
+    match arith_is_valid(left) && arith_is_valid(right) {
+        false -> ARITH_NONE,
+        _ ->
+            match left == ARITH_EXACT {
+                true -> right,
+                _ ->
+                    match right == ARITH_EXACT {
+                        true -> left,
+                        _ -> left
+                    }
+            }
+    }
+}

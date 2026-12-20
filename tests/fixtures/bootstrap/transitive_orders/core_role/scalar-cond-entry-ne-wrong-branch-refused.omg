@@ -1,0 +1,6 @@
+machine bad(rows: @[u64], status: u8, idx: u64) -> u64
+    requires status != 2u8 || idx < rows.length
+{
+    match status == 1u8 { true -> rows[idx], false -> 0u64 }
+}
+machine main() -> u8 reaches none { 42u8 }

@@ -1,0 +1,28 @@
+
+machine count_u64(index: u64, limit: u64, acc: u64) -> u64
+    requires index <= 4294967295
+    terminates by 4294967295 - index
+{
+    match index < limit && index < 4294967295 && acc < 1000u64 {
+        true -> count_u64(index + 1u64, limit, acc + 7u64),
+        false -> acc
+    }
+}
+
+machine count_cast(offset: u32, limit: u32, acc: u64) -> u64
+    terminates by 4294967295u64 - (offset as u64)
+{
+    match offset < limit && offset < 4294967295u32 && acc < 1000u64 {
+        true -> count_cast(offset + 1u32, limit, acc + 7u64),
+        false -> acc
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = count_u64(0u64, 3u64, 0u64);
+    let b: u64 = count_cast(0u32, 3u32, 0u64);
+    match a == 21u64 && b == 21u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,2 @@
+machine bad(c: u8) -> u8 { transition c <= 224 { true -> c + 32, _ -> 0 } }
+machine main() -> u8 { bad(100) }

@@ -1,0 +1,5 @@
+
+const DOM: [u8; 4] = "abcd";
+machine rd(s: @[u8]) -> u8 { 42u8 }
+machine f(hi: u64) -> u8 { rd(@DOM[0u64..hi]) }
+machine main() -> u8 { f(3u64) }

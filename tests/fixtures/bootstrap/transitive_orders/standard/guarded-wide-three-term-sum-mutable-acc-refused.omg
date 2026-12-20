@@ -1,0 +1,13 @@
+
+machine take_wide(v: u64) -> u64 requires v <= 5000000000u64 terminates? { v }
+machine bad(l: u64) -> u64 requires l <= 1000000000u64 terminates? {
+    mutable acc: u64 = 10u64;
+    match acc + 8u64 + l <= 5000000000u64 {
+        true -> {
+            acc = 4999999990u64;
+            take_wide(acc + 8u64 + l)
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(100u64) & 255u64) as u8 }

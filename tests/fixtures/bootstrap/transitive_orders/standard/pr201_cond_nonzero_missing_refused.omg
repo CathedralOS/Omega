@@ -1,0 +1,17 @@
+
+machine fill_arms(
+    rc: @[u64],
+    first_sym: u32,
+    pos: u64
+) -> u64
+    requires rc.length == 0u64 || first_sym > 0u32
+    requires pos <= rc.length
+    terminates by rc.length - pos {
+    pos
+}
+
+machine caller_bad(rc: @[u64], sym: u32) -> u64 {
+    fill_arms(rc, sym, 0u64)
+}
+
+public machine main() -> u8 { 42u8 }

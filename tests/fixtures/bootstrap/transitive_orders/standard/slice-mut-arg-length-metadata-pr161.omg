@@ -1,0 +1,28 @@
+machine fill_slots(
+    slots: @mutable [u64],
+    count: u64
+)
+    requires count <= slots.length
+    terminates by count
+{
+    transition count == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = count - 1u64;
+            slots[idx] = 21u64;
+            fill_slots(slots, idx)
+        }
+    }
+}
+
+machine run_fill(slots: @mutable [u64]) -> bool
+    requires slots.length >= 2u64
+{
+    fill_slots(slots, slots.length);
+    slots[0u64] == 21u64 && slots[1u64] == 21u64
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    match run_fill(@mutable buf[0..2]) { true -> 42u8, _ -> 1u8 }
+}

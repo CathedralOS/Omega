@@ -1,0 +1,22 @@
+
+data DfsState [copy] {
+    dfs_len: u64;
+    visited: u64;
+}
+
+machine pop_top(state: DfsState, n: u64, dfs_node: @[u64]) -> u64
+    requires state.dfs_len > 0u64, state.dfs_len <= n, n <= dfs_node.length
+{
+    let top: u64 = state.dfs_len - 1u64;
+    dfs_node[top]
+}
+
+public machine main() -> u8 {
+    let nodes: [u64; 3] = [10u64, 42u64, 99u64];
+    let st: DfsState = DfsState { dfs_len: 2u64, visited: 1u64 };
+    let v: u64 = pop_top(st, 3u64, @nodes[0..3]);
+    transition v == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,49 @@
+data Span { start: u64; end: u64; }
+machine accept_span(items: @[u64], span: Span) -> u64
+    requires span.start <= span.end
+    requires span.end <= items.length
+{
+    span.end - span.start
+}
+machine find_end(limit: u64, start: u64) -> u64
+    requires start <= limit
+    ensures result <= limit
+{
+    start
+}
+machine subrange_cancel(items: @[u64], low: u64, last_index: u64) -> u64
+    requires low <= items.length
+    requires last_index >= 1u64
+    requires last_index <= items.length
+{
+    let sub: @[u64] = @items[low..items.length];
+    transition last_index <= sub.length {
+        true -> {
+            let rem: u64 = 1u64 + (last_index - 1u64);
+            let head: @[u64] = @sub[0u64..rem];
+            head.length
+        },
+        false -> 0u64
+    }
+}
+machine call_in_match(items: @[u64], flag: bool, start: u64, sp: Span) -> u64
+    requires items.length <= 16u64
+    requires start <= 16u64
+    requires sp.start <= sp.end
+    requires sp.end <= items.length
+{
+    let chosen: u64 = match flag {
+        true -> find_end(16u64, start),
+        false -> start
+    };
+    let chosen8: u8 = chosen as u8;
+    let lhs: u64 = accept_span(@items[..], sp);
+    match lhs == 2u64 && chosen8 == 2u8 { true -> 4u64, false -> 0u64 }
+}
+machine main() -> u8 {
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let a: u64 = subrange_cancel(@arr[..], 1u64, 2u64);
+    let sp: Span = Span { start: 0u64, end: 2u64 };
+    let b: u64 = call_in_match(@arr[..], true, 2u64, sp);
+    match a == 2u64 && b == 4u64 { true -> 42u8, _ -> 1u8 }
+}

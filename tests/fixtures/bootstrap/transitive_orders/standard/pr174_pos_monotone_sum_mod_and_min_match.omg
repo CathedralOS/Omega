@@ -1,0 +1,41 @@
+
+machine read_rotated(
+    walk: @[u64],
+    start: u64,
+    cycle_len: u64,
+    rot: u64,
+    idx: u64
+) -> u64
+    requires cycle_len > 0u64 && cycle_len <= 1000u64
+    requires start <= walk.length && cycle_len <= walk.length - start
+    requires rot < cycle_len && idx < cycle_len
+{
+    let src_off: u64 = (rot + idx) % cycle_len;
+    walk[start + src_off]
+}
+
+machine sum_chunk(
+    src: @[u64],
+    pos: u64,
+    rem: u64,
+    chunk_len: u64
+) -> u64
+    requires pos <= src.length && rem <= src.length - pos && chunk_len > 0u64
+{
+    let step: u64 = match rem > chunk_len {
+        true -> chunk_len,
+        _ -> rem
+    };
+    let sub: @[u64] = @src[pos..(pos + step)];
+    sub.length
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 4] = [10u64, 40u64, 20u64, 30u64];
+    let v: u64 = read_rotated(@arr[..], 1u64, 3u64, 2u64, 1u64);
+    let s: u64 = sum_chunk(@arr[..], 1u64, 3u64, 2u64);
+    match v == 40u64 && s == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

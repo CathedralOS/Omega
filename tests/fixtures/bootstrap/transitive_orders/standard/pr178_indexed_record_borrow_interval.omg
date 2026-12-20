@@ -1,0 +1,33 @@
+
+const MAX_ITEMS: u64 = 8u64;
+
+data Row [copy] {
+    count: u64;
+    tag: u64;
+}
+
+machine check_row(row: @Row) -> u64
+    requires row.count <= MAX_ITEMS
+    reaches none
+{
+    row.count + 34u64
+}
+
+machine pick_row(rows: @[Row], idx: u64) -> u64
+    requires idx < rows.length
+    reaches none
+{
+    match rows[idx].count <= MAX_ITEMS {
+        true -> check_row(@rows[idx]),
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let items: [Row; 2] = [Row { count: 8u64, tag: 1u64 }, Row { count: 2u64, tag: 2u64 }];
+    let out: u64 = pick_row(@items[..], 0u64);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

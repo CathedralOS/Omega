@@ -1,0 +1,31 @@
+asm machine combine_write(
+    dest: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpor $dest, left, right;
+    ret;
+}
+
+machine write_slice_first(dest: @write [u8], value: u8) -> u8
+    requires dest.length > 0u64
+{
+    dest[0u64] = value;
+    0u8
+}
+
+machine forward_mut_to_write(dest: @mutable [u8], value: u8) -> u8
+    requires dest.length > 0u64
+{
+    write_slice_first(dest, value)
+}
+
+public machine main() -> u8 {
+    let left: [u8; 16] = [40u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let right: [u8; 16] = [2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable out: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    combine_write(@write out, @left, @right);
+    mutable buf: [u8; 2] = [0u8, 0u8];
+    let _done: u8 = forward_mut_to_write(@mutable buf[..], out[0u64]);
+    buf[0u64]
+}

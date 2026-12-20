@@ -1,0 +1,32 @@
+machine encode_frame(output: @mutable [u8], tag: u8, space: u8, coord: u64, lim: u64) -> u64 {
+    let coord_ok: bool = coord <= 1000u64 && (space != 0u8 || coord == 0u64);
+    let lim_ok: bool = match tag == 2u8 {
+        true -> lim < 1000u64,
+        _ -> lim == 0u64
+    };
+    let frame_len: u64 = match space == 4u8 {
+        true -> 48u64,
+        _ -> 40u64
+    };
+    match coord_ok && lim_ok && output.length >= frame_len {
+        false -> 0u64,
+        _ -> {
+            output[0u64] = 255u8;
+            output[39u64] = space;
+            match space == 4u8 {
+                true -> { output[47u64] = 99u8; },
+                _ -> {}
+            };
+            frame_len
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable out: [u8; 48];
+    let l1: u64 = encode_frame(@mutable out[..], 1u8, 1u8, 5u64, 0u64);
+    let l4: u64 = encode_frame(@mutable out[..], 2u8, 4u8, 9u64, 10u64);
+    match l1 == 40u64 && l4 == 48u64 && out[0] == 255u8 && out[39] == 4u8 && out[47] == 99u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

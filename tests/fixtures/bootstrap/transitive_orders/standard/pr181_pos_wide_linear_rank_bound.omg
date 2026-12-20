@@ -1,0 +1,19 @@
+
+const MAX_COMM_STEP_BUDGET: u64 = 4000000000000000000u64;
+
+machine step_wide(rem: u64, acc: u64) -> u64
+    requires rem <= MAX_COMM_STEP_BUDGET
+    terminates by rem * 4u64 + 3u64
+{
+    match rem == 0u64 {
+        true -> acc,
+        false -> step_wide(rem - 1u64, acc +% 7u64)
+    }
+}
+
+public machine main() -> u8 {
+    match step_wide(6u64, 0u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

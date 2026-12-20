@@ -1,0 +1,19 @@
+
+machine read_span_end_bad(
+    pred_offsets: @[u64],
+    block_count: u64,
+    target_block: u64
+) -> u64
+    requires pred_offsets.length > 0u64 && pred_offsets.length <= 1000u64
+    requires block_count <= pred_offsets.length - 1u64
+{
+    match target_block == 0u64 || target_block > block_count {
+        true -> 0u64,
+        false -> {
+            let t_slot: u64 = target_block - 1u64;
+            pred_offsets[t_slot + 2u64]
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }

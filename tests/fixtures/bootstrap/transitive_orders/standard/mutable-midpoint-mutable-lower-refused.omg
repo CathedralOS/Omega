@@ -1,0 +1,12 @@
+data S [copy] { next_index: u64; item_count: u64; }
+machine bad(state: @mutable S) -> u64 {
+    match state.next_index < state.item_count {
+        true -> {
+            let rem: u64 = state.item_count - state.next_index;
+            state.next_index = 18446744073709551615u64;
+            state.next_index + rem
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable s: S = S { next_index: 1u64, item_count: 5u64 }; transition bad(@mutable s) == 5u64 { true -> 42, _ -> 1 } }

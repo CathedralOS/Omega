@@ -1,0 +1,18 @@
+
+machine walk_bad(
+    stack_cap: u64,
+    stack_top: u64,
+    remaining_seen: u64,
+    remaining_steps: u64
+) -> u64
+    requires stack_cap <= 1073741824u64 && stack_top <= stack_cap
+    requires remaining_seen <= 1073741824u64 && remaining_steps <= 4294967295u64
+    terminates by remaining_steps + 1073741825u64 * remaining_seen + stack_top
+{
+    match stack_top < stack_cap {
+        true -> walk_bad(stack_cap, stack_top + 1u64, remaining_seen, remaining_steps),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

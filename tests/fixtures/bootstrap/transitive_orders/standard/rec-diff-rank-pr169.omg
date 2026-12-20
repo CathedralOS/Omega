@@ -1,0 +1,44 @@
+
+data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+
+machine advance(c: Cursor) -> Cursor {
+    transition c.pos < c.end {
+        true -> Cursor { pos: c.pos + 1u64, end: c.end },
+        false -> c
+    }
+}
+
+machine scan_diff(c: Cursor) -> u64
+    terminates by c.end - c.pos
+    requires c.pos <= c.end
+{
+    let next: Cursor = advance(c);
+    transition next.pos <= next.end && next.end - next.pos < c.end - c.pos {
+        true -> scan_diff(next),
+        false -> c.pos
+    }
+}
+
+machine scan_comp(c: Cursor) -> u64
+    terminates by c.end - c.pos
+    requires c.pos <= c.end
+{
+    let next: Cursor = advance(c);
+    transition next.pos <= next.end && next.end <= c.end && c.pos < next.pos {
+        true -> scan_comp(next),
+        false -> c.pos
+    }
+}
+
+public machine main() -> u8 {
+    let c: Cursor = Cursor { pos: 2u64, end: 7u64 };
+    let r1: u64 = scan_diff(c);
+    let r2: u64 = scan_comp(c);
+    transition r1 == 7u64 && r2 == 7u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

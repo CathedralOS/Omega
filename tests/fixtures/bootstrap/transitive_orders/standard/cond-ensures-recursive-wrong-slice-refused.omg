@@ -1,0 +1,8 @@
+data Hit [copy] { found: bool; index: u64; }
+machine helper(other: @[u8]) -> Hit ensures !result.found || result.index < other.length {
+    Hit { found: false, index: 0u64 }
+}
+machine bad(bytes: @[u8], other: @[u8]) -> Hit ensures !result.found || result.index < bytes.length {
+    helper(other)
+}
+machine main() -> u8 { 42u8 }

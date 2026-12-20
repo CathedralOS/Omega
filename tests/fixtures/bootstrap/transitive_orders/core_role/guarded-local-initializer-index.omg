@@ -1,0 +1,11 @@
+data Env { bind_depth: u32; parameter_domains: [u32; 16]; }
+machine f(env: @Env, c0: u32) -> u32 {
+    transition {
+        c0 < env.bind_depth && env.bind_depth <= 16 -> {
+            let slot: u64 = ((env.bind_depth - 1) - c0) as u64;
+            env.parameter_domains[slot]
+        },
+        _ -> 0
+    }
+}
+machine main() -> u8 { mutable e: Env; e.bind_depth = 3; e.parameter_domains[1] = 42; match f(@e, 1) == 42 { true -> 42, _ -> 7 } }

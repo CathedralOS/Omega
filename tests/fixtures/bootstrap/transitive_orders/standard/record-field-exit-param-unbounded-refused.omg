@@ -1,0 +1,7 @@
+machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; }
+machine bad(st: Stack8) -> Stack8
+    ensures result.len <= 8u64
+{
+    st
+}

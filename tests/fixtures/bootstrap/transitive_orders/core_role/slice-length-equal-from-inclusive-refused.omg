@@ -1,0 +1,5 @@
+machine need_eq(a: @[u8], b: @[u8]) -> u8 requires a.length == b.length { 42 }
+machine bad(a: @[u8], b: @[u8]) -> u8 {
+    transition a.length <= b.length { true -> need_eq(a, b), _ -> 7 }
+}
+machine main() -> u8 { bad("ab", "ab") }

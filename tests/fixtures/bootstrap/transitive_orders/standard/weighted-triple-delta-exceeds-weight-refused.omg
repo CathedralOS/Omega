@@ -1,0 +1,24 @@
+machine main() -> u8 { 42u8 }
+data StepRes [copy] { sp: u64; }
+machine push2(buf: @[u64], sp: u64) -> StepRes
+    requires sp <= buf.length
+    ensures result.sp >= sp && result.sp <= buf.length
+{
+    StepRes { sp: sp }
+}
+machine bad(buf: @[u64], sp: u64, rem_u: u64, rem_e: u64) -> u64
+    requires sp <= buf.length && buf.length <= 1048576u64 && rem_u <= 1048576u64 && rem_e <= 1048576u64
+    terminates by 2u64 * rem_u + rem_e + sp
+{
+    transition rem_u == 0u64 {
+        true -> 0u64,
+        false -> {
+            let step: StepRes = push2(buf, sp);
+            let added: u64 = step.sp - sp;
+            transition added == 2u64 {
+                true -> bad(buf, step.sp, rem_u - 1u64, rem_e),
+                false -> 0u64
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+data Range [copy] { start: u64; count: u64; }
+machine inner(len: u64) -> Range
+    ensures result.start <= len, result.count <= len - result.start
+{ Range { start: 0u64, count: len } }
+machine bad(len: u64) -> Range
+    ensures result.count < len - result.start
+{ inner(len) }
+machine main() -> u8 { 42u8 }

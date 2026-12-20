@@ -1,0 +1,3 @@
+const S: i32 = 4i32;
+data Bad { a: [u8; S + 1]; }
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,2 @@
+machine bad(a: u64, b: u64) -> u64 requires a <= 18446744073709551615u64 - b { (a + b) + 1u64 }
+machine main() -> u8 { transition bad(1u64, 2u64) == 4u64 { true -> 42, _ -> 1 } }

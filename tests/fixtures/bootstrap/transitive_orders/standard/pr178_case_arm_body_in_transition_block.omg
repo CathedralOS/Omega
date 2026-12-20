@@ -1,0 +1,26 @@
+
+data Tag [copy] {
+    case A;
+    case B;
+}
+
+machine classify(t: Tag, x: u64) -> u64 reaches none {
+    transition x == 0u64 {
+        true -> {
+            let v: u64 = match t {
+                Tag::A -> 42u64,
+                Tag::B -> 10u64
+            };
+            v
+        },
+        false -> 7u64
+    }
+}
+
+public machine main() -> u8 {
+    let out: u64 = classify(Tag::A, 0u64);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

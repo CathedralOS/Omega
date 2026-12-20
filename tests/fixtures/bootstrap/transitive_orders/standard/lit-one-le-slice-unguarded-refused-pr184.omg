@@ -1,0 +1,17 @@
+
+machine run_stack(stack: @mutable [u64], sp: u64) -> u64
+    requires sp <= stack.length
+{
+    sp
+}
+machine entry_scaled_bad(blocks: @[u64], stack: @mutable [u64]) -> u64
+    requires blocks.length <= 1000u64
+    requires stack.length >= blocks.length * 4u64
+{
+    run_stack(stack, 1u64)
+}
+public machine main() -> u8 {
+    let blocks: [u64; 1] = [10u64];
+    mutable stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    match entry_scaled_bad(@blocks[..], @mutable stack[..]) == 1u64 { true -> 42u8, _ -> 1u8 }
+}

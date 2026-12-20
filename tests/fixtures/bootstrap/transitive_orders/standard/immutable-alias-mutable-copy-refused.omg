@@ -1,0 +1,9 @@
+machine need(s: @[u8], a: u64, len: u64) -> u64 requires a <= s.length && len <= s.length - a { len }
+machine test(s: @[u8], flag: bool) -> u64 requires s.length >= 2 {
+    let start: u64 = match flag { true -> 1, _ -> 0 };
+    mutable whole_start: u64 = start;
+    whole_start = 2;
+    let whole_len: u64 = s.length - start;
+    need(s, whole_start, whole_len)
+}
+machine main() -> u8 { let buf: [u8; 3] = [1, 2, 3]; transition test(@buf[0..3], true) == 2 { true -> 42, _ -> 1 } }

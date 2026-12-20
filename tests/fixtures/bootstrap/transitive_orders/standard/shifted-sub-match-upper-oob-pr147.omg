@@ -1,0 +1,17 @@
+data Prog { function_count: u64; functions: [u64; 4]; }
+machine lookup(program: @Prog, id: u64) -> u64 {
+    let count: u64 = match program.function_count <= program.functions.length {
+        true -> program.function_count,
+        false -> program.functions.length
+    };
+    transition {
+        id > 0u64 && id - 1u64 <= count && program.functions[id - 1u64] == id -> id - 1u64,
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable p: Prog;
+    p.function_count = 4u64;
+    p.functions[2] = 3u64;
+    match lookup(@p, 3u64) == 2u64 { true -> 42u8, _ -> 1u8 }
+}

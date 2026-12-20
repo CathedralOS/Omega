@@ -1,0 +1,7 @@
+data Scratch { x: u64; }
+machine main() -> u8 { 42u8 }
+machine bad() -> u8 {
+    let s: Scratch = Scratch { x: 1u64 };
+    _ = s;
+    0u8
+}

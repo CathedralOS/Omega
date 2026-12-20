@@ -1,0 +1,53 @@
+
+data Plan [copy] {
+    function_count: u64;
+    wide_limit: u64;
+}
+data RunOut [copy] {
+    status: u64;
+    val: u64;
+}
+
+machine loop_rules(plan: @mutable Plan, out: @mutable RunOut)
+    requires plan.function_count <= 64u64 && plan.wide_limit <= 4294967296u64
+{
+    out.val = plan.function_count;
+}
+
+machine read_plan(plan: @Plan) -> u64
+    requires plan.function_count <= 64u64 && plan.wide_limit <= 4294967296u64
+{
+    plan.function_count
+}
+
+machine run_mut(plan: @mutable Plan) -> RunOut {
+    mutable run_out: RunOut;
+    match plan.function_count > 64u64 || plan.wide_limit > 4294967296u64 {
+        true -> run_out,
+        false -> {
+            mutable working: Plan = $plan;
+            loop_rules(@mutable working, @mutable run_out);
+            run_out
+        }
+    }
+}
+
+machine run_imm(plan: @mutable Plan) -> u64 {
+    match plan.function_count > 64u64 || plan.wide_limit > 4294967296u64 {
+        true -> 0u64,
+        false -> {
+            let working: Plan = $plan;
+            read_plan(@working)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable p: Plan = Plan { function_count: 20u64, wide_limit: 4294967296u64 };
+    let r: RunOut = run_mut(@mutable p);
+    let v: u64 = run_imm(@mutable p);
+    match r.val == 20u64 && v == 20u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

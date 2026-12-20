@@ -1,0 +1,3 @@
+machine need(buf: @[u8], p: u64) -> u8 requires p <= buf.length, 64 <= buf.length - p { 0 }
+machine bad(buf: @[u8], p: u64) -> u8 requires p <= buf.length { need(buf, p) }
+machine main() -> u8 { mutable b: [u8; 8]; bad(@b[..], 0) }

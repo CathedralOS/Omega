@@ -1,0 +1,19 @@
+
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine need_le_100(x: u64) -> u64
+    requires x <= 100u64
+{
+    x
+}
+
+machine bad_body(rem: u32) -> u64
+    requires (rem as u64) <= MAX_SCRATCH
+{
+    need_le_100(rem as u64)
+}
+
+public machine main() -> u8 {
+    let _x: u64 = bad_body(50u32);
+    42u8
+}

@@ -1,0 +1,14 @@
+public data Inner [copy] { len: u64; }
+public data Outer [copy] { inner: Inner; flag: bool; }
+
+machine check_outer(cand: Outer) -> u64
+    requires cand.inner.len <= 4u64
+{
+    cand.inner.len
+}
+
+public machine main() -> u8 {
+    let cand: Outer = Outer { inner: Inner { len: 5u64 }, flag: true };
+    let v: u64 = check_outer(cand);
+    match v == 5u64 { true -> 42u8, false -> 1u8 }
+}

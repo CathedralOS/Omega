@@ -1,0 +1,13 @@
+
+data Pool { buf: [u32; 512]; len: u64; }
+machine touch(ws: @mutable Pool) { ws.len = 0u64; }
+machine bad(ws: @mutable Pool, src: @[u32]) -> u32
+    requires ws.len <= 512u64 && src.length <= 512u64 - ws.len
+{
+    mutable start: u64 = ws.len;
+    start = 512u64;
+    touch(ws);
+    let end: u64 = start + src.length;
+    end as u32
+}
+machine main() -> u8 { mutable p: Pool; mutable s: [u32; 1]; let _: u32 = bad(@mutable p, @s[0..1]); 0 }

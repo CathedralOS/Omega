@@ -1,0 +1,86 @@
+data Row [copy] { tag: u32; active: bool; }
+data Tag [copy] { case Empty; case Full(v: u64); }
+data Wrap [copy] { case Zero(count: u64); case Other; }
+data Step [copy] { is_case: bool; kind: u8; }
+data Stream [copy] { finished: bool; token_len: u64; }
+// 1. zero_value::<T>() across scalars, fixed arrays, records, and sums
+machine test_zero_values() -> u8 {
+    let z_u64: u64 = zero_value::<u64>();
+    let z_bool: bool = zero_value::<bool>();
+    let z_flags: [bool; 4] = zero_value::<[bool; 4]>();
+    let z_words: [u32; 4] = zero_value::<[u32; 4]>();
+    let z_rows: [Row; 2] = zero_value::<[Row; 2]>();
+    let z_row: Row = zero_value::<Row>();
+    let z_tag: Tag = zero_value::<Tag>();
+    let z_wrap: Wrap = zero_value::<Wrap>();
+    let tag_ok: bool = match z_tag { Tag::Empty -> true, _ -> false };
+    let wrap_ok: bool = match z_wrap { Wrap::Zero { count } -> count == 0u64, _ -> false };
+    match z_u64 == 0u64 && !z_bool && !z_flags[3u64] && z_words[2u64] == 0u32 &&
+        z_rows[1u64].tag == 0u32 && !z_rows[1u64].active && !z_row.active && tag_ok && wrap_ok {
+        true -> 10u8,
+        false -> 0u8
+    }
+}
+// 2a. Modus tollens on negated conjunction with stable shared-slice projection
+machine scan_steps(steps: @[Step], pos: u64) -> u8
+    requires pos < steps.length
+    terminates by steps.length - pos
+{
+    let step: Step = steps[pos];
+    let last: bool = pos + 1u64 == steps.length;
+    transition {
+        step.is_case && (pos == 0u64 || last || steps[pos - 1u64].is_case) -> 0u8,
+        step.is_case -> scan_steps(steps, pos + 1u64),
+        !last -> scan_steps(steps, pos + 1u64),
+        _ -> step.kind
+    }
+}
+// 2b. Modus tollens on negated conjunction with slice.length != 0
+machine pick_index(expected: @[u64], indices: @[u64], idx: u64) -> u64
+    requires idx <= expected.length
+{
+    transition {
+        idx == expected.length -> 0u64,
+        indices.length != 0u64 && idx >= indices.length -> 0u64,
+        _ -> match indices.length == 0u64 {
+            true -> idx + 1u64,
+            false -> indices[idx]
+        }
+    }
+}
+// 2c. Modus tollens on positive disjunction (`a == 0 || b < s.length`)
+machine pick_disj(s: @[u8], a: u64, b: u64) -> u8 {
+    match a == 0u64 || b < s.length {
+        true -> match a == 0u64 { false -> s[b], true -> 0u8 },
+        false -> 0u8
+    }
+}
+// 3. Boolean record-field & parameter entry contracts (`requires stream.finished`)
+machine use_finished(stream: @Stream) -> u8 requires stream.finished { 11u8 }
+machine forward_finished(stream: @Stream) -> u8 requires stream.finished { use_finished(stream) }
+machine guard_finished(stream: @Stream) -> u8 {
+    match stream.finished { true -> forward_finished(stream), false -> 0u8 }
+}
+machine need_unfinished(stream: @Stream) -> u8 requires !stream.finished { 5u8 }
+machine need_flag(ok: bool) -> u8 requires ok { 4u8 }
+machine main() -> u8 reaches none {
+    let a: u8 = test_zero_values();
+    let steps: [Step; 3] = [Step { is_case: false, kind: 1u8 }, Step { is_case: true, kind: 2u8 }, Step { is_case: false, kind: 7u8 }];
+    let b: u8 = scan_steps(@steps[0u64..3u64], 0u64);
+    let exp: [u64; 2] = [1u64, 2u64];
+    let idxs: [u64; 2] = [3u64, 5u64];
+    let c: u64 = pick_index(@exp[0u64..2u64], @idxs[0u64..2u64], 1u64);
+    let bytes: [u8; 2] = [1u8, 6u8];
+    let d: u8 = pick_disj(@bytes[0u64..2u64], 1u64, 1u64);
+    let st_done: Stream = Stream { finished: true, token_len: 2u64 };
+    let e: u8 = forward_finished(@st_done);
+    let f: u8 = guard_finished(@st_done);
+    let st_zero: Stream = zero_value::<Stream>();
+    let g: u8 = need_unfinished(@st_zero);
+    let h: u8 = need_flag(true);
+    // a=10, b=7, c=5, d=6, e=11, f=11, g=5, h=4
+    match a == 10u8 && b == 7u8 && c == 5u64 && d == 6u8 && e == 11u8 && f == 11u8 && g == 5u8 && h == 4u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

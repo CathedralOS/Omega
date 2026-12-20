@@ -1,0 +1,18 @@
+machine count_bits(val: u64, acc: u64, rem: u64) -> u64
+    requires acc <= 64u64 && rem <= 64u64 && acc + rem <= 64u64
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let next_acc: u64 = match (val & 1u64) != 0u64 {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_bits(val >> 1u64, next_acc, rem - 1u64)
+        },
+        _ -> acc
+    }
+}
+public machine main() -> u8 {
+    match count_bits(42u64, 0u64, 64u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+}

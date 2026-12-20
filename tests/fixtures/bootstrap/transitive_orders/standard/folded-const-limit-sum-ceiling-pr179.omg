@@ -1,0 +1,25 @@
+
+const MAX_E: u64 = 100u64;
+machine walk_budget(xs: @[u64], idx: u64, acc: u64) -> u64
+    requires idx <= xs.length && acc <= MAX_E + MAX_E + 1u64
+    terminates by xs.length - idx
+{
+    transition idx < xs.length {
+        false -> acc,
+        true -> {
+            let add: u64 = xs[idx];
+            let limit: u64 = MAX_E + MAX_E + 1u64;
+            match add <= limit - acc {
+                false -> 0u64,
+                true -> walk_budget(xs, idx + 1u64, acc + add)
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let xs: [u64; 2] = [20u64, 22u64];
+    match walk_budget(@xs[..], 0u64, 0u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

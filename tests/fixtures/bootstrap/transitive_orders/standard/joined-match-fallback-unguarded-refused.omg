@@ -1,0 +1,11 @@
+
+machine need56(x: u64) -> u64 requires x <= 56u64 { x }
+machine f(a: u64) -> u64 {
+    mutable t: u64 = 0u64;
+    let bl2: u64 = match a > 57u64 {
+        true -> { t = 1u64; 0u64 },
+        _ -> a
+    };
+    need56(bl2)
+}
+machine main() -> u8 { let _x: u64 = f(10u64); 42 }

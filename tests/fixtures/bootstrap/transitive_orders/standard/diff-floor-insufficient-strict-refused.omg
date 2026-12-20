@@ -1,0 +1,6 @@
+machine target(a: u64, b: u64) -> u64 requires a < b { a }
+machine bad(pos: u64, end: u64) -> u64 requires pos <= end {
+    let rem: u64 = end - pos;
+    transition rem >= 18 { true -> target(pos + 18, end), _ -> 0 }
+}
+machine main() -> u8 { transition bad(0, 40) == 18 { true -> 42, _ -> 1 } }

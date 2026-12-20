@@ -1,0 +1,27 @@
+
+machine pick_val(
+    nodes: @[u64],
+    swap: bool,
+    left_root: u32,
+    right_root: u32
+) -> u64 {
+    match (left_root as u64) < nodes.length && (right_root as u64) < nodes.length {
+        false -> 0u64,
+        true -> {
+            let chosen: u32 = match swap {
+                true -> left_root,
+                false -> right_root
+            };
+            nodes[chosen as u64]
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let nodes: [u64; 2] = [19u64, 42u64];
+    let got: u64 = pick_val(@nodes[..], false, 0u32, 1u32);
+    match got == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

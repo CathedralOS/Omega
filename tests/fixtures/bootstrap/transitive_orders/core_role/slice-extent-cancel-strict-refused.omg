@@ -1,0 +1,6 @@
+machine need_lt(s: @[u8], suf: @[u8], base: u64) -> u8
+requires base <= s.length, suf.length < s.length - base { 42 }
+machine bad(s: @[u8], suf: @[u8]) -> u8 {
+    transition suf.length <= s.length { true -> need_lt(s, suf, s.length - suf.length), _ -> 7 }
+}
+machine main() -> u8 { bad("abcd", "cd") }

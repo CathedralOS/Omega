@@ -1,0 +1,3 @@
+const U32_MAX_U64: u64 = 4294967295u64;
+machine bad(acc: u64) -> u64 requires acc <= U32_MAX_U64 ensures result <= U32_MAX_U64 { acc + 1u64 }
+machine main() -> u8 { transition bad(1u64) == 2u64 { true -> 42, _ -> 1 } }

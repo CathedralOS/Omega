@@ -1,0 +1,15 @@
+
+machine bad_active(size: u32, lz: u32) -> u32
+    requires size <= 64u32
+    requires lz <= 65u32
+{
+    match lz >= 64u32 - size {
+        true -> {
+            let high_zeros: u32 = lz - (64u32 - size);
+            size - high_zeros
+        },
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 { 42u8 }

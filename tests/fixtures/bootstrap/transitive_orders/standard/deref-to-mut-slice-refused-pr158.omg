@@ -1,0 +1,5 @@
+machine touch(values: @mutable [u64]) {}
+machine wrap(values: @mutable [u64]) {
+    touch($values);
+}
+public machine main() -> u8 { 42u8 }

@@ -1,0 +1,3 @@
+data Rec { a: u64; b: u64; }
+machine two(x: @mutable u64, y: @mutable u64) { $x = 1; $y = 2; }
+machine main() -> u8 { mutable r: Rec; two(@mutable r.a, @mutable r.a); 0 }

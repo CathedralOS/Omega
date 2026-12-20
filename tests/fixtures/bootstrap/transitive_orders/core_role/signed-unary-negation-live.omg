@@ -1,0 +1,21 @@
+machine neg_i64(v: i64) -> u64 {
+    match v >= 0i64 {
+        true -> v as u64,
+        _ -> match v == -9223372036854775808i64 {
+            true -> 9223372036854775808u64,
+            _ -> (-v) as u64
+        }
+    }
+}
+machine neg_narrow(a: i8, b: i16, c: i32) -> i32 requires a >= -127i8 && b >= -32767i16 && c >= -2147483647i32 {
+    let na: i8 = -a;
+    let nb: i16 = -b;
+    let nc: i32 = -c;
+    match na == 127i8 && nb == 300i16 && nc == 1000i32 { true -> 42i32, _ -> 1i32 }
+}
+public machine main() -> u8 {
+    let x: u64 = neg_i64(-42i64);
+    let y: u64 = neg_i64(-9223372036854775808i64);
+    let z: i32 = neg_narrow(-127i8, -300i16, -1000i32);
+    match x == 42u64 && y == 9223372036854775808u64 && z == 42i32 { true -> 42u8, _ -> 1u8 }
+}

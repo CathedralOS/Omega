@@ -1,0 +1,7 @@
+machine target(a: u64, b: u64) -> u64 requires a <= b { a }
+machine bad(pos: u64, end: u64) -> u64 requires pos <= end {
+    mutable rem: u64 = end - pos;
+    rem = 100;
+    transition rem > 18 { true -> target(pos + 18, end), _ -> 0 }
+}
+machine main() -> u8 { transition bad(0, 10) == 0 { true -> 42, _ -> 1 } }

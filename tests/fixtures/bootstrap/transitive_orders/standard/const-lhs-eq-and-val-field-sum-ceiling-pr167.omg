@@ -1,0 +1,28 @@
+const INLINE_WORDS: u64 = 4u64;
+const U64_MAX: u64 = 18446744073709551615u64;
+data Entry [copy] { path_start: u64; path_len: u64; }
+machine check_bounds(e: Entry, ps: @[u8], spill: u64, total: u64) -> u8
+    requires spill <= 1000u64
+    requires total == INLINE_WORDS + spill
+    requires e.path_start <= ps.length
+    requires e.path_len <= ps.length - e.path_start
+    requires e.path_start <= U64_MAX - e.path_len
+{
+    match total == 6u64 && e.path_start + e.path_len <= ps.length {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+machine check_const_eq(spill: u64, total: u64) -> u8
+    requires spill <= 1000u64
+    requires total == INLINE_WORDS + spill
+{
+    match total == 6u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    let s: u64 = 2u64;
+    check_const_eq(s, INLINE_WORDS + s)
+}

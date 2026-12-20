@@ -1,0 +1,16 @@
+
+data Token [copy] { kind: u16; }
+data Stream [copy] { tokens: [Token; 8]; }
+machine bump(s: @mutable Stream) -> u16 terminates? {
+    s.tokens[0].kind = 9;
+    9
+}
+machine f(s: @mutable Stream, idx: u64)
+requires idx < 8 terminates? {
+    s.tokens[idx].kind = bump(s);
+}
+machine main() -> u8 terminates? {
+    mutable s: Stream;
+    f(@mutable s, 1);
+    42
+}

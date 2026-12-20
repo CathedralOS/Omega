@@ -1,0 +1,11 @@
+data Plan [copy] { node_count: u8; result_slot: u8; }
+machine eval(plan: Plan) -> u64
+    requires (plan.node_count as u64) <= 14u64
+{
+    plan.node_count as u64
+}
+public machine main() -> u8 {
+    let p: Plan = Plan { node_count: 15u8, result_slot: 0u8 };
+    let _r: u64 = eval(p);
+    42u8
+}

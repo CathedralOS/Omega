@@ -1,0 +1,16 @@
+
+data Box { count: u64; }
+machine clear_box(b: @mutable Box) -> bool terminates? { b.count = 0; true }
+
+machine bad(b: @mutable Box) -> u8 terminates? {
+    transition b.count > 0 && clear_box(b) && (b.count - 1) == 0 {
+        true -> 42,
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable bx: Box;
+    bx.count = 1;
+    bad(@mutable bx)
+}

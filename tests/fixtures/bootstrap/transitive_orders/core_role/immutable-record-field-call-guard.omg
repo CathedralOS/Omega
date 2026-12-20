@@ -1,0 +1,4 @@
+data Pair [copy] { head: u32; argc: u32; }
+machine make() -> Pair { Pair { head: 1, argc: 46 } }
+machine sub_u(a: u32, b: u32) -> u32 requires a >= b { a - b }
+machine main() -> u8 { let p: Pair = make(); let np: u32 = 4; let d: u32 = match p.argc >= np { true -> sub_u(p.argc, np), _ -> 0 }; match d == 42 { true -> 42, _ -> 1 } }

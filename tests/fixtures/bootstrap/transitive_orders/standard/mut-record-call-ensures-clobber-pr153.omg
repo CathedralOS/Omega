@@ -1,0 +1,31 @@
+data Hasher {
+    block_len: u64;
+}
+machine flush_block(h: @mutable Hasher)
+    requires h.block_len == 64u64
+    ensures h.block_len == 0u64
+{
+    h.block_len = 0u64;
+}
+machine clobber(h: @mutable Hasher) {
+    h.block_len = 64u64;
+}
+machine flush_then_append(h: @mutable Hasher)
+    requires h.block_len == 64u64
+{
+    flush_block(h);
+    clobber(h);
+    append_only(h)
+    machine append_only(h: @mutable Hasher)
+        requires h.block_len < 64u64
+    {
+        h.block_len = h.block_len + 1u64;
+    }
+}
+public machine main() -> u8 {
+    mutable h: Hasher = Hasher { block_len: 64u64 };
+    match h.block_len == 64u64 {
+        true -> { flush_then_append(@mutable h); 42u8 },
+        _ -> 2u8
+    }
+}

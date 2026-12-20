@@ -1,0 +1,28 @@
+
+machine need_le(v: u64, lim: u64) -> u8
+    requires v <= lim
+{
+    42u8
+}
+public machine step_span(xs: @[u8], start: u64, count: u64, pos: u64) -> u8 {
+    match start <= xs.length && count <= xs.length - start {
+        true -> {
+            let span: @[u8] = @xs[start..start + count];
+            match pos < span.length {
+                true -> {
+                    let adv: u64 = (start + pos) + 2u64;
+                    match adv > 0u64 {
+                        true -> 42u8,
+                        false -> 2u8
+                    }
+                },
+                false -> 1u8
+            }
+        },
+        false -> 3u8
+    }
+}
+public machine main() -> u8 {
+    let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    step_span(@buf[..], 1u64, 2u64, 1u64)
+}

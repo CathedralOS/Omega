@@ -1,0 +1,8 @@
+machine walk(b: @[u8], sb: u64, len: u64) -> bool requires sb <= b.length && len <= b.length - sb { len > 0u64 }
+machine bad(b: @[u8], sb: u64, la: u64, lb: u64) -> bool {
+    transition sb <= b.length && lb <= b.length - sb {
+        true -> walk(b, sb, la),
+        _ -> false
+    }
+}
+machine main() -> u8 { let x: [u8; 4] = [0u8,0u8,0u8,0u8]; match bad(@x[..], 0u64, 1u64, 1u64) { true -> 42, _ -> 1 } }

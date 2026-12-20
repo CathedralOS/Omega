@@ -1,0 +1,13 @@
+
+machine wide() -> i64
+ensures result >= -2048, result <= 2048 terminates? {
+    0
+}
+machine need_tight(x: i64) -> i64
+requires x >= -2047 terminates? {
+    x
+}
+machine main() -> u8 terminates? {
+    let _r: i64 = need_tight(wide());
+    42
+}

@@ -1,0 +1,7 @@
+machine main() -> u8 { 42u8 }
+machine bad(arr: @[u32], n: u64) -> u64
+    requires n <= arr.length
+    ensures result == arr.length
+{
+    n
+}

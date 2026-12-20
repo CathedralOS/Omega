@@ -1,0 +1,9 @@
+
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(out: @mutable [u8]) -> u64 terminates? {
+    match out.length >= 16u64 {
+        true -> { copy_m(out); out[16u64] = 1u8; 16u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 16]; (bad(@mutable b[..]) & 255u64) as u8 }

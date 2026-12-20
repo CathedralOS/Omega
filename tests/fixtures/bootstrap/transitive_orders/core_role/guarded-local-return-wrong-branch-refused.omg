@@ -1,0 +1,7 @@
+data U [copy] { next_count: u64; }
+machine make_u(n: u64) -> U { U { next_count: n } }
+machine bad(dst: @[u64], n: u64) -> U ensures result.next_count <= dst.length {
+    let plan: U = make_u(n);
+    transition plan.next_count > dst.length { true -> plan, false -> U { next_count: 0u64 } }
+}
+machine main() -> u8 reaches none { 42u8 }

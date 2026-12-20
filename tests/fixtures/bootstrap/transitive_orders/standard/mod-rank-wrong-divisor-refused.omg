@@ -1,0 +1,7 @@
+machine bad_gcd(a: u64, b: u64, c: u64) -> u64 requires c >= 1 {
+    step(a, b, c)
+    machine step(x: u64, y: u64, z: u64) -> u64 requires z >= 1 terminates by y {
+        transition y == 0 { true -> x, _ -> step(y, x % z, z) }
+    }
+}
+machine main() -> u8 { transition bad_gcd(48, 18, 100) == 6 { true -> 42, _ -> 1 } }

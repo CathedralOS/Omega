@@ -1,0 +1,12 @@
+machine main() -> u8 { 42u8 }
+machine need(shift: u8, width: u8) -> u64
+    requires width >= 1u8 && width <= 63u8 && shift <= 63u8 && (shift as u64) + (width as u64) <= 64u64
+{
+    (shift as u64) + (width as u64)
+}
+machine bad(shift: u8, width: u8) -> u64 {
+    match shift <= 63u8 && width >= 1u8 && width <= 63u8 && (shift as u64) + (width as u64) <= 65u64 {
+        true -> need(shift, width),
+        _ -> 0u64
+    }
+}

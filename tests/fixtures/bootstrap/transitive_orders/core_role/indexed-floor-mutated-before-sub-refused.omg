@@ -1,0 +1,4 @@
+machine bad(arr: @mutable [u8; 4], t: u64) -> u8 requires t < 4 {
+    transition arr[t] > 0 { true -> { arr[t] = 0; arr[t] - 1 }, _ -> 0 }
+}
+machine main() -> u8 { mutable x: [u8; 4] = [2, 0, 0, 0]; bad(@mutable x, 0) }

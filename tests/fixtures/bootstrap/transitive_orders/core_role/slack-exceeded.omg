@@ -1,0 +1,14 @@
+machine hex_tail(slot_bytes: @[u8], base: u64) -> u64
+    requires base <= slot_bytes.length
+    requires 16u64 <= slot_bytes.length - base
+{ slot_bytes.length - base }
+machine bad_slot(slot_bytes: @[u8], decl_bytes: @[u8]) -> u64 {
+    match slot_bytes.length < 17u64 {
+        true -> 0u64,
+        false -> match decl_bytes.length != slot_bytes.length - 17u64 {
+            true -> 0u64,
+            false -> hex_tail(slot_bytes, decl_bytes.length + 2u64)
+        }
+    }
+}
+machine main() -> u8 { 0u8 }

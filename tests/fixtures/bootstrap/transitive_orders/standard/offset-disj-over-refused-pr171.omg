@@ -1,0 +1,11 @@
+
+machine msx64_off(slot: u64) -> u64
+    requires slot < 4u64 || slot - 4u64 <= 536870907u64
+{
+    slot
+}
+
+public machine main() -> u8 {
+    let _x: u64 = msx64_off(536870912u64);
+    42u8
+}

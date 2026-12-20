@@ -1,0 +1,22 @@
+
+data Pos [copy] {
+    index: u64;
+    found: bool;
+}
+
+machine find_pos(entries: @[u64]) -> Pos
+    ensures result.index <= entries.length
+{
+    Pos { index: entries.length, found: false }
+}
+
+machine bad_write(entries: @mutable [u64], count: u64) -> u64
+    requires count <= entries.length
+{
+    let pos: Pos = find_pos(@entries[0..count]);
+    let idx: u64 = pos.index;
+    entries[idx] = 1u64;
+    count
+}
+
+public machine main() -> u8 { 0u8 }

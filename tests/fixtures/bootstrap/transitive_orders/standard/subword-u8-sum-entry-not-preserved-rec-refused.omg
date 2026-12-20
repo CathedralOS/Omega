@@ -1,0 +1,10 @@
+machine main() -> u8 { 42u8 }
+machine bad(acc: u8, rem: u8) -> u8
+    requires acc <= 64u8 && rem <= 64u8 && acc + rem <= 64u8
+    terminates by rem
+{
+    match rem == 0u8 || acc >= 63u8 {
+        true -> acc,
+        false -> bad(acc + 2u8, rem - 1u8)
+    }
+}

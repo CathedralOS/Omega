@@ -1,0 +1,20 @@
+machine main() -> u8 { 42u8 }
+machine bad(out_exec: @mutable [u64], exec_cap: u64, exec_len: u64) -> u64
+    requires exec_cap <= out_exec.length && exec_len <= exec_cap
+{
+    mutable flag: bool = false;
+    match flag && exec_len >= exec_cap {
+        true -> 0u64,
+        false -> {
+            flag = true;
+            let _: u64 = match flag {
+                true -> {
+                    out_exec[exec_len] = 1u64;
+                    1u64
+                },
+                false -> 0u64
+            };
+            0u64
+        }
+    }
+}

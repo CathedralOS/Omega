@@ -1,0 +1,7 @@
+machine bad_pat(number: i64) -> u8 {
+    match number {
+        1u64 -> 1u8,
+        _ -> 42u8
+    }
+}
+machine main() -> u8 { bad_pat(0i64) }

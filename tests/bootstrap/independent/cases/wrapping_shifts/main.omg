@@ -1,0 +1,226 @@
+use {compiler_cases}/buffer.omg as buf;
+use {compiler_cases}/runner.omg as run;
+use {compiler_cases}/sources.omg as src;
+use {compiler_cases}/wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Bootstrap BLAKE3 rotations and check wrapping shift counts at their declared widths.
+machine add_expr_exit(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    expr: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+            match |buf|::buffer_open(512u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as b_init } ->
+                    match |buf|::buffer_push_two(move b_init, "machine main() -> u8 { match ", expr) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                            match |buf|::buffer_push_slice(move b1, " { true -> 42, _ -> 7 } }") {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |buf|::buffer_close(move kept_buffer);
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
+                                    let res: |run|::StoreAndEncoderOutcome = finish_expr(@src_buf, move store, move encoder, case_name);
+                                    |buf|::buffer_close(move src_buf);
+                                    res
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine finish_expr(
+        src_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8]
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+        transition src_buf.length <= raw.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true -> |run|::case_store_add_single_exit(move store, move encoder, case_name, @raw[0..src_buf.length], 42i32)
+        }
+    }
+}
+
+machine step_exit(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8],
+    code: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> |run|::case_store_add_single_exit(move store, move encoder, case_name, source_text, code)
+    }
+}
+
+machine step_refuse(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8],
+    status: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> |run|::case_store_add_single_refuse(move store, move encoder, case_name, source_text, status)
+    }
+}
+
+machine populate(
+    store: |run|::CaseStore,
+    encoder: |wire|::PacketEncoder
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let s00: |run|::StoreAndEncoderOutcome = |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder };
+    let s01: |run|::StoreAndEncoderOutcome = add_expr_exit(move s00, "discard-high-bits", "(129u8 <<% 1u8) == 2u8");
+    let s02: |run|::StoreAndEncoderOutcome = add_expr_exit(move s01, "non-power-of-two", "(1u13 <<% 14u64) == 2u13");
+    let s03: |run|::StoreAndEncoderOutcome = add_expr_exit(move s02, "unsigned-high-bit", "(1u13 <<% 18446744073709551615u64) == 4u13");
+    let s04: |run|::StoreAndEncoderOutcome = add_expr_exit(move s03, "negative-count", "(1u13 <<% (-1i32)) == 4096u13");
+    let s05: |run|::StoreAndEncoderOutcome = add_expr_exit(move s04, "right-reduced-count", "(128u8 >>% 9u64) == 64u8");
+    let s06: |run|::StoreAndEncoderOutcome = add_expr_exit(move s05, "word-high-bit", "(9223372036854775808u64 >>% 63u8) == 1u64");
+    let s07: |run|::StoreAndEncoderOutcome = add_expr_exit(move s06, "anonymous-value", "(1 <<% 33u32) == 2u32");
+    let s08: |run|::StoreAndEncoderOutcome = add_expr_exit(move s07, "anonymous-count", "(1u32 <<% 33) == 2u32");
+    let s09: |run|::StoreAndEncoderOutcome = step_exit(
+        move s08,
+        "production-rotr32",
+        "\nmachine rotr32(value: u32, bits: u32) -> u32\n    requires bits > 0u32 && bits < 32u32\n{\n    (value >> bits) | (value <<% (32u32 - bits))\n}\nmachine main() -> u8 {\n    match rotr32(1u32, 1u32) == 2147483648u32 && rotr32(0x12345678u32, 8u32) == 0x78123456u32\n        && rotr32(1u32, 31u32) == 2u32 { true -> 42, _ -> 7 }\n}\n",
+        42i32
+    );
+    let s10: |run|::StoreAndEncoderOutcome = step_exit(
+        move s09,
+        "shift-by-wrapping-mul-product",
+        "machine pack(b: u8, lane: u64) -> u64\n    requires lane <= 8u64\n{\n    transition lane == 8u64 {\n        true -> 0u64,\n        false -> (b as u64) << (lane *% 8u64)\n    }\n}\nmachine main() -> u8 {\n    match pack(0x2au8, 7u64) == 0x2a00000000000000u64 && pack(0x2au8, 0u64) == 0x2au64 {\n        true -> 42,\n        _ -> 7\n    }\n}\n",
+        42i32
+    );
+    let s11: |run|::StoreAndEncoderOutcome = step_exit(
+        move s10,
+        "shift-by-saturating-add-mul",
+        "machine shift_sat(b: u8, lane: u64) -> u64\n    requires lane <= 6u64\n{\n    let a: u64 = (b as u64) << (lane *| 8u64);\n    let c: u64 = (b as u64) << (lane +| 4u64);\n    a | c\n}\nmachine main() -> u8 {\n    match shift_sat(1u8, 6u64) == ((1u64 << 48u64) | (1u64 << 10u64)) {\n        true -> 42,\n        _ -> 7\n    }\n}\n",
+        42i32
+    );
+    let s12: |run|::StoreAndEncoderOutcome = step_exit(
+        move s11,
+        "shift-by-saturating-sub-and-wrapping-shr",
+        "machine shift_sub_shr(b: u8, x: u64) -> u64\n    requires x <= 56u64\n{\n    let a: u64 = (b as u64) << (x -| 1u64);\n    let c: u64 = (b as u64) << (x >>% 1u64);\n    a | c\n}\nmachine main() -> u8 {\n    match shift_sub_shr(1u8, 16u64) == ((1u64 << 15u64) | (1u64 << 8u64)) {\n        true -> 42,\n        _ -> 7\n    }\n}\n",
+        42i32
+    );
+    let s13: |run|::StoreAndEncoderOutcome = step_refuse(move s12, "anonymous-operands", "machine main()->u8 {1 <<% 1}", 1i32);
+    let s14: |run|::StoreAndEncoderOutcome = step_refuse(move s13, "destination-mismatch", "machine main()->u8 {1u32 <<% 1u8}", 1i32);
+    let s15: |run|::StoreAndEncoderOutcome = step_refuse(move s14, "boolean-count", "machine main()->u8 {1u8 <<% true}", 1i32);
+    let s16: |run|::StoreAndEncoderOutcome = step_refuse(
+        move s15,
+        "shift-by-wrapping-mul-exceeds-width",
+        "machine pack(b: u8, lane: u64) -> u64\n    requires lane <= 8u64\n{\n    (b as u64) << (lane *% 8u64)\n}\nmachine main() -> u8 { 42 }\n",
+        2i32
+    );
+    let s17: |run|::StoreAndEncoderOutcome = step_refuse(
+        move s16,
+        "shift-by-wrapping-sub-underflow",
+        "machine bad_sub(b: u8, lane: u64) -> u64\n    requires lane <= 7u64\n{\n    (b as u64) << (lane -% 1u64)\n}\nmachine main() -> u8 { 42 }\n",
+        2i32
+    );
+    let s18: |run|::StoreAndEncoderOutcome = step_refuse(
+        move s17,
+        "shift-by-wrapping-add-wraps-u8",
+        "machine bad_add(b: u8, x: u8, y: u8) -> u64\n    requires x <= 200u8 && y <= 100u8\n{\n    (b as u64) << ((x +% y) as u64)\n}\nmachine main() -> u8 { 42 }\n",
+        2i32
+    );
+    step_refuse(
+        move s18,
+        "shift-by-saturating-mul-exceeds-width",
+        "machine bad_sat(b: u8, lane: u64) -> u64\n    requires lane <= 8u64\n{\n    (b as u64) << (lane *| 8u64)\n}\nmachine main() -> u8 { 42 }\n",
+        2i32
+    )
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+    mutable exit_code: i32 = 1i32;
+    match |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> {},
+        |buf|::BufferOpenOutcome::Ok { buffer as r_buf } ->
+            match blocks? |src|::find_repo_root(move r_buf) {
+                |src|::RootOutcome::Failed { buffer as kept_root } -> |buf|::buffer_close(move kept_root),
+                |src|::RootOutcome::Ok { buffer as root_buf } -> {
+                    exit_code = blocks? run_with_root(@root_buf);
+                    |buf|::buffer_close(move root_buf);
+                }
+            }
+    };
+    |proc_exit|::ProcessExit::exit_process(exit_code);
+
+    machine run_with_root(
+        root_buf: @|buf|::ByteBuffer
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+        transition root_buf.length <= root_raw.length {
+            false -> 1i32,
+            true ->
+                match |run|::case_store_open() {
+                    |run|::CaseStoreOutcome::Failed -> 1i32,
+                    |run|::CaseStoreOutcome::Ok { store } ->
+                        match |wire|::encoder_open() {
+                            |wire|::EncoderOpenOutcome::Failed -> {
+                                |run|::case_store_close(move store);
+                                1i32
+                            },
+                            |wire|::EncoderOpenOutcome::Ok { encoder } ->
+                                match populate(move store, move encoder) {
+                                    |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } -> {
+                                        |wire|::encoder_close(move kept_encoder);
+                                        |run|::case_store_close(move kept_store);
+                                        1i32
+                                    },
+                                    |run|::StoreAndEncoderOutcome::Ok { store as ready_store, encoder as ready_enc } -> {
+                                        |wire|::encoder_close(move ready_enc);
+                                        let code: i32 = blocks? |run|::dispatch_runner_cli(@root_raw[0..root_buf.length], @ready_store, false);
+                                        |run|::case_store_close(move ready_store);
+                                        code
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}

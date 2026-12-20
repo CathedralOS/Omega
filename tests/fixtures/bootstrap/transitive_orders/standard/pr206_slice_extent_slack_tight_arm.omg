@@ -1,0 +1,20 @@
+machine write_tail(params: @[u64], idx: u64, out_values: @mutable [u64], has_result: bool) -> u64
+    requires idx <= params.length
+    requires params.length <= 1000u64
+    requires params.length + 1u64 <= out_values.length {
+    let arg_count: u64 = match has_result {
+        true -> {
+            out_values[idx] = 1u64;
+            idx + 1u64
+        },
+        false -> idx
+    };
+    out_values[arg_count] = 42u64;
+    0u64
+}
+public machine main() -> u8 {
+    let p: [u64; 1] = [7u64];
+    mutable out: [u64; 2] = [0u64, 0u64];
+    let _v: u64 = write_tail(@p[..], 1u64, @mutable out[..], true);
+    42u8
+}

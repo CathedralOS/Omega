@@ -1,0 +1,3 @@
+machine need(a: u64, b: u64, d: u64) -> u64 requires a >= b && d == a - b { d }
+machine f(a: u64, b: u64) -> u64 requires a >= b && b >= a { need(a, b, b - a) }
+machine main() -> u8 { 42u8 }

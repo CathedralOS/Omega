@@ -1,0 +1,22 @@
+
+machine bad_merge(
+    oi: u64,
+    old_count: u64,
+    ni: u64,
+    new_count: u64,
+    comps: u64
+) -> u64
+    requires old_count <= 1000000000u64 && new_count <= 1000000000u64
+    requires oi <= old_count && ni <= new_count
+    requires comps <= oi + ni
+    terminates by old_count - oi + new_count - ni
+{
+    transition oi < old_count && ni < new_count {
+        true -> bad_merge(oi + 1u64, old_count, ni, new_count, comps + 2u64),
+        false -> comps
+    }
+}
+
+public machine main() -> u8 {
+    (bad_merge(0u64, 5u64, 0u64, 5u64, 0u64) & 255u64) as u8
+}

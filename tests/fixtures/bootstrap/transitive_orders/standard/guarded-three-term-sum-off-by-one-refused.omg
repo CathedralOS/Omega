@@ -1,0 +1,9 @@
+
+machine take_cap(v: u64) -> u64 requires v <= 100u64 terminates? { v }
+machine bad(acc: u64, l: u64) -> u64 requires acc <= 100u64, l <= 50u64 terminates? {
+    match acc + 8u64 + l <= 101u64 {
+        true -> take_cap(acc + 8u64 + l),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(10u64, 20u64) & 255u64) as u8 }

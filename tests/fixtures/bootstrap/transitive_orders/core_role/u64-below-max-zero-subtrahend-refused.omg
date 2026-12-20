@@ -1,0 +1,4 @@
+machine bad(lim: u64, pos: u64, step: u64) -> u64 requires step <= lim {
+    transition pos <= lim - step { true -> pos + 1, _ -> 0 }
+}
+machine main() -> u8 { _ = bad(10, 5, 0); 0 }

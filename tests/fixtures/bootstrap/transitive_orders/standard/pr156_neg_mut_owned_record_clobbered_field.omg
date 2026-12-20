@@ -1,0 +1,20 @@
+data WalkFrame [copy] {
+    other: u64;
+    length_count: u64;
+}
+
+machine consume_frame(f: WalkFrame) -> u64
+    requires f.length_count <= 8u64
+{
+    f.length_count + 34u64
+}
+
+machine step_bad_field(frame_in: WalkFrame, unknown: u64) -> u64
+    requires frame_in.length_count <= 8u64
+{
+    mutable frame: WalkFrame = frame_in;
+    frame.length_count = unknown;
+    consume_frame(frame)
+}
+
+public machine main() -> u8 { 42u8 }

@@ -1,0 +1,7 @@
+machine bad(entries: @[u8], count: u64) -> u8 requires count <= entries.length {
+    match count == 0u64 {
+        true -> 0u8,
+        false -> { let last: u64 = count - 1u64; match last == 1u64 { true -> entries[2u64], false -> 0u8 } }
+    }
+}
+machine main() -> u8 { 42u8 }

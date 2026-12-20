@@ -1,0 +1,1 @@
+machine main() -> u8 { let _x: i16 = 32768i16; 0u8 }

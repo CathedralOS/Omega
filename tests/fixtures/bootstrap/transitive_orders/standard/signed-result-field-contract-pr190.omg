@@ -1,0 +1,50 @@
+
+const MIN_I64: i64 = -9223372036854775807i64 - 1i64;
+
+data OptI64 {
+    has_value: bool;
+    value: i64;
+}
+
+machine some_i64(v: i64) -> OptI64
+    ensures result.value == v
+{
+    OptI64 { has_value: true, value: v }
+}
+
+machine none_i64() -> OptI64
+    ensures result.value == 0i64
+{
+    OptI64 { has_value: false, value: 0i64 }
+}
+
+machine checked_abs_i64(input_value: i64) -> OptI64
+    ensures result.value >= 0i64
+{
+    match input_value >= 0i64 {
+        true -> some_i64(input_value),
+        false ->
+            match input_value > MIN_I64 {
+                true -> some_i64(0i64 - input_value),
+                false -> none_i64()
+            }
+    }
+}
+
+machine need_nonneg(v: i64) -> u8
+    requires v >= 0i64
+{
+    match v == 42i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    let r: OptI64 = checked_abs_i64(-42i64);
+    let z: OptI64 = checked_abs_i64(MIN_I64);
+    transition z.value == 0i64 {
+        true -> need_nonneg(r.value),
+        _ -> 1u8
+    }
+}

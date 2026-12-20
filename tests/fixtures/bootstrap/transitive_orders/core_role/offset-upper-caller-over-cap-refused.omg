@@ -1,0 +1,4 @@
+machine bump(v: u64) -> u64 requires v <= 2147483749u64 ensures result <= v + 16u64 { v + 16u64 }
+machine need(n: u64) -> u64 requires n <= 2147483764u64 { n }
+machine bad(x: u64) -> u64 requires x <= 2147483749u64 { need(bump(x)) }
+machine main() -> u8 reaches none { 42u8 }

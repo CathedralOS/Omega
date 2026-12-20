@@ -1,0 +1,24 @@
+
+data OpenOut {
+    ok: bool;
+    needs_opening: bool;
+}
+
+machine helper(x: u64) -> OpenOut {
+    OpenOut { ok: true, needs_opening: x == 0u64 }
+}
+
+machine check_open(schemas: @[u64], init: u64) -> u64 {
+    mutable sidx: u64 = init;
+    let open_res: OpenOut = match sidx < schemas.length {
+        true -> helper(sidx),
+        _ -> OpenOut { ok: true, needs_opening: false }
+    };
+    sidx = 999u64;
+    match open_res.needs_opening {
+        true -> schemas[sidx],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

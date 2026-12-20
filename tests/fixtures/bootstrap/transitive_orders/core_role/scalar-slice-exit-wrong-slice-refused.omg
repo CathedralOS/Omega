@@ -1,0 +1,3 @@
+machine helper(s: @[u8], end: u64) -> u64 requires end <= s.length ensures result <= s.length { end }
+machine bad(a: @[u8], b: @[u8], end: u64) -> u64 requires end <= b.length ensures result <= a.length { helper(b, end) }
+public machine main() -> u8 { let r: u64 = bad("a", "abcd", 4u64); match r == 4u64 { true -> 42u8, _ -> 1u8 } }

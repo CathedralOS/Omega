@@ -1,0 +1,26 @@
+
+const MAX_G: u64 = 4u64;
+public data Out [copy] { len: u64; }
+machine step(out: @mutable Out, flag: bool, rem: u64) -> u64
+    requires out.len <= MAX_G
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let slot: u64 = out.len;
+            transition slot < MAX_G {
+                true -> {
+                    out.len = slot + 1u64;
+                    match flag {
+                        true -> { out.len = 99u64; },
+                        false -> {}
+                    };
+                    step(out, flag, rem - 1u64)
+                },
+                _ -> out.len
+            }
+        },
+        _ -> out.len
+    }
+}
+public machine main() -> u8 { 0u8 }

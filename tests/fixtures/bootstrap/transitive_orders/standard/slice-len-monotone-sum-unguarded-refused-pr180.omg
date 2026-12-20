@@ -1,0 +1,16 @@
+
+machine cmp_loop(pool: @[u8], start: u64, text: @[u8], idx: u64) -> bool
+    requires start <= pool.length && text.length <= pool.length - start && idx <= text.length
+    terminates by text.length - idx
+{
+    transition idx < text.length {
+        true -> cmp_loop(pool, start, text, idx + 1u64),
+        _ -> true
+    }
+}
+machine check_eq(pool: @[u8], start: u64, len: u64, text: @[u8]) -> bool
+    requires start <= pool.length && len <= pool.length - start
+{
+    cmp_loop(pool, start, text, 0u64)
+}
+public machine main() -> u8 { 0u8 }

@@ -1,0 +1,10 @@
+
+const BIG64: u64 = 100u64;
+machine bad_narrow(x: u32) -> u32
+    requires x <= (BIG64 as u32) {
+    x
+}
+public machine main() -> u8 {
+    let _v: u32 = bad_narrow(1u32);
+    42u8
+}

@@ -1,0 +1,19 @@
+data Tape { length: u64; }
+machine compute_len(base: u64, delta: u64) -> u64
+    requires base <= 1000u64, delta <= 1000u64
+{
+    mutable t: Tape;
+    t.length = base + delta;
+    transition {
+        t.length < base -> 0u64,
+        _ -> {
+            t.length = 0u64;
+            let end_addr: u64 = t.length;
+            let length: u64 = end_addr - base;
+            length
+        }
+    }
+}
+public machine main() -> u8 {
+    match compute_len(100u64, 42u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}

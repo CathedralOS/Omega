@@ -1,0 +1,47 @@
+
+const MAX_T: u64 = 16u64;
+data Fam [copy] { member_count: u64; }
+data RowsMeta [copy] { family: Fam; overflow_count: u64; }
+data SetRes [copy] { ok: bool; meta: RowsMeta; }
+data Form [copy] { term_count: u64; }
+data NormRes [copy] { form: Form; }
+data OptI64 [copy] { present: bool; value: i64; }
+machine init_rows(fam: Fam) -> RowsMeta
+    ensures result.family.member_count == fam.member_count
+{
+    RowsMeta { family: fam, overflow_count: 0u64 }
+}
+machine set_rows(meta: RowsMeta, flag: bool) -> SetRes
+    ensures result.meta.family.member_count == meta.family.member_count
+{
+    match flag {
+        true -> SetRes { ok: true, meta: meta },
+        false -> SetRes { ok: false, meta: RowsMeta { family: meta.family, overflow_count: 1u64 } }
+    }
+}
+machine inner_norm() -> NormRes
+    ensures result.form.term_count <= MAX_T
+{
+    NormRes { form: Form { term_count: 3u64 } }
+}
+machine outer_norm() -> NormRes
+    ensures result.form.term_count <= MAX_T
+{
+    inner_norm()
+}
+machine some_i64(v: i64) -> OptI64
+    ensures result.present
+    ensures result.value == v
+{
+    OptI64 { present: true, value: v }
+}
+public machine main() -> u8 {
+    let m: RowsMeta = init_rows(Fam { member_count: 5u64 });
+    let s: SetRes = set_rows(m, false);
+    let n: NormRes = outer_norm();
+    let o: OptI64 = some_i64(-7i64);
+    match s.meta.family.member_count == 5u64 && n.form.term_count == 3u64 && o.value == -7i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

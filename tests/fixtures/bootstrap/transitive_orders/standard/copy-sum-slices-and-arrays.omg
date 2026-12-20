@@ -1,0 +1,61 @@
+
+data Role [copy] {
+    case Alpha;
+    case Beta;
+    case Gamma;
+}
+data Payload [copy] {
+    case Empty;
+    case Num(v: u32);
+}
+machine read_role(s: @[Role], idx: u64) -> u8 {
+    match idx < s.length {
+        true -> match s[idx] {
+            Role::Alpha -> 1u8,
+            Role::Beta -> 2u8,
+            Role::Gamma -> 3u8
+        },
+        false -> 0u8
+    }
+}
+machine write_role(s: @mutable [Role], idx: u64, r: Role) {
+    match idx < s.length {
+        true -> { s[idx] = r; },
+        false -> {}
+    }
+}
+machine sum_payloads(s: @[Payload], idx: u64, acc: u32) -> u32
+    requires idx <= s.length && acc <= 1000u32
+    terminates by s.length - idx
+{
+    match idx < s.length {
+        false -> acc,
+        true -> {
+            let p: Payload = s[idx];
+            let add: u32 = match p {
+                Payload::Empty -> 1u32,
+                Payload::Num { v as val } -> match val <= 50u32 { true -> val, false -> 0u32 }
+            };
+            match acc <= 950u32 && add <= 50u32 {
+                true -> sum_payloads(s, idx + 1u64, acc + add),
+                false -> acc
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    mutable roles: [Role; 3];
+    write_role(@mutable roles[..], 1u64, Role::Beta);
+    write_role(@mutable roles[..], 2u64, Role::Gamma);
+    let r0: u8 = read_role(@roles[..], 0u64);
+    let r1: u8 = read_role(@roles[..], 1u64);
+    let r2: u8 = read_role(@roles[..], 2u64);
+    mutable ps: [Payload; 3];
+    ps[1u64] = Payload::Num { v: 20u32 };
+    ps[2u64] = Payload::Num { v: 15u32 };
+    let total: u32 = sum_payloads(@ps[..], 0u64, 0u32);
+    match r0 == 1u8 && r1 == 2u8 && r2 == 3u8 && total == 36u32 {
+        true -> 42u8,
+        false -> 7u8
+    }
+}

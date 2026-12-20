@@ -1,0 +1,27 @@
+machine step(byte_size: u64, offset: u64) -> u64
+    requires offset <= byte_size
+    requires byte_size <= 4294967295u64
+    terminates by byte_size - offset {
+    match offset >= byte_size {
+        true -> offset,
+        false -> {
+            let rem: u64 = byte_size - offset;
+            let width: u64 = match rem >= 8u64 && (offset % 8u64) == 0u64 {
+                true -> 8u64,
+                false -> match rem >= 4u64 && (offset % 4u64) == 0u64 {
+                    true -> 4u64,
+                    false -> match rem >= 2u64 && (offset % 2u64) == 0u64 {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+                }
+            };
+            let end: u64 = offset + width;
+            step(byte_size, end)
+        }
+    }
+}
+public machine main() -> u8 {
+    let v: u64 = step(42u64, 0u64);
+    match v == 42u64 { true -> 42u8, false -> 1u8 }
+}

@@ -1,0 +1,36 @@
+
+machine merge_count(
+    oi: u64,
+    old_count: u64,
+    ni: u64,
+    new_count: u64,
+    comps: u64
+) -> u64
+    requires old_count <= 1000000000u64 && new_count <= 1000000000u64
+    requires oi <= old_count && ni <= new_count
+    requires comps <= oi + ni
+    terminates by old_count - oi + new_count - ni
+{
+    transition oi < old_count && ni < new_count {
+        true -> {
+            transition oi < ni {
+                true -> merge_count(oi + 1u64, old_count, ni, new_count, comps + 1u64),
+                false -> {
+                    transition oi > ni {
+                        true -> merge_count(oi, old_count, ni + 1u64, new_count, comps + 1u64),
+                        false -> merge_count(oi + 1u64, old_count, ni + 1u64, new_count, comps + 1u64)
+                    }
+                }
+            }
+        },
+        false -> comps
+    }
+}
+
+public machine main() -> u8 {
+    let r: u64 = merge_count(0u64, 42u64, 0u64, 42u64, 0u64);
+    transition r == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

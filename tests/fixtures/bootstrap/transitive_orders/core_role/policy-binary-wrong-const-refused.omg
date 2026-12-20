@@ -1,0 +1,4 @@
+machine bad(fields: @[u64], start: u64) -> u64 {
+    match start +% 1u64 < fields.length { false -> 0u64, true -> fields[start +% 2u64] }
+}
+machine main() -> u8 reaches none { 42u8 }

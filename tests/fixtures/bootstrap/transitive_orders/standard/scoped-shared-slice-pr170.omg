@@ -1,0 +1,35 @@
+
+machine first_or_zero(items: @[u64]) -> u64 {
+    transition items.length > 0u64 {
+        true -> items[0],
+        false -> 0u64
+    }
+}
+
+machine update_after_view(stack: @mutable [u64], len: u64, flag: bool) -> u64
+    requires len <= stack.length && stack.length > 0u64
+{
+    transition true {
+        true -> {
+            let observed: u64 = match flag {
+                false -> 0u64,
+                true -> {
+                    let members: @[u64] = @stack[0u64..len];
+                    let v: u64 = first_or_zero(members);
+                    v
+                }
+            };
+            stack[0] = 42u64;
+            observed
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 3] = [19u64, 20u64, 21u64];
+    let obs: u64 = update_after_view(@mutable arr[0..3], 2u64, true);
+    transition obs == 19u64 && arr[0] == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

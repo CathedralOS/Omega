@@ -1,0 +1,29 @@
+
+machine fill_arms(
+    rc: @[u64],
+    first_sym: u32,
+    arms: @mutable [u64],
+    pos: u64
+) -> u64
+    requires rc.length == 0u64 || first_sym > 0u32
+    requires rc.length <= arms.length
+    requires pos <= rc.length
+    terminates by rc.length - pos {
+    transition pos < rc.length {
+        false -> pos,
+        true -> {
+            arms[pos] = rc[pos];
+            fill_arms(rc, first_sym, arms, pos + 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let rc: [u64; 2] = [20u64, 22u64];
+    mutable arms: [u64; 2];
+    let done: u64 = fill_arms(@rc[..], 7u32, @mutable arms[..], 0u64);
+    transition done == 2u64 && arms[0] == 20u64 && arms[1] == 22u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

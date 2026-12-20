@@ -1,0 +1,26 @@
+data CursorState [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+
+machine take_octet_weak(bytes: @[u8], st: CursorState) -> CursorState
+    requires st.section_end <= bytes.length && st.cursor <= st.section_end
+    ensures result.cursor <= result.section_end
+{
+    st
+}
+
+machine bad_chain(bytes: @[u8], st: CursorState) -> CursorState
+    requires st.section_end <= bytes.length && st.cursor <= st.section_end
+{
+    let a: CursorState = take_octet_weak(bytes, st);
+    take_octet_weak(bytes, a)
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 2] = [0u8, 0u8];
+    let st: CursorState = CursorState { ok: true, cursor: 0u64, section_end: 2u64 };
+    let out: CursorState = bad_chain(@buf[0..2], st);
+    match out.ok { true -> 42u8, _ -> 1u8 }
+}

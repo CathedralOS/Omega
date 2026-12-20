@@ -1,0 +1,13 @@
+
+machine consume_bad(data: @[u8], pos: u64) -> u64
+    requires pos <= data.length
+    ensures result <= data.length && data.length - result < 64u64
+    terminates by data.length - pos
+{
+    transition 65u64 <= data.length - pos {
+        true -> consume_bad(data, pos + 65u64),
+        false -> pos
+    }
+}
+
+public machine main() -> u8 { 42u8 }

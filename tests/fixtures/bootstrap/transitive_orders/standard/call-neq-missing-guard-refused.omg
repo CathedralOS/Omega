@@ -1,0 +1,3 @@
+machine find_cap(bytes: @[u8], pos: u64) -> u64 requires pos <= bytes.length ensures result <= bytes.length { pos }
+machine bad(bytes: @[u8], pos: u64) -> u64 requires pos <= bytes.length { let sep: u64 = find_cap(bytes, pos); sep + 1u64 }
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,8 @@
+data K [copy] { case A; case B; }
+machine f(k: K, out: @[u64]) -> u64 requires out.length < 100u64 ensures result <= out.length {
+    match k {
+        K::A -> { let n: u64 = out.length + 1u64; n },
+        K::B -> out.length
+    }
+}
+machine main() -> u8 { 42u8 }

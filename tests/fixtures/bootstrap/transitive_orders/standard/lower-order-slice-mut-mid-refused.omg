@@ -1,0 +1,13 @@
+
+machine bad(s: @[u8], pos: u64) -> u8 {
+    mutable cur: u64;
+    cur = 99u64;
+    match pos <= cur {
+        false -> 0u8,
+        true -> {
+            cur = 0u64;
+            match cur < s.length { true -> s[pos], false -> 0u8 }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; bad(@arr[0..2], 5u64) }

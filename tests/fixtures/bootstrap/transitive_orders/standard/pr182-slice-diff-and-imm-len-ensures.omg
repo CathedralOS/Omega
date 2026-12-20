@@ -1,0 +1,28 @@
+
+machine write_one(stack: @mutable [u32], idx: u64, val: u32)
+    requires idx < stack.length
+{
+    stack[idx] = val;
+}
+
+machine push_scope(stack: @mutable [u32], active: u64, added: @[u32]) -> u64
+    requires active <= stack.length
+    requires added.length <= stack.length - active
+    ensures active <= stack.length && added.length <= stack.length - active && result == active + added.length
+{
+    match added.length > 0u64 && active < stack.length {
+        true -> { write_one(stack, active, added[0u64]); },
+        false -> {}
+    };
+    active + added.length
+}
+
+public machine main() -> u8 {
+    mutable buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let add: [u32; 2] = [7u32, 9u32];
+    let n: u64 = push_scope(@mutable buf[..], 1u64, @add[..]);
+    match n == 3u64 && buf[1u64] == 7u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,9 @@
+
+machine need_le(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine bad(lo: u64, hi: u64) -> u64
+    requires lo < hi && hi <= 256u64
+{
+    let mid: u64 = lo + ((hi - lo) >> 0u64);
+    need_le(mid + 1u64, hi)
+}
+machine main() -> u8 { let _: u64 = bad(0u64, 10u64); 0 }

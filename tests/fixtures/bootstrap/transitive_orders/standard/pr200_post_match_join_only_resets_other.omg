@@ -1,0 +1,29 @@
+
+data Cursor [copy] {
+    byte_offset: u64;
+    line_start_offset: u64;
+}
+
+machine scan_range(
+    byte_index: u64,
+    line_start: u64
+) -> u64
+    requires line_start <= byte_index {
+    byte_index - line_start
+}
+
+machine advance_bad(cursor: @mutable Cursor) -> u64 {
+    match cursor.line_start_offset > cursor.byte_offset {
+        true -> {
+            cursor.byte_offset = 0u64;
+        },
+        false -> {}
+    };
+    let start_offset: u64 = cursor.byte_offset;
+    let start_line: u64 = cursor.line_start_offset;
+    scan_range(start_offset, start_line)
+}
+
+public machine main() -> u8 {
+    42u8
+}

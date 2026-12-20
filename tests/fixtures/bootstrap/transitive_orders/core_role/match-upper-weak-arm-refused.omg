@@ -1,0 +1,6 @@
+machine need(lim: u64, x: u64) -> u64 requires x <= lim { x }
+machine bad(lim: u64, ne0: u64) -> u64 {
+    let ne: u64 = match ne0 <= lim { true -> ne0, _ -> ne0 };
+    need(lim, ne)
+}
+machine main() -> u8 { _ = bad(5, 9); 0 }

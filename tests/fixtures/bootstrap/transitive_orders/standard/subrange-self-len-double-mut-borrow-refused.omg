@@ -1,0 +1,5 @@
+machine main() -> u8 { 42u8 }
+machine two(a: @mutable [u64], b: @mutable [u64]) -> u64 { a.length }
+machine bad(buf: @mutable [u64]) -> u64 {
+    two(@mutable buf[..], @mutable buf[0u64..buf.length])
+}

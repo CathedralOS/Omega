@@ -1,0 +1,25 @@
+
+data PrepStack {
+    length: u64;
+}
+
+machine clear_and_check(stack: @mutable PrepStack) -> bool {
+    stack.length = 0u64;
+    true
+}
+
+machine bad_pop(stack: @mutable PrepStack, fuel: u64) -> u64 {
+    transition fuel == 0u64 || stack.length == 0u64 || !clear_and_check(stack) {
+        true -> 0u64,
+        false -> {
+            let top: u64 = stack.length - 1u64;
+            top
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable stack: PrepStack = PrepStack { length: 1u64 };
+    let _v: u64 = bad_pop(@mutable stack, 2u64);
+    42u8
+}

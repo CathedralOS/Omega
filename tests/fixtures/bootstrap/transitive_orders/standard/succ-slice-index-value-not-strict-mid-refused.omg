@@ -1,0 +1,6 @@
+machine main() -> u8 { 42u8 }
+machine bad(starts: @[u64], value: u64, count: u64) -> u64
+    requires value <= count && count < starts.length && count <= 100u64
+{
+    starts[value + 1u64]
+}

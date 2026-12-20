@@ -1,0 +1,17 @@
+machine read_block(src: @[u8], off: u64) -> u8
+    requires off <= src.length && src.length - off >= 64u64
+{
+    src[off]
+}
+
+machine compress_blocks(chunk: @[u8], idx: u64) -> u8
+    requires chunk.length == 1024u64 && idx < 16u64
+{
+    read_block(chunk, idx * 64u64)
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 1024];
+    buf[128u64] = 42u8;
+    compress_blocks(@buf[0..1024], 2u64)
+}

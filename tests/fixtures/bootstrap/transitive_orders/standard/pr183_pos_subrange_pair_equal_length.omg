@@ -1,0 +1,19 @@
+
+machine copy_suffix(src: @[u64], dst: @mutable [u64], idx: u64) -> u8
+    requires idx <= src.length && src.length == dst.length
+{ 42u8 }
+machine rebase(rows: @[u64], out: @mutable [u64], front: u64, base: u64) -> u8 {
+    match front <= rows.length && base <= out.length && rows.length - front <= out.length - base {
+        false -> 0u8,
+        true -> {
+            let ext: u64 = rows.length - front;
+            let total: u64 = base + ext;
+            copy_suffix(@rows[front..rows.length], @mutable out[base..total], 0u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    let r: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable o: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    rebase(@r[..], @mutable o[..], 1u64, 1u64)
+}

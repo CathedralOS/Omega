@@ -1,0 +1,15 @@
+
+data StepState [copy] {
+    tail: u64;
+}
+
+machine bad_step(st: StepState) -> StepState
+    ensures result.tail >= st.tail
+{
+    transition st.tail > 0u64 {
+        true -> StepState { tail: st.tail - 1u64 },
+        false -> st
+    }
+}
+
+public machine main() -> u8 { 42u8 }

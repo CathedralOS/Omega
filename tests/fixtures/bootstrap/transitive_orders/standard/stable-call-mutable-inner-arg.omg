@@ -1,0 +1,21 @@
+machine main() -> u8 { 42u8 }
+machine bump(x: @mutable u64) -> u64 {
+    $x = 100u64;
+    0u64
+}
+machine id_upper(n: u64) -> u64
+    ensures result <= n
+{
+    n
+}
+machine target(a: u64, b: u64, limit: u64) -> u64
+    requires b <= limit
+{
+    b
+}
+machine bad(limit: u64) -> u64
+    requires limit >= 1u64
+{
+    mutable x: u64 = 1u64;
+    target(bump(@mutable x), id_upper(x), limit)
+}

@@ -1,0 +1,17 @@
+machine merge_slices(left: @[u8], right: @[u8], li: u64, ri: u64, acc: u8) -> u8
+    requires li <= left.length && ri <= right.length
+    terminates by 0u128 + ((left.length - li) as u128) + ((right.length - ri) as u128)
+{
+    match li < left.length {
+        true -> merge_slices(left, right, li + 1u64, ri, acc),
+        false -> match ri < right.length {
+            true -> merge_slices(left, right, li, ri + 1u64, acc),
+            false -> acc
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable a: [u8; 2] = [1u8, 2u8];
+    mutable b: [u8; 2] = [3u8, 4u8];
+    merge_slices(@a[..], @b[..], 0u64, 0u64, 42u8)
+}

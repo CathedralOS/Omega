@@ -1,0 +1,72 @@
+
+machine appended_span(used: u32, count: u64) -> u32
+    requires count <= 4294967295u64 - (used as u64)
+{
+    count as u32
+}
+
+machine finish_range(first: u64, index: u64) -> u32
+    requires first <= index && index <= 4294967295u64
+{
+    appended_span(first as u32, index - first)
+}
+
+machine finish_local_cast(used: u32, end: u64) -> u32 {
+    let start: u64 = used as u64;
+    transition end > start && end <= 4294967295u64 {
+        false -> 0u32,
+        true -> appended_span(used, end - start)
+    }
+}
+
+machine copy_tail(src: @[u64], dst: @mutable [u64], idx: u64)
+    requires idx <= src.length, src.length <= dst.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_tail(src, dst, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine write_guarded_neg(page: @mutable [u64], used: u32, items: @[u64]) -> bool
+    requires (used as u64) <= page.length
+{
+    transition {
+        items.length > page.length - (used as u64) -> false,
+        _ -> {
+            copy_tail(items, @mutable page[(used as u64)..], 0u64);
+            true
+        }
+    }
+}
+
+machine write_guarded_local(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool
+    requires prefix <= page.length
+{
+    let available: u64 = page.length - prefix;
+    match items.length <= available {
+        false -> false,
+        true -> {
+            copy_tail(items, @mutable page[prefix..], 0u64);
+            true
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let c1: u32 = finish_range(10u64, 42u64);
+    let c2: u32 = finish_local_cast(10u32, 20u64);
+    let src: [u64; 2] = [20u64, 22u64];
+    mutable p1: [u64; 5];
+    mutable p2: [u64; 5];
+    let ok1: bool = write_guarded_neg(@mutable p1[..], 2u32, @src[..]);
+    let ok2: bool = write_guarded_local(@mutable p2[..], 3u64, @src[..]);
+    transition c1 == 32u32 && c2 == 10u32 && ok1 && ok2 && p1[2u64] == 20u64 && p1[3u64] == 22u64 && p2[3u64] == 20u64 && p2[4u64] == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

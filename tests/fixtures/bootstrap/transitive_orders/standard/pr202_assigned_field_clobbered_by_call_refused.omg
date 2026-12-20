@@ -1,0 +1,21 @@
+
+data Cursor [copy] {
+    count: u64;
+}
+
+machine need(state: @mutable Cursor, idx: u64) -> u64
+    requires state.count == idx {
+    idx
+}
+
+machine clobber(state: @mutable Cursor) {
+    state.count = 7u64;
+}
+
+machine bad_clobber(state: @mutable Cursor, idx: u64) -> u64 {
+    state.count = idx;
+    clobber(state);
+    need(state, idx)
+}
+
+public machine main() -> u8 { 42u8 }

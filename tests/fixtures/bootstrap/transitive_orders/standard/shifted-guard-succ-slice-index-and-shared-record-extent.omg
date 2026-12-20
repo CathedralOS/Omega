@@ -1,0 +1,98 @@
+
+data SliceSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+machine part(edges: @[u64], first: u64, end: u64) -> u64
+    requires first <= end && end <= edges.length
+{
+    first + (end - first)
+}
+
+machine shifted_last(edges: @[u64], len: u64, start: u64) -> u64
+    requires len <= edges.length && len > 0u64 && start <= len - 1u64
+{
+    let last: u64 = len - 1u64;
+    transition {
+        start + 1u64 < last -> {
+            let after_pair: u64 = start + 2u64;
+            part(edges, after_pair, last)
+        },
+        _ -> 0u64
+    }
+}
+
+machine succ_mid_index(starts: @[u64], value: u64, count: u64) -> u64
+    requires value <= count && count < starts.length
+{
+    match value == count {
+        true -> 0u64,
+        false -> {
+            let s: u64 = starts[value];
+            let e: u64 = starts[value + 1u64];
+            match s <= e { true -> e - s, false -> 0u64 }
+        }
+    }
+}
+
+machine succ_mid_guarded(starts: @[u64], value: u64, count: u64) -> u64
+    requires value <= count
+{
+    match count < starts.length && value != count {
+        true -> starts[value + 1u64],
+        false -> 0u64
+    }
+}
+
+machine span_edge(pool: @[u8], start: u64, len: u64) -> u8
+    requires start <= pool.length
+    requires len <= pool.length - start
+{
+    match len > 0u64 && start < pool.length {
+        true -> pool[start],
+        false -> 0u8
+    }
+}
+
+machine shared_span_inner(span: @SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+    requires span.len <= pool.length - span.start
+{
+    span_edge(pool, span.start, span.len)
+}
+
+machine shared_span_forward(span: @SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+    requires span.len <= pool.length - span.start
+{
+    let first: u8 = match span.start < pool.length {
+        true -> pool[span.start],
+        false -> 0u8
+    };
+    let second: u8 = shared_span_inner(span, pool);
+    match first == second { true -> first, false -> 0u8 }
+}
+
+machine shared_span_from_local(pool: @[u8], s: u64, n: u64) -> u8 {
+    let rec: SliceSpan = SliceSpan { start: s, len: n };
+    match rec.start <= pool.length && rec.len <= pool.length - rec.start {
+        true -> shared_span_forward(@rec, pool),
+        false -> 0u8
+    }
+}
+
+machine main() -> u8 {
+    let edges: [u64; 6] = [10u64, 20u64, 30u64, 40u64, 50u64, 60u64];
+    let starts: [u64; 4] = [2u64, 5u64, 9u64, 14u64];
+    let pool: [u8; 4] = [7u8, 11u8, 13u8, 17u8];
+    let a: u64 = shifted_last(@edges[0..6], 6u64, 1u64);
+    let b: u64 = succ_mid_index(@starts[0..4], 1u64, 3u64);
+    let c: u64 = succ_mid_guarded(@starts[0..4], 0u64, 2u64);
+    let d: u8 = shared_span_from_local(@pool[0..4], 2u64, 2u64);
+    let e: u8 = shared_span_from_local(@pool[0..4], 1u64, 2u64);
+    match a == 5u64 && b == 4u64 && c == 5u64 && d == 13u8 && e == 11u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

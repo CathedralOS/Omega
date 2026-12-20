@@ -1,0 +1,16 @@
+const MAX_PATH: u64 = 4u64;
+data PathLen [copy] { len: u64; }
+machine main() -> u8 { 42u8 }
+machine need_split(src_len: u64, suffix_len: u64) -> u64
+    requires src_len <= MAX_PATH
+    requires suffix_len <= MAX_PATH - src_len
+{ src_len + suffix_len }
+machine bad(loc: PathLen, source: PathLen, dest: PathLen) -> u64 {
+    match loc.len > MAX_PATH || source.len > loc.len || dest.len > MAX_PATH {
+        true -> 0u64,
+        false -> {
+            let suffix_len: u64 = loc.len - source.len;
+            need_split(dest.len, suffix_len)
+        }
+    }
+}

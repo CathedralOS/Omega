@@ -1,0 +1,17 @@
+
+machine probe(words: @[u64], pos: u64) -> u64
+    requires words.length >= 4u64
+{
+    mutable mask: u64 = 100u64;
+    let cur: u64 = pos & mask;
+    mask = 1u64;
+    match mask < words.length {
+        true -> words[cur],
+        _ -> 0u64
+    }
+}
+machine main() -> u8 {
+    let w: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    _ = probe(@w[..], 99u64);
+    0
+}

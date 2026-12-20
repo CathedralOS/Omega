@@ -1,0 +1,7 @@
+
+data Set [copy] { items: [u64; 256]; len: u64; }
+machine bad(s: @Set, pos: u64) -> u64 {
+    let n: u64 = match s.len <= 257u64 { true -> s.len, _ -> 256u64 };
+    match pos < n && s.items[pos] == 1u64 { true -> 1u64, _ -> 0u64 }
+}
+machine main() -> u8 { mutable s: Set; let _: u64 = bad(@s, 0u64); 0 }

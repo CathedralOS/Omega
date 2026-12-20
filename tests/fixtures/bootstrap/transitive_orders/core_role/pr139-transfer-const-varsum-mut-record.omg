@@ -1,0 +1,115 @@
+data Admission [copy] { status: u8; count: u64; }
+machine refused(code: u8) -> Admission
+    ensures result.count == 0u64
+{
+    Admission { status: code, count: 0u64 }
+}
+machine admit(ok: bool, out: @mutable [u64]) -> Admission
+    ensures result.count <= out.length
+{
+    transition ok {
+        false -> refused(1u8),
+        true -> fill(out)
+    }
+    machine fill(dst: @mutable [u64]) -> Admission
+        ensures result.count <= dst.length
+    {
+        transition dst.length > 0u64 {
+            false -> refused(2u8),
+            true -> {
+                dst[0u64] = 9u64;
+                Admission { status: 0u8, count: 1u64 }
+            }
+        }
+    }
+}
+machine count_flags(flags: @[u8], total: u64) -> u64
+    requires total <= flags.length
+    ensures result <= total
+{
+    scan(flags, total, 0u64, total)
+    machine scan(arr: @[u8], rem: u64, acc: u64, tot: u64) -> u64
+        requires tot <= arr.length
+        requires rem <= tot
+        requires acc <= tot - rem
+        ensures result <= tot
+        terminates by rem
+    {
+        match rem == 0u64 {
+            true -> acc,
+            false -> {
+                let idx: u64 = rem - 1u64;
+                let next_acc: u64 = match arr[idx] == 1u8 {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                scan(arr, idx, next_acc, tot)
+            }
+        }
+    }
+}
+data StreamState [copy] {
+    used: u64;
+    limit: u64;
+    agg: u64;
+    cap: u64;
+    trunc: bool;
+    flagged: bool;
+}
+machine step_stream(st: @mutable StreamState, n: u64) -> u64
+    requires st.used <= st.limit
+    requires st.agg <= st.cap
+    ensures st.used <= st.limit
+    ensures st.agg <= st.cap
+{
+    match st.trunc {
+        true -> {
+            match n > st.cap - st.agg {
+                true -> 0u64,
+                _ -> {
+                    st.agg = st.agg + n;
+                    let rem: u64 = st.limit - st.used;
+                    let keep: u64 = match n < rem {
+                        true -> n,
+                        _ -> rem
+                    };
+                    match keep < n {
+                        true -> { st.flagged = true; },
+                        _ -> {}
+                    };
+                    st.used = st.used + keep;
+                    keep
+                }
+            }
+        },
+        _ -> {
+            match n > st.limit - st.used {
+                true -> 0u64,
+                _ -> match n > st.cap - st.agg {
+                    true -> 0u64,
+                    _ -> {
+                        st.agg = st.agg + n;
+                        st.used = st.used + n;
+                        n
+                    }
+                }
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    mutable out: [u64; 2];
+    let a1: Admission = admit(true, @mutable out[..]);
+    let a2: Admission = admit(false, @mutable out[0..0]);
+    let flags: [u8; 4] = [1u8, 0u8, 1u8, 1u8];
+    let cnt: u64 = count_flags(@flags[..], 4u64);
+    mutable st: StreamState = StreamState {
+        used: 0u64, limit: 10u64, agg: 0u64, cap: 20u64, trunc: true, flagged: false
+    };
+    let k1: u64 = step_stream(@mutable st, 15u64);
+    let k2: u64 = step_stream(@mutable st, 6u64);
+    match a1.count == 1u64 && a2.count == 0u64 && cnt == 3u64 && k1 == 10u64 && k2 == 0u64 && st.flagged {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,9 @@
+data R [copy] { flag: bool; index: u64; }
+machine find(rows: @[u64]) -> R reaches none
+    ensures result.flag != true || result.index < rows.length
+{ R { flag: false, index: 99u64 } }
+machine bad(rows: @[u64]) -> u64 reaches none {
+    let r: R = find(rows);
+    match !r.flag { true -> rows[r.index], false -> 0u64 }
+}
+machine main() -> u8 reaches none { 42u8 }

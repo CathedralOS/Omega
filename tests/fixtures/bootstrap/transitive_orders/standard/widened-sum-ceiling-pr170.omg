@@ -1,0 +1,24 @@
+
+machine appended_count(used: u32, count: u64) -> u32
+    requires count <= 4294967295u64 - (used as u64)
+{
+    match used < 4294967295u32 && count > 0u64 {
+        false -> 0u32,
+        true -> count as u32
+    }
+}
+
+machine insert_handles(used: u32, items: @[u64]) -> u32
+    requires items.length <= 4294967295u64 - (used as u64)
+{
+    appended_count(used, items.length)
+}
+
+public machine main() -> u8 {
+    let items: [u64; 3] = [10u64, 20u64, 30u64];
+    let c: u32 = insert_handles(10u32, @items[0..3]);
+    transition c == 3u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

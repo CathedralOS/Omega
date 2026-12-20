@@ -1,0 +1,33 @@
+
+machine need_le56(x: u64, limit: u64) -> u64
+    requires limit <= 64u64 && x <= limit
+{ x }
+machine sum_chunks(data: @[u8], pos: u64) -> u64
+    requires pos <= data.length
+    terminates by data.length - pos
+{
+    transition data.length - pos >= 4u64 {
+        true -> sum_chunks(data, pos + 4u64),
+        _ -> pos
+    }
+}
+machine clamp_and_index(s: @[u8], a: u64) -> u8
+    requires s.length >= 64u64
+{
+    mutable touched: u64 = 0u64;
+    let bl2: u64 = match a > 56u64 {
+        true -> { touched = 1u64; 0u64 },
+        _ -> a
+    };
+    let ok_val: u64 = need_le56(bl2, 56u64);
+    let idx: u64 = match a < s.length {
+        true -> { touched = 2u64; a },
+        _ -> 0u64
+    };
+    let byte_val: u8 = s[idx];
+    let end_pos: u64 = sum_chunks(s, 0u64);
+    match ok_val == 0u64 && byte_val == 65u8 && end_pos == 64u64 && touched >= 1u64 { true -> 42, _ -> 1 }
+}
+machine main() -> u8 {
+    clamp_and_index("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 60u64)
+}

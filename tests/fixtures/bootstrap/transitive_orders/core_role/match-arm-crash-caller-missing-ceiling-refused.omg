@@ -1,0 +1,6 @@
+public data Trap {}
+machine assert_true(cond: bool) crashes? Trap {
+    match cond { true -> {}, false -> { crash Trap; } };
+}
+machine caller() { assert_true(true); }
+machine main() -> u8 { 42u8 }

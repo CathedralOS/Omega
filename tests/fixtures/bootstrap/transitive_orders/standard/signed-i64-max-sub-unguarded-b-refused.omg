@@ -1,0 +1,2 @@
+machine bad(b: i64) -> i64 { 9223372036854775807i64 - b }
+machine main() -> u8 { let _r: i64 = bad(1i64); 42 }

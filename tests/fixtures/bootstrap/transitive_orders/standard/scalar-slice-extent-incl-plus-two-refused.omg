@@ -1,0 +1,4 @@
+machine walk(i: u64, end: u64) -> u8 requires i <= end { 42 }
+machine bad(start: u64, end: u64) -> u8
+requires start + 1 <= end { walk(start + 2, end) }
+machine main() -> u8 { bad(0, 2) }

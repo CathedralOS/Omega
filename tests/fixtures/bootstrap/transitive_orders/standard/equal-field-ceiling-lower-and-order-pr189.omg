@@ -1,0 +1,39 @@
+
+const MAX_BLOCKS: u64 = 16u64;
+
+data Block [copy] {
+    tag: u8;
+}
+
+data Func [copy] {
+    block_count: u64;
+    blocks: [Block; 16];
+}
+
+machine inspect_block(func: @mutable Func, block_index: u64) -> u8
+    requires func.block_count <= MAX_BLOCKS
+    requires block_index < func.block_count
+{
+    let last_idx: u64 = func.block_count - 1u64;
+    func.blocks[block_index].tag +% func.blocks[last_idx].tag
+}
+
+machine walk_blocks(func: @mutable Func, block_count: u64, block_index: u64) -> u8
+    requires func.block_count == block_count
+    requires block_count >= 1u64
+    requires block_count <= MAX_BLOCKS
+    requires block_index < block_count
+{
+    inspect_block(func, block_index)
+}
+
+public machine main() -> u8 {
+    mutable f: Func;
+    f.blocks[1u64].tag = 20u8;
+    f.blocks[2u64].tag = 22u8;
+    f.block_count = 3u64;
+    transition f.block_count <= MAX_BLOCKS && 1u64 < f.block_count {
+        true -> inspect_block(@mutable f, 1u64),
+        _ -> 1u8
+    }
+}

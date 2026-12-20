@@ -1,0 +1,8 @@
+
+machine bad(acc: u64, d: u64) -> u64 terminates? {
+    transition acc <= 1152921504606846976 && d < 16 {
+        true -> acc * 16 + d,
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? { let _: u64 = bad(1152921504606846976, 0); 0 }

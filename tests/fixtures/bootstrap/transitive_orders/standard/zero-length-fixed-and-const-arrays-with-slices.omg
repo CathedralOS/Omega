@@ -1,0 +1,12 @@
+
+const EMPTY_ARR: [u8; 0] = [];
+const EMPTY_STR: [u8; 0] = "";
+machine slice_len(s: @[u8]) -> u64 terminates? { s.length }
+machine main() -> u8 terminates? {
+    let loc: [u8; 0] = [];
+    let a: u64 = slice_len(@loc[..]);
+    let b: u64 = slice_len(@EMPTY_ARR[..]);
+    let c: u64 = slice_len(@EMPTY_STR[..]);
+    let d: u64 = slice_len(@loc as @[u8]);
+    match a == 0u64 && b == 0u64 && c == 0u64 && d == 0u64 { true -> 42u8, _ -> 1u8 }
+}

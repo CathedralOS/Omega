@@ -1,0 +1,19 @@
+machine push_byte(out: @mutable [u8], written: u64, byte: u8) -> u64
+    requires written <= out.length
+    ensures result <= out.length
+{
+    match written < out.length {
+        true -> { out[written] = byte; written + 1u64 },
+        false -> written
+    }
+}
+machine bad(out: @mutable [u8]) -> u64
+    requires out.length >= 4u64
+{
+    push_byte(@mutable out[0..2], push_byte(out, 0u64, 1u8) & 1u64, 2u8)
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let _r: u64 = bad(@mutable buf[..]);
+    42u8
+}

@@ -1,0 +1,5 @@
+machine bad(right: u32) -> u32 reaches none {
+    let cap: u32 = 100u32;
+    cap - right
+}
+machine main() -> u8 reaches none { 42u8 }

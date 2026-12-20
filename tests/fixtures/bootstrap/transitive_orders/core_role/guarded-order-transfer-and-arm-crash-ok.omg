@@ -1,0 +1,36 @@
+public data Trap {}
+data Counts [copy] { written: u64; }
+data Choice [copy] { ok: bool; idx: u64; }
+machine assert_true(cond: bool) crashes? Trap {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+machine fill_a(buf: @mutable [u64], n: u64) -> Counts
+    requires n <= buf.length
+    ensures result.written <= buf.length
+{ Counts { written: n } }
+machine fill_b(buf: @mutable [u64], c: Counts) -> Counts
+    requires c.written <= buf.length
+    ensures result.written <= buf.length
+{ c }
+machine read_via_order(buf: @mutable [u64], flag: bool, c: Choice) -> u64
+    requires buf.length >= 2u64
+    crashes? Trap {
+    assert_true(true);
+    let a: Counts = fill_a(buf, 2u64);
+    let counts: Counts = match flag { false -> a, true -> fill_b(buf, a) };
+    let total: u64 = counts.written;
+    let v1: u64 = match c.ok && c.idx < total { true -> buf[c.idx], false -> 0u64 };
+    let v2: u64 = match total > c.idx { true -> buf[c.idx], false -> 0u64 };
+    let v3: u64 = match c.idx >= total { false -> buf[c.idx], true -> 0u64 };
+    match v1 == 42u64 && v2 == 42u64 && v3 == 42u64 { true -> 42u64, false -> 1u64 }
+}
+machine main() -> u8 crashes? Trap {
+    mutable b: [u64; 3] = [10u64, 42u64, 99u64];
+    let r: u64 = read_via_order(@mutable b[..], true, Choice { ok: true, idx: 1u64 });
+    match r == 42u64 { true -> 42u8, false -> 1u8 }
+}

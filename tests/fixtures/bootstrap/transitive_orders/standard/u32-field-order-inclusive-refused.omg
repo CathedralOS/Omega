@@ -1,0 +1,12 @@
+
+data Span [copy] { start: u32; count: u32; }
+machine scan(span: Span, off: u32) -> u32
+    requires off <= span.count
+    terminates?
+{
+    transition off <= span.count {
+        true -> scan(span, off + 1u32),
+        _ -> off
+    }
+}
+machine main() -> u8 terminates? { let s: Span = Span { start: 0u32, count: 0u32 }; let _: u32 = scan(s, 0u32); 0 }

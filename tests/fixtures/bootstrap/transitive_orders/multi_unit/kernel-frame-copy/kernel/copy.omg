@@ -1,0 +1,75 @@
+use term.omg as tm;
+public const WHNF_FRAME_CAP: u32 = 256;
+public data WhnfScratch [copy] {
+    parent: [u32; 256];
+    slot: [u8; 256];
+    // Saved recursor-major continuation stack (for iterative nested major-premise WHNF)
+    rec_cur: [u32; 16];
+    rec_decl: [u32; 16];
+    rec_lstart: [u32; 16];
+    rec_llen: [u32; 16];
+    rec_needed: [u32; 16];
+    rec_start_f: [u32; 16];
+    rec_depth: u32;
+}machine main()->u8 terminates? {
+    mutable terms: |tm|::TermArena;
+    mutable scratch: WhnfScratch;
+    mutable args: [u32;32];
+    scratch.parent[2]=12;scratch.parent[1]=8;
+    terms.c1[12]=81;terms.c1[8]=19;
+    copy(@terms,@scratch,3,2,@mutable args);
+    match args[0]==81 && args[1]==19 && args[2]==0 {true->42,_->7}
+}
+machine copy(ta:@|tm|::TermArena,ws:@WhnfScratch,fp:u32,needed:u32,dst:@mutable [u32;32])
+requires fp<=256, needed<=32, fp>=needed terminates? {
+    transition true {true->collect_rargs(ta,ws,fp,0,needed,dst)}
+    machine done() {}
+    machine collect_rargs(
+        ta: @|tm|::TermArena,
+        ws: @WhnfScratch,
+        fp: u32,
+        i: u32,
+        needed: u32,
+        dst: @mutable [u32; 32]
+    )
+        requires fp <= WHNF_FRAME_CAP, needed <= 32, fp >= needed, i <= needed
+        terminates by needed - i
+    {
+        transition i < needed {
+            true -> cr_one(ta, ws, fp, i, needed, dst),
+            _ -> done()
+        }
+    }
+    machine cr_one(
+        ta: @|tm|::TermArena,
+        ws: @WhnfScratch,
+        fp: u32,
+        i: u32,
+        needed: u32,
+        dst: @mutable [u32; 32]
+    )
+        requires fp <= WHNF_FRAME_CAP, needed <= 32, fp >= needed, i < needed
+    {
+        let fi: u32 = (fp - 1) - i;
+        let p: u32 = ws.parent[fi];
+        transition p < |tm|::MAX_TERMS {
+            true -> cr_set(ta, ws, fp, i, needed, dst, p),
+            _ -> done()
+        }
+    }
+    machine cr_set(
+        ta: @|tm|::TermArena,
+        ws: @WhnfScratch,
+        fp: u32,
+        i: u32,
+        needed: u32,
+        dst: @mutable [u32; 32],
+        p: u32
+    )
+        requires fp <= WHNF_FRAME_CAP, needed <= 32, fp >= needed, i < needed, p < |tm|::MAX_TERMS
+    {
+        dst[i] = ta.c1[p];
+        collect_rargs(ta, ws, fp, i + 1, needed, dst)
+    }
+
+}

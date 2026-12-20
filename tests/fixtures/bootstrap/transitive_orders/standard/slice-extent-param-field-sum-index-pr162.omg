@@ -1,0 +1,24 @@
+data PathSlice [copy] { start: u64; len: u64; }
+
+machine cmp_seg(segments: @[u8], left: PathSlice, depth: u64) -> u8
+    requires left.start <= segments.length && left.len <= segments.length - left.start
+    requires depth <= left.len
+{
+    transition {
+        depth == left.len -> 0u8,
+        _ -> segments[left.start + depth]
+    }
+}
+
+machine run_cmp(segments: @[u8], ps: PathSlice) -> u8 {
+    match ps.start <= segments.length && ps.len <= segments.length - ps.start {
+        true -> cmp_seg(segments, ps, 0u64),
+        false -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 3] = [10u8, 42u8, 99u8];
+    let ps: PathSlice = PathSlice { start: 1u64, len: 2u64 };
+    run_cmp(@a[..], ps)
+}

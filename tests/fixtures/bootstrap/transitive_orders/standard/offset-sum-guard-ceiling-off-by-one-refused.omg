@@ -1,0 +1,12 @@
+
+machine step(src: @[u8], idx: u64) -> u64
+requires idx < 1000, idx + 16 <= src.length terminates? {
+    transition idx + 15 < 1000 && idx + 32 <= src.length {
+        true -> step(src, idx + 16),
+        _ -> idx
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = step("0123456789abcdef0123456789abcdef", 0);
+    42
+}

@@ -1,0 +1,8 @@
+data Box [copy] { v: u64; }
+machine bump(b: @mutable Box, x: u64) -> u64 requires x < 16 { b.v = x + 1; x + 1 }
+machine use_it(flag: bool, x: u64) -> u16 requires x < 16 {
+    mutable b: Box = Box { v: 0 };
+    let out: u64 = match flag { true -> bump(@mutable b, x), _ -> x };
+    out as u16
+}
+machine main() -> u8 { transition use_it(true, 10) == 11u16 { true -> 42, _ -> 1 } }

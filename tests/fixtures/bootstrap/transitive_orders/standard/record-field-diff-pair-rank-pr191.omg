@@ -1,0 +1,80 @@
+
+data Page [copy] {
+    len: u64;
+    keys: [u64; 16];
+}
+
+machine merge_paren(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + (right.len - ri)
+{
+    transition li < left.len && ri < right.len {
+        false -> acc,
+        true -> {
+            let lk: u64 = left.keys[li];
+            let rk: u64 = right.keys[ri];
+            transition acc <= 990u64 {
+                false -> acc,
+                true -> {
+                    transition lk < rk {
+                        true -> merge_paren(left, right, li + 1u64, ri, acc + 1u64),
+                        false -> {
+                            transition rk < lk {
+                                true -> merge_paren(left, right, li, ri + 1u64, acc + 1u64),
+                                false -> merge_paren(left, right, li + 1u64, ri + 1u64, acc + 10u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine merge_unparen(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + right.len - ri
+{
+    transition li < left.len {
+        true -> {
+            transition acc < 1000u64 {
+                true -> merge_unparen(left, right, li + 1u64, ri, acc + 1u64),
+                false -> acc
+            }
+        },
+        false -> {
+            transition ri < right.len {
+                true -> {
+                    transition acc < 1000u64 {
+                        true -> merge_unparen(left, right, li, ri + 1u64, acc + 1u64),
+                        false -> acc
+                    }
+                },
+                false -> acc
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable a: Page;
+    mutable b: Page;
+    a.len = 3u64;
+    a.keys[0u64] = 1u64;
+    a.keys[1u64] = 3u64;
+    a.keys[2u64] = 5u64;
+    b.len = 3u64;
+    b.keys[0u64] = 2u64;
+    b.keys[1u64] = 3u64;
+    b.keys[2u64] = 6u64;
+    let r1: u64 = merge_paren(a, b, 0u64, 0u64, 0u64);
+    let r2: u64 = merge_unparen(a, b, 0u64, 0u64, 0u64);
+    transition r1 == 13u64 && r2 == 6u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

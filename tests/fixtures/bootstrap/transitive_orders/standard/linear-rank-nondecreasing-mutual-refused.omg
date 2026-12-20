@@ -1,0 +1,17 @@
+machine a(n: u64) -> u64
+    requires n <= 16u64
+    reaches none
+    terminates by n + n + 1
+{
+    transition n == 0u64 { true -> 0u64, _ -> b(n) }
+    machine b(k: u64) -> u64
+        requires k <= 16u64
+        reaches none
+        terminates by k + k
+    {
+        a(k)
+    }
+}
+public machine main() -> u8 reaches none {
+    transition a(1u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}

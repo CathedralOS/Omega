@@ -1,0 +1,49 @@
+machine pool_dfs(stack: @[u64], stack_stride: u64, stack_len: u64, pool: @[u64], pool_len: u64, acc: u64) -> u64
+    requires stack.length <= 16u64
+    requires stack_stride == stack.length + 1u64
+    requires stack_len <= stack.length
+    requires pool.length <= 16u64
+    requires pool_len <= pool.length
+    requires acc <= 100u64
+    terminates by stack_stride * (pool.length - pool_len) + stack_len
+{
+    match stack_len == 0u64 {
+        true -> acc,
+        false -> match pool_len < pool.length {
+            true -> match acc <= 90u64 {
+                true -> pool_dfs(stack, stack_stride, stack.length, pool, pool_len + 1u64, acc + 5u64),
+                false -> acc
+            },
+            false -> match acc <= 90u64 {
+                true -> pool_dfs(stack, stack_stride, stack_len - 1u64, pool, pool_len, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+machine subst_dfs(pending: @[u64], pending_len: u64, seen: @[u64], seen_len: u64, acc: u64) -> u64
+    requires pending.length <= 16u64 && seen.length <= 16u64
+    requires pending_len <= pending.length && seen_len <= seen.length && acc <= 100u64
+    terminates by (((pending.length + 1u64) * (seen.length - seen_len)) + pending_len)
+{
+    match pending_len == 0u64 {
+        true -> acc,
+        false -> match seen_len < seen.length {
+            true -> match acc <= 90u64 {
+                true -> subst_dfs(pending, pending.length, seen, seen_len + 1u64, acc + 4u64),
+                false -> acc
+            },
+            false -> match acc <= 90u64 {
+                true -> subst_dfs(pending, pending_len - 1u64, seen, seen_len, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable st: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable pl: [u64; 2] = [0u64, 0u64];
+    let r1: u64 = pool_dfs(@st[0..3], 4u64, 1u64, @pl[0..2], 0u64, 0u64);
+    let r2: u64 = subst_dfs(@st[0..3], 1u64, @pl[0..2], 0u64, 0u64);
+    match r1 == 13u64 && r2 == 11u64 { true -> 42u8, _ -> 1u8 }
+}

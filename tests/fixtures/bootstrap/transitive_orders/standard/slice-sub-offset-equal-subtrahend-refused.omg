@@ -1,0 +1,10 @@
+machine bad(s: @[u8]) -> bool {
+    transition s.length >= 6u64 {
+        false -> false,
+        true -> {
+            let start: u64 = s.length - 6u64;
+            s[start + 6u64] == 0u8
+        }
+    }
+}
+machine main() -> u8 { let b: [u8; 6] = [0u8,0u8,0u8,0u8,0u8,0u8]; match bad(@b[..]) { true -> 42, _ -> 1 } }

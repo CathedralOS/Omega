@@ -1,0 +1,51 @@
+
+data Inner {
+    tag: u8;
+}
+
+data Row {
+    source_kind: u8;
+    value: u32;
+    inner: Inner;
+}
+
+machine init_row(out: @mutable [Row], i: u64, sk: u8, val: u32, tag: u8)
+    requires i < out.length
+{
+    out[i].source_kind = sk;
+    out[i].value = val;
+    out[i].inner.tag = tag;
+}
+
+machine sum_kinds(formals: @[Row], i: u64, acc: u64) -> u64
+    requires i <= formals.length
+    requires acc <= 1000u64 && formals.length <= 16u64
+    terminates by formals.length - i
+{
+    transition i < formals.length {
+        false -> acc,
+        true -> {
+            let sk: u8 = formals[i].source_kind;
+            let tag: u8 = formals[i].inner.tag;
+            let step: u64 = match formals[i].source_kind == 1u8 {
+                true -> (sk as u64) + (tag as u64) + 10u64,
+                false -> (sk as u64) + (tag as u64)
+            };
+            match acc + step <= 1000u64 {
+                true -> sum_kinds(formals, i + 1u64, acc + step),
+                false -> acc
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable rows: [Row; 2] = zero_value::<[Row; 2]>();
+    init_row(@mutable rows[..], 0u64, 1u8, 7u32, 10u8);
+    init_row(@mutable rows[..], 1u64, 2u8, 9u32, 19u8);
+    let total: u64 = sum_kinds(@rows[..], 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

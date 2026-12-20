@@ -1,0 +1,39 @@
+data Norm [copy] { exp2: i64; }
+machine do_sub(sh: u64) -> u64 requires sh >= 12, sh < 64 { sh }
+machine pack_normal(e: i64, ovf: bool) -> u64 requires e >= -1022, e <= 1023 {
+    let ef: i64 = match ovf { true -> (e + 1), _ -> e };
+    transition ef > 1023 {
+        true -> 999,
+        _ -> ((ef + 1023) as u64) << 52
+    }
+}
+machine pack_sub(e: i64) -> u64 requires e >= -1075, e < -1022 {
+    let sh: u64 = (-1011 - e) as u64;
+    transition sh < 64 { true -> do_sub(sh), _ -> 0 }
+}
+machine dispatch_exp(n: Norm) -> u64 {
+    let sh: u64 = 2;
+    let e: i64 = match n.exp2 > -100000 && n.exp2 < 100000 { true -> n.exp2 + (sh as i64) + 1, _ -> n.exp2 };
+    transition {
+        e > 1023 -> 999,
+        e >= -1022 -> pack_normal(e, false),
+        e >= -1075 -> pack_sub(e),
+        _ -> 0
+    }
+}
+machine sign_mag(v: i64) -> u64 {
+    transition v < 0 {
+        true -> neg_small(v),
+        _ -> v as u64
+    }
+    machine neg_small(v: i64) -> u64 requires v < 0 {
+        match v >= -100 { true -> (0 - v) as u64, _ -> 100 }
+    }
+}
+machine main() -> u8 {
+    let a: u64 = dispatch_exp(Norm { exp2: -1026 });
+    let b: u64 = dispatch_exp(Norm { exp2: -1025 });
+    let c: u64 = sign_mag(-42);
+    let d: u64 = sign_mag(42);
+    transition a == 12 && b == (1u64 << 52) && c == 42 && d == 42 { true -> 42, _ -> 7 }
+}

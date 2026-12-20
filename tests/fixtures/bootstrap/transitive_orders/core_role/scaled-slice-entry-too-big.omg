@@ -1,0 +1,9 @@
+machine walk_obs(visited: @mutable [u64], max_idx: u64) -> u64
+    requires max_idx <= visited.length * 32u64
+{ max_idx }
+machine bad_entry(visited: @mutable [u64], max_idx: u64) -> u64
+    requires max_idx <= visited.length * 64u64
+{
+    walk_obs(visited, max_idx)
+}
+machine main() -> u8 { 0u8 }

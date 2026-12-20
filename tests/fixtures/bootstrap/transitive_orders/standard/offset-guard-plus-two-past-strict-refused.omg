@@ -1,0 +1,15 @@
+
+machine need_incl(src: @[u8], end: u64) -> u64
+requires end <= src.length terminates? { end }
+
+machine bad(src: @[u8], idx: u64) -> u64
+requires idx < 1000, idx < src.length terminates? {
+    transition idx + 1 < src.length {
+        true -> need_incl(src, idx + 3),
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad("abcd", 0);
+    42
+}

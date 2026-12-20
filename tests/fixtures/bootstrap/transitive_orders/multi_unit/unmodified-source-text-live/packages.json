@@ -1,0 +1,10 @@
+[
+  {
+    "name": "app",
+    "role": 1,
+    "files": [
+      "main.omg",
+      "source_text.omg"
+    ]
+  }
+]

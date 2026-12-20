@@ -1,0 +1,4 @@
+machine bad(rem: u8, sp: u8) -> u8 requires rem <= 7u8 && sp <= 32u8 terminates by 33u8 * rem + sp {
+    transition sp > 0u8 { true -> bad(rem, sp - 1u8), false -> 0u8 }
+}
+machine main() -> u8 { bad(2u8, 2u8) }

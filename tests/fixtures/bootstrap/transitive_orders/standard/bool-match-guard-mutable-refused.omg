@@ -1,0 +1,7 @@
+machine bad(s: @[u32]) -> u32 {
+    mutable x: u64 = 0u64;
+    let ok: bool = match x < s.length { true -> s[x] == 1u32, false -> false };
+    x = s.length;
+    match ok { true -> s[x], false -> 0u32 }
+}
+machine main() -> u8 { let a: [u32; 2] = [1u32, 2u32]; let _r: u32 = bad(@a[0..2]); 42 }

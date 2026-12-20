@@ -1,0 +1,16 @@
+
+public data LinearForm [copy] {
+    term_count: u64;
+    constant: i64;
+}
+
+public machine linear_form_bad() -> LinearForm
+    ensures result.constant == 0i64
+{
+    mutable atom_form: LinearForm;
+    atom_form.term_count = 1u64;
+    atom_form.constant = 1i64;
+    atom_form
+}
+
+public machine main() -> u8 { 0u8 }

@@ -1,0 +1,14 @@
+
+data DfsState [copy] {
+    dfs_len: u64;
+    visited: u64;
+}
+
+machine bad_pop(state: DfsState, n: u64, dfs_node: @[u64]) -> u64
+    requires state.dfs_len > 0u64, state.dfs_len <= n
+{
+    let top: u64 = state.dfs_len - 1u64;
+    dfs_node[top]
+}
+
+public machine main() -> u8 { 0u8 }

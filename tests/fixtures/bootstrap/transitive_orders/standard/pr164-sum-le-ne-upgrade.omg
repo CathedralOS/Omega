@@ -1,0 +1,34 @@
+public data TextSpan { offset: u64; len: u64; }
+
+public machine boundary_byte(pool: @[u8], candidate: TextSpan, prefix: TextSpan) -> u8 {
+    transition candidate.offset <= pool.length && prefix.offset <= pool.length {
+        false -> 0u8,
+        true -> {
+            let c_avail: u64 = pool.length - candidate.offset;
+            transition candidate.len <= c_avail {
+                false -> 0u8,
+                true -> {
+                    transition candidate.len < prefix.len {
+                        true -> 0u8,
+                        _ -> {
+                            transition candidate.len == prefix.len {
+                                true -> 0u8,
+                                _ -> {
+                                    let boundary: u64 = candidate.offset + prefix.len;
+                                    pool[boundary]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let pool: [u8; 4] = [1u8, 2u8, 42u8, 4u8];
+    let c: TextSpan = TextSpan { offset: 1u64, len: 2u64 };
+    let p: TextSpan = TextSpan { offset: 0u64, len: 1u64 };
+    boundary_byte(@pool[..], c, p)
+}

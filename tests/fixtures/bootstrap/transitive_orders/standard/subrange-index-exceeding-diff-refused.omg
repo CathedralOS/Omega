@@ -1,0 +1,8 @@
+machine take_subrange(s: @[u64], n: u64) -> u64 requires n <= s.length { n }
+machine bad(arr: @[u64; 8], last: u64) -> u64 {
+    transition last > 1u64 && last <= 8u64 {
+        false -> 0u64,
+        true -> take_subrange(@arr[1u64..last], last)
+    }
+}
+machine main() -> u8 { let arr: [u64; 8] = [0u64,1u64,2u64,3u64,4u64,5u64,6u64,7u64]; let _r: u64 = bad(@arr, 6u64); 42 }

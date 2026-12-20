@@ -1,0 +1,9 @@
+data Lookup [copy] { found: bool; position: u64; }
+machine find_sl(items: @[u64]) -> Lookup ensures !result.found || result.position < items.length {
+    Lookup { found: false, position: 0u64 }
+}
+machine bad(items: @[u64], wc: u64) -> u64 requires items.length <= 256u64 && wc <= 4u64 {
+    let r: Lookup = find_sl(items);
+    r.position * wc
+}
+machine main() -> u8 { 42u8 }

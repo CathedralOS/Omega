@@ -1,0 +1,8 @@
+machine bad(out: @mutable [u8]) -> u8
+    requires out.length >= 8u64
+{
+    let slice: @mutable [u8] = @mutable out[0u64..8u64];
+    slice[0u64] = 1u8;
+    out[0u64]
+}
+public machine main() -> u8 { 42u8 }

@@ -1,0 +1,33 @@
+
+data Plan [copy] {
+    function_count: u64;
+    extra: u64;
+}
+data RunOut [copy] {
+    val: u64;
+}
+
+machine loop_rules(plan: @mutable Plan, out: @mutable RunOut)
+    requires plan.function_count <= 64u64
+{
+    out.val = plan.function_count;
+}
+
+machine run_mut(plan: @mutable Plan) -> RunOut {
+    mutable run_out: RunOut;
+    match plan.function_count > 64u64 {
+        true -> run_out,
+        false -> {
+            mutable working: Plan = $plan;
+            working.function_count = 99u64;
+            loop_rules(@mutable working, @mutable run_out);
+            run_out
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable p: Plan = Plan { function_count: 10u64, extra: 0u64 };
+    let _r: RunOut = run_mut(@mutable p);
+    42u8
+}

@@ -1,0 +1,27 @@
+
+public data SpanMatch [copy] {
+    found: bool;
+    start: u64;
+    len: u64;
+}
+machine find_span(s: @[u8], off: u64) -> SpanMatch
+    ensures !result.found || (result.start <= s.length && result.len <= s.length - result.start)
+{
+    match off < s.length {
+        true -> SpanMatch { found: true, start: off, len: 1u64 },
+        false -> SpanMatch { found: false, start: 0u64, len: 0u64 }
+    }
+}
+machine use_span(s: @[u8], start: u64, len: u64) -> u8
+    requires start <= s.length && len <= s.length - start
+{
+    42u8
+}
+machine run_span(s: @[u8]) -> u8 {
+    let m: SpanMatch = find_span(s, 0u64);
+    use_span(s, m.start, m.len)
+}
+public machine main() -> u8 {
+    let buf: [u8; 4] = [42u8, 1u8, 2u8, 3u8];
+    run_span(@buf[..])
+}

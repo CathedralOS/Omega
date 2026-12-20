@@ -1,0 +1,4 @@
+data D [copy] { out_len: u64; }
+machine two() -> D ensures result.out_len == 2u64 { D { out_len: 2u64 } }
+machine bad(jobs: @[u64]) -> D ensures result.out_len <= jobs.length { two() }
+machine main() -> u8 { 42u8 }

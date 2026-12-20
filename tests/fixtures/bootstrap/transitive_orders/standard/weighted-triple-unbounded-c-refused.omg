@@ -1,0 +1,10 @@
+machine main() -> u8 { 42u8 }
+machine bad(buf: @[u64], sp: u64, rem_u: u64, rem_e: u64) -> u64
+    requires sp <= buf.length && rem_u <= 1048576u64 && rem_e <= 1048576u64
+    terminates by 2u64 * rem_u + rem_e + sp
+{
+    transition sp == 0u64 {
+        true -> 0u64,
+        false -> bad(buf, sp - 1u64, rem_u, rem_e)
+    }
+}

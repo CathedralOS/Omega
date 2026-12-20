@@ -1,0 +1,44 @@
+
+machine dfs(
+    stack_cap: u64,
+    stride: u64,
+    sp: u64,
+    st_cap: u64,
+    st_len: u64,
+    sc_cap: u64,
+    sc_len: u64,
+    acc: u64
+) -> u64
+    requires stack_cap >= 1u64
+        && stack_cap <= 1024u64
+        && stride == stack_cap + 1u64
+        && sp <= stack_cap
+        && st_cap <= 1024u64
+        && st_len <= st_cap
+        && sc_cap <= 1024u64
+        && sc_len <= sc_cap
+        && acc <= 100000u64
+    terminates by stride * ((st_cap - st_len) + (sc_cap - sc_len)) + sp
+{
+    transition sp == 0u64 {
+        true -> acc,
+        false -> match sc_len < sc_cap && acc <= 99900u64 {
+            true -> dfs(stack_cap, stride, stack_cap, st_cap, st_len, sc_cap, sc_len + 1u64, acc + 10u64),
+            false -> match st_len < st_cap && acc <= 99900u64 {
+                true -> dfs(stack_cap, stride, stack_cap, st_cap, st_len + 1u64, sc_cap, sc_len, acc + 10u64),
+                false -> match acc <= 99900u64 {
+                    true -> dfs(stack_cap, stride, sp - 1u64, st_cap, st_len, sc_cap, sc_len, acc + 1u64),
+                    false -> acc
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let got: u64 = dfs(2u64, 3u64, 1u64, 2u64, 0u64, 2u64, 0u64, 0u64);
+    transition got == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

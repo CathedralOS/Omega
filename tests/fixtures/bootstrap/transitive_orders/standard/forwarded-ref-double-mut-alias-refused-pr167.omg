@@ -1,0 +1,6 @@
+machine pair(a: @mutable [u8], b: @mutable [u8]) -> u8 { 42u8 }
+machine bad(out: @mutable [u8]) -> u8 { pair(out, out) }
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    bad(@mutable buf[..])
+}

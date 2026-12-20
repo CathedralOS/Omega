@@ -1,0 +1,6 @@
+machine noop() {}
+machine bad(sel: u8) -> u8 {
+    match sel { 0 -> noop(), _ -> 5 };
+    42
+}
+machine main() -> u8 { bad(0) }

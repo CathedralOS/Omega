@@ -1,0 +1,74 @@
+
+data Pair [copy] { a: u64; b: u64; }
+data Work { cur: [u32; 4]; vals: [u8; 256]; len: u64; }
+
+machine pick_pair(flag: bool, x: u64) -> Pair
+    terminates?
+{
+    let out: Pair = match flag {
+        true -> {
+            let t: u64 = x;
+            Pair { a: t, b: 10u64 }
+        },
+        _ -> {
+            let z: u64 = 20u64;
+            Pair { a: z, b: x }
+        }
+    };
+    out
+}
+
+machine step_cursor(ws: @mutable Work, d: u64) -> u8
+    requires d < 4u64
+    terminates?
+{
+    mutable out: u8 = 0u8;
+    match ws.cur[d] < 256u32 {
+        true -> {
+            let v: u8 = ws.vals[ws.cur[d]];
+            ws.cur[d] = ws.cur[d] + 1u32;
+            out = v;
+        },
+        _ -> {}
+    };
+    out
+}
+
+machine copy_last(out: @[u8], i: u64, n: u64, acc: u8) -> u8
+    requires i <= n, n <= out.length
+    terminates?
+{
+    transition i < n {
+        true -> copy_last(out, i + 1u64, n, out[i]),
+        _ -> acc
+    }
+}
+
+machine clamp_mut_len(ws: @mutable Work, out: @[u8]) -> u8
+    terminates?
+{
+    let n: u64 = match ws.len <= 256u64 && ws.len <= out.length {
+        true -> ws.len,
+        _ -> match out.length <= 256u64 { true -> out.length, _ -> 256u64 }
+    };
+    copy_last(out, 0u64, n, 0u8)
+}
+
+machine main() -> u8
+    terminates?
+{
+    let p: Pair = pick_pair(true, 32u64);
+    let q: Pair = pick_pair(false, 7u64);
+    mutable w: Work;
+    w.cur[1] = 5u32;
+    w.vals[5] = 19u8;
+    w.len = 3u64;
+    let v: u8 = step_cursor(@mutable w, 1u64);
+    let buf: [u8; 4] = [10u8, 20u8, 23u8, 99u8];
+    let c: u8 = clamp_mut_len(@mutable w, @buf[0..4]);
+    match p.a == 32u64 && p.b == 10u64 && q.a == 20u64 && q.b == 7u64 &&
+        v == 19u8 && w.cur[1] == 6u32 && c == 23u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

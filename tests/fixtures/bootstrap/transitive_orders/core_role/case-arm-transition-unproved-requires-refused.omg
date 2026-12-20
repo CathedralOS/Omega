@@ -1,0 +1,14 @@
+data K [copy] { case A(x: u64); case B; }
+machine bad(k: K, flag: bool) -> u64 {
+    match k {
+        K::A { x } -> {
+            transition flag {
+                true -> step(x),
+                false -> 0u64
+            }
+        },
+        K::B -> 0u64
+    }
+    machine step(v: u64) -> u64 requires v < 10u64 { v }
+}
+machine main() -> u8 { 42u8 }

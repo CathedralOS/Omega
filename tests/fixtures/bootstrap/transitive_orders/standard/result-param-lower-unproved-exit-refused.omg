@@ -1,0 +1,2 @@
+machine bad_lower(i: u64) -> u64 ensures result >= i { 0 }
+machine main() -> u8 { transition bad_lower(5) == 0 { true -> 42, _ -> 1 } }

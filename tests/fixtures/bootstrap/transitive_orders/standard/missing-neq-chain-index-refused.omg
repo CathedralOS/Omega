@@ -1,0 +1,2 @@
+machine f(s: @[u32], c: u64, len: u64, x: u64) -> u32 requires len <= s.length && c <= len { transition x == len { true -> 0u32, false -> s[c] } }
+machine main() -> u8 { 42u8 }

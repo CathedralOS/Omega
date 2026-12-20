@@ -1,0 +1,9 @@
+
+machine need_le_8(x: i64) -> i64
+requires x <= 8 terminates? { x }
+machine bad_ceil(a: i64) -> i64
+requires a >= 0, a <= 3 terminates? { need_le_8(a * 3) }
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_ceil(2);
+    42
+}

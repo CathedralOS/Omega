@@ -1,0 +1,18 @@
+machine main() -> u8 { 42u8 }
+machine need_copy(dst: @mutable [u8], base: u64, src: @[u8]) -> u64
+    requires base <= dst.length && src.length <= dst.length - base
+{
+    base
+}
+machine bad(lit: @[u8], out: @mutable [u8]) -> u64 {
+    transition lit.length <= 100u64 {
+        true -> {
+            let data_end: u64 = 4u64 + lit.length;
+            transition out.length >= data_end && out.length >= 5u64 {
+                true -> need_copy(out, 5u64, lit),
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}

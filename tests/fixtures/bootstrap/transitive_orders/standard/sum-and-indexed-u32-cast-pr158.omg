@@ -1,0 +1,21 @@
+data Range [copy] { start: u32; end: u32; }
+machine commit(pool_len: u64, added: u64, cap: u64) -> Range {
+    transition added == 0u64 || pool_len > cap || added > cap - pool_len || pool_len + added > 4294967295u64 {
+        true -> Range { start: 0u32, end: 0u32 },
+        false -> Range { start: pool_len as u32, end: (pool_len + added) as u32 }
+    }
+}
+machine read_u32(vals: @[u64], idx: u64) -> u32 {
+    match idx < vals.length && vals[idx] <= 4294967295u64 {
+        true -> vals[idx] as u32,
+        _ -> 0u32
+    }
+}
+public machine main() -> u8 {
+    let r: Range = commit(10u64, 32u64, 100u64);
+    let vs: [u64; 1] = [42u64];
+    match r.start == 10u32 && r.end == 42u32 && read_u32(@vs[..], 0u64) == 42u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

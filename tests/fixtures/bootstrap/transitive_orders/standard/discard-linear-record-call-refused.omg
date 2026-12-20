@@ -1,0 +1,7 @@
+data Token [linear] { id: u64; }
+machine main() -> u8 { 42u8 }
+machine make_tok() -> Token { Token { id: 1u64 } }
+machine bad() -> u8 {
+    _ = make_tok();
+    0u8
+}

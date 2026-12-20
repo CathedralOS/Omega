@@ -1,0 +1,20 @@
+const MAX_OPS_POOL: u64 = 100u64;
+
+machine decode_op_status(raw_cursor: u64) -> u8 {
+    match raw_cursor {
+        MAX_OPS_POOL + 1u64 -> 42u8,
+        MAX_OPS_POOL + 2u64 -> 2u8,
+        MAX_OPS_POOL - 1u64 -> 3u8,
+        _ -> 4u8
+    }
+}
+
+public machine main() -> u8 {
+    match decode_op_status(101u64) == 42u8 &&
+        decode_op_status(102u64) == 2u8 &&
+        decode_op_status(99u64) == 3u8 &&
+        decode_op_status(5u64) == 4u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

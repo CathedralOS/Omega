@@ -1,0 +1,106 @@
+data ScanOut [copy] {
+    next_index: u64;
+    added: u64;
+}
+
+machine scan_members(tokens: @[u32], token_index: u64, added: u64) -> ScanOut
+    requires token_index <= tokens.length
+    requires added <= token_index
+    ensures result.next_index >= token_index
+    ensures result.next_index <= tokens.length
+    ensures result.added <= result.next_index
+    terminates by tokens.length - token_index
+{
+    let n: u64 = tokens.length;
+    transition token_index < n {
+        false -> ScanOut { next_index: token_index, added: added },
+        true -> {
+            match tokens[token_index] == 1u32 {
+                false -> ScanOut { next_index: token_index, added: added },
+                true -> {
+                    let after: u64 = token_index + 1u64;
+                    transition after < n {
+                        false -> ScanOut { next_index: after, added: added + 1u64 },
+                        true -> {
+                            let sep: u32 = tokens[after];
+                            let next_index: u64 = match sep == 2u32 || sep == 3u32 {
+                                true -> after + 1u64,
+                                false -> after
+                            };
+                            scan_members(tokens, next_index, added + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine opt_step(after_kw: u64, has_label: bool, limit: u64) -> u64
+    requires after_kw < limit
+    ensures result >= after_kw
+    ensures result <= limit
+{
+    match has_label {
+        true -> after_kw + 1u64,
+        false -> after_kw
+    }
+}
+
+data DriverOut [copy] {
+    reaches: u64;
+    other: u64;
+}
+
+machine driver(tokens: @[u32], idx: u64, reaches: u64, other: u64) -> DriverOut
+    requires idx <= tokens.length
+    requires reaches <= idx
+    requires other <= idx
+    terminates by tokens.length - idx
+{
+    let n: u64 = tokens.length;
+    transition idx < n {
+        false -> DriverOut { reaches: reaches, other: other },
+        true -> {
+            let tok: u32 = tokens[idx];
+            match tok {
+                10u32 -> {
+                    let after_kw: u64 = idx + 1u64;
+                    let has_q: bool = match after_kw < n {
+                        true -> tokens[after_kw] == 99u32,
+                        false -> false
+                    };
+                    let next_index: u64 = match has_q {
+                        true -> after_kw + 1u64,
+                        false -> after_kw
+                    };
+                    driver(tokens, next_index, reaches, other + 1u64)
+                },
+                20u32 -> {
+                    let after_kw: u64 = idx + 1u64;
+                    transition after_kw < n {
+                        false -> DriverOut { reaches: reaches, other: other },
+                        true -> {
+                            let start: u64 = opt_step(after_kw, tokens[after_kw] == 99u32, n);
+                            let scan: ScanOut = scan_members(tokens, start, reaches);
+                            transition (tokens.length - scan.next_index) < (tokens.length - idx) {
+                                true -> driver(tokens, scan.next_index, scan.added, other),
+                                false -> DriverOut { reaches: reaches, other: other }
+                            }
+                        }
+                    }
+                },
+                _ -> driver(tokens, idx + 1u64, reaches, other)
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let toks: [u32; 7] = [20u32, 99u32, 1u32, 2u32, 1u32, 10u32, 99u32];
+    let out: DriverOut = driver(@toks[0..7], 0u64, 0u64, 0u64);
+    transition out.reaches == 2u64 && out.other == 1u64 {
+        true -> 42,
+        _ -> 1
+    }
+}

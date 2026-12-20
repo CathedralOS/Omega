@@ -1,0 +1,5 @@
+const ONE: u64 = 1u64;
+machine main() -> u8 { 42u8 }
+machine bad(x: u64) -> u64
+    requires x <= ONE - 2u64
+{ x }

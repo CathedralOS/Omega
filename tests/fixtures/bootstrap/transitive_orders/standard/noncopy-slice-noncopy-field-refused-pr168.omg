@@ -1,0 +1,16 @@
+
+data Inner {
+    tag: u8;
+}
+
+data Row {
+    inner: Inner;
+}
+
+machine read_inner(formals: @[Row], i: u64) -> Inner
+    requires i < formals.length
+{
+    formals[i].inner
+}
+
+public machine main() -> u8 { 0u8 }

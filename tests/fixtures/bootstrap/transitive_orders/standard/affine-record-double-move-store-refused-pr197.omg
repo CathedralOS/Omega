@@ -1,0 +1,21 @@
+
+data DomainSet {
+    words: [u64; 2];
+}
+
+data State {
+    a: DomainSet;
+    b: DomainSet;
+}
+
+machine bad_double_move(state: @mutable State) {
+    let fresh: DomainSet = DomainSet { words: [1u64, 2u64] };
+    state.a = fresh;
+    state.b = fresh;
+}
+
+public machine main() -> u8 {
+    mutable s: State = State { .. };
+    bad_double_move(@mutable s);
+    42u8
+}

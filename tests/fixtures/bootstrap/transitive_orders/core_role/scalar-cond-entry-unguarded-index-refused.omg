@@ -1,0 +1,4 @@
+machine bad(rows: @[u64], count: u64, idx: u64) -> u64
+    requires count == 0u64 || idx < rows.length
+{ rows[idx] }
+machine main() -> u8 reaches none { 42u8 }

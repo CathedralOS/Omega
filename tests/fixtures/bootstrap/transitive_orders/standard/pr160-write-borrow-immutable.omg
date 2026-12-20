@@ -1,0 +1,12 @@
+machine write_one(dest: @write [u8]) -> u8
+    requires dest.length > 0u64
+{
+    dest[0u64] = 42u8;
+    0u8
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 2] = [0u8, 0u8];
+    let _r: u8 = write_one(@write buf[..]);
+    buf[0u64]
+}

@@ -1,0 +1,5 @@
+machine bad(dst: @mutable [u8; 16], base: u64, s: @[u8], i: u64)
+requires base <= 16, s.length <= 16 - base, i <= s.length terminates? {
+    dst[base + i] = 1;
+}
+machine main() -> u8 { mutable d: [u8; 16]; bad(@mutable d, 0, "a", 1); 0 }

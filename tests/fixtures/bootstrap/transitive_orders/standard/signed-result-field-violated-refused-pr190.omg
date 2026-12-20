@@ -1,0 +1,19 @@
+
+data OptI64 {
+    has_value: bool;
+    value: i64;
+}
+
+machine some_i64(v: i64) -> OptI64
+    ensures result.value == v
+{
+    OptI64 { has_value: true, value: v }
+}
+
+machine bad_abs(x: i64) -> OptI64
+    ensures result.value >= 0i64
+{
+    some_i64(x)
+}
+
+public machine main() -> u8 { 42u8 }

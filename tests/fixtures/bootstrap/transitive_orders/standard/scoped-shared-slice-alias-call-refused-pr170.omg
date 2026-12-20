@@ -1,0 +1,24 @@
+
+machine first_or_zero(items: @[u64]) -> u64 {
+    transition items.length > 0u64 {
+        true -> items[0],
+        false -> 0u64
+    }
+}
+
+machine bump(s: @mutable [u64]) {
+    transition s.length > 0u64 {
+        true -> { s[0] = 1u64; },
+        false -> {}
+    }
+}
+
+machine bad_alias_call(stack: @mutable [u64], len: u64) -> u64
+    requires len <= stack.length
+{
+    let members: @[u64] = @stack[0u64..len];
+    bump(stack);
+    first_or_zero(members)
+}
+
+public machine main() -> u8 { 0u8 }

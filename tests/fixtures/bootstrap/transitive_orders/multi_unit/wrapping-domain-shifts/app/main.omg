@@ -1,0 +1,40 @@
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+machine shl_u64(x: u64, k: u64) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    (xw << k) as - |numeric_policy|::Wrapping
+}
+
+machine shr_u8(x: u64, k: u8) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    (xw >> k) as - |numeric_policy|::Wrapping
+}
+
+machine shl_i32(x: u64, k: i32) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    (xw << k) as - |numeric_policy|::Wrapping
+}
+
+machine shl_anon(x: u64) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    (xw << 3) as - |numeric_policy|::Wrapping
+}
+
+machine shr_wrap_count(x: u64, k: u64) -> u64 terminates? {
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    let kw: u64 in |numeric_policy|::Wrapping = k as + |numeric_policy|::Wrapping;
+    (xw >> kw) as - |numeric_policy|::Wrapping
+}
+
+machine main() -> u8 terminates? {
+    let a: u64 = shl_u64(1u64, 65u64);
+    let b: u64 = shr_u8(9223372036854775808u64, 63u8);
+    let c: u64 = shl_i32(1u64, -1i32);
+    let d: u64 = shl_anon(5u64);
+    let e: u64 = shr_wrap_count(32u64, 66u64);
+    transition a == 2u64 && b == 1u64 && c == 9223372036854775808u64 && d == 40u64 && e == 8u64 {
+        true -> 42,
+        _ -> 1
+    }
+}

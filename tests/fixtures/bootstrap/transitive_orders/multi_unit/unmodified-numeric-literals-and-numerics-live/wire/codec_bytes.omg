@@ -1,0 +1,500 @@
+// Fixed-width little-endian encoding, count fields, and versioned wire headers.
+// Mirrors `source-rust/foundation/wire/src/codec_bytes.rs` 1:1 in the self-host
+// Omega subset without heap allocation.
+
+public data WriteResult [copy] {
+    ok: bool;
+    next_pos: u64;
+}
+
+public data OptU16 [copy] {
+    some: bool;
+    value: u16;
+}
+
+public data OptU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public data OptU64 [copy] {
+    some: bool;
+    value: u64;
+}
+
+public data OptU128 [copy] {
+    some: bool;
+    lo: u64;
+    hi: u64;
+}
+
+public data OptI128 [copy] {
+    some: bool;
+    lo: u64;
+    hi: i64;
+}
+
+public machine u16_from_le_bytes(
+    b0: u8,
+    b1: u8
+) -> u16 {
+    (b0 as u16) | ((b1 as u16) << 8)
+}
+
+public machine u32_from_le_bytes(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> u32 {
+    (b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24)
+}
+
+public machine u64_from_le_bytes(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8,
+    b5: u8,
+    b6: u8,
+    b7: u8
+) -> u64 {
+    let lo: u64 = u32_from_le_bytes(b0, b1, b2, b3) as u64;
+    let hi: u64 = u32_from_le_bytes(b4, b5, b6, b7) as u64;
+    lo | (hi << 32)
+}
+
+public machine i32_from_u32_bits(
+    raw: u32
+) -> i32 {
+    match raw < 2147483648u32 {
+        true -> raw as i32,
+        _ -> ((raw - 2147483648u32) as i32) - 2147483647i32 - 1i32
+    }
+}
+
+public machine i64_from_u64_bits(
+    raw: u64
+) -> i64 {
+    match raw < 9223372036854775808u64 {
+        true -> raw as i64,
+        _ -> ((raw - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64
+    }
+}
+
+public machine i32_from_le_bytes(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> i32 {
+    i32_from_u32_bits(u32_from_le_bytes(b0, b1, b2, b3))
+}
+
+public machine i64_from_le_bytes(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8,
+    b5: u8,
+    b6: u8,
+    b7: u8
+) -> i64 {
+    i64_from_u64_bits(u64_from_le_bytes(b0, b1, b2, b3, b4, b5, b6, b7))
+}
+
+public machine u16_to_le_bytes(
+    value: u16
+) -> [u8; 2] {
+    [(value & 255u16) as u8, ((value >> 8) & 255u16) as u8]
+}
+
+public machine u32_to_le_bytes(
+    value: u32
+) -> [u8; 4] {
+    [
+        (value & 255u32) as u8,
+        ((value >> 8) & 255u32) as u8,
+        ((value >> 16) & 255u32) as u8,
+        ((value >> 24) & 255u32) as u8
+    ]
+}
+
+public machine i32_to_le_bytes(
+    value: i32
+) -> [u8; 4] {
+    let raw: u32 = match value >= 0i32 {
+        true -> value as u32,
+        _ -> ((value + 2147483647i32 + 1i32) as u32) + 2147483648u32
+    };
+    u32_to_le_bytes(raw)
+}
+
+public machine u64_to_le_bytes(
+    value: u64
+) -> [u8; 8] {
+    [
+        (value & 255u64) as u8,
+        ((value >> 8) & 255u64) as u8,
+        ((value >> 16) & 255u64) as u8,
+        ((value >> 24) & 255u64) as u8,
+        ((value >> 32) & 255u64) as u8,
+        ((value >> 40) & 255u64) as u8,
+        ((value >> 48) & 255u64) as u8,
+        ((value >> 56) & 255u64) as u8
+    ]
+}
+
+public machine i64_to_le_bytes(
+    value: i64
+) -> [u8; 8] {
+    let raw: u64 = match value >= 0i64 {
+        true -> value as u64,
+        _ -> ((value + 9223372036854775807i64 + 1i64) as u64) + 9223372036854775808u64
+    };
+    u64_to_le_bytes(raw)
+}
+
+public machine write_byte(
+    out: @mutable [u8],
+    pos: u64,
+    value: u8
+) -> WriteResult {
+    match pos < out.length {
+        true -> {
+            out[pos] = value;
+            WriteResult { ok: true, next_pos: pos + 1 }
+        },
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
+}
+
+public machine write_bytes(
+    out: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> WriteResult {
+    match pos <= out.length && src.length <= out.length - pos {
+        true ->
+            match src.length == 0u64 {
+                true -> WriteResult { ok: true, next_pos: pos },
+                _ -> {
+                    copy_loop(@mutable out[pos..pos + src.length], src, 0u64);
+                    WriteResult { ok: true, next_pos: pos + src.length }
+                }
+            },
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
+
+    machine copy_loop(
+        dst: @mutable [u8],
+        src: @[u8],
+        byte_index: u64
+    )
+        requires byte_index <= src.length && dst.length == src.length
+        terminates by src.length - byte_index {
+        transition src.length - byte_index >= 8u64 {
+            true -> {
+                copy_eight(@mutable dst[byte_index..byte_index + 8u64], @src[byte_index..byte_index + 8u64]);
+                copy_loop(dst, src, byte_index + 8u64)
+            },
+            false -> {
+                transition byte_index < src.length {
+                    true -> {
+                        dst[byte_index] = src[byte_index];
+                        copy_loop(dst, src, byte_index + 1u64)
+                    },
+                    _ -> {}
+                }
+            }
+        }
+    }
+
+    machine copy_eight(
+        destination: @mutable [u8],
+        source: @[u8]
+    )
+        requires destination.length == 8u64, source.length == 8u64 {
+        destination[0] = source[0];
+        destination[1] = source[1];
+        destination[2] = source[2];
+        destination[3] = source[3];
+        destination[4] = source[4];
+        destination[5] = source[5];
+        destination[6] = source[6];
+        destination[7] = source[7];
+    }
+}
+
+public machine write_u16(
+    out: @mutable [u8],
+    pos: u64,
+    value: u16
+) -> WriteResult {
+    match out.length >= 2u64 && pos <= out.length - 2u64 {
+        true -> {
+            out[pos] = (value & 255u16) as u8;
+            out[pos + 1u64] = ((value >> 8) & 255u16) as u8;
+            WriteResult { ok: true, next_pos: pos + 2u64 }
+        },
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
+}
+
+public machine write_u32(
+    out: @mutable [u8],
+    pos: u64,
+    value: u32
+) -> WriteResult {
+    match out.length >= 4u64 && pos <= out.length - 4u64 {
+        true -> {
+            out[pos] = (value & 255u32) as u8;
+            out[pos + 1u64] = ((value >> 8) & 255u32) as u8;
+            out[pos + 2u64] = ((value >> 16) & 255u32) as u8;
+            out[pos + 3u64] = ((value >> 24) & 255u32) as u8;
+            WriteResult { ok: true, next_pos: pos + 4u64 }
+        },
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
+}
+
+public machine write_u64(
+    out: @mutable [u8],
+    pos: u64,
+    value: u64
+) -> WriteResult {
+    match out.length >= 8u64 && pos <= out.length - 8u64 {
+        true -> {
+            out[pos] = (value & 255u64) as u8;
+            out[pos + 1u64] = ((value >> 8) & 255u64) as u8;
+            out[pos + 2u64] = ((value >> 16) & 255u64) as u8;
+            out[pos + 3u64] = ((value >> 24) & 255u64) as u8;
+            out[pos + 4u64] = ((value >> 32) & 255u64) as u8;
+            out[pos + 5u64] = ((value >> 40) & 255u64) as u8;
+            out[pos + 6u64] = ((value >> 48) & 255u64) as u8;
+            out[pos + 7u64] = ((value >> 56) & 255u64) as u8;
+            WriteResult { ok: true, next_pos: pos + 8u64 }
+        },
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
+}
+
+public machine write_u128(
+    out: @mutable [u8],
+    pos: u64,
+    lo: u64,
+    hi: u64
+) -> WriteResult {
+    match out.length >= 16u64 && pos <= out.length - 16u64 {
+        true -> {
+            out[pos] = (lo & 255u64) as u8;
+            out[pos + 1u64] = ((lo >> 8) & 255u64) as u8;
+            out[pos + 2u64] = ((lo >> 16) & 255u64) as u8;
+            out[pos + 3u64] = ((lo >> 24) & 255u64) as u8;
+            out[pos + 4u64] = ((lo >> 32) & 255u64) as u8;
+            out[pos + 5u64] = ((lo >> 40) & 255u64) as u8;
+            out[pos + 6u64] = ((lo >> 48) & 255u64) as u8;
+            out[pos + 7u64] = ((lo >> 56) & 255u64) as u8;
+            out[pos + 8u64] = (hi & 255u64) as u8;
+            out[pos + 9u64] = ((hi >> 8) & 255u64) as u8;
+            out[pos + 10u64] = ((hi >> 16) & 255u64) as u8;
+            out[pos + 11u64] = ((hi >> 24) & 255u64) as u8;
+            out[pos + 12u64] = ((hi >> 32) & 255u64) as u8;
+            out[pos + 13u64] = ((hi >> 40) & 255u64) as u8;
+            out[pos + 14u64] = ((hi >> 48) & 255u64) as u8;
+            out[pos + 15u64] = ((hi >> 56) & 255u64) as u8;
+            WriteResult { ok: true, next_pos: pos + 16u64 }
+        },
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
+}
+
+public machine write_i128(
+    out: @mutable [u8],
+    pos: u64,
+    lo: u64,
+    hi: i64
+) -> WriteResult {
+    let hi_bits: u64 = match hi >= 0i64 {
+        true -> hi as u64,
+        _ -> ((hi + 9223372036854775807i64 + 1i64) as u64) + 9223372036854775808u64
+    };
+    write_u128(out, pos, lo, hi_bits)
+}
+
+public machine patch_bytes(
+    bytes: @mutable [u8],
+    offset: u64,
+    encoded: @[u8]
+) -> bool {
+    let res: WriteResult = write_bytes(bytes, offset, encoded);
+    res.ok
+}
+
+public machine push_count_u32(
+    out: @mutable [u8],
+    pos: u64,
+    count: u64
+) -> WriteResult {
+    match count <= 4294967295u64 {
+        true -> write_u32(out, pos, count as u32),
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
+}
+
+public machine push_count_u64(
+    out: @mutable [u8],
+    pos: u64,
+    count: u64
+) -> WriteResult {
+    write_u64(out, pos, count)
+}
+
+public machine u16_at(
+    bytes: @[u8],
+    offset: u64
+) -> OptU16 {
+    match bytes.length >= 2u64 && offset <= bytes.length - 2u64 {
+        true -> OptU16 {
+                some: true,
+                value: u16_from_le_bytes(bytes[offset], bytes[offset + 1u64])
+            },
+        _ -> OptU16 { some: false, value: 0u16 }
+    }
+}
+
+public machine u32_at(
+    bytes: @[u8],
+    offset: u64
+) -> OptU32 {
+    match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+        true -> OptU32 {
+                some: true,
+                value: u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
+            },
+        _ -> OptU32 { some: false, value: 0u32 }
+    }
+}
+
+public machine u64_at(
+    bytes: @[u8],
+    offset: u64
+) -> OptU64 {
+    match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+        true ->
+            OptU64 {
+                some: true,
+                value: u64_from_le_bytes(
+                    bytes[offset],
+                    bytes[offset + 1u64],
+                    bytes[offset + 2u64],
+                    bytes[offset + 3u64],
+                    bytes[offset + 4u64],
+                    bytes[offset + 5u64],
+                    bytes[offset + 6u64],
+                    bytes[offset + 7u64]
+                )
+            },
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine u128_at(
+    bytes: @[u8],
+    offset: u64
+) -> OptU128 {
+    match bytes.length >= 16u64 && offset <= bytes.length - 16u64 {
+        true ->
+            OptU128 {
+                some: true,
+                lo: u64_from_le_bytes(
+                    bytes[offset],
+                    bytes[offset + 1u64],
+                    bytes[offset + 2u64],
+                    bytes[offset + 3u64],
+                    bytes[offset + 4u64],
+                    bytes[offset + 5u64],
+                    bytes[offset + 6u64],
+                    bytes[offset + 7u64]
+                ),
+                hi: u64_from_le_bytes(
+                    bytes[offset + 8u64],
+                    bytes[offset + 9u64],
+                    bytes[offset + 10u64],
+                    bytes[offset + 11u64],
+                    bytes[offset + 12u64],
+                    bytes[offset + 13u64],
+                    bytes[offset + 14u64],
+                    bytes[offset + 15u64]
+                )
+            },
+        _ -> OptU128 { some: false, lo: 0u64, hi: 0u64 }
+    }
+}
+
+public machine i128_at(
+    bytes: @[u8],
+    offset: u64
+) -> OptI128 {
+    let raw: OptU128 = u128_at(bytes, offset);
+    match raw.some {
+        true -> OptI128 { some: true, lo: raw.lo, hi: i64_from_u64_bits(raw.hi) },
+        _ -> OptI128 { some: false, lo: 0u64, hi: 0i64 }
+    }
+}
+
+// Encode an optional unsigned 64-bit value using a one-byte presence tag.
+public machine encode_option_u64(
+    out: @mutable [u8],
+    pos: u64,
+    is_some: bool,
+    value: u64
+) -> WriteResult {
+    match is_some {
+        true ->
+            match out.length >= 9u64 && pos <= out.length - 9u64 {
+                true -> {
+                    out[pos] = 1u8;
+                    out[pos + 1u64] = (value & 255u64) as u8;
+                    out[pos + 2u64] = ((value >> 8) & 255u64) as u8;
+                    out[pos + 3u64] = ((value >> 16) & 255u64) as u8;
+                    out[pos + 4u64] = ((value >> 24) & 255u64) as u8;
+                    out[pos + 5u64] = ((value >> 32) & 255u64) as u8;
+                    out[pos + 6u64] = ((value >> 40) & 255u64) as u8;
+                    out[pos + 7u64] = ((value >> 48) & 255u64) as u8;
+                    out[pos + 8u64] = ((value >> 56) & 255u64) as u8;
+                    WriteResult { ok: true, next_pos: pos + 9u64 }
+                },
+                _ -> WriteResult { ok: false, next_pos: pos }
+            },
+        _ -> write_byte(out, pos, 0u8)
+    }
+}
+
+public machine encode_header(
+    out: @mutable [u8],
+    pos: u64,
+    magic: @[u8; 8],
+    version: u32
+) -> WriteResult {
+    match out.length >= 12u64 && pos <= out.length - 12u64 {
+        true -> {
+            out[pos] = magic[0u64];
+            out[pos + 1u64] = magic[1u64];
+            out[pos + 2u64] = magic[2u64];
+            out[pos + 3u64] = magic[3u64];
+            out[pos + 4u64] = magic[4u64];
+            out[pos + 5u64] = magic[5u64];
+            out[pos + 6u64] = magic[6u64];
+            out[pos + 7u64] = magic[7u64];
+            out[pos + 8u64] = (version & 255u32) as u8;
+            out[pos + 9u64] = ((version >> 8) & 255u32) as u8;
+            out[pos + 10u64] = ((version >> 16) & 255u32) as u8;
+            out[pos + 11u64] = ((version >> 24) & 255u32) as u8;
+            WriteResult { ok: true, next_pos: pos + 12u64 }
+        },
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
+}

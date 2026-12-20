@@ -1,0 +1,51 @@
+
+data PageEnds [copy] {
+    count: u64;
+    files_per_page: u64;
+    page_count: u64;
+}
+
+machine page_end(plan: PageEnds, page_index: u64, split_ends: @[u64]) -> u64
+    requires page_index < plan.page_count
+    requires plan.files_per_page > 0u64 || page_index < split_ends.length
+{
+    match plan.files_per_page == 0u64 {
+        true -> split_ends[page_index],
+        false -> {
+            let page: u64 = page_index + 1u64;
+            match page < plan.page_count {
+                true -> page *% plan.files_per_page,
+                false -> plan.count
+            }
+        }
+    }
+}
+
+machine call_split(plan: PageEnds, idx: u64, splits: @[u64]) -> u64
+    requires idx < plan.page_count && idx < splits.length
+{
+    page_end(plan, idx, splits)
+}
+
+machine call_uniform(plan: PageEnds, idx: u64, splits: @[u64]) -> u64
+    requires idx < plan.page_count && plan.files_per_page > 0u64
+{
+    page_end(plan, idx, splits)
+}
+
+public machine main() -> u8 {
+    let splits: [u64; 2] = [12u64, 30u64];
+    let p_split: PageEnds = PageEnds { count: 30u64, files_per_page: 0u64, page_count: 2u64 };
+    let p_uniform: PageEnds = PageEnds { count: 40u64, files_per_page: 15u64, page_count: 3u64 };
+    match p_split.page_count > 0u64 && p_uniform.page_count > 1u64 && p_uniform.files_per_page > 0u64 {
+        true -> {
+            let a: u64 = call_split(p_split, 0u64, @splits[..]);
+            let b: u64 = call_uniform(p_uniform, 1u64, @splits[0..0]);
+            match a == 12u64 && b == 30u64 {
+                true -> 42u8,
+                false -> 1u8
+            }
+        },
+        false -> 1u8
+    }
+}

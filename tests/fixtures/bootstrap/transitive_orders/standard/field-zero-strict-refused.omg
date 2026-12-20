@@ -1,0 +1,6 @@
+machine main() -> u8 { 42u8 }
+data Proto [copy] { step_len: u64; }
+machine need_lt(p: Proto, pos: u64) -> u64 requires pos < p.step_len { pos }
+machine bad(parts: @[Proto], i: u64) -> u64 requires i < parts.length {
+    need_lt(parts[i], 0u64)
+}

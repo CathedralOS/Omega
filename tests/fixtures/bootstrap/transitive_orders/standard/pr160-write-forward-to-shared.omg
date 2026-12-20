@@ -1,0 +1,16 @@
+machine take_shared(src: @[u8]) -> u8
+    requires src.length > 0u64
+{
+    src[0u64]
+}
+
+machine bad_forward(dest: @write [u8]) -> u8
+    requires dest.length > 0u64
+{
+    take_shared(dest)
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 2] = [42u8, 0u8];
+    bad_forward(@write buf[..])
+}

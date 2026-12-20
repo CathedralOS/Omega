@@ -1,0 +1,4 @@
+data Pair [copy] { count: u64; }
+machine mk(s: @[u64]) -> Pair ensures result.count <= s.length { Pair { count: s.length } }
+machine bad(s: @[u64]) -> u64 { let p: Pair = mk(s); p.count + 1u64 }
+machine main() -> u8 { 42u8 }

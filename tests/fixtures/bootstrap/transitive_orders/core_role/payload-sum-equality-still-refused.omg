@@ -1,0 +1,7 @@
+data A [copy] { case X(v: u32); case Y; }
+machine main() -> u8 reaches none {
+    let a: A = A::X { v: 1u32 };
+    let b: A = A::X { v: 2u32 };
+    let _eq: bool = a == b;
+    42u8
+}

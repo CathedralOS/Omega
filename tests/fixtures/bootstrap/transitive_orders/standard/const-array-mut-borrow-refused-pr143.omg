@@ -1,0 +1,8 @@
+const MAGIC: [u8; 4] = [42u8, 1u8, 2u8, 3u8];
+machine touch(buf: @mutable [u8; 4]) -> u8 {
+    buf[0u64] = 1u8;
+    42u8
+}
+machine main() -> u8 {
+    touch(@mutable MAGIC)
+}

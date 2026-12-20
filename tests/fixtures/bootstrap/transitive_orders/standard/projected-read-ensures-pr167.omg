@@ -1,0 +1,27 @@
+data Out [copy] { count: u64; other: u64; }
+machine step(buf: @mutable [u32], start: u64) -> Out
+    requires start <= buf.length
+    ensures result.count <= buf.length && result.count >= start
+{
+    match start < buf.length {
+        true -> {
+            buf[start] = 7u32;
+            Out { count: start + 1u64, other: 99u64 }
+        },
+        false -> Out { count: start, other: 99u64 }
+    }
+}
+machine project_count(buf: @mutable [u32], start: u64) -> u64
+    requires start <= buf.length
+    ensures result <= buf.length && result >= start
+{
+    step(buf, start).count
+}
+public machine main() -> u8 {
+    mutable buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let n: u64 = project_count(@mutable buf[..], 1u64);
+    match n == 2u64 && buf[1] == 7u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

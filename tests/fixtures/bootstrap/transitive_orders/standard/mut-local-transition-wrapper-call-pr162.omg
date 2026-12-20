@@ -1,0 +1,24 @@
+const MAX_VREGS: u64 = 100u64;
+
+machine callee(zero: u64) -> bool
+    requires zero <= MAX_VREGS - 3u64
+{
+    let sign: u64 = zero + 1u64;
+    sign > 0u64
+}
+
+machine status(ok: bool) -> u8 {
+    match ok { true -> 42u8, false -> 3u8 }
+}
+
+public machine caller(first: u64) -> u8 {
+    mutable next: u64 = first;
+    let a: u64 = 1u64;
+    transition {
+        a >= MAX_VREGS -> 1u8,
+        next > MAX_VREGS - 3u64 -> 2u8,
+        _ -> status(callee(next))
+    }
+}
+
+public machine main() -> u8 { caller(10u64) }

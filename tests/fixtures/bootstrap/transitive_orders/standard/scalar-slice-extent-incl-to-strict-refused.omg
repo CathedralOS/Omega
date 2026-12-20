@@ -1,0 +1,5 @@
+machine pick(src: @[u8], start: u64, end: u64) -> u8
+requires start < end, start + 1 < end, end <= src.length { src[start + 1] }
+machine bad(src: @[u8], start: u64, end: u64) -> u8
+requires start < end, start + 1 <= end, end <= src.length { pick(src, start, end) }
+machine main() -> u8 { bad("0x", 0, 2) }

@@ -1,0 +1,6 @@
+machine main() -> u8 { 42u8 }
+data Proto [copy] { step_len: u64; }
+machine need_le(p: Proto, pos: u64) -> u64 requires pos <= p.step_len { pos }
+machine bad() -> u64 {
+    need_le(Proto { step_len: 2u64 }, 3u64)
+}

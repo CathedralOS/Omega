@@ -1,0 +1,11 @@
+machine main() -> u8 { 42u8 }
+data SliceSpan [copy] { start: u64; len: u64; }
+machine inner(span: @SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+    requires span.len <= pool.length - span.start
+{ 0u8 }
+machine bad(span: @SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+{
+    inner(span, pool)
+}

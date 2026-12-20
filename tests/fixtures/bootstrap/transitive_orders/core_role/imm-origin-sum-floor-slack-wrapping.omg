@@ -1,0 +1,69 @@
+machine walk_utf8(bytes: @[u8], idx: u64) -> u64
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    transition idx < bytes.length {
+        true -> {
+            let b: u8 = bytes[idx];
+            transition {
+                b < 128u8 -> walk_utf8(bytes, idx + 1u64),
+                idx + 1u64 >= bytes.length -> idx,
+                _ -> {
+                    let second: u64 = idx + 1u64;
+                    walk_utf8(bytes, second + 1u64)
+                }
+            }
+        },
+        _ -> idx
+    }
+}
+machine double_loop(count: u64, width: u64, fuel: u64) -> u64
+    requires width >= 1u64
+    terminates by fuel
+{
+    transition fuel > 0u64 && width < count {
+        false -> width,
+        true -> {
+            let next_w: u64 = match width <= count - width {
+                true -> width + width,
+                false -> count
+            };
+            double_loop(count, next_w, fuel - 1u64)
+        }
+    }
+}
+machine hex_tail(slot_bytes: @[u8], base: u64) -> u64
+    requires base <= slot_bytes.length
+    requires 16u64 <= slot_bytes.length - base
+{
+    slot_bytes.length - base
+}
+machine check_slot(slot_bytes: @[u8], decl_bytes: @[u8]) -> u64 {
+    match slot_bytes.length < 17u64 {
+        true -> 0u64,
+        false -> match decl_bytes.length != slot_bytes.length - 17u64 {
+            true -> 0u64,
+            false -> hex_tail(slot_bytes, decl_bytes.length + 1u64)
+        }
+    }
+}
+machine hex_char(nibble: u64) -> u8 {
+    let masked: u64 = nibble & 15u64;
+    match masked < 10u64 {
+        true -> (48u64 +% masked) as u8,
+        false -> (87u64 +% masked) as u8
+    }
+}
+machine main() -> u8 {
+    let utf: [u8; 4] = [200u8, 128u8, 65u8, 66u8];
+    let slot: [u8; 20] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let decl: [u8; 3] = [0u8, 0u8, 0u8];
+    let r1: u64 = walk_utf8(@utf[..], 0u64);
+    let r2: u64 = double_loop(10u64, 1u64, 8u64);
+    let r3: u64 = check_slot(@slot[..], @decl[..]);
+    let r4: u8 = hex_char(12u64);
+    match r1 == 4u64 && r2 == 10u64 && r3 == 16u64 && r4 == 99u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

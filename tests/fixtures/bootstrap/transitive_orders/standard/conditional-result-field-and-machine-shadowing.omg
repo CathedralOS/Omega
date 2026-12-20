@@ -1,0 +1,86 @@
+data Lookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine find_in_prefix(items: @[u64], count: u64, target: u64) -> Lookup
+    requires count <= items.length
+    ensures !result.found || result.position < count
+{
+    scan(items, count, target, 0u64)
+
+    machine scan(items: @[u64], count: u64, target: u64, idx: u64) -> Lookup
+        requires count <= items.length && idx <= count
+        ensures !result.found || result.position < count
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> match items[idx] == target {
+                true -> Lookup { found: true, position: idx },
+                false -> scan(items, count, target, idx + 1u64)
+            },
+            false -> Lookup { found: false, position: 0u64 }
+        }
+    }
+}
+
+machine find_in_slice(items: @[u64], target: u64) -> Lookup
+    ensures !result.found || result.position < items.length
+{
+    scan(items, target, 0u64)
+
+    machine scan(items: @[u64], target: u64, idx: u64) -> Lookup
+        requires idx <= items.length
+        ensures !result.found || result.position < items.length
+        terminates by items.length - idx
+    {
+        transition idx < items.length {
+            true -> match items[idx] == target {
+                true -> Lookup { found: true, position: idx },
+                false -> scan(items, target, idx + 1u64)
+            },
+            false -> Lookup { found: false, position: 0u64 }
+        }
+    }
+}
+
+machine read_pair(items: @[u64], count: u64, k1: u64, k2: u64) -> u64
+    requires count <= items.length
+{
+    let lk1: Lookup = find_in_prefix(items, count, k1);
+    let lk2: Lookup = find_in_slice(items, k2);
+    match lk1.found && lk2.found {
+        true -> {
+            let a: u64 = items[lk1.position];
+            let b: u64 = items[lk2.position];
+            let rem: u64 = count - lk1.position;
+            a +% b +% rem
+        },
+        false -> 0u64
+    }
+}
+
+machine shifted(v: u64) -> u64 {
+    v >> 1u64
+}
+
+machine use_shadowing(v: u64) -> u64 {
+    let shifted: u64 = shifted(v);
+    shifted +% 3u64
+}
+
+machine use_param_shadow(shifted: u64) -> u64 {
+    shifted +% 2u64
+}
+
+machine main() -> u8 {
+    let arr: [u64; 4] = [5u64, 10u64, 15u64, 20u64];
+    let r1: u64 = read_pair(@arr[..], 3u64, 10u64, 15u64);
+    let r2: u64 = use_shadowing(14u64);
+    let r3: u64 = use_param_shadow(3u64);
+    // r1 = 10 + 15 + (3 - 1) = 27; r2 = 7 + 3 = 10; r3 = 3 + 2 = 5 => 42
+    transition r1 +% r2 +% r3 == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

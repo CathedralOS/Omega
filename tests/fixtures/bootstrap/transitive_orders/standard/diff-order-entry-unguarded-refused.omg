@@ -1,0 +1,18 @@
+
+machine need_diff(dst: @[u64], split: u64, total: u64) -> u64
+    requires split <= total
+    requires (total - split) <= dst.length
+{
+    total - split
+}
+machine run(dst: @[u64], split: u64, total: u64) -> u64 {
+    match split <= total {
+        true -> need_diff(dst, split, total),
+        false -> 0u64
+    }
+}
+machine main() -> u8 {
+    let buf: [u64; 2] = [0u64, 0u64];
+    _ = run(@buf[..], 0u64, 10u64);
+    0
+}

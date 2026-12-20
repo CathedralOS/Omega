@@ -1,0 +1,19 @@
+data Span [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+machine take_span(buf: @[u8], cur: u64, end: u64, n: u64) -> Span
+    requires end <= buf.length && cur <= end
+    ensures result.cursor <= buf.length && result.cursor <= result.section_end
+{
+    match n <= end - cur {
+        true -> Span { ok: true, cursor: cur + n, section_end: end },
+        _ -> Span { ok: false, cursor: cur, section_end: end }
+    }
+}
+public machine main() -> u8 {
+    mutable b: [u8; 8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
+    let r: Span = take_span(@b[..], 2u64, 7u64, 4u64);
+    match r.ok && r.cursor == 6u64 { true -> 42u8, _ -> 1u8 }
+}

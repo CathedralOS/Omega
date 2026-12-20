@@ -1,0 +1,7 @@
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine main() -> u8 terminates? {
+    let r: u64 in |numeric_policy|::Wrapping = 1u64 << 2u64;
+    let v: u64 = r as - |numeric_policy|::Wrapping;
+    match v == 4u64 { true -> 42, _ -> 1 }
+}

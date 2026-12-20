@@ -1,0 +1,49 @@
+
+data Frame {
+    buf: [u8; 8];
+    count: u8;
+}
+
+data SplitState [copy] {
+    offset: u8;
+    span: u8;
+}
+
+machine read_buf(f: @Frame, idx: u64) -> u8
+    requires idx < f.buf.length
+{
+    f.buf[idx]
+}
+
+machine split_u8(offset: u8, span: u8) -> u8
+    requires offset <= 10u8 && span <= 10u8 - offset
+{
+    offset + span
+}
+
+machine sum_split(st: SplitState) -> u8
+    requires st.offset <= 10u8 && st.span <= 10u8 - st.offset
+{
+    st.offset + st.span
+}
+
+machine forward_split(st: SplitState) -> u8
+    requires st.offset <= 10u8 && st.span <= 10u8 - st.offset
+{
+    sum_split(st)
+}
+
+public machine main() -> u8 {
+    let f: Frame = Frame { buf: [10u8, 20u8, 22u8, 0u8, 0u8, 0u8, 0u8, 0u8], count: 3u8 };
+    let a: u8 = read_buf(@f, 2u64);
+    let b: u8 = split_u8(4u8, 6u8);
+    let st: SplitState = SplitState { offset: 3u8, span: 7u8 };
+    let c: u8 = match st.offset <= 10u8 && st.span <= 10u8 - st.offset {
+        true -> forward_split(st),
+        false -> 0u8
+    };
+    transition a == 22u8 && b == 10u8 && c == 10u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

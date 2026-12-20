@@ -1,0 +1,129 @@
+
+const BASE_TAG: u32 = 5u32;
+
+data Pair [copy] {
+    a: u32;
+    b: u32;
+}
+
+data Bounded [copy] requires x <= 10u32 {
+    x: u32;
+}
+
+data Envelope [copy] {
+    pair: Pair;
+    bounded: Bounded;
+    tag: u32;
+    label: [u8; 4];
+    nums: [u32; 2];
+}
+
+data Kind [copy] {
+    case None;
+    case Leaf(val: u32);
+    case Node(left: Pair, offset: u32);
+}
+
+const DEFAULT_PAIR: Pair = Pair { a: 3u32, b: 4u32 };
+const ALIAS_PAIR: Pair = DEFAULT_PAIR;
+const PARTIAL_PAIR: Pair = Pair { a: 9u32, .. };
+const VALID_BOUNDED: Bounded = Bounded { x: 10u32 };
+const FULL_ENV: Envelope = Envelope {
+    pair: ALIAS_PAIR,
+    bounded: VALID_BOUNDED,
+    tag: BASE_TAG + 2u32,
+    label: "abcd",
+    nums: [11u32, 13u32]
+};
+const KIND_NONE: Kind = Kind::None;
+const KIND_LEAF: Kind = Kind::Leaf { val: 19u32 };
+const KIND_NODE: Kind = Kind::Node { left: DEFAULT_PAIR, offset: 6u32 };
+
+machine sum_pair(p: Pair) -> u32
+    requires p.a <= 100u32 && p.b <= 100u32
+{
+    p.a + p.b
+}
+machine echo_env() -> Envelope { FULL_ENV }
+
+machine eval_kind_tail(window: @[u64], k: Kind, flag: bool) -> u64 {
+    transition window.length >= 2u64 {
+        false -> 0u64,
+        true -> {
+            let first: u64 = window[0u64];
+            match k {
+                Kind::Node { left, offset } -> {
+                    let base: u64 = (left.a as u64) + (left.b as u64) + (offset as u64);
+                    transition flag && first > 0u64 && first <= 100u64 {
+                        true -> visit(window, 2u64, base + first),
+                        false -> base
+                    }
+                },
+                Kind::Leaf { val } -> {
+                    let v: u64 = val as u64;
+                    transition {
+                        v >= 10u64 -> visit(window, 2u64, v + 1u64),
+                        _ -> v
+                    }
+                },
+                Kind::None -> 1u64
+            }
+        }
+    }
+
+    machine visit(w: @[u64], cursor: u64, acc: u64) -> u64
+        requires 2u64 <= cursor && cursor <= w.length
+        terminates by w.length - cursor
+    {
+        transition cursor < w.length {
+            false -> acc,
+            true -> {
+                let step: u64 = w[cursor];
+                match step < 100u64 && acc < 1000u64 {
+                    true -> visit(w, cursor + 1u64, acc + step),
+                    false -> acc
+                }
+            }
+        }
+    }
+}
+
+machine nested_match_tail(flag: bool, k: Kind) -> u64 {
+    match flag {
+        true ->
+            match k {
+                Kind::Leaf { val } -> {
+                    let doubled: u64 = (val as u64) + (val as u64);
+                    transition doubled > 20u64 {
+                        true -> finish(doubled),
+                        false -> 0u64
+                    }
+                },
+                _ -> 0u64
+            },
+        false -> 0u64
+    }
+
+    machine finish(v: u64) -> u64 { v }
+}
+
+machine main() -> u8 {
+    let env: Envelope = echo_env();
+    let part: Pair = PARTIAL_PAIR;
+    let ap: Pair = ALIAS_PAIR;
+    let s1: u32 = match ap.a <= 100u32 && ap.b <= 100u32 { true -> sum_pair(ap), false -> 0u32 };
+    let win: [u64; 3] = [10u64, 20u64, 5u64];
+    let r_node: u64 = eval_kind_tail(@win[..], KIND_NODE, true);
+    let r_leaf: u64 = eval_kind_tail(@win[..], KIND_LEAF, false);
+    let r_none: u64 = eval_kind_tail(@win[..], KIND_NONE, true);
+    let r_nested: u64 = nested_match_tail(true, KIND_LEAF);
+    match s1 == 7u32 && part.a == 9u32 && part.b == 0u32 &&
+        env.pair.a == 3u32 && env.pair.b == 4u32 &&
+        env.bounded.x == 10u32 && env.tag == 7u32 &&
+        env.label[0u64] == 97u8 && env.label[3u64] == 100u8 &&
+        env.nums[0u64] == 11u32 && env.nums[1u64] == 13u32 &&
+        r_node == 28u64 && r_leaf == 25u64 && r_none == 1u64 && r_nested == 38u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

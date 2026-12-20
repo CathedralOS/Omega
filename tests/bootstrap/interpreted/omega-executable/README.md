@@ -287,7 +287,7 @@ the full decoder source; each refusal batch reuses one compiler instance and
 ends with a valid build. The harness stamps and runs every emitted tape,
 distinguishing Linux SIGILL from normal exits.
 
-`tests/bootstrap/independent/cases/directory_names.py --case predicate-effects-ordered`
+`omega run tests/bootstrap/independent/cases/directory_names/build.omg -- CONSTRUCTOR --case predicate-effects-ordered`
 tests ordered subjectless Boolean predicates against an executable compiler. The
 `predicate-*` cases test the product's three-field `same_type_form` guard with
 each answer-changing mutation, first-match order, single and short-circuit guard

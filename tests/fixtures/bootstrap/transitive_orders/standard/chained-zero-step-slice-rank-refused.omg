@@ -1,0 +1,20 @@
+machine loop_bad(bytes: @[u8], idx: u64) -> bool
+    requires idx <= bytes.length
+    reaches none
+    terminates by bytes.length - idx
+{
+    transition idx >= bytes.length {
+        true -> true,
+        _ -> {
+            let i1: u64 = idx + 0u64;
+            let i2: u64 = i1 + 0u64;
+            transition i2 <= bytes.length {
+                true -> loop_bad(bytes, i2),
+                _ -> false
+            }
+        }
+    }
+}
+public machine main() -> u8 reaches none {
+    transition loop_bad("a", 0u64) { true -> 42u8, _ -> 1u8 }
+}

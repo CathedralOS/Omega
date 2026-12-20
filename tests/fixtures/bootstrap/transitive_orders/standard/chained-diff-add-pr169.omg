@@ -1,0 +1,47 @@
+
+machine copy_window(bytes: @[u8], start_offset: u64) -> u8
+    requires start_offset <= bytes.length
+{
+    transition 68u64 <= bytes.length - start_offset && start_offset <= 18446744073709551547u64 {
+        false -> 0u8,
+        true -> {
+            let c_start: u64 = start_offset + 8u64;
+            let c_end: u64 = c_start + 32u64;
+            let sub: @[u8] = @bytes[c_start..c_end];
+            transition sub[0] == 10u8 && sub[31] == 11u8 {
+                true -> 21u8,
+                false -> 0u8
+            }
+        }
+    }
+}
+
+machine copy_window_strict(bytes: @[u8], start_offset: u64) -> u8
+    requires start_offset <= bytes.length
+{
+    transition 67u64 < bytes.length - start_offset && start_offset <= 18446744073709551547u64 {
+        false -> 0u8,
+        true -> {
+            let c_start: u64 = start_offset + 8u64;
+            let c_end: u64 = c_start + 60u64;
+            let sub: @[u8] = @bytes[c_start..c_end];
+            transition sub[0] == 10u8 && sub[59] == 11u8 {
+                true -> 21u8,
+                false -> 0u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 80] = zero_value::<[u8; 80]>();
+    buf[12] = 10u8;
+    buf[43] = 11u8;
+    buf[71] = 11u8;
+    let a: u8 = copy_window(@buf[0..80], 4u64);
+    let b: u8 = copy_window_strict(@buf[0..80], 4u64);
+    transition a == 21u8 && b == 21u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,10 @@
+machine main() -> u8 { 42u8 }
+machine bad(arr: @[u8], end: u64, rest: u64) -> u8
+    requires 1u64 <= end && end <= arr.length
+{
+    let kinds: @[u8] = @arr[1u64..end];
+    match rest < end && kinds[rest] == 7u8 {
+        true -> 1u8,
+        false -> 0u8
+    }
+}

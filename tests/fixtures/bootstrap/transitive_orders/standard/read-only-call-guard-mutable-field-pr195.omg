@@ -1,0 +1,53 @@
+
+data PrepStack {
+    length: u64;
+    items: [u64; 4];
+}
+
+data PrepState {
+    ok: bool;
+}
+
+machine state_is_ok(st: @PrepState) -> bool {
+    st.ok
+}
+
+machine pop_all(
+    stack: @mutable PrepStack,
+    st: @mutable PrepState,
+    acc: u64,
+    fuel: u64
+) -> u64
+    requires acc <= 1000u64
+    terminates by fuel
+{
+    transition fuel == 0u64 || stack.length == 0u64 || !state_is_ok(st) {
+        true -> acc,
+        false -> {
+            let top: u64 = stack.length - 1u64;
+            stack.length = top;
+            let item: u64 = match top < 4u64 {
+                true -> match stack.items[top] <= 100u64 {
+                    true -> stack.items[top],
+                    _ -> 0u64
+                },
+                _ -> 0u64
+            };
+            let next_acc: u64 = match acc <= 900u64 {
+                true -> acc + item,
+                _ -> acc
+            };
+            pop_all(stack, st, next_acc, fuel - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable stack: PrepStack = PrepStack { length: 2u64, items: [20u64, 22u64, 0u64, 0u64] };
+    mutable st: PrepState = PrepState { ok: true };
+    let total: u64 = pop_all(@mutable stack, @mutable st, 0u64, 4u64);
+    match total == 42u64 && stack.length == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

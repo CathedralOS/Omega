@@ -1,0 +1,7 @@
+machine bad_zero_mul(out_slots: @[u64], items: @[u64]) -> u64
+    requires out_slots.length >= items.length * 0u64
+{
+    out_slots.length
+}
+
+public machine main() -> u8 { 42u8 }

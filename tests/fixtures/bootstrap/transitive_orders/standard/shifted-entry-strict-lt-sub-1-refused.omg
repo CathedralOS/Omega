@@ -1,0 +1,6 @@
+
+machine bad(a: u64, b: u8) -> u64
+    requires b >= 1u8
+    requires a < (b - 1u8) as u64
+{ a }
+machine main() -> u8 { match bad(0u64, 2u8) == 0u64 { true -> 42u8, _ -> 1u8 } }

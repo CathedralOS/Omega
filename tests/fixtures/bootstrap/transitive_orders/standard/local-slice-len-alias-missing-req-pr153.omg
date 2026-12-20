@@ -1,0 +1,13 @@
+machine heapify(vals: @mutable [u32], count: u64, rem: u64) -> u64
+    requires count <= vals.length
+    requires rem <= count
+{ count }
+machine run(a: @[u32], b: @mutable [u32]) -> u64 {
+    let n: u64 = a.length;
+    heapify(b, n, n / 2u64)
+}
+public machine main() -> u8 {
+    let a: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    mutable b: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    match run(@a[..], @mutable b[..]) == 4u64 { true -> 42u8, _ -> 1u8 }
+}

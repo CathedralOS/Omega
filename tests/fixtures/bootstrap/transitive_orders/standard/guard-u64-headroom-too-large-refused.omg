@@ -1,0 +1,12 @@
+
+machine bad(src: @[u8], idx: u64) -> u64
+requires idx < src.length terminates? {
+    transition idx + 1 < src.length {
+        true -> idx + 3,
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad("abcd", 0);
+    42
+}

@@ -1,0 +1,21 @@
+machine lb(items: @[u64]) -> u64
+    ensures result <= items.length
+{
+    0u64
+}
+
+machine write_slot(buf: @mutable [u64], compacted: u64)
+    requires compacted <= buf.length
+{
+    let slot: u64 = lb(@buf[0u64..compacted]);
+    match compacted >= buf.length {
+        true -> {},
+        false -> { buf[slot] = 42u64; }
+    }
+}
+
+public machine main() -> u8 {
+    mutable a: [u64; 2] = [0u64, 0u64];
+    write_slot(@mutable a[0..2], 1u64);
+    match a[0] == 42u64 { true -> 42u8, _ -> 1u8 }
+}

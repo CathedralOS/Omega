@@ -1,0 +1,10 @@
+machine cast_bad(u: u64) -> i64
+    ensures result >= 1i64 && result <= 4611686018427387904i64
+{
+    match u >= 1u64 && u <= 4611686018427387905u64 {
+        true -> u as i64,
+        false -> 1i64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

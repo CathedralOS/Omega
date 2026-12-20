@@ -1,0 +1,21 @@
+machine bad_count_lines(bytes: @[u8], limit: u64, byte_index: u64, line: u64) -> u64
+    requires limit <= bytes.length
+    requires byte_index <= limit
+    requires line <= byte_index + 1u64
+    terminates by limit - byte_index
+{
+    match byte_index < limit {
+        true -> {
+            match bytes[byte_index] == 10u8 {
+                true -> bad_count_lines(bytes, limit, byte_index + 1u64, line + 1u64),
+                false -> bad_count_lines(bytes, limit, byte_index + 1u64, line)
+            }
+        },
+        false -> line
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 3] = [10u8, 65u8, 10u8];
+    match bad_count_lines(@buf[..], 3u64, 0u64, 1u64) == 3u64 { true -> 42u8, false -> 1u8 }
+}

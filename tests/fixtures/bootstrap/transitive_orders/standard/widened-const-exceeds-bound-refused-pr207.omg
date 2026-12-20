@@ -1,0 +1,10 @@
+
+const U32_LIM: u32 = 4294967295u32;
+machine need_u32(eff: u64) -> u64
+    requires eff <= (U32_LIM as u64) {
+    eff
+}
+public machine main() -> u8 {
+    let _v: u64 = need_u32(4294967296u64);
+    42u8
+}

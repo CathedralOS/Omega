@@ -1,0 +1,8 @@
+const MAX_TYPES: u64 = 64u64;
+machine check_slice(buf: @[u8]) -> u8
+    requires buf.length == MAX_TYPES + 1u64
+{ buf[64] }
+machine main() -> u8 {
+    mutable buf: [u8; 64];
+    check_slice(@buf[..])
+}

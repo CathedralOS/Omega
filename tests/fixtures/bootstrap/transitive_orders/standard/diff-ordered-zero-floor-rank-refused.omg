@@ -1,0 +1,11 @@
+
+machine loop(data: @[u8], pos: u64) -> u64
+    requires pos <= data.length
+    terminates by data.length - pos
+{
+    transition data.length - pos >= 0u64 {
+        true -> loop(data, pos + 1u64),
+        _ -> pos
+    }
+}
+machine main() -> u8 { let _x: u64 = loop("abc", 0u64); 42 }

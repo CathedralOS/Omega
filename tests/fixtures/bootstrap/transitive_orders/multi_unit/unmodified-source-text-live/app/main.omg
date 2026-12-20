@@ -1,0 +1,22 @@
+use source_text.omg as st;
+public machine main() -> u8 {
+    mutable text: [u8; 7] = [104u8, 105u8, 10u8, 97u8, 195u8, 169u8, 98u8];
+    let pos1: |st|::SourcePosition = |st|::source_position_of(@text[0..7], 6u64);
+    let pos0: |st|::SourcePosition = |st|::source_position_of(@text[0..7], 0u64);
+    let eq_ok: bool = |st|::source_bytes_eq(
+        "xxabc", |st|::SourceByteRange { start: 2u64, end: 5u64 },
+        "abc!!", |st|::SourceByteRange { start: 0u64, end: 3u64 }
+    );
+    mutable sample: [u8; 3] = [97u8, 10u8, 1u8];
+    let dlen: u64 = |st|::display_literal_bytes_len(@sample[0..3]);
+    mutable buf: [u8; 16];
+    let dr: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@sample[0..3], @mutable buf[0..16]);
+    match pos1.line == 2u64 && pos1.column == 3u64 &&
+          pos0.line == 1u64 && pos0.column == 1u64 &&
+          eq_ok && dlen == 9u64 && dr.ok && dr.out_len == 9u64 &&
+          buf[0] == 34u8 && buf[1] == 97u8 && buf[2] == 92u8 && buf[3] == 110u8 &&
+          buf[4] == 92u8 && buf[5] == 120u8 && buf[6] == 48u8 && buf[7] == 49u8 && buf[8] == 34u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

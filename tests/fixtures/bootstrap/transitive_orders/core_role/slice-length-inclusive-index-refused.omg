@@ -1,0 +1,4 @@
+machine bad(s: @[u8], pref: @[u8], i: u64) -> u8 requires pref.length <= s.length, i <= pref.length {
+    s[i]
+}
+machine main() -> u8 { bad("abcd", "ab", 0) }

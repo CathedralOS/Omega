@@ -1,0 +1,5 @@
+const U32_MAX_U64: u64 = 4294967295u64;
+const BIG_U64: u64 = 4294967296u64;
+machine loose(acc: u64) -> u64 requires acc <= BIG_U64 ensures result <= BIG_U64 { acc }
+machine bad(acc: u64) -> u64 requires acc <= BIG_U64 ensures result <= U32_MAX_U64 { loose(acc) }
+machine main() -> u8 { transition bad(1u64) == 1u64 { true -> 42, _ -> 1 } }

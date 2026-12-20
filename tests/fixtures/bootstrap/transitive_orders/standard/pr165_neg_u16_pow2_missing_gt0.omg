@@ -1,0 +1,9 @@
+public machine bad_pow2_u16(alignment: u16) -> bool
+    ensures !result || alignment > 0u16
+{
+    alignment == 0u16 || (alignment & (alignment - 1u16)) == 0u16
+}
+
+public machine main() -> u8 {
+    match bad_pow2_u16(0u16) { true -> 42u8, false -> 1u8 }
+}

@@ -1,0 +1,9 @@
+machine bounded_grow(previous: @[u64]) -> u64
+    ensures result <= previous.length + 1u64 {
+    previous.length
+}
+public machine main() -> u8 {
+    let data: [u64; 2] = [1u64, 2u64];
+    let _n: u64 = bounded_grow(@data[..]);
+    42u8
+}

@@ -1,0 +1,21 @@
+
+data Cursor [copy] {
+    count: u64;
+}
+
+machine need(state: @mutable Cursor, idx: u64) -> u64
+    requires state.count == idx {
+    idx
+}
+
+machine bad_arm(state: @mutable Cursor, idx: u64, flag: bool) -> u64 {
+    match flag {
+        true -> {
+            state.count = idx;
+        },
+        false -> {}
+    };
+    need(state, idx)
+}
+
+public machine main() -> u8 { 42u8 }

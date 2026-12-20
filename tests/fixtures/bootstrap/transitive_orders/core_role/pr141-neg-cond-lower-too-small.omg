@@ -1,0 +1,14 @@
+data Cur [copy] { ok: bool; cursor: u64; end: u64; }
+machine bad(st: Cur) -> Cur
+    requires st.cursor <= st.end
+    ensures !result.ok || result.cursor >= 5u64
+{
+    match st.ok {
+        false -> st,
+        _ -> match st.end >= 4u64 && st.cursor <= st.end - 4u64 {
+            false -> Cur { ok: false, cursor: st.cursor, end: st.end },
+            _ -> Cur { ok: true, cursor: st.cursor + 4u64, end: st.end }
+        }
+    }
+}
+machine main() -> u8 { let _: Cur = bad(Cur { ok: true, cursor: 0u64, end: 8u64 }); 0u8 }

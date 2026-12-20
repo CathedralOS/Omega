@@ -1,0 +1,36 @@
+public data ScanState [copy] { pos: u64; acc: u64; }
+
+machine step_state(bytes: @[u8], st: ScanState) -> ScanState
+    requires st.pos < bytes.length
+{
+    let b: u64 = bytes[st.pos] as u64;
+    ScanState { pos: st.pos + 1u64, acc: b }
+}
+
+machine scan_all(bytes: @[u8]) -> u64 {
+    let init_st: ScanState = ScanState { pos: 0u64, acc: 0u64 };
+    loop_scan(bytes, init_st)
+
+    machine loop_scan(bytes: @[u8], st: ScanState) -> u64
+        requires st.pos <= bytes.length
+        terminates by bytes.length - st.pos
+    {
+        transition st.pos < bytes.length {
+            true -> {
+                let next_st: ScanState = step_state(bytes, st);
+                let next_pos: u64 = next_st.pos;
+                transition next_pos <= bytes.length && bytes.length - next_pos < bytes.length - st.pos {
+                    true -> loop_scan(bytes, next_st),
+                    _ -> st.acc
+                }
+            },
+            _ -> st.acc
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let data_bytes: [u8; 3] = [10u8, 12u8, 42u8];
+    let total: u64 = scan_all(@data_bytes[..]);
+    match total == 42u64 { true -> 42u8, false -> 1u8 }
+}

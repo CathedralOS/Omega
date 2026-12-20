@@ -1,0 +1,21 @@
+const CHUNK_BLOCKS: u64 = 16u64;
+data Hasher { block_len: u64; blocks_compressed: u64; }
+machine callee(h: @mutable Hasher)
+    requires h.blocks_compressed < CHUNK_BLOCKS
+    ensures h.block_len == 0u64 && h.blocks_compressed < CHUNK_BLOCKS
+{
+    h.block_len = 0u64;
+}
+machine caller(h: @mutable Hasher)
+    requires h.blocks_compressed < CHUNK_BLOCKS
+    ensures h.block_len == 0u64 && h.blocks_compressed < CHUNK_BLOCKS
+{
+    callee(h);
+}
+machine main() -> u8 {
+    mutable h: Hasher;
+    h.block_len = 1u64;
+    h.blocks_compressed = 0u64;
+    caller(@mutable h);
+    match h.block_len == 0u64 { true -> 42, _ -> 1 }
+}

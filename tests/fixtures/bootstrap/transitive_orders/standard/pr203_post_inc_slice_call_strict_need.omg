@@ -1,0 +1,20 @@
+machine accept_strict(out: @mutable [u64], count: u64) -> u64
+    requires count < out.length {
+    count
+}
+machine push_and_call(out: @mutable [u64], start: u64) -> u64 {
+    mutable count: u64 = start;
+    match count < out.length {
+        true -> {
+            out[count] = 42u64;
+            count = count + 1u64;
+            accept_strict(out, count)
+        },
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    let _n: u64 = push_and_call(@mutable buf[..], 1u64);
+    42u8
+}

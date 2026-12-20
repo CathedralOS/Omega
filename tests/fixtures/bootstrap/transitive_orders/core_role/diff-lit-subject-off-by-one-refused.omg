@@ -1,0 +1,15 @@
+
+machine bad(input: @[u8], offset: u64) -> u8
+    requires offset <= 1000u64
+{
+    match offset <= input.length && 64u64 <= input.length - offset {
+        false -> 0u8,
+        true -> input[offset + 64u64]
+    }
+}
+
+machine main() -> u8 {
+    let b: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let _x: u8 = bad(b[0u64..4u64], 0u64);
+    42u8
+}

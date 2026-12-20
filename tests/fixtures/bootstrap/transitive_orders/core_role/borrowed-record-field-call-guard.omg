@@ -1,0 +1,5 @@
+data Pair [copy] { head: u32; argc: u32; }
+machine make() -> Pair { Pair { head: 1, argc: 46 } }
+machine sub_u(a: u32, b: u32) -> u32 requires a >= b { a - b }
+machine helper(p: @mutable Pair, np: u32) -> u32 { match p.argc >= np { true -> { p.argc = 0; sub_u(p.argc, np) }, _ -> 0 } }
+machine main() -> u8 { mutable p: Pair = make(); let d: u32 = helper(@mutable p, 4); match d == 42 { true -> 42, _ -> 1 } }

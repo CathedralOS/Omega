@@ -1,0 +1,5 @@
+machine bad(a: u64) -> u64 {
+    let almost_max: u64 = 18446744073709551614u64;
+    almost_max - a
+}
+machine main() -> u8 { let _r: u64 = bad(1u64); 42 }

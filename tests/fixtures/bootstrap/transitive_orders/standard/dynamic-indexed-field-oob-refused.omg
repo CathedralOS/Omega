@@ -1,0 +1,12 @@
+
+data Token [copy] { kind: u16; }
+data Stream [copy] { tokens: [Token; 8]; }
+machine f(s: @mutable Stream, idx: u64)
+requires idx <= 8 terminates? {
+    s.tokens[idx].kind = 1;
+}
+machine main() -> u8 terminates? {
+    mutable s: Stream;
+    f(@mutable s, 0);
+    42
+}

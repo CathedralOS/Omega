@@ -1,0 +1,19 @@
+
+data Def [copy] {
+    shape_bytes: u32;
+}
+
+data ReadSpec [copy] {
+    def: Def;
+}
+
+machine extract_shape(spec: ReadSpec) -> u32
+    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32
+{
+    spec.def.shape_bytes
+}
+
+public machine main() -> u8 {
+    let _r: u32 = extract_shape(ReadSpec { def: Def { shape_bytes: 3u32 } });
+    42u8
+}

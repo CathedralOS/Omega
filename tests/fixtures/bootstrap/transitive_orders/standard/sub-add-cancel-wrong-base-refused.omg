@@ -1,0 +1,10 @@
+
+machine need_span(src: @[u8], start: u64, len: u64) -> u8
+requires start + len <= src.length terminates? { 42 }
+
+machine bad(src: @[u8], start: u64, other: u64, end: u64) -> u8
+requires other <= end, end <= src.length terminates? {
+    let len: u64 = end - other;
+    need_span(src, start, len)
+}
+machine main() -> u8 terminates? { bad("abcd", 2, 0, 3) }

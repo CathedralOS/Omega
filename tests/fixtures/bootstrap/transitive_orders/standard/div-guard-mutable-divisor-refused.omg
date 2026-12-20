@@ -1,0 +1,12 @@
+machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(n: u64, init: u64) -> u64 {
+    mutable d: u64 = init;
+    match d == 0u64 || n / d > 64u64 {
+        true -> 0u64,
+        false -> {
+            let q: u64 = n / d;
+            need_64(q)
+        }
+    }
+}

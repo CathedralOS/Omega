@@ -1,0 +1,8 @@
+data Admission [copy] { count: u64; }
+machine one() -> Admission ensures result.count == 1u64 { Admission { count: 1u64 } }
+machine bad(out: @mutable [u64]) -> Admission
+    ensures result.count <= out.length
+{
+    transition true { true -> one() }
+}
+machine main() -> u8 { mutable buf: [u64; 1]; let _: Admission = bad(@mutable buf[..]); 0u8 }

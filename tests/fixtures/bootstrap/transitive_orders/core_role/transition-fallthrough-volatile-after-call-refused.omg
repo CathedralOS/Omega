@@ -1,0 +1,11 @@
+data Box { n: u64; }
+machine zero(b: @mutable Box) -> bool { b.n = 0; false }
+machine need_pos(v: u64) -> u8 requires v > 0 { 42 }
+machine bad(b: @mutable Box) -> u8 {
+    transition {
+        b.n == 0 -> 7,
+        zero(b) -> 7,
+        _ -> need_pos(b.n)
+    }
+}
+machine main() -> u8 { mutable b: Box; b.n = 1; bad(@mutable b) }

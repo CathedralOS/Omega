@@ -1,0 +1,3 @@
+machine need_lt(a: u64, b: u64) -> u64 requires a < b { a }
+machine bad(n: u64) -> u64 { let h: u64 = n / 2u64; need_lt(h, n) }
+machine main() -> u8 { 42u8 }

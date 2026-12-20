@@ -1,0 +1,10 @@
+machine bad(left: @[u8], right: @[u8], li: u64, ri: u64) -> u8
+    requires ri <= right.length
+    terminates by 0u128 + ((left.length - li) as u128) + ((right.length - ri) as u128)
+{
+    match li < left.length {
+        true -> bad(left, right, li + 1u64, ri),
+        false -> 42u8
+    }
+}
+public machine main() -> u8 { 42u8 }

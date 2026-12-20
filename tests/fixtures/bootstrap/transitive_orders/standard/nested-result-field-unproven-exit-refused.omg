@@ -1,0 +1,9 @@
+
+data Inner [copy] { pos: u64; }
+data Outer [copy] { inner: Inner; }
+machine bad(masks: @[u64], x: u64) -> Outer
+    ensures result.inner.pos <= masks.length
+{
+    Outer { inner: Inner { pos: x } }
+}
+machine main() -> u8 { let a: [u64; 1] = [0u64]; _ = bad(@a[..], 5u64); 0 }

@@ -1,0 +1,15 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ]
+  },
+  {
+    "name": "omega",
+    "role": 1,
+    "files": [
+      "math/nat.omg"
+    ]
+  }
+]

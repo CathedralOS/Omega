@@ -1,0 +1,9 @@
+machine need(v: u64) -> u64 requires v < 1000000000000000000u64 { v }
+machine bad(x: u8, val: u64) -> u64 {
+    mutable b: u8 = x;
+    match b >= 48u8 && b <= 57u8 {
+        true -> { b = 200u8; let d: u64 = (b - 48u8) as u64; match val < 100000000000000000u64 { true -> need(val * 10 + d), _ -> 0 } },
+        _ -> 0
+    }
+}
+machine main() -> u8 { transition bad(48u8, 0) == 0 { true -> 42, _ -> 1 } }

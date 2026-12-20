@@ -1,0 +1,27 @@
+data PageEntry [copy] { generation: u32; count: u32; }
+machine take_pages(additional_pages: @mutable [PageEntry], count: u64, split_index: u64) -> u32 {
+    match count <= additional_pages.length {
+        false -> 0u32,
+        true ->
+            match split_index <= count {
+                false -> 0u32,
+                true ->
+                    match split_index == count {
+                        true -> 0u32,
+                        false -> {
+                            let first_gen: u32 = additional_pages[split_index].generation;
+                            let last_gen: u32 = additional_pages[count - 1u64].generation;
+                            let zero_gen: u32 = additional_pages[0u64].generation;
+                            first_gen +| last_gen +| zero_gen
+                        }
+                    }
+            }
+    }
+}
+machine main() -> u8 {
+    mutable pages: [PageEntry; 2] = [
+        PageEntry { generation: 10u32, count: 1u32 },
+        PageEntry { generation: 16u32, count: 2u32 }
+    ];
+    match take_pages(@mutable pages[..], 2u64, 1u64) == 42u32 { true -> 42u8, false -> 1u8 }
+}

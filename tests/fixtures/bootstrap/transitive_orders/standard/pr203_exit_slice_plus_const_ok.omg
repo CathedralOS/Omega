@@ -1,0 +1,13 @@
+machine bounded_grow(previous: @[u64], extra: u64) -> u64
+    requires previous.length < 4294967295u64
+    ensures result <= previous.length + 1u64 {
+    match extra == 0u64 {
+        true -> previous.length,
+        false -> previous.length + 1u64
+    }
+}
+public machine main() -> u8 {
+    let data: [u64; 3] = [10u64, 20u64, 30u64];
+    let n: u64 = bounded_grow(@data[..], 1u64);
+    match n == 4u64 { true -> 42u8, false -> 1u8 }
+}

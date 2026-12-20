@@ -1,0 +1,8 @@
+
+machine bad(w: u64, n: u64) -> u64
+    requires w <= n
+    ensures result < n
+{
+    w
+}
+machine main() -> u8 { let _: u64 = bad(5u64, 5u64); 0 }

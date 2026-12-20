@@ -1,0 +1,24 @@
+
+machine scan_sub(
+    haystack: @[u8],
+    needle: @[u8],
+    limit: u64
+) -> u8
+    requires needle.length > 0u64
+    requires needle.length <= haystack.length
+    requires limit > 0u64
+    requires limit <= haystack.length
+    requires limit - 1u64 <= haystack.length - needle.length {
+    42u8
+}
+
+machine bad_slice(haystack: @[u8], needle: @[u8], other: @[u8]) -> u8 {
+    match needle.length == 0u64 || other.length == 0u64 || needle.length > haystack.length || other.length > haystack.length {
+        true -> 0u8,
+        false -> scan_sub(haystack, needle, haystack.length - other.length + 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}

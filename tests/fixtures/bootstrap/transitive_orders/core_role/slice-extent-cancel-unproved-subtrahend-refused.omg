@@ -1,0 +1,6 @@
+machine need_le(s: @[u8], suf: @[u8], base: u64) -> u8
+requires base <= s.length, suf.length <= s.length - base { 42 }
+machine bad(s: @[u8], suf: @[u8]) -> u8 {
+    transition s.length >= 1 { true -> need_le(s, suf, s.length - 1), _ -> 7 }
+}
+machine main() -> u8 { bad("abcd", "cd") }

@@ -1,0 +1,11 @@
+public machine bad_narrow(total: i64) -> i32 {
+    match total <= 2147483647i64 {
+        true -> total as i32,
+        false -> 0i32
+    }
+}
+
+public machine main() -> u8 {
+    let x: i32 = bad_narrow(42i64);
+    match x == 42i32 { true -> 42u8, false -> 1u8 }
+}

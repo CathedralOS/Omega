@@ -1,0 +1,20 @@
+
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+data Table [copy] {
+    values: [u64; 8];
+}
+
+machine contains_span_bad(table: @Table, span: Span) -> bool
+    ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start)
+{
+    transition {
+        span.start > table.values.length -> false,
+        _ -> true
+    }
+}
+
+public machine main() -> u8 { 0u8 }

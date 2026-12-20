@@ -1,0 +1,17 @@
+
+data Header [copy] {
+    count: u64;
+}
+
+machine touch(header: @mutable Header, buf: @mutable [u32]) -> u64
+    requires header.count <= buf.length
+{
+    header.count
+}
+
+public machine main() -> u8 {
+    mutable h: Header = Header { count: 3u64 };
+    mutable buf: [u32; 2] = [0u32, 0u32];
+    let _r: u64 = touch(@mutable h, @mutable buf[..]);
+    42u8
+}

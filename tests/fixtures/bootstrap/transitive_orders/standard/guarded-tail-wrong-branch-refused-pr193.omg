@@ -1,0 +1,21 @@
+
+machine copy_tail(src: @[u64], dst: @mutable [u64])
+    requires src.length <= dst.length
+{
+    let _: u64 = dst.length;
+}
+
+machine bad_write(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool
+    requires prefix <= page.length
+{
+    let available: u64 = page.length - prefix;
+    match items.length <= available {
+        true -> true,
+        false -> {
+            copy_tail(items, @mutable page[prefix..]);
+            false
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }

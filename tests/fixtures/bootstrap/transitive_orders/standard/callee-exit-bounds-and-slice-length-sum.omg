@@ -1,0 +1,57 @@
+machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
+requires k <= 20
+ensures result <= 20 terminates? {
+    transition k == 0 && v == 0 {
+        true -> { tmp[0] = 48; 1 },
+        _ -> loop_d(tmp, v, k)
+    }
+    machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
+    requires k <= 20
+    ensures result <= 20 terminates? {
+        transition v > 0 && k < 20 {
+            true -> {
+                tmp[k] = (48 + (v % 10)) as u8;
+                loop_d(tmp, v / 10, k + 1)
+            },
+            _ -> k
+        }
+    }
+}
+machine count_ok(k: u64) -> u64 requires k <= 20 { k }
+machine finish_sum(base: u64, alen: u64) -> u64
+requires base <= 512, alen <= 512 - base { base + alen }
+machine copy_sum(arg: @[u8], base: u64) -> u64
+requires base <= 512, arg.length <= 512 - base {
+    finish_sum(base, arg.length)
+}
+machine check_sep(path: @[u8], plen: u64) -> bool
+requires plen <= path.length {
+    transition plen == path.length { true -> true, _ -> (path[plen] == 47) }
+}
+machine check_pref(path: @[u8], pref: @[u8]) -> bool
+requires pref.length <= path.length {
+    check_sep(path, pref.length)
+}
+machine hx(n: u8) -> u8 requires n < 16 {
+    transition n < 10 { true -> (48 + n), _ -> (87 + n) }
+}
+machine chain_sub(raw: @[u8], nul_pos: u64, tab: u64) -> u8
+requires nul_pos < raw.length {
+    transition tab < nul_pos {
+        true -> need_le(raw, tab),
+        _ -> 0
+    }
+    machine need_le(s: @[u8], t: u64) -> u8 requires t < s.length {
+        transition s[t] == 99 { true -> 1, _ -> 0 }
+    }
+}
+machine main() -> u8 {
+    mutable tmp: [u8; 20] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+    let cnt: u64 = fill_rev(@mutable tmp, 1234, 0);
+    let c2: u64 = count_ok(cnt);
+    let s: u64 = copy_sum("abc", 10);
+    let ok: bool = check_pref("foo/bar", "foo");
+    let h: u8 = hx(10);
+    let ch: u8 = chain_sub("abcdef", 4, 2);
+    transition c2 == 4 && s == 13 && ok && h == 97 && ch == 1 { true -> 42, _ -> 1 }
+}

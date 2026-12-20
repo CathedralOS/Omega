@@ -1,0 +1,10 @@
+[
+  {
+    "name": "kernel",
+    "role": 1,
+    "files": [
+      "copy.omg",
+      "term.omg"
+    ]
+  }
+]

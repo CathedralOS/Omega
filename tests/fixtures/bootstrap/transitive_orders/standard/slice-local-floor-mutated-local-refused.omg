@@ -1,0 +1,6 @@
+machine f(keys: @[u32]) -> u32 {
+    mutable lim: u64 = 0u64;
+    lim = 5u64;
+    transition lim > 1u64 { true -> keys[0u64], false -> 0u32 }
+}
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,7 @@
+machine bad(stack: @mutable [u64], stack_len: @mutable [u64]) -> u64 {
+    match stack_len.length > 0u64 && stack_len[0u64] <= stack.length {
+        false -> 0u64,
+        true -> { let sp: u64 = stack_len[0u64]; stack[sp] }
+    }
+}
+machine main() -> u8 { 42u8 }

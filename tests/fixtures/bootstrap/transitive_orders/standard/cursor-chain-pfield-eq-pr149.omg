@@ -1,0 +1,32 @@
+data Cursor [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+machine step(buf: @[u8], state: Cursor) -> Cursor
+    requires state.section_end <= buf.length && state.cursor <= state.section_end
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    match state.ok && state.cursor < state.section_end {
+        true -> Cursor { ok: true, cursor: state.cursor + 1u64, section_end: state.section_end },
+        _ -> state
+    }
+}
+machine chain(buf: @[u8], state: Cursor) -> Cursor
+    requires state.section_end <= buf.length && state.cursor <= state.section_end
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    let a: Cursor = step(buf, state);
+    let b: Cursor = step(buf, a);
+    let c: Cursor = match b.ok {
+        true -> step(buf, b),
+        _ -> b
+    };
+    step(buf, c)
+}
+public machine main() -> u8 {
+    mutable b: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    let s: Cursor = Cursor { ok: true, cursor: 0u64, section_end: 5u64 };
+    let r: Cursor = chain(@b[..], s);
+    match r.ok && r.cursor == 4u64 && r.section_end == 5u64 { true -> 42u8, _ -> 1u8 }
+}

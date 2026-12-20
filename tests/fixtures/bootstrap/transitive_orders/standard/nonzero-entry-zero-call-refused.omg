@@ -1,0 +1,4 @@
+machine nz(x: u64) -> u64 requires x != 0u64 reaches none { x - 1u64 }
+public machine main() -> u8 reaches none {
+    transition nz(0u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}

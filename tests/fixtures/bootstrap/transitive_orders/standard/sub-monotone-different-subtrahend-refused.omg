@@ -1,0 +1,10 @@
+
+machine need_le(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine bad(a: u64, b: u64, k1: u64, k2: u64) -> u64
+    requires k1 <= a, k2 <= b, a <= b
+{
+    let d1: u64 = a - k1;
+    let d2: u64 = b - k2;
+    need_le(d1, d2)
+}
+machine main() -> u8 { _ = bad(10u64, 12u64, 0u64, 5u64); 0 }

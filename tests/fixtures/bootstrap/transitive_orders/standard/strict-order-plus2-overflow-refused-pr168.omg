@@ -1,0 +1,9 @@
+
+machine bad_plus2(entries: @mutable [u64], len: u64) -> u64
+    requires len < entries.length
+    ensures result <= len + 2u64
+{
+    len
+}
+
+public machine main() -> u8 { 0u8 }

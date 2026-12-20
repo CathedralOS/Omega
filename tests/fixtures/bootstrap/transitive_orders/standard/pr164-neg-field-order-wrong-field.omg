@@ -1,0 +1,16 @@
+public data Header { slot_count: u64; other_count: u64; }
+
+public machine bad_read_slot(header: Header, slots: @[u64], slot_offset: u64) -> u64
+    requires slot_offset <= header.other_count && header.slot_count <= slots.length
+{
+    match slot_offset == header.other_count {
+        true -> 0u64,
+        false -> slots[slot_offset]
+    }
+}
+
+public machine main() -> u8 {
+    let h: Header = Header { slot_count: 1u64, other_count: 2u64 };
+    let slots: [u64; 2] = [42u64, 7u64];
+    match bad_read_slot(h, @slots[..], 0u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}

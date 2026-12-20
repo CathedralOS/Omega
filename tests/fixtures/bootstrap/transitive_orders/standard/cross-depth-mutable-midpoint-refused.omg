@@ -1,0 +1,12 @@
+machine g(a: @[u8], b: @[u8]) -> u64 requires a.length == b.length { a.length }
+machine f(a: @[u8], b: @[u8], c: @[u8]) -> u64 {
+    mutable mid: u64 = c.length;
+    match b.length == mid {
+        false -> 0u64,
+        true -> {
+            mid = a.length;
+            match a.length == mid { true -> g(a, b), false -> 0u64 }
+        }
+    }
+}
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,17 @@
+public machine next_slot(slot: u64, cap: u64) -> u64
+    requires slot < cap
+    ensures result < cap
+{
+    let next: u64 = slot + 1u64;
+    match next == cap {
+        true -> 0u64,
+        false -> next
+    }
+}
+
+public machine main() -> u8 {
+    match next_slot(3u64, 4u64) == 0u64 && next_slot(1u64, 4u64) == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

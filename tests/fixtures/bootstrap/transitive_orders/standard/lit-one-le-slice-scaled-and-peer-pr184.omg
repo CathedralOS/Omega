@@ -1,0 +1,39 @@
+
+machine run_stack(stack: @mutable [u64], sp: u64) -> u64
+    requires sp <= stack.length
+{
+    sp
+}
+machine entry_scaled(blocks: @[u64], stack: @mutable [u64], entry_pos: u64) -> u64
+    requires blocks.length <= 1000u64
+    requires stack.length >= blocks.length * 4u64
+{
+    transition entry_pos < blocks.length {
+        false -> 0u64,
+        true -> {
+            stack[0u64] = blocks[entry_pos];
+            run_stack(stack, 1u64)
+        }
+    }
+}
+machine entry_peer(nodes: @[u64], queue: @mutable [u64], idx: u64) -> u64 {
+    match nodes.length > queue.length {
+        true -> 0u64,
+        false ->
+            match idx < nodes.length {
+                true -> {
+                    queue[0u64] = nodes[idx];
+                    run_stack(queue, 1u64)
+                },
+                false -> 0u64
+            }
+    }
+}
+public machine main() -> u8 {
+    let blocks: [u64; 2] = [10u64, 20u64];
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable queue: [u64; 2] = [0u64, 0u64];
+    let a: u64 = entry_scaled(@blocks[..], @mutable stack[..], 0u64);
+    let b: u64 = entry_peer(@blocks[..], @mutable queue[..], 1u64);
+    match a == 1u64 && b == 1u64 { true -> 42u8, _ -> 1u8 }
+}

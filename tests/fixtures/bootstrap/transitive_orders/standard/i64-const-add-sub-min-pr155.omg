@@ -1,0 +1,13 @@
+const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
+const I64_MIN_PLUS_ONE: i64 = I64_MIN_VAL + 1i64;
+const I64_MAX_VAL: i64 = 9223372036854775806i64 + 1i64;
+const ZERO_SUM: i64 = I64_MIN_VAL + I64_MAX_VAL + 1i64;
+const DIFF_MAX: i64 = -1i64 - I64_MIN_VAL;
+
+public machine main() -> u8 {
+    match ZERO_SUM == 0i64 && I64_MIN_PLUS_ONE == -9223372036854775807i64 &&
+        I64_MIN_VAL < I64_MIN_PLUS_ONE && DIFF_MAX == I64_MAX_VAL {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

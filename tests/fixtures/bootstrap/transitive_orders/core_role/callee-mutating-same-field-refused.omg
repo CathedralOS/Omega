@@ -1,0 +1,7 @@
+data Boxed { step: u64; acc: u64; }
+machine clobber_step(b: @mutable Boxed) { b.step = 18446744073709551615u64; }
+machine bad(b: @mutable Boxed) -> u64 requires b.step < 15u64 {
+    clobber_step(b);
+    b.step + 1u64
+}
+machine main() -> u8 { mutable b: Boxed; _ = bad(@mutable b); 0 }

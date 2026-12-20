@@ -1,0 +1,27 @@
+
+data Cursor [copy] {
+    count: u64;
+}
+
+machine advance(state: @mutable Cursor, idx: u64, limit: u64) -> u64
+    requires idx <= limit
+    requires state.count == idx
+    terminates by limit - idx {
+    match idx < limit {
+        false -> state.count,
+        true -> {
+            state.count = idx + 1u64;
+            advance(state, idx + 1u64, limit)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable cur: Cursor = Cursor { count: 5u64 };
+    cur.count = 0u64;
+    let done: u64 = advance(@mutable cur, 0u64, 42u64);
+    transition done == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

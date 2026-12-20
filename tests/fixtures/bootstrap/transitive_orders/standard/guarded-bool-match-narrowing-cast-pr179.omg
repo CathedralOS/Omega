@@ -1,0 +1,28 @@
+
+machine cast_width(width: u32, use_zmm: bool, has_wide: bool, has_128: bool, k: bool) -> u8 {
+    let is_wide: bool = has_wide && ((use_zmm && width == 64u32) || (!use_zmm && width == 32u32));
+    let is_v128: bool = !is_wide && has_128 && width == 16u32;
+    let load_ok: bool = match is_wide || is_v128 {
+        true -> true,
+        false -> match width {
+            8u32 -> k,
+            4u32 -> k,
+            2u32 -> k,
+            1u32 -> k,
+            _ -> false
+        }
+    };
+    transition !load_ok {
+        true -> 0u8,
+        false -> width as u8
+    }
+}
+public machine main() -> u8 {
+    let a: u8 = cast_width(32u32, false, true, false, false);
+    let b: u8 = cast_width(8u32, false, false, false, true);
+    let c: u8 = cast_width(2u32, false, false, false, true);
+    match a == 32u8 && b == 8u8 && c == 2u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

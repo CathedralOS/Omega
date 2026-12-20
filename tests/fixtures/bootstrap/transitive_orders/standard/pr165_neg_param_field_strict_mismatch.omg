@@ -1,0 +1,21 @@
+public data Index { entry_count: u64; }
+
+machine lookup_inner(index: @Index, target: u64) -> u64
+    ensures result <= index.entry_count
+{
+    match target < index.entry_count {
+        true -> target,
+        false -> index.entry_count
+    }
+}
+
+public machine bad_lookup_outer(index: @Index, target: u64) -> u64
+    ensures result < index.entry_count
+{
+    lookup_inner(index, target)
+}
+
+public machine main() -> u8 {
+    let idx: Index = Index { entry_count: 42u64 };
+    match bad_lookup_outer(@idx, 100u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}

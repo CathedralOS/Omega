@@ -1,0 +1,10 @@
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public const NO_SYMBOL_KEY: SymbolKey = SymbolKey {
+    arena_index: 0u32,
+    generation: 7u32
+};

@@ -1,0 +1,21 @@
+
+machine is_plain(src: @[u8], idx: u64) -> bool
+requires idx < src.length terminates? { src[idx] != 120 }
+
+machine take_end(src: @[u8], start: u64, end: u64) -> u8
+requires start <= end, end <= src.length terminates? {
+    transition end - start == 3 { true -> 42, _ -> 1 }
+}
+
+machine scan_exp(src: @[u8], start: u64, idx: u64) -> u8
+requires start <= idx, idx < src.length terminates? {
+    let c: u8 = src[idx];
+    transition {
+        (c == 101 || c == 69) && is_plain(src, idx) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45) -> take_end(src, start, idx + 2),
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? {
+    scan_exp("1e+5", 0, 1)
+}

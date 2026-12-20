@@ -1,0 +1,95 @@
+const MAX_HALF: u64 = 4611686018427387903u64;
+machine count_lits(flags: @[bool], idx: u64, acc: u64) -> u64
+    requires flags.length <= MAX_HALF
+    requires idx <= flags.length
+    requires acc <= idx
+    ensures result <= flags.length
+    terminates by flags.length - idx
+{
+    transition idx == flags.length {
+        true -> acc,
+        false -> match flags[idx] {
+            true -> count_lits(flags, idx + 1u64, acc + 1u64),
+            false -> count_lits(flags, idx + 1u64, acc)
+        }
+    }
+}
+machine check_layout(def_count: u64, flags: @[bool], total: u64) -> bool {
+    transition def_count != flags.length || def_count > MAX_HALF {
+        true -> false,
+        false -> {
+            let lits: u64 = count_lits(flags, 0u64, 0u64);
+            total == def_count + lits
+        }
+    }
+}
+machine write4(buf: @mutable [u8], off: u64, v: u8)
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
+{
+    buf[off] = v;
+    buf[off + 3u64] = v;
+}
+machine write8(buf: @mutable [u8], off: u64, lo: u8, hi: u8)
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
+{
+    write4(buf, off, lo);
+    write4(buf, off + 4u64, hi);
+}
+data Env [copy] { complete: bool; s0: u64; s1: u64; i0: u64; i1: u64; }
+machine env_reject() -> Env
+    ensures !result.complete
+{
+    Env { complete: false, s0: 0u64, s1: 0u64, i0: 0u64, i1: 0u64 }
+}
+machine frame_mini(bytes: @[u8], slen: u64, ilen: u64) -> Env
+    ensures !result.complete || (result.s0 <= result.s1 && result.s1 <= bytes.length && result.i0 <= result.i1 && result.i1 <= bytes.length)
+{
+    match bytes.length < 4u64 {
+        true -> env_reject(),
+        _ -> match slen <= bytes.length - 4u64 {
+            false -> env_reject(),
+            _ -> {
+                let s1: u64 = 4u64 + slen;
+                match ilen <= bytes.length - s1 {
+                    false -> env_reject(),
+                    _ -> {
+                        let i1: u64 = s1 + ilen;
+                        Env { complete: true, s0: 4u64, s1: s1, i0: s1, i1: i1 }
+                    }
+                }
+            }
+        }
+    }
+}
+data Cur [copy] { ok: bool; cursor: u64; end: u64; }
+machine cur_fail(st: Cur) -> Cur
+    ensures !result.ok
+{
+    Cur { ok: false, cursor: st.cursor, end: st.end }
+}
+machine advance4(st: Cur) -> Cur
+    requires st.cursor <= st.end
+    ensures !result.ok || result.cursor >= 4u64
+{
+    match st.ok {
+        false -> st,
+        _ -> match st.end >= 4u64 && st.cursor <= st.end - 4u64 {
+            false -> cur_fail(st),
+            _ -> Cur { ok: true, cursor: st.cursor + 4u64, end: st.end }
+        }
+    }
+}
+machine main() -> u8 {
+    let flags: [bool; 3] = [true, false, true];
+    let lay: bool = check_layout(3u64, @flags[..], 5u64);
+    mutable buf: [u8; 10];
+    write8(@mutable buf[..], 1u64, 7u8, 9u8);
+    let env: Env = frame_mini(@buf[..], 2u64, 3u64);
+    let c0: Cur = Cur { ok: true, cursor: 0u64, end: 8u64 };
+    let c1: Cur = advance4(c0);
+    let c2: Cur = advance4(Cur { ok: false, cursor: 0u64, end: 8u64 });
+    match lay && buf[1u64] == 7u8 && buf[8u64] == 9u8 && env.complete && env.s1 == 6u64 && env.i1 == 9u64 && c1.ok && c1.cursor == 4u64 && !c2.ok {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

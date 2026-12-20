@@ -1,0 +1,98 @@
+
+data Tag [copy] { case A; case B; }
+
+machine nonzero_left(x: u64) -> u64 requires x != 0u64 reaches none { x - 1u64 }
+machine nonzero_right(x: u64) -> u64 requires 0u64 != x reaches none { x - 1u64 }
+
+machine trim_sum(n: u64) -> u64
+    requires n <= 16u64
+    reaches none
+    terminates by n + n + 1
+{
+    transition n == 0u64 { true -> 0u64, _ -> check_top(n) }
+    machine check_top(k: u64) -> u64
+        requires k >= 1u64, k <= 16u64
+        reaches none
+        terminates by k + k
+    {
+        transition k == 3u64 { true -> k, _ -> trim_sum(k - 1u64) }
+    }
+}
+
+machine walk3(n: u64) -> u64
+    requires n <= 16u64
+    reaches none
+    terminates by n + n + n
+{
+    transition n == 0u64 { true -> 10u64, _ -> step(n - 1u64) }
+    machine step(idx: u64) -> u64
+        requires idx < 16u64
+        reaches none
+        terminates by idx + idx + idx + 2
+    {
+        cmp2(idx)
+    }
+    machine cmp2(idx: u64) -> u64
+        requires idx < 16u64
+        reaches none
+        terminates by idx + idx + idx + 1
+    {
+        walk3(idx)
+    }
+}
+
+machine diff_scaled(i: u64, lim: u64) -> u64
+    requires i <= lim, lim <= 16u64
+    reaches none
+    terminates by 2 * (lim - i) + 1
+{
+    transition i == lim { true -> i, _ -> diff_body(i, lim) }
+    machine diff_body(i: u64, lim: u64) -> u64
+        requires i < lim, lim <= 16u64
+        reaches none
+        terminates by 2 * (lim - i)
+    {
+        diff_scaled(i + 1u64, lim)
+    }
+}
+
+machine u8_tight(n: u8) -> u8
+    requires n <= 127u8
+    reaches none
+    terminates by 2 * n + 1
+{
+    transition n == 0u8 { true -> 7u8, _ -> u8_tight(n - 1u8) }
+}
+
+machine nested_dispatch(x: u8, t: Tag) -> u8 reaches none {
+    transition x > 0u8 {
+        true -> {
+            let y: u8 = x - 1u8;
+            transition y {
+                0u8 -> 10u8,
+                1u8 -> {
+                    transition t {
+                        Tag::A -> 20u8,
+                        Tag::B -> 30u8
+                    }
+                },
+                _ -> 40u8
+            }
+        },
+        _ -> 0u8
+    }
+}
+
+public machine main() -> u8 reaches none {
+    let nz1: u64 = nonzero_left(5u64);
+    let nz2: u64 = nonzero_right(4u64);
+    let a: u64 = trim_sum(5u64);
+    let b: u64 = walk3(4u64);
+    let c: u64 = diff_scaled(1u64, 5u64);
+    let d: u8 = u8_tight(10u8);
+    let e: u8 = nested_dispatch(2u8, Tag::B);
+    transition (nz1 == 4u64) && (nz2 == 3u64) && (a == 3u64) && (b == 10u64) && (c == 5u64) && (d == 7u8) && (e == 30u8) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

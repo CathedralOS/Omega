@@ -1,0 +1,6 @@
+machine need_eq(p: @[u64], q: @[u64]) -> u64 requires p.length == q.length { p.length }
+machine bad(s: @[u64], q: @[u64], a: u64, b: u64, c: u64) -> u64 requires a <= 10u64 && c <= 10u64 {
+    let end: u64 = a + c;
+    match q.length == c && b <= end && end <= s.length { true -> need_eq(@s[b..end], q), false -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

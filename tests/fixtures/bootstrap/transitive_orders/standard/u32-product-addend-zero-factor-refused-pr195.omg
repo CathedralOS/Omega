@@ -1,0 +1,12 @@
+
+machine bad_zero_factor(a: u32, b: u32, factor: u32, rows: @[u64]) -> u32
+    requires ((a + b) * factor) as u64 <= rows.length
+{
+    a + b
+}
+
+public machine main() -> u8 {
+    let rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let _v: u32 = bad_zero_factor(1u32, 2u32, 0u32, @rows[..]);
+    42u8
+}

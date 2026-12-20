@@ -1,0 +1,31 @@
+data StepState [copy] {
+    other: u64;
+    tail: u64;
+}
+
+machine bfs_field_order(
+    items: @[u64],
+    head: u64,
+    st: StepState
+) -> u64
+    requires items.length <= 1000u64 && head <= st.tail && st.tail <= items.length
+    terminates by items.length - head
+{
+    transition head < st.tail && head < items.length {
+        false -> head,
+        true -> bfs_field_order(items, head + 1u64, st)
+    }
+}
+
+machine run_field_order(items: @[u64], st: StepState) -> u64 {
+    match items.length <= 1000u64 && st.tail <= items.length {
+        true -> bfs_field_order(items, 0u64, st),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 2] = [1u64, 2u64];
+    let st: StepState = StepState { other: 0u64, tail: 2u64 };
+    match run_field_order(@arr[0..2], st) == 2u64 { true -> 42u8, _ -> 1u8 }
+}

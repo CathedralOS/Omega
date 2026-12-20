@@ -1,0 +1,6 @@
+
+machine probe(pos: u64, mask: u64) -> u64 {
+    let cur: u64 = pos & mask;
+    cur + 1u64
+}
+machine main() -> u8 { _ = probe(1u64, 1u64); 0 }

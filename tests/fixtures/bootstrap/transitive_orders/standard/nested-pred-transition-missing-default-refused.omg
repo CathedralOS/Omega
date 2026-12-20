@@ -1,0 +1,12 @@
+public machine main() -> u8 reaches none {
+    let x: u8 = 5u8;
+    transition x > 0u8 {
+        true -> {
+            transition {
+                x == 1u8 -> 1u8,
+                x == 2u8 -> 2u8
+            }
+        },
+        _ -> 0u8
+    }
+}

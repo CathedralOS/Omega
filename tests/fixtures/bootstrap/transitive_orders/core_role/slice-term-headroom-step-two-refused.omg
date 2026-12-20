@@ -1,0 +1,16 @@
+
+machine bad(blocks: @[u64], i: u64) -> bool
+    requires i + 2u64 <= blocks.length
+    terminates by blocks.length - 2u64 - i
+{
+    transition i + 2u64 < blocks.length {
+        true -> bad(blocks, i + 2u64),
+        false -> true
+    }
+}
+
+machine main() -> u8 {
+    let a: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let _r: bool = bad(a[0u64..4u64], 0u64);
+    42u8
+}

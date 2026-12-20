@@ -1,0 +1,4 @@
+machine bad(x: u64, y: u64) -> u64 requires y <= 10u64 {
+    match x <= 64u64 + y { true -> 64u64 - x, _ -> 0u64 }
+}
+machine main() -> u8 { transition bad(10u64, 5u64) == 54u64 { true -> 42, _ -> 1 } }

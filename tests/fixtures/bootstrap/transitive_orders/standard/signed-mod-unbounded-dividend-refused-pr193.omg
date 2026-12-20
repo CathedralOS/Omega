@@ -1,0 +1,13 @@
+
+machine need_nonneg(x: i64) -> i64
+    requires x >= 0i64
+{ x }
+
+machine bad_mod(a: i64, b: i64) -> i64
+    requires b >= 1i64
+{
+    let rem: i64 = a % b;
+    need_nonneg(rem)
+}
+
+public machine main() -> u8 { 42u8 }

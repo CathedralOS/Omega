@@ -1,0 +1,10 @@
+data Header { count: u64; }
+machine bad_header() -> Header
+    ensures result.count <= 4294967295u64
+{
+    Header { count: 4294967296u64 }
+}
+machine main() -> u8 {
+    let _h: Header = bad_header();
+    42u8
+}

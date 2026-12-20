@@ -1,0 +1,58 @@
+
+machine copy_loop(
+    destination: @mutable [u8],
+    start_cursor: u64,
+    source_bytes: @[u8],
+    read_index: u64,
+    limit: u64
+) -> u64
+    requires read_index <= limit
+    requires limit <= source_bytes.length
+    requires start_cursor <= destination.length
+    requires limit <= destination.length - start_cursor
+    ensures result <= destination.length
+    terminates by limit - read_index
+{
+    transition read_index < limit {
+        true -> {
+            destination[start_cursor + read_index] = source_bytes[read_index];
+            copy_loop(destination, start_cursor, source_bytes, read_index + 1u64, limit)
+        },
+        false -> start_cursor + limit
+    }
+}
+
+machine append_bytes(output: @mutable [u8], cursor: u64, source: @[u8]) -> u64
+    requires cursor <= output.length
+    ensures result <= output.length
+{
+    let remaining: u64 = output.length - cursor;
+    let copy_length: u64 = match source.length <= remaining {
+        true -> source.length,
+        false -> remaining
+    };
+    copy_loop(output, cursor, source, 0u64, copy_length)
+}
+
+machine append_bytes_cond(output: @mutable [u8], cursor: u64, source: @[u8]) -> u64
+    requires cursor <= output.length
+    ensures result <= output.length
+{
+    let remaining: u64 = output.length - cursor;
+    let copy_length: u64 = match {
+        source.length <= remaining -> source.length,
+        _ -> remaining
+    };
+    copy_loop(output, cursor, source, 0u64, copy_length)
+}
+
+public machine main() -> u8 {
+    mutable out: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 2] = [20u8, 22u8];
+    let n1: u64 = append_bytes(@mutable out[..], 1u64, @src[..]);
+    let n2: u64 = append_bytes_cond(@mutable out[..], 2u64, @src[..]);
+    match n1 == 3u64 && n2 == 4u64 && out[1u64] == 20u8 && out[2u64] == 20u8 && out[3u64] == 22u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

@@ -1,0 +1,97 @@
+use {omega}/language/core/math/nat.omg;
+const CAP: u64 = 4u64;
+data Boxed { len: u64; step: u64; acc: u64; }
+machine init() -> Boxed {
+    mutable b: Boxed;
+    b.len = 0u64;
+    b.step = 0u64;
+    b.acc = 0u64;
+    b
+}
+machine fill_const(b: @mutable Boxed) {
+    go(b, 0u64)
+    machine go(b: @mutable Boxed, idx: u64)
+    requires idx <= 4u64
+    terminates by idx -> |nat|::Nat::IncreasingTo(4u64) {
+        transition idx < 4u64 { true -> step(b, idx), _ -> done() }
+    }
+    machine step(b: @mutable Boxed, idx: u64)
+    requires idx < 4u64
+    terminates by idx -> |nat|::Nat::IncreasingTo(4u64) {
+        b.acc = idx;
+        go(b, idx + 1u64)
+    }
+    machine done() {}
+}
+machine sum_span(data: @[u8], start: u64, len: u64) -> u64 {
+    transition start <= data.length && len <= data.length - start {
+        true -> run(data, start, start + len, 0u64),
+        _ -> 0u64
+    }
+    machine run(data: @[u8], pos: u64, end: u64, acc: u64) -> u64
+    requires pos <= end && end <= data.length
+    terminates by pos -> |nat|::Nat::IncreasingTo(end) {
+        transition pos < end { true -> feed(data, pos, end, acc), _ -> acc }
+    }
+    machine feed(data: @[u8], pos: u64, end: u64, acc: u64) -> u64
+    requires pos < end && end <= data.length
+    terminates by pos -> |nat|::Nat::IncreasingTo(end) {
+        let next: u64 = pos + 1u64;
+        let add: u64 = acc +% (data[pos] as u64);
+        run(data, next, end, add)
+    }
+}
+machine countdown(rem: u64) -> u64
+requires rem >= 1u64 && rem <= 8u64
+terminates by rem -> |nat|::Nat::Descending {
+    transition rem == 1u64 { true -> 10u64, _ -> next(rem) }
+    machine next(r: u64) -> u64
+    requires r >= 2u64 && r <= 8u64
+    terminates by r -> |nat|::Nat::Descending {
+        let prev: u64 = r - 1u64;
+        countdown(prev)
+    }
+}
+machine touch_acc(b: @mutable Boxed) { b.acc = 9u64; }
+machine check_eq_and_excl(b: @mutable Boxed) -> u64
+requires b.len <= CAP && b.step < 16u64 {
+    transition b.len == CAP {
+        true -> at_cap(b),
+        _ -> below_cap(b)
+    }
+    machine at_cap(b: @mutable Boxed) -> u64
+    requires b.len == CAP && b.step < 16u64 {
+        transition b.step + 1u64 == 16u64 { true -> 99u64, _ -> adv(b) }
+    }
+    machine adv(b: @mutable Boxed) -> u64
+    requires b.step < 15u64 {
+        touch_acc(b);
+        b.step = b.step + 1u64;
+        b.step
+    }
+    machine below_cap(b: @mutable Boxed) -> u64
+    requires b.len < CAP {
+        b.len = b.len + 1u64;
+        b.len
+    }
+}
+machine run_eq(b: @mutable Boxed) -> u64 {
+    transition b.len <= CAP && b.step < 16u64 {
+        true -> check_eq_and_excl(b),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 {
+    mutable b: Boxed = init();
+    fill_const(@mutable b);
+    b.len = 0u64;
+    b.step = 0u64;
+    let r1: u64 = run_eq(@mutable b);
+    b.len = CAP;
+    b.step = 0u64;
+    let r2: u64 = run_eq(@mutable b);
+    let buf: [u8; 4] = "abcd";
+    let s: u64 = sum_span(@buf[..], 1u64, 2u64);
+    let c: u64 = countdown(4u64);
+    match b.acc == 9u64 && r1 == 1u64 && r2 == 1u64 && s == 197u64 && c == 10u64 { true -> 42, _ -> 7 }
+}

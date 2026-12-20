@@ -1,0 +1,3 @@
+machine scan(s: @[u8], low: u64, span: u64) -> u64 requires low <= s.length && span <= s.length - low { span }
+machine bad(arr: @[u8; 8], count: u64) -> u64 requires count >= 1u64 && count <= 8u64 { scan(@arr[1u64..count], 0u64, count) }
+machine main() -> u8 { let a: [u8; 8] = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]; let _r: u64 = bad(@a, 2u64); 42 }

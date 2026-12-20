@@ -1,0 +1,53 @@
+
+machine merge3(
+    a_len: u64, ai: u64,
+    b_len: u64, bi: u64,
+    c_len: u64, ci: u64,
+    acc: u64
+) -> u64
+    requires ai <= a_len && bi <= b_len && ci <= c_len
+    requires a_len <= 1000u64 && b_len <= 1000u64 && c_len <= 1000u64
+    requires acc <= 10000u64
+    terminates by a_len - ai + (b_len - bi) + (c_len - ci)
+{
+    match ai < a_len {
+        true -> {
+            let next_ci: u64 = match ci < c_len {
+                true -> ci + 1u64,
+                false -> ci
+            };
+            let next_acc: u64 = match acc <= 9990u64 {
+                true -> acc + 10u64,
+                false -> acc
+            };
+            merge3(a_len, ai + 1u64, b_len, bi, c_len, next_ci, next_acc)
+        },
+        false -> match bi < b_len {
+            true -> {
+                let next_acc: u64 = match acc <= 9990u64 {
+                    true -> acc + 6u64,
+                    false -> acc
+                };
+                merge3(a_len, ai, b_len, bi + 1u64, c_len, ci, next_acc)
+            },
+            false -> match ci < c_len {
+                true -> {
+                    let next_acc: u64 = match acc <= 9990u64 {
+                        true -> acc + 1u64,
+                        false -> acc
+                    };
+                    merge3(a_len, ai, b_len, bi, c_len, ci + 1u64, next_acc)
+                },
+                false -> acc
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let total: u64 = merge3(3u64, 0u64, 2u64, 0u64, 3u64, 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

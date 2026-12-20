@@ -1,0 +1,92 @@
+const MAX_TYPES: u64 = 64u64;
+const BASE: u64 = 8u64;
+const EXTRA: u64 = 3u64;
+const HIGH_FLOOR: u64 = 18446744070709551615u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+const CAP: u64 = 3000000000u64;
+
+machine sat_add_u64(a: u64, b: u64) -> u64
+    ensures result >= a
+{
+    match b > MAX_U64 - a {
+        true -> MAX_U64,
+        false -> a + b
+    }
+}
+
+machine strict_inc_u64(a: u64) -> u64
+    requires a < MAX_U64
+    ensures result > a
+{
+    a + 1u64
+}
+
+machine need_pos(v: u64) -> u64
+    requires v >= 1u64
+{
+    v - 1u64
+}
+
+machine need_cap(d: u64) -> u64
+    requires d <= CAP
+{
+    d
+}
+
+machine step_pos(x: u64) -> u64
+    requires x >= 1u64
+{
+    need_pos(sat_add_u64(x, 1u64))
+}
+
+machine step_strict(x: u64) -> u64
+    requires x < MAX_U64
+{
+    need_pos(strict_inc_u64(x))
+}
+
+machine high_diff(x: u64) -> u64 {
+    match x >= HIGH_FLOOR {
+        true -> {
+            let y: u64 = sat_add_u64(x, 1u64);
+            need_cap(MAX_U64 - y)
+        },
+        false -> 0u64
+    }
+}
+
+machine check_slice_rhs(buf: @[u8], idx: u64) -> u8
+    requires buf.length == MAX_TYPES + 1u64
+    requires idx <= MAX_TYPES
+{
+    buf[idx]
+}
+
+machine check_slice_lhs(buf: @[u8], idx: u64) -> u8
+    requires MAX_TYPES + 1u64 == buf.length
+    requires idx <= MAX_TYPES
+{
+    buf[idx]
+}
+
+machine check_scalar_expr(v: u64, cap: u64) -> u64
+    requires v == BASE * EXTRA - 4u64
+    requires cap <= BASE + EXTRA
+{
+    v + cap
+}
+
+machine main() -> u8 {
+    let a: u64 = step_pos(5u64);
+    let b: u64 = step_strict(0u64);
+    let d: u64 = high_diff(HIGH_FLOOR);
+    mutable buf: [u8; 65];
+    buf[64] = 9u8;
+    let s1: u8 = check_slice_rhs(@buf[..], 64u64);
+    let s2: u8 = check_slice_lhs(@buf[..], 64u64);
+    let sc: u64 = check_scalar_expr(20u64, 11u64);
+    match a == 5u64 && b == 0u64 && d == 2999999999u64 && s1 == 9u8 && s2 == 9u8 && sc == 31u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

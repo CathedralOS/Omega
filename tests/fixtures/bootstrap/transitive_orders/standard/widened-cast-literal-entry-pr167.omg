@@ -1,0 +1,19 @@
+data Plan [copy] { node_count: u8; result_slot: u8; }
+machine step(limit: u64, slot: u64) -> u64
+    requires limit <= 14u64 && slot < 16u64
+{
+    limit + slot
+}
+machine eval(plan: Plan) -> u64
+    requires (plan.node_count as u64) <= 14u64
+    requires (plan.result_slot as u64) < 16u64
+{
+    let limit: u64 = plan.node_count as u64;
+    let slot: u64 = plan.result_slot as u64;
+    step(limit, slot)
+}
+public machine main() -> u8 {
+    let p: Plan = Plan { node_count: 14u8, result_slot: 15u8 };
+    let r: u64 = eval(p);
+    match r == 29u64 { true -> 42u8, false -> 1u8 }
+}

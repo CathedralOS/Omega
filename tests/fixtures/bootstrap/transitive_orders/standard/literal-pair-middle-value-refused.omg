@@ -1,0 +1,8 @@
+
+machine need_pair(step_t: u64) -> u64
+    requires step_t == 58 || step_t == 65
+{ step_t }
+machine main() -> u8 {
+    let _: u64 = need_pair(60);
+    0
+}

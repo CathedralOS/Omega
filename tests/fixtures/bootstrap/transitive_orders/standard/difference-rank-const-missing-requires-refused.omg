@@ -1,0 +1,10 @@
+
+machine loop_bad(i: u64) -> u64
+    terminates by 16u64 - i
+{
+    transition i < 16u64 {
+        true -> loop_bad(i + 1u64),
+        _ -> i
+    }
+}
+public machine main() -> u8 { let _x: u64 = loop_bad(0u64); 42u8 }

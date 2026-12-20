@@ -1,0 +1,16 @@
+
+machine merge_pick_bad(a: @[u8], b: @[u8], i: u64, j: u64) -> u8
+    requires i <= a.length
+    requires j <= b.length
+{
+    transition {
+        i == a.length && j == b.length -> 0u8,
+        i < a.length && j == b.length -> a[i],
+        _ -> a[i]
+    }
+}
+public machine main() -> u8 {
+    let a: [u8; 2] = [20u8, 1u8];
+    let b: [u8; 2] = [22u8, 2u8];
+    merge_pick_bad(@a[..], @b[..], 0u64, 0u64)
+}

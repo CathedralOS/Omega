@@ -1,0 +1,25 @@
+
+data DfsState [copy] {
+    visited: u64;
+    remaining: u64;
+}
+
+machine visit_edge(state: DfsState) -> DfsState
+    ensures result.remaining <= state.remaining
+{
+    state
+}
+
+machine bad_loop(state: DfsState) -> DfsState
+    terminates by state.remaining
+{
+    transition state.remaining > 0u64 {
+        false -> state,
+        true -> {
+            let next: DfsState = visit_edge(state);
+            bad_loop(next)
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }

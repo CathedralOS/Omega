@@ -1,0 +1,14 @@
+machine main() -> u8 { 42u8 }
+machine span_width(pos: u64, end: u64) -> u64
+    requires pos <= end
+{
+    end - pos
+}
+machine bad(offsets: @[u64], k: u64) -> u64 {
+    match {
+        offsets.length == 0u64 -> 0u64,
+        k >= offsets.length - 1u64 -> 0u64,
+        offsets[k] < offsets[k + 1u64] -> 0u64,
+        _ -> span_width(offsets[k], offsets[k + 1u64])
+    }
+}

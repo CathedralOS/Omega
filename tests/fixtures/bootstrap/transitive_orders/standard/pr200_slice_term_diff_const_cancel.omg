@@ -1,0 +1,35 @@
+
+machine scan_sub(
+    haystack: @[u8],
+    needle: @[u8],
+    idx: u64,
+    limit: u64
+) -> u8
+    requires needle.length > 0u64
+    requires needle.length <= haystack.length
+    requires limit > 0u64
+    requires limit <= haystack.length
+    requires limit - 1u64 <= haystack.length - needle.length
+    requires idx <= limit {
+    transition limit == 3u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+
+machine bytes_contains(haystack: @[u8], needle: @[u8]) -> u8 {
+    match needle.length == 0u64 {
+        true -> 0u8,
+        false ->
+            match needle.length > haystack.length {
+                true -> 0u8,
+                false -> scan_sub(haystack, needle, 0u64, haystack.length - needle.length + 1u64)
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let hay: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let ndl: [u8; 2] = [2u8, 3u8];
+    bytes_contains(@hay[..], @ndl[..])
+}

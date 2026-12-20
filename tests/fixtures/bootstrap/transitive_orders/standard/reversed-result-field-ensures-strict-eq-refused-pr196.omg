@@ -1,0 +1,17 @@
+
+data StepOut [copy] {
+    next_cursor: u64;
+    value: u64;
+}
+
+machine bad_strict(cursor: u64, cap: u64) -> StepOut
+    requires cursor < cap
+    ensures cursor < result.next_cursor
+{
+    StepOut { next_cursor: cursor, value: 0u64 }
+}
+
+public machine main() -> u8 {
+    let _o: StepOut = bad_strict(2u64, 5u64);
+    42u8
+}

@@ -1,0 +1,13 @@
+
+data JoinEntry [copy] {
+    type_handle: u32;
+    tag: u32;
+}
+
+machine bad_sub(cursor: u64, chosen: JoinEntry) -> u64
+    requires cursor != 0u64 || chosen.type_handle == 0u32
+{
+    cursor - 1u64
+}
+
+public machine main() -> u8 { 0u8 }

@@ -1,0 +1,4 @@
+machine id_le(limit: u64) -> u64 ensures result <= limit { limit }
+machine need_len(s: @[u8], x: u64) -> u64 requires x <= s.length { x }
+machine bad(s: @[u8], limit: u64) -> u64 { let r: u64 = id_le(limit); need_len(s, r) }
+machine main() -> u8 { let buf: [u8; 2] = [1, 2]; transition bad(@buf[0..2], 10) == 10 { true -> 42, _ -> 1 } }

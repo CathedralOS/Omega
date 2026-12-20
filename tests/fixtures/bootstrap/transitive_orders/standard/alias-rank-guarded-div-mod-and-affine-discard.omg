@@ -1,0 +1,63 @@
+
+data Scratch {
+    buf: [u64; 4];
+    len: u64;
+}
+
+machine make_scratch(v: u64) -> Scratch {
+    Scratch { buf: [v, v, v, v], len: 4u64 }
+}
+
+machine walk_alias(cnt: u64, idx: u64) -> u64
+    requires idx <= cnt, cnt <= 100u64
+    terminates by cnt - idx
+{
+    let next_idx: u64 = idx;
+    transition next_idx < cnt {
+        true -> {
+            _ = make_scratch(next_idx);
+            walk_alias(cnt, next_idx + 1u64)
+        },
+        false -> next_idx
+    }
+}
+
+machine need_at_most_64(x: u64) -> u64
+    requires x <= 64u64
+{
+    x
+}
+
+machine need_at_least_2(x: u64) -> u64
+    requires x >= 2u64
+{
+    x
+}
+
+machine guarded_quot_and_rem(n: u64, width: u16) -> u64 {
+    let words: u64 = ((width as u64) + 63u64) / 64u64;
+    match width == 0u16 || words == 0u64 || n / words > 64u64 || n / words < 2u64 {
+        true -> 0u64,
+        false -> {
+            let q: u64 = n / words;
+            let a: u64 = need_at_most_64(q);
+            let b: u64 = need_at_least_2(q);
+            let r: u64 = match n % words <= 64u64 {
+                true -> need_at_most_64(n % words),
+                false -> 0u64
+            };
+            a +% b +% r
+        }
+    }
+}
+
+machine main() -> u8 {
+    _ = make_scratch(7u64);
+    let r1: u64 = walk_alias(12u64, 2u64);
+    // width=100 => words=(100+63)/64=2 => 15/2=7 (a=7, b=7), 15%2=1 (r=1) => 15
+    let r2: u64 = guarded_quot_and_rem(15u64, 100u16);
+    transition r1 == 12u64 && r2 == 15u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

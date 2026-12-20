@@ -1,0 +1,11 @@
+data Inner [copy] { val: u8; }
+data Outer [copy] { inner: Inner; }
+machine read_inner(x: @Inner) -> u8 { x.val }
+machine read_outer(o: @Outer) -> u8 {
+    let r: @Inner = @o.inner;
+    read_inner(r)
+}
+public machine main() -> u8 {
+    let o: Outer = Outer { inner: Inner { val: 42u8 } };
+    read_outer(@o)
+}

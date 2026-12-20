@@ -1,0 +1,15 @@
+machine main() -> u8 { 42u8 }
+machine part(edges: @[u64], first: u64, end: u64) -> u64
+    requires first <= end && end <= edges.length { first }
+machine bad(edges: @[u64], len: u64, start: u64) -> u64
+    requires len <= edges.length && len > 0u64 && start <= len - 1u64 && start <= 100u64
+{
+    let last: u64 = len - 1u64;
+    transition {
+        start + 1u64 <= last -> {
+            let after_pair: u64 = start + 2u64;
+            part(edges, after_pair, last)
+        },
+        _ -> 0u64
+    }
+}

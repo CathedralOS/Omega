@@ -1,0 +1,13 @@
+
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine step_scratch(rem: u32) -> u64
+    requires (rem as u64) <= MAX_SCRATCH
+{
+    rem as u64
+}
+
+public machine main() -> u8 {
+    let _x: u64 = step_scratch(16385u32);
+    42u8
+}

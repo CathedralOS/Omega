@@ -1,0 +1,12 @@
+data PageEntry [copy] { generation: u32; count: u32; }
+machine take_pages(additional_pages: @mutable [PageEntry], count: u64, split_index: u64) -> u32 {
+    match count <= additional_pages.length {
+        false -> 0u32,
+        true ->
+            match split_index <= count {
+                false -> 0u32,
+                true -> additional_pages[split_index].generation
+            }
+    }
+}
+machine main() -> u8 { 42u8 }

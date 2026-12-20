@@ -1,0 +1,30 @@
+
+public data State [copy] { count: u64; }
+machine sum_entries(state: @State, entries: @[u64], count: u64) -> u64
+    requires state.count <= entries.length && count <= entries.length
+{
+    match count > 0u64 {
+        true -> entries[count - 1u64],
+        false -> 0u64
+    }
+}
+machine run_check(state: @mutable State, entries: @mutable [u64], flag: bool) -> u64 {
+    mutable local_n: u64 = state.count;
+    transition state.count > entries.length || local_n > entries.length {
+        true -> 0u64,
+        _ -> {
+            transition flag {
+                true -> sum_entries(state, @entries[..], local_n),
+                _ -> 1u64
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable s: State = State { count: 2u64 };
+    mutable arr: [u64; 3] = [10u64, 42u64, 99u64];
+    match run_check(@mutable s, @mutable arr[..], true) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

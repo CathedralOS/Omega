@@ -1,0 +1,18 @@
+data Prop { cases_left: [u8; 8]; }
+machine main() -> u8 { 42u8 }
+machine clear_slot(p: @mutable Prop, i: u64)
+    requires i < 8u64
+{
+    p.cases_left[i] = 0u8;
+}
+machine bad(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        _ -> {
+            clear_slot(p, i);
+            p.cases_left[i] - 1u8
+        }
+    }
+}

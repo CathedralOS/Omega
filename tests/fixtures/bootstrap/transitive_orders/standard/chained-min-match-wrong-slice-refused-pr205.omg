@@ -1,0 +1,29 @@
+
+const MAX_ENT: u64 = 1024u64;
+
+data St [copy] {
+    entry_count: u64;
+}
+
+machine find_cap(hashes: @[u64], entries: @[u64], count: u64) -> u64
+    requires count <= hashes.length && count <= entries.length
+{
+    count
+}
+
+machine ins(hashes: @mutable [u64], entries: @mutable [u64], other: @[u64], state: @mutable St) -> u64 {
+    let cap_pair: u64 = match hashes.length <= other.length {
+        true -> hashes.length,
+        false -> other.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count > entry_cap {
+        true -> 0u64,
+        false -> find_cap(@hashes[..], @entries[..], state.entry_count)
+    }
+}
+
+public machine main() -> u8 { 42u8 }

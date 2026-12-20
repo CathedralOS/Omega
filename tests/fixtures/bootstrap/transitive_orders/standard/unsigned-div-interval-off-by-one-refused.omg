@@ -1,0 +1,12 @@
+
+data Words [copy] { limbs: [u64; 16]; }
+machine bad_set(w: @mutable Words, bit: u64)
+requires bit <= 1024 terminates? {
+    let idx: u64 = bit / 64;
+    w.limbs[idx] = 1;
+}
+machine main() -> u8 terminates? {
+    mutable w: Words = Words { limbs: [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] };
+    bad_set(@mutable w, 0);
+    42
+}

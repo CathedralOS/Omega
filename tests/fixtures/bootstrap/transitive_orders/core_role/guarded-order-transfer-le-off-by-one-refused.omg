@@ -1,0 +1,8 @@
+data Counts [copy] { written: u64; }
+machine fill(buf: @[u64]) -> Counts ensures result.written <= buf.length { Counts { written: buf.length } }
+machine bad(buf: @[u64], i: u64) -> u64 {
+    let c: Counts = fill(buf);
+    let total: u64 = c.written;
+    match i <= total { true -> buf[i], false -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

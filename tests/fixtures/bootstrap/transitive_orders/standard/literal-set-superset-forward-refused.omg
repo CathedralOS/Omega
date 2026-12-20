@@ -1,0 +1,8 @@
+
+machine narrow(r: u8) -> u8
+    requires r == 2u8 || r == 10u8 || r == 16u8
+{ r }
+machine wide(r: u8) -> u8
+    requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8
+{ narrow(r) }
+machine main() -> u8 { wide(2u8) }

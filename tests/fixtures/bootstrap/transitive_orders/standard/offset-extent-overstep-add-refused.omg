@@ -1,0 +1,4 @@
+machine bad(bytes: @[u8], idx: u64, limit: u64) -> u64 requires idx <= limit, limit <= bytes.length - 2u64 {
+    match idx < limit { false -> 0u64, true -> idx + 4u64 }
+}
+machine main() -> u8 { 42u8 }

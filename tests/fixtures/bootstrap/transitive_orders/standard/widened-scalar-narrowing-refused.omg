@@ -1,0 +1,2 @@
+machine bad(a: u64, b: u32) -> u32 requires (a as u32) <= b { b }
+machine main() -> u8 { 42u8 }

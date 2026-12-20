@@ -1,0 +1,7 @@
+machine main() -> u8 { 42u8 }
+machine bad(x: i64, d: i64) -> i64 {
+    transition d == -1i64 {
+        true -> 0i64,
+        false -> x % d
+    }
+}

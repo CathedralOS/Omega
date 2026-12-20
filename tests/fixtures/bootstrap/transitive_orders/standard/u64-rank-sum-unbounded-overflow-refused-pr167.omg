@@ -1,0 +1,9 @@
+machine bad(a: u64, b: u64) -> u8
+    terminates by a + b
+{
+    match a > 0u64 {
+        true -> bad(a - 1u64, b),
+        false -> 42u8
+    }
+}
+public machine main() -> u8 { 42u8 }

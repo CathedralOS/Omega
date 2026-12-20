@@ -1,0 +1,14 @@
+
+data Upsert [copy] {
+    new_len: u64;
+    inserted: bool;
+}
+
+machine bad_upsert_exceeds(pairs: @[u64], len: u64) -> Upsert
+    requires len <= 1000u64, len + 2u64 <= pairs.length
+    ensures result.new_len <= len + 1u64
+{
+    Upsert { new_len: len + 2u64, inserted: true }
+}
+
+public machine main() -> u8 { 0u8 }

@@ -1,0 +1,10 @@
+machine walk_obs(visited: @mutable [u64], max_idx: u64) -> u64
+    requires max_idx <= visited.length * 32u64
+{ max_idx }
+machine bad_shl(visited: @mutable [u64]) -> u64
+    requires visited.length <= 16u64
+{
+    let max_idx: u64 = visited.length << 6u64;
+    walk_obs(visited, max_idx)
+}
+machine main() -> u8 { 0u8 }

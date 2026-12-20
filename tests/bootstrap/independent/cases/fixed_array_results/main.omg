@@ -1,0 +1,1020 @@
+use {compiler_cases}/buffer.omg as buf;
+use {compiler_cases}/runner.omg as run;
+use {compiler_cases}/sources.omg as src;
+use {compiler_cases}/wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Exercise owned array results across calls, state transfers and source files.
+machine step_single_exit(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> |run|::case_store_add_single_exit(move store, move encoder, case_name, source_text, 42i32)
+    }
+}
+
+machine step_single_refuse(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8],
+    status: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> |run|::case_store_add_single_refuse(move store, move encoder, case_name, source_text, status)
+    }
+}
+
+machine step_replace_refuse(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    base_src: @[u8],
+    needle: @[u8],
+    replacement: @[u8],
+    status: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+            match |buf|::buffer_open(4096u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as b_init } ->
+                    match |buf|::buffer_replace_all(base_src, needle, replacement, move b_init) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as rep_buf } -> {
+                            let res: |run|::StoreAndEncoderOutcome = finish_rep(@rep_buf, move store, move encoder, case_name, status);
+                            |buf|::buffer_close(move rep_buf);
+                            res
+                        }
+                    }
+            }
+    }
+
+    machine finish_rep(
+        rep_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8],
+        status: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@rep_buf.run);
+        transition rep_buf.length <= raw.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true -> |run|::case_store_add_single_refuse(move store, move encoder, case_name, @raw[0..rep_buf.length], status)
+        }
+    }
+}
+
+machine step_two_unit_case(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    main_src: @[u8],
+    part1_src: @[u8],
+    is_exit: bool,
+    code: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
+            mutable enc: |wire|::PacketEncoder = move encoder;
+            |wire|::encoder_reset(@mutable enc);
+            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                    match |wire|::encoder_add_unit(move e1, 0u32, main_src, "main.omg") {
+                        |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                        |wire|::AddRowOutcome::Ok { encoder as e2, index as _ } ->
+                            match |wire|::encoder_add_unit(move e2, 0u32, part1_src, "part1.omg") {
+                                |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                |wire|::AddRowOutcome::Ok { encoder as e3, index as _ } ->
+                                    match |wire|::encoder_encode(move e3, 0u32, "main") {
+                                        |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                        |wire|::EncodeOutcome::Ok { encoder as ready } -> {
+                                            let res: |run|::StoreAddOutcome = add_ready(@ready, move store, case_name, is_exit, code);
+                                            transition res {
+                                                |run|::StoreAddOutcome::Ok { store as ns } ->
+                                                    |run|::StoreAndEncoderOutcome::Ok { store: move ns, encoder: move ready },
+                                                |run|::StoreAddOutcome::Failed { store as kept_store } ->
+                                                    |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move ready }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine add_ready(
+        ready: @|wire|::PacketEncoder,
+        store: |run|::CaseStore,
+        case_name: @[u8],
+        is_exit: bool,
+        code: i32
+    ) -> |run|::StoreAddOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        transition ready.packet.length <= pkt_raw.length {
+            false -> |run|::StoreAddOutcome::Failed { store: move store },
+            true ->
+                match is_exit {
+                    true -> |run|::case_store_add_exit(move store, case_name, @pkt_raw[0..ready.packet.length], code),
+                    false -> |run|::case_store_add_refuse_status(move store, case_name, @pkt_raw[0..ready.packet.length], code)
+                }
+        }
+    }
+}
+
+machine add_block_words_case(
+    state: |run|::StoreAndEncoderOutcome,
+    blake_src: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
+            let hasher_sp: |src|::Span = |src|::declaration_span(blake_src, "public data Hasher {");
+            let read_pos: |buf|::FindOutcome = |buf|::bytes_find_from(blake_src, "machine read_le_u32_hasher(", 0u64);
+            let load_pos: |buf|::FindOutcome = |buf|::bytes_find_from(blake_src, "machine load_block_words_into(", 0u64);
+            transition hasher_sp.ok && hasher_sp.start <= hasher_sp.end && hasher_sp.end <= blake_src.length {
+                false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                true ->
+                    match read_pos {
+                        |buf|::FindOutcome::Missing -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                        |buf|::FindOutcome::Found { offset as f_start } ->
+                            match load_pos {
+                                |buf|::FindOutcome::Missing -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                                |buf|::FindOutcome::Found { offset as load_start } ->
+                                    match load_start <= blake_src.length {
+                                        false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                                        true ->
+                                            match |buf|::bytes_find_from(blake_src, "\n}", load_start) {
+                                                |buf|::FindOutcome::Missing ->
+                                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                                                |buf|::FindOutcome::Found { offset as close_off } ->
+                                                    match blake_src.length >= 2u64 && close_off <= blake_src.length - 2u64 {
+                                                        false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                                                        true -> {
+                                                            let f_end: u64 = close_off + 2u64;
+                                                            transition f_start <= f_end && f_end <= blake_src.length {
+                                                                false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                                                                true ->
+                                                                    match |buf|::buffer_open(16384u64) {
+                                                                        |buf|::BufferOpenOutcome::Failed ->
+                                                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                                                                        |buf|::BufferOpenOutcome::Ok { buffer as b_init } ->
+                                                                            match build_block_src(
+                                                                                    move b_init,
+                                                                                    @blake_src[hasher_sp.start..hasher_sp.end],
+                                                                                    @blake_src[f_start..f_end]
+                                                                                ) {
+                                                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                                                    |buf|::buffer_close(move kept_buffer);
+                                                                                    |run|::StoreAndEncoderOutcome::Failed {
+                                                                                        store: move store,
+                                                                                        encoder: move encoder
+                                                                                    }
+                                                                                },
+                                                                                |buf|::BufferGrowOutcome::Ok { buffer as bw_buf } -> {
+                                                                                    let done: |run|::StoreAndEncoderOutcome = submit_bw(
+                                                                                        @bw_buf,
+                                                                                        move store,
+                                                                                        move encoder
+                                                                                    );
+                                                                                    |buf|::buffer_close(move bw_buf);
+                                                                                    done
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine push_inits(
+        output: |buf|::ByteBuffer,
+        index: u64
+    ) -> |buf|::BufferGrowOutcome
+        requires index <= 64u64
+        terminates by 64u64 - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < 64u64 {
+            false -> |buf|::buffer_push_slice(move output, "\n    let words: [u32; 16] = load_block_words(@h);\n    match "),
+            true ->
+                match index > 0u64 {
+                    true ->
+                        match |buf|::buffer_push_byte(move output, 32u8) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> push_one_init(move b1, index)
+                        },
+                    false -> push_one_init(move output, index)
+                }
+        }
+    }
+
+    machine push_one_init(
+        output: |buf|::ByteBuffer,
+        index: u64
+    ) -> |buf|::BufferGrowOutcome
+        requires index < 64u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buf|::buffer_push_slice(move output, "h.block[") {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                match |buf|::buffer_push_u64_decimal(move b2, index) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as b3 } ->
+                        match |buf|::buffer_push_slice(move b3, "] = ") {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as b4 } ->
+                                match |buf|::buffer_push_u64_decimal(move b4, index) {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as b5 } ->
+                                        match |buf|::buffer_push_slice(move b5, "u8;") {
+                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                            |buf|::BufferGrowOutcome::Ok { buffer as b6 } -> push_inits(move b6, index + 1u64)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine push_word_checks(
+        output: |buf|::ByteBuffer,
+        word_idx: u64
+    ) -> |buf|::BufferGrowOutcome
+        requires word_idx <= 16u64
+        terminates by 16u64 - word_idx
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition word_idx < 16u64 {
+            false -> |buf|::buffer_push_slice(move output, " { true -> 42, _ -> 7 }\n}\n"),
+            true -> {
+                let b0: u64 = word_idx * 4u64;
+                let expected_word: u64 = b0 + ((b0 + 1u64) * 256u64) + ((b0 + 2u64) * 65536u64) + ((b0 + 3u64) * 16777216u64);
+                let pfx: @[u8] = match word_idx > 0u64 {
+                    true -> " && words[",
+                    false -> "words["
+                };
+                match |buf|::buffer_push_slice(move output, pfx) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                        match |buf|::buffer_push_u64_decimal(move b1, word_idx) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                                match |buf|::buffer_push_slice(move b2, "] == ") {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as b3 } ->
+                                        match |buf|::buffer_push_u64_decimal(move b3, expected_word) {
+                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                            |buf|::BufferGrowOutcome::Ok { buffer as b4 } ->
+                                                match |buf|::buffer_push_slice(move b4, "u32") {
+                                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                        |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                    |buf|::BufferGrowOutcome::Ok { buffer as b5 } -> push_word_checks(move b5, word_idx + 1u64)
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine build_block_src(
+        output: |buf|::ByteBuffer,
+        hasher_src: @[u8],
+        fn_src: @[u8]
+    ) -> |buf|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buf|::buffer_push_two(move output, "const BLOCK_LEN: u64 = 64u64;\n", hasher_src) {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                match |buf|::buffer_push_byte(move b1, 10u8) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                        match |buf|::buffer_push_two(
+                                move b2,
+                                fn_src,
+                                "\nmachine load_block_words(hasher: @Hasher) -> [u32; 16] {\n    mutable out: [u32; 16];\n    load_block_words_into(hasher, @mutable out);\n    out\n}\nmachine main() -> u8 {\n    mutable h: Hasher;\n    "
+                            ) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as b3 } ->
+                                match push_inits(move b3, 0u64) {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as b4 } -> push_word_checks(move b4, 0u64)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine submit_bw(
+        bw_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@bw_buf.run);
+        transition bw_buf.length <= raw.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true -> |run|::case_store_add_single_exit(move store, move encoder, "production-blake3-block-words", @raw[0..bw_buf.length], 42i32)
+        }
+    }
+}
+
+machine add_per_file_result(
+    state: |run|::StoreAndEncoderOutcome,
+    caller_src: @[u8],
+    provider_src: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+            match |buf|::buffer_open(294912u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as u0_init } ->
+                    match |buf|::buffer_push_slice(move u0_init, caller_src) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as u0_a } ->
+                            match |src|::push_constant_chain(0u64, 250u64, move u0_a) {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |buf|::buffer_close(move kept_buffer);
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as u0_b } ->
+                                    match |buf|::buffer_push_repeat(move u0_b, 32u8, 262144u64) {
+                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                            |buf|::buffer_close(move kept_buffer);
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                        },
+                                        |buf|::BufferGrowOutcome::Ok { buffer as u0_buf } ->
+                                            match |buf|::buffer_open(32768u64) {
+                                                |buf|::BufferOpenOutcome::Failed -> {
+                                                    |buf|::buffer_close(move u0_buf);
+                                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                },
+                                                |buf|::BufferOpenOutcome::Ok { buffer as u1_init } ->
+                                                    match |buf|::buffer_push_slice(move u1_init, provider_src) {
+                                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                            |buf|::buffer_close(move kept_buffer);
+                                                            |buf|::buffer_close(move u0_buf);
+                                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                        },
+                                                        |buf|::BufferGrowOutcome::Ok { buffer as u1_a } ->
+                                                            match |src|::push_constant_chain(250u64, 250u64, move u1_a) {
+                                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                                    |buf|::buffer_close(move kept_buffer);
+                                                                    |buf|::buffer_close(move u0_buf);
+                                                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                                },
+                                                                |buf|::BufferGrowOutcome::Ok { buffer as u1_buf } -> {
+                                                                    let out: |run|::StoreAndEncoderOutcome = finish_per_file(
+                                                                        @u0_buf,
+                                                                        @u1_buf,
+                                                                        move store,
+                                                                        move encoder
+                                                                    );
+                                                                    |buf|::buffer_close(move u0_buf);
+                                                                    |buf|::buffer_close(move u1_buf);
+                                                                    out
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine finish_per_file(
+        u0_buf: @|buf|::ByteBuffer,
+        u1_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let r0: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@u0_buf.run);
+        let r1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@u1_buf.run);
+        transition u0_buf.length <= r0.length && u1_buf.length <= r1.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true ->
+                step_two_unit_case(
+                    |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder },
+                    "per-file-result",
+                    @r0[0..u0_buf.length],
+                    @r1[0..u1_buf.length],
+                    true,
+                    42i32
+                )
+        }
+    }
+}
+
+machine populate_all(
+    blake_src: @[u8],
+    store: |run|::CaseStore,
+    encoder: |wire|::PacketEncoder
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let pairs: @[u8] = "\nmachine pair(value: u8) -> [u8; 2] { [value, value] }\nmachine choose(first: [u8; 2], second: [u8; 2]) -> u8 {\n    match first[0] == first[1] && second[1] == 7 { true -> first[0], _ -> 0 }\n}\nmachine main() -> u8 { choose(pair(42), pair(7)) }\n";
+    let transfer: @[u8] = "\nmachine pair(input: [u8; 2]) -> [u8; 2] {\n    transition { _ -> forward(input) }\n    machine forward(result: [u8; 2]) -> [u8; 2] { result }\n}\nmachine main() -> u8 {\n    let result: [u8; 2] = pair([7, 42]);\n    result[1]\n}\n";
+    let provider: @[u8] = "public machine pair(value: u8) -> [u8; 2] { [value, 7] }";
+    let caller: @[u8] = "\nuse part1.omg;\nmachine main() -> u8 {\n    let result: [u8; 2] = |part1|::pair(42);\n    result[0]\n}\n";
+    let record_src: @[u8] = "\ndata Row [copy] { value: u8; }\nmachine rows() -> [Row; 2] { [Row { value: 7 }, Row { value: 42 }] }\nmachine main() -> u8 { let result: [Row; 2] = rows(); result[1].value }\n";
+    let disjunctive_field_ok: @[u8] = "\ndata Summary [copy] {\n    ok: bool;\n    owned_count: u64;\n    required_bytes: u64;\n}\nmachine need_reg(reg: u8) -> u8\n    requires reg < 32u8\n{ reg + 35u8 }\nmachine check_summary(summary: Summary, reg: u8, cap: u64) -> u8 {\n    let fits: bool = summary.owned_count < 2u64 || (reg < 32u8 && summary.required_bytes <= cap);\n    transition !summary.ok || !fits {\n        true -> 0u8,\n        false -> {\n            match {\n                summary.owned_count == 0u64 -> 1u8,\n                summary.owned_count == 1u64 -> 2u8,\n                _ -> need_reg(reg)\n            }\n        }\n    }\n}\nmachine main() -> u8 {\n    check_summary(Summary { ok: true, owned_count: 2u64, required_bytes: 8u64 }, 7u8, 16u64)\n}\n";
+    let sum_sub_shifted_ok: @[u8] = "\nconst MAX_I: u64 = 16u64;\ndata Prog { slots: [u8; 16]; }\ndata Fuse [copy] { new_len: u64; }\nmachine write_last(block_start: u64, block_len: u64, fused: Fuse, prog: @mutable Prog) -> u8\n    requires block_start <= MAX_I && block_len <= MAX_I - block_start\n{\n    transition fused.new_len <= block_len && fused.new_len > 0u64 {\n        true -> {\n            let offset: u64 = fused.new_len - 1u64;\n            prog.slots[block_start + offset] = 42u8;\n            prog.slots[block_start + offset]\n        },\n        false -> 0u8\n    }\n}\nmachine main() -> u8 {\n    mutable p: Prog;\n    write_last(12u64, 4u64, Fuse { new_len: 4u64 }, @mutable p)\n}\n";
+    let mixed_u8_sum_ok: @[u8] = "\ndata St [copy] { flt_idx: u8; loc_len: u64; }\nmachine outer(st: St, members: u8) -> u8 {\n    transition members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members {\n        true -> place_hfa(members, st),\n        _ -> 0u8\n    }\n    machine place_hfa(members: u8, st: St) -> u8\n        requires members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members\n    {\n        st.flt_idx + members\n    }\n}\nmachine main() -> u8 {\n    match outer(St { flt_idx: 6u8, loc_len: 0u64 }, 2u8) == 8u8 { true -> 42u8, _ -> 1u8 }\n}\n";
+    let assigned_place_ok: @[u8] = "\ndata Table [copy] { next_id: u64; other: u64; }\nmachine bump(tbl: @mutable Table) {\n    tbl.next_id = 18446744073709551615u64;\n}\nmachine push_twice(tbl: @mutable Table, alloc_page: bool) -> u64 {\n    match tbl.next_id < 18446744073709551610u64 {\n        false -> 0u64,\n        _ -> {\n            let first: u64 = tbl.next_id;\n            tbl.next_id = first + 1u64;\n            tbl.other = 7u64;\n            match alloc_page {\n                true -> {\n                    let second: u64 = tbl.next_id;\n                    tbl.next_id = second + 1u64;\n                    tbl.next_id\n                },\n                _ -> tbl.next_id\n            }\n        }\n    }\n}\nmachine main() -> u8 {\n    mutable t: Table = Table { next_id: 40u64, other: 0u64 };\n    match push_twice(@mutable t, true) == 42u64 { true -> 42u8, _ -> 1u8 }\n}\n";
+    let guard_arith_monotone_ok: @[u8] = "\ndata Span [copy] { start: u64; end: u64; }\nmachine need_strict(a: u64, b: u64) -> u64 requires a < b { b - a }\nmachine trailing_sub(span: Span, byte_count: u64) -> u64 {\n    match span.start < span.end && byte_count < span.end - span.start {\n        true -> need_strict(byte_count, span.end),\n        _ -> 0u64\n    }\n}\nmachine local_avail(span: Span, byte_count: u64) -> u64 {\n    match span.start <= span.end {\n        false -> 0u64,\n        true -> {\n            let avail: u64 = span.end - span.start;\n            match byte_count <= avail {\n                true -> span.end - byte_count,\n                _ -> 0u64\n            }\n        }\n    }\n}\nmachine add_monotone(a: u64, b: u64, c: u64) -> u64 {\n    match a < 1000u64 && b < 1000u64 && a + b < c {\n        true -> need_strict(a, c),\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 {\n    let s: Span = Span { start: 10u64, end: 50u64 };\n    let r1: u64 = trailing_sub(s, 8u64);\n    let r2: u64 = local_avail(s, 8u64);\n    let r3: u64 = add_monotone(8u64, 5u64, 50u64);\n    match r1 == 42u64 && r2 == 42u64 && r3 == 42u64 { true -> 42u8, _ -> 1u8 }\n}\n";
+    let projected_read_ceiling_ok: @[u8] = "\ndata Body [copy] { def_count: u64; }\nmachine consume_body(body: @Body, dc: u64) -> u64 requires dc <= 16u64 { dc + dc }\nmachine check_body(bodies: @[Body], slot: u64) -> u64 requires slot < bodies.length {\n    match bodies[slot].def_count > 16u64 {\n        true -> 0u64,\n        _ -> consume_body(@bodies[slot], bodies[slot].def_count)\n    }\n}\nmachine main() -> u8 {\n    let arr: [Body; 2] = [Body { def_count: 21u64 }, Body { def_count: 10u64 }];\n    match check_body(@arr[..], 1u64) == 20u64 && check_body(@arr[..], 0u64) == 0u64 {\n        true -> 42u8,\n        _ -> 1u8\n    }\n}\n";
+    let sat_sub_match_ceiling_ok: @[u8] = "\nmachine accept_params(shapes: @[u64]) -> u64 requires shapes.length <= 536870919u64 { shapes.length }\nmachine check_bool_match(params: @[u64]) -> u64 {\n    let n: u64 = params.length;\n    let stack_slots: u64 = match n > 8u64 {\n        true -> n - 8u64,\n        false -> 0u64\n    };\n    transition {\n        stack_slots > 536870911u64 -> 0u64,\n        _ -> accept_params(params)\n    }\n}\nmachine check_guarded_match(params: @[u64]) -> u64 {\n    let n: u64 = params.length;\n    let stack_slots: u64 = match {\n        n > 8u64 -> n - 8u64,\n        _ -> 0u64\n    };\n    transition {\n        stack_slots > 536870911u64 -> 0u64,\n        _ -> accept_params(params)\n    }\n}\nmachine main() -> u8 {\n    let a: [u64; 3] = [1u64, 2u64, 3u64];\n    match check_bool_match(@a[..]) == 3u64 && check_guarded_match(@a[..]) == 3u64 {\n        true -> 42u8,\n        _ -> 1u8\n    }\n}\n";
+
+    let s00: |run|::StoreAndEncoderOutcome = |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder };
+    let s01: |run|::StoreAndEncoderOutcome = add_block_words_case(move s00, blake_src);
+    let s02: |run|::StoreAndEncoderOutcome = step_single_exit(move s01, "two-live-call-results", pairs);
+    let s03: |run|::StoreAndEncoderOutcome = step_single_exit(move s02, "transfer", transfer);
+    let s04: |run|::StoreAndEncoderOutcome = step_single_exit(move s03, "copy-records", record_src);
+    let s05: |run|::StoreAndEncoderOutcome = step_two_unit_case(move s04, "cross-file-result", caller, provider, true, 42i32);
+    let s06: |run|::StoreAndEncoderOutcome = add_per_file_result(move s05, caller, provider);
+    let s07: |run|::StoreAndEncoderOutcome = step_single_exit(move s06, "disjunctive-field-exclusion", disjunctive_field_ok);
+    let s08: |run|::StoreAndEncoderOutcome = step_single_exit(move s07, "sum-sub-const-shifted-index", sum_sub_shifted_ok);
+    let s09: |run|::StoreAndEncoderOutcome = step_single_exit(move s08, "mixed-field-u8-sum-ceiling", mixed_u8_sum_ok);
+    let s10: |run|::StoreAndEncoderOutcome = step_single_exit(move s09, "assigned-place-double-increment", assigned_place_ok);
+    let s11: |run|::StoreAndEncoderOutcome = step_single_exit(move s10, "guard-arith-monotone-order", guard_arith_monotone_ok);
+    let s12: |run|::StoreAndEncoderOutcome = step_single_exit(move s11, "projected-read-ceiling", projected_read_ceiling_ok);
+    let s13: |run|::StoreAndEncoderOutcome = step_single_exit(move s12, "sat-sub-match-ceiling", sat_sub_match_ceiling_ok);
+
+    let s14: |run|::StoreAndEncoderOutcome = step_two_unit_case(
+        move s13,
+        "wrong-extent",
+        caller,
+        "public machine pair(value: u8) -> [u8; 3] { [value, 7, 7] }",
+        false,
+        1i32
+    );
+    let s15: |run|::StoreAndEncoderOutcome = step_two_unit_case(
+        move s14,
+        "wrong-element",
+        caller,
+        "public machine pair(value: u32) -> [u32; 2] { [value, 7] }",
+        false,
+        1i32
+    );
+    let s16: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s15,
+        "wrong-transfer",
+        transfer,
+        "forward(result: [u8; 2]) -> [u8; 2] { result }",
+        "forward(result: [u8; 2]) -> [u8; 1] { [7] }",
+        1i32
+    );
+    let s17: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s16,
+        "disjunctive-field-exclusion-missing-one",
+        disjunctive_field_ok,
+        "summary.owned_count == 1u64 -> 2u8,\n",
+        "",
+        2i32
+    );
+    let s18: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s17,
+        "sum-sub-const-no-subtract",
+        sum_sub_shifted_ok,
+        "prog.slots[block_start + offset] = 42u8;\n            prog.slots[block_start + offset]",
+        "prog.slots[block_start + fused.new_len] = 42u8;\n            prog.slots[block_start + offset]",
+        2i32
+    );
+    let s19: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s18,
+        "mixed-field-u8-sum-ceiling-weak-guard",
+        mixed_u8_sum_ok,
+        "transition members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members {",
+        "transition members >= 1u8 && members <= 2u8 && st.flt_idx <= 9u8 && (9u8 - st.flt_idx) >= members {",
+        2i32
+    );
+    let s20: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s19,
+        "assigned-place-overflow-second-step",
+        assigned_place_ok,
+        "match tbl.next_id < 18446744073709551610u64 {",
+        "match tbl.next_id < 18446744073709551615u64 {",
+        2i32
+    );
+    let s21: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s20,
+        "assigned-place-intervening-mutating-call",
+        assigned_place_ok,
+        "tbl.other = 7u64;",
+        "bump(@mutable tbl);",
+        2i32
+    );
+    let s22: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s21,
+        "assigned-place-across-join",
+        "\ndata Table [copy] { next_id: u64; }\nmachine push_after_join(tbl: @mutable Table, flag: bool) -> u64 {\n    match flag {\n        true -> { tbl.next_id = 10u64; },\n        _ -> {}\n    };\n    let v: u64 = tbl.next_id;\n    tbl.next_id = v + 1u64;\n    tbl.next_id\n}\nmachine main() -> u8 {\n    mutable t: Table = Table { next_id: 0u64 };\n    match push_after_join(@mutable t, true) == 11u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    let s23: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s22,
+        "assigned-place-sibling-arm",
+        "\ndata Table [copy] { next_id: u64; }\nmachine push_sibling(tbl: @mutable Table, flag: bool) -> u64 {\n    match flag {\n        true -> { tbl.next_id = 10u64; 10u64 },\n        false -> {\n            let v: u64 = tbl.next_id;\n            tbl.next_id = v + 1u64;\n            tbl.next_id\n        }\n    }\n}\nmachine main() -> u8 {\n    mutable t: Table = Table { next_id: 0u64 };\n    match push_sibling(@mutable t, false) == 1u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    let s24: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s23,
+        "guard-arith-wrong-field",
+        guard_arith_monotone_ok,
+        "true -> need_strict(byte_count, span.end),",
+        "true -> need_strict(byte_count, span.start),",
+        2i32
+    );
+    let s25: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s24,
+        "guard-arith-nonstrict-for-strict",
+        "\ndata Span [copy] { start: u64; end: u64; }\nmachine need_strict(a: u64, b: u64) -> u64 requires a < b { b - a }\nmachine bad_strict(span: Span, byte_count: u64) -> u64 {\n    match span.start <= span.end && byte_count <= span.end - span.start {\n        true -> need_strict(byte_count, span.end),\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 {\n    match bad_strict(Span { start: 0u64, end: 10u64 }, 10u64) == 0u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    let s26: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s25,
+        "guard-arith-wrapping-add",
+        "\nmachine bad_wrap(a: u64, b: u64, c: u64) -> u64 {\n    match a +% b <= c {\n        true -> c - a,\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 {\n    match bad_wrap(10u64, 1u64, 12u64) == 2u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    let s27: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s26,
+        "guard-arith-mutated-before-sub",
+        "\ndata Span [copy] { start: u64; end: u64; }\nmachine bad_mut(span: @mutable Span, byte_count: u64) -> u64 {\n    match span.start < span.end && byte_count < span.end - span.start {\n        true -> {\n            span.end = 0u64;\n            span.end - byte_count\n        },\n        _ -> 0u64\n    }\n}\nmachine main() -> u8 {\n    mutable s: Span = Span { start: 10u64, end: 50u64 };\n    match bad_mut(@mutable s, 8u64) == 0u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    let s28: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s27,
+        "projected-read-wrong-slice",
+        "\ndata Body [copy] { def_count: u64; }\nmachine consume_body(dc: u64) -> u64 requires dc <= 16u64 { dc }\nmachine check_body(bodies: @[Body], other: @[Body], slot: u64) -> u64\n    requires slot < bodies.length && slot < other.length\n{\n    match other[slot].def_count > 16u64 {\n        true -> 0u64,\n        _ -> consume_body(bodies[slot].def_count)\n    }\n}\nmachine main() -> u8 {\n    let a: [Body; 1] = [Body { def_count: 99u64 }];\n    let b: [Body; 1] = [Body { def_count: 4u64 }];\n    match check_body(@a[..], @b[..], 0u64) == 99u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    let s29: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s28,
+        "projected-read-mutated-index",
+        "\ndata Body [copy] { def_count: u64; }\nmachine consume_body(dc: u64) -> u64 requires dc <= 16u64 { dc }\nmachine check_body(bodies: @[Body]) -> u64 requires bodies.length >= 2u64 {\n    mutable slot: u64 = 0u64;\n    match bodies[slot].def_count > 16u64 {\n        true -> 0u64,\n        _ -> {\n            slot = 1u64;\n            consume_body(bodies[slot].def_count)\n        }\n    }\n}\nmachine main() -> u8 {\n    let a: [Body; 2] = [Body { def_count: 4u64 }, Body { def_count: 99u64 }];\n    match check_body(@a[..]) == 99u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    let s30: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s29,
+        "projected-read-mutated-slice",
+        "\ndata Body [copy] { def_count: u64; }\nmachine consume_body(dc: u64) -> u64 requires dc <= 16u64 { dc }\nmachine check_body(bodies: @mutable [Body], slot: u64) -> u64 requires slot < bodies.length {\n    match bodies[slot].def_count > 16u64 {\n        true -> 0u64,\n        _ -> {\n            bodies[slot].def_count = 99u64;\n            consume_body(bodies[slot].def_count)\n        }\n    }\n}\nmachine main() -> u8 {\n    mutable a: [Body; 1] = [Body { def_count: 4u64 }];\n    match check_body(@mutable a[..], 0u64) == 99u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    let s31: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s30,
+        "projected-read-loose-guard",
+        projected_read_ceiling_ok,
+        "bodies[slot].def_count > 16u64",
+        "bodies[slot].def_count > 17u64",
+        2i32
+    );
+    let s32: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s31,
+        "sat-sub-match-tight-cap",
+        sat_sub_match_ceiling_ok,
+        "requires shapes.length <= 536870919u64",
+        "requires shapes.length <= 536870918u64",
+        2i32
+    );
+    let s33: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s32,
+        "sat-sub-match-unguarded-fallback",
+        "\nmachine accept_params(shapes: @[u64]) -> u64 requires shapes.length <= 536870919u64 { shapes.length }\nmachine check_bad(params: @[u64], flag: bool) -> u64 {\n    let n: u64 = params.length;\n    let stack_slots: u64 = match flag && n > 8u64 {\n        true -> n - 8u64,\n        false -> 0u64\n    };\n    transition {\n        stack_slots > 536870911u64 -> 0u64,\n        _ -> accept_params(params)\n    }\n}\nmachine main() -> u8 {\n    let a: [u64; 3] = [1u64, 2u64, 3u64];\n    match check_bad(@a[..], false) == 3u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    let s34: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s33,
+        "sat-sub-match-mutated-var",
+        "\nmachine accept_u64(v: u64) -> u64 requires v <= 20u64 { v }\nmachine check_bad(init: u64) -> u64 {\n    mutable x: u64 = init;\n    let s: u64 = match x > 8u64 {\n        true -> x - 8u64,\n        false -> 0u64\n    };\n    x = 100u64;\n    transition {\n        s > 12u64 -> 0u64,\n        _ -> accept_u64(x)\n    }\n}\nmachine main() -> u8 {\n    match check_bad(5u64) == 100u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+        2i32
+    );
+    populate_extra_cases(move s34)
+
+    machine populate_extra_cases(
+        initial_state: |run|::StoreAndEncoderOutcome
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let exit_not_equal_ok: @[u8] = "\ndata Input [copy] { function_count: u64; }\ndata Out [copy] { function_count: u64; }\nmachine helper(x: u64) -> u8 { match x == 0u64 { true -> 0u8, _ -> 1u8 } }\nmachine seal(input: @Input, out: @mutable Out) -> u8\n    requires input.function_count <= 16u64\n    ensures result != 0u8 || out.function_count <= 16u64\n{\n    let status: u8 = helper(input.function_count);\n    transition status == 0u8 {\n        true -> {\n            out.function_count = input.function_count;\n            0u8\n        },\n        _ -> status\n    }\n}\nmachine not_three(x: u8) -> u8\n    ensures result != 3u8\n{\n    transition x == 3u8 {\n        true -> 4u8,\n        _ -> x\n    }\n}\nmachine main() -> u8 {\n    let i0: Input = Input { function_count: 0u64 };\n    let i1: Input = Input { function_count: 9u64 };\n    mutable out: Out = Out { function_count: 99u64 };\n    let r0: u8 = seal(@i0, @mutable out);\n    let r1: u8 = seal(@i1, @mutable out);\n    let r2: u8 = not_three(3u8);\n    let r3: u8 = not_three(7u8);\n    match r0 == 0u8 && out.function_count == 0u64 && r1 == 1u8 && r2 == 4u8 && r3 == 7u8 {\n        true -> 42u8,\n        _ -> 1u8\n    }\n}\n";
+        let result_field_diff_slice_ok: @[u8] = "\ndata Meta [copy] { type_count: u64; dense_count: u64; }\nmachine extend_meta(meta: Meta, total_len: u64, next_dense: u64, sparse: @[u64]) -> Meta\n    requires meta.dense_count <= meta.type_count\n    requires meta.type_count - meta.dense_count <= sparse.length\n    ensures result.dense_count <= result.type_count\n    ensures result.type_count - result.dense_count <= sparse.length\n{\n    let capacity_available: bool = next_dense <= total_len && total_len - next_dense <= sparse.length;\n    match capacity_available {\n        false -> Meta { type_count: meta.type_count, dense_count: meta.dense_count },\n        true -> Meta { type_count: total_len, dense_count: next_dense }\n    }\n}\nmachine main() -> u8 {\n    let sp: [u64; 4] = [1u64, 2u64, 3u64, 4u64];\n    let s: @[u64] = @sp[..];\n    let m0: Meta = Meta { type_count: 5u64, dense_count: 3u64 };\n    match m0.dense_count <= m0.type_count && m0.type_count - m0.dense_count <= s.length {\n        true -> {\n            let r1: Meta = extend_meta(m0, 10u64, 7u64, s);\n            let r2: Meta = extend_meta(m0, 20u64, 2u64, s);\n            match r1.type_count == 10u64 && r1.dense_count == 7u64 && r2.type_count == 5u64 && r2.dense_count == 3u64 {\n                true -> 42u8,\n                _ -> 1u8\n            }\n        },\n        _ -> 1u8\n    }\n}\n";
+        let result_field_diff_wrong_slice_bad: @[u8] = "\ndata Meta [copy] { type_count: u64; dense_count: u64; }\nmachine extend_bad(meta: Meta, total_len: u64, next_dense: u64, sparse: @[u64], other: @[u64]) -> Meta\n    requires meta.dense_count <= meta.type_count\n    requires meta.type_count - meta.dense_count <= sparse.length\n    ensures result.type_count - result.dense_count <= sparse.length\n{\n    let ok: bool = next_dense <= total_len && total_len - next_dense <= other.length;\n    match ok {\n        false -> Meta { type_count: meta.type_count, dense_count: meta.dense_count },\n        true -> Meta { type_count: total_len, dense_count: next_dense }\n    }\n}\nmachine main() -> u8 {\n    let sp: [u64; 1] = [1u64];\n    let ot: [u64; 4] = [1u64, 2u64, 3u64, 4u64];\n    let s: @[u64] = @sp[..];\n    let m0: Meta = Meta { type_count: 1u64, dense_count: 1u64 };\n    match m0.dense_count <= m0.type_count && m0.type_count - m0.dense_count <= s.length {\n        true -> {\n            let r: Meta = extend_bad(m0, 5u64, 1u64, s, @ot[..]);\n            match r.type_count == 5u64 { true -> 42u8, _ -> 1u8 }\n        },\n        _ -> 1u8\n    }\n}\n";
+        let equation_add_const_slice_ok: @[u8] = "\nmachine record_next(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64\n    requires i <= fs.length && seen_len <= seen.length\n{ seen_len }\nmachine walk(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64\n    requires i <= fs.length && fs.length <= 32u64 && seen_len <= seen.length && seen.length == 33u64 && seen_len == i + 1u64\n{\n    transition i < fs.length {\n        true -> {\n            seen[seen_len] = fs[i];\n            record_next(fs, i + 1u64, seen, seen_len + 1u64)\n        },\n        _ -> seen_len\n    }\n}\nmachine main() -> u8 {\n    let fs: [u64; 3] = [10u64, 20u64, 30u64];\n    mutable seen: [u64; 33] = [\n        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,\n        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,\n        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64\n    ];\n    let count: u64 = walk(@fs[..], 0u64, @mutable seen[..], 1u64);\n    match count == 2u64 && seen[1] == 10u64 { true -> 42u8, _ -> 1u8 }\n}\n";
+        let equation_add_const_missing_guard_bad: @[u8] = "\nmachine bad_walk(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64\n    requires i <= fs.length && fs.length <= 32u64 && seen_len <= seen.length && seen.length == 33u64 && seen_len == i + 1u64\n{\n    seen[seen_len] = 1u64;\n    seen_len\n}\nmachine main() -> u8 {\n    let fs: [u64; 3] = [1u64, 2u64, 3u64];\n    mutable seen: [u64; 33] = [\n        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,\n        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,\n        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64\n    ];\n    match bad_walk(@fs[..], 0u64, @mutable seen[..], 1u64) == 1u64 { true -> 42u8, _ -> 1u8 }\n}\n";
+        let zero_local_record_ok: @[u8] = "\ndata Header {\n    count: u64;\n    limit: u64;\n    tag: u64;\n}\nmachine check_header(input: @Header) -> u8\n    requires input.count <= 16u64 && input.limit <= 32u64\n{\n    match input.count == 0u64 && input.limit == 0u64 && input.tag == 7u64 {\n        true -> 42u8,\n        _ -> 1u8\n    }\n}\nmachine main() -> u8 {\n    mutable empty_in: Header;\n    empty_in.tag = 7u64;\n    check_header(@empty_in)\n}\n";
+        let zero_local_record_mutated_call_bad: @[u8] = "\ndata Header {\n    count: u64;\n    limit: u64;\n    tag: u64;\n}\nmachine clobber(h: @mutable Header) {\n    h.count = 99u64;\n}\nmachine check_header(input: @Header) -> u8\n    requires input.count <= 16u64 && input.limit <= 32u64\n{ 42u8 }\nmachine main() -> u8 {\n    mutable empty_in: Header;\n    clobber(@mutable empty_in);\n    check_header(@empty_in)\n}\n";
+        let zero_local_record_positive_min_bad: @[u8] = "\ndata Header {\n    count: u64;\n    limit: u64;\n}\nmachine check_pos(input: @Header) -> u8\n    requires input.count >= 1u64\n{ 42u8 }\nmachine main() -> u8 {\n    mutable empty_in: Header;\n    check_pos(@empty_in)\n}\n";
+        let call_upper_ne_slice_ok: @[u8] = "\ndata Meta {\n    type_count: u64;\n    other_count: u64;\n}\nmachine find_index(count: u64, target: u64) -> u64\n    ensures result <= count\n{\n    transition target < count {\n        true -> target,\n        _ -> count\n    }\n}\nmachine query(meta: Meta, flags: @[bool], target: u64) -> u8\n    requires meta.type_count <= flags.length\n{\n    let index: u64 = find_index(meta.type_count, target);\n    transition {\n        index == meta.type_count -> 1u8,\n        flags[index] -> 42u8,\n        _ -> 2u8\n    }\n}\nmachine main() -> u8 {\n    let flags: [bool; 3] = [false, true, false];\n    let meta: Meta = Meta { type_count: 3u64, other_count: 2u64 };\n    query(meta, @flags[..], 1u64)\n}\n";
+        let equation_inc_shift_ok: @[u8] = "\nmachine walk_rec(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64\n    requires i <= fs.length && fs.length <= 32u64 && seen_len <= seen.length && seen.length == 33u64 && seen_len == i + 1u64\n    terminates by fs.length - i\n{\n    transition i < fs.length {\n        true -> {\n            seen[seen_len] = fs[i];\n            walk_rec(fs, i + 1u64, seen, seen_len + 1u64)\n        },\n        _ -> seen_len\n    }\n}\nmachine main() -> u8 {\n    let fs: [u64; 3] = [10u64, 20u64, 30u64];\n    mutable seen: [u64; 33];\n    let total: u64 = walk_rec(@fs[..], 0u64, @mutable seen[..], 1u64);\n    match total == 4u64 && seen[1] == 10u64 && seen[2] == 20u64 && seen[3] == 30u64 {\n        true -> 42u8,\n        _ -> 1u8\n    }\n}\n";
+        let equation_inc_mutated_lhs_bad: @[u8] = "\nmachine walk_rec(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64\n    requires i <= fs.length && fs.length <= 32u64 && seen_len <= seen.length && seen.length == 33u64 && seen_len == i + 1u64\n    terminates by fs.length - i\n{\n    transition i < fs.length {\n        true -> {\n            mutable cur: u64 = seen_len;\n            cur = 0u64;\n            walk_rec(fs, i + 1u64, seen, cur + 1u64)\n        },\n        _ -> seen_len\n    }\n}\nmachine main() -> u8 {\n    let fs: [u64; 3] = [10u64, 20u64, 30u64];\n    mutable seen: [u64; 33];\n    match walk_rec(@fs[..], 0u64, @mutable seen[..], 1u64) == 4u64 { true -> 42u8, _ -> 1u8 }\n}\n";
+        let signed_neg_add_pos_ok: @[u8] = "\nmachine abs_m1_if_neg(v: i64) -> u64 {\n    match v < 0i64 {\n        true -> {\n            let neg_m1: i64 = -(v + 1i64);\n            neg_m1 as u64\n        },\n        false -> v as u64\n    }\n}\nmachine main() -> u8 {\n    let min_i64: i64 = -9223372036854775807i64 - 1i64;\n    let a: u64 = abs_m1_if_neg(min_i64);\n    let b: u64 = abs_m1_if_neg(-5i64);\n    let c: u64 = abs_m1_if_neg(7i64);\n    match a == 9223372036854775807u64 && b == 4u64 && c == 7u64 {\n        true -> 42u8,\n        _ -> 1u8\n    }\n}\n";
+        let cond_entry_slice_floor_ok: @[u8] = "\nmachine hosted_fill(out: @mutable [u64]) -> u64\n    requires out.length >= 4u64\n    ensures result <= 4u64\n{\n    out[0] = 10u64;\n    4u64\n}\nmachine fill_clobbers(policy: u8, out: @mutable [u64]) -> u64\n    requires out.length >= 4u64 && (policy != 1u8 || out.length >= 8u64)\n    ensures result <= out.length\n{\n    transition policy == 1u8 {\n        true -> {\n            out[7] = 42u64;\n            8u64\n        },\n        false -> hosted_fill(out)\n    }\n}\nmachine main() -> u8 {\n    mutable buf: [u64; 8];\n    let n: u64 = fill_clobbers(1u8, @mutable buf[..]);\n    let m: u64 = fill_clobbers(0u8, @mutable buf[0u64..4u64]);\n    match n == 8u64 && m == 4u64 && buf[7] == 42u64 {\n        true -> 42u8,\n        _ -> 1u8\n    }\n}\n";
+        let result_param_diff_clamp_ok: @[u8] = "\nconst PAGE_CAP: u64 = 4u64;\nmachine clamp_len(raw: u64) -> u64\n    ensures result <= PAGE_CAP\n{\n    match raw <= PAGE_CAP { true -> raw, _ -> PAGE_CAP }\n}\nmachine clamp_span(raw: u64, base: u64, slice_len: u64) -> u64\n    requires base <= slice_len\n    ensures result <= PAGE_CAP && result <= slice_len - base\n{\n    let clamped: u64 = clamp_len(raw);\n    let rem: u64 = slice_len - base;\n    match clamped <= rem {\n        true -> clamped,\n        _ -> rem\n    }\n}\nmachine sum_span(entries: @[u64], base: u64, span: u64, i: u64, acc: u64) -> u64\n    requires i <= span && base <= entries.length && span <= entries.length - base\n    terminates by span - i\n{\n    transition i < span {\n        true -> sum_span(entries, base, span, i + 1u64, acc +| entries[base + i]),\n        _ -> acc\n    }\n}\nmachine run_sum(entries: @[u64], base: u64) -> u64\n    requires base <= entries.length\n{\n    let span: u64 = clamp_span(10u64, base, entries.length);\n    sum_span(entries, base, span, 0u64, 0u64)\n}\nmachine main() -> u8 {\n    let entries: [u64; 5] = [1u64, 2u64, 10u64, 12u64, 20u64];\n    let total: u64 = run_sum(@entries[..], 2u64);\n    match total == 42u64 {\n        true -> 42u8,\n        _ -> 1u8\n    }\n}\n";
+
+        let step_01: |run|::StoreAndEncoderOutcome = step_single_exit(move initial_state, "exit-not-equal-disjunction", exit_not_equal_ok);
+        let step_02: |run|::StoreAndEncoderOutcome = step_single_exit(move step_01, "result-field-diff-slice-ensures", result_field_diff_slice_ok);
+        let step_03: |run|::StoreAndEncoderOutcome = step_single_exit(move step_02, "equation-add-const-slice-index", equation_add_const_slice_ok);
+        let step_04: |run|::StoreAndEncoderOutcome = step_single_exit(move step_03, "zero-local-record-arg", zero_local_record_ok);
+        let step_05: |run|::StoreAndEncoderOutcome = step_single_exit(move step_04, "call-upper-ne-slice-index", call_upper_ne_slice_ok);
+        let step_06: |run|::StoreAndEncoderOutcome = step_single_exit(move step_05, "equation-increment-shift-rec", equation_inc_shift_ok);
+        let step_07: |run|::StoreAndEncoderOutcome = step_single_exit(move step_06, "signed-neg-add-pos", signed_neg_add_pos_ok);
+        let step_08: |run|::StoreAndEncoderOutcome = step_single_exit(move step_07, "cond-entry-slice-floor-exit", cond_entry_slice_floor_ok);
+        let step_09: |run|::StoreAndEncoderOutcome = step_single_exit(move step_08, "result-param-diff-clamp", result_param_diff_clamp_ok);
+
+        let step_10: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_09,
+            "exit-not-equal-unbounded-field",
+            exit_not_equal_ok,
+            "requires input.function_count <= 16u64",
+            "requires input.function_count <= 17u64",
+            2i32
+        );
+        let step_11: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_10,
+            "exit-not-equal-wrong-sentinel",
+            exit_not_equal_ok,
+            "transition status == 0u8 {",
+            "transition status == 1u8 {",
+            2i32
+        );
+        let step_12: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_11,
+            "exit-not-equal-overwritten-field",
+            exit_not_equal_ok,
+            "out.function_count = input.function_count;",
+            "out.function_count = 99u64;",
+            1i32
+        );
+        let step_13: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_12,
+            "result-field-diff-missing-req",
+            result_field_diff_slice_ok,
+            "requires meta.type_count - meta.dense_count <= sparse.length",
+            "",
+            2i32
+        );
+        let step_14: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_13,
+            "result-field-diff-swapped-fields",
+            result_field_diff_slice_ok,
+            "true -> Meta { type_count: total_len, dense_count: next_dense }",
+            "true -> Meta { type_count: next_dense, dense_count: total_len }",
+            2i32
+        );
+        let step_15: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_14,
+            "result-field-diff-nonstrict-for-strict",
+            result_field_diff_slice_ok,
+            "ensures result.type_count - result.dense_count <= sparse.length",
+            "ensures result.type_count - result.dense_count < sparse.length",
+            2i32
+        );
+        let step_16: |run|::StoreAndEncoderOutcome = step_single_refuse(move step_15, "result-field-diff-wrong-slice", result_field_diff_wrong_slice_bad, 2i32);
+        let step_17: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_16,
+            "equation-add-const-short-slice",
+            equation_add_const_slice_ok,
+            "seen.length == 33u64",
+            "seen.length == 32u64",
+            2i32
+        );
+        let step_18: |run|::StoreAndEncoderOutcome = step_single_refuse(
+            move step_17,
+            "equation-add-const-missing-guard",
+            equation_add_const_missing_guard_bad,
+            2i32
+        );
+        let step_19: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_18,
+            "equation-add-const-larger-offset",
+            equation_add_const_slice_ok,
+            "seen_len == i + 1u64",
+            "seen_len == i + 2u64",
+            2i32
+        );
+        let step_20: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_19,
+            "zero-local-record-mutated-field",
+            zero_local_record_ok,
+            "empty_in.tag = 7u64;",
+            "empty_in.count = 99u64;",
+            2i32
+        );
+        let step_21: |run|::StoreAndEncoderOutcome = step_single_refuse(
+            move step_20,
+            "zero-local-record-mutated-call",
+            zero_local_record_mutated_call_bad,
+            2i32
+        );
+        let step_22: |run|::StoreAndEncoderOutcome = step_single_refuse(
+            move step_21,
+            "zero-local-record-positive-min",
+            zero_local_record_positive_min_bad,
+            2i32
+        );
+        let step_23: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_22,
+            "call-upper-ne-missing-guard",
+            call_upper_ne_slice_ok,
+            "index == meta.type_count -> 1u8,\n        ",
+            "",
+            2i32
+        );
+        let step_24: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_23,
+            "call-upper-ne-wrong-field",
+            call_upper_ne_slice_ok,
+            "index == meta.type_count -> 1u8,",
+            "index == meta.other_count -> 1u8,",
+            2i32
+        );
+        let step_25: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_24,
+            "call-upper-ne-missing-req",
+            call_upper_ne_slice_ok,
+            "requires meta.type_count <= flags.length",
+            "",
+            2i32
+        );
+        let step_26: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_25,
+            "equation-inc-wrong-step",
+            equation_inc_shift_ok,
+            "walk_rec(fs, i + 1u64, seen, seen_len + 1u64)",
+            "walk_rec(fs, i + 1u64, seen, seen_len + 2u64)",
+            2i32
+        );
+        let step_27: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_26,
+            "equation-inc-wrapping",
+            equation_inc_shift_ok,
+            "walk_rec(fs, i + 1u64, seen, seen_len + 1u64)",
+            "walk_rec(fs, i +% 1u64, seen, seen_len + 1u64)",
+            2i32
+        );
+        let step_28: |run|::StoreAndEncoderOutcome = step_single_refuse(move step_27, "equation-inc-mutated-lhs", equation_inc_mutated_lhs_bad, 2i32);
+        let step_29: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_28,
+            "signed-neg-add-zero",
+            signed_neg_add_pos_ok,
+            "-(v + 1i64)",
+            "-(v + 0i64)",
+            2i32
+        );
+        let step_30: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_29,
+            "signed-neg-wrapping-add",
+            signed_neg_add_pos_ok,
+            "-(v + 1i64)",
+            "-(v +% 1i64)",
+            2i32
+        );
+        let step_31: |run|::StoreAndEncoderOutcome = step_replace_refuse(move step_30, "signed-neg-direct", signed_neg_add_pos_ok, "-(v + 1i64)", "-v", 2i32);
+        let step_32: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_31,
+            "cond-entry-slice-floor-wrong-branch",
+            cond_entry_slice_floor_ok,
+            "false -> hosted_fill(out)",
+            "false -> 8u64",
+            2i32
+        );
+        let step_33: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_32,
+            "cond-entry-slice-floor-too-large",
+            cond_entry_slice_floor_ok,
+            "out[7] = 42u64;\n            8u64",
+            "out[7] = 42u64;\n            9u64",
+            2i32
+        );
+        let step_34: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_33,
+            "cond-entry-slice-floor-wrong-flag",
+            cond_entry_slice_floor_ok,
+            "transition policy == 1u8 {",
+            "transition policy == 2u8 {",
+            2i32
+        );
+        let step_35: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_34,
+            "cond-entry-slice-floor-strict",
+            cond_entry_slice_floor_ok,
+            "ensures result <= out.length",
+            "ensures result < out.length",
+            2i32
+        );
+        let step_36: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_35,
+            "cond-entry-slice-floor-call-too-large",
+            cond_entry_slice_floor_ok,
+            "ensures result <= 4u64",
+            "ensures result <= 5u64",
+            2i32
+        );
+        let step_37: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_36,
+            "result-param-diff-missing-req",
+            result_param_diff_clamp_ok,
+            "requires base <= slice_len\n    ",
+            "",
+            2i32
+        );
+        let step_38: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_37,
+            "result-param-diff-strict",
+            result_param_diff_clamp_ok,
+            "ensures result <= PAGE_CAP && result <= slice_len - base",
+            "ensures result <= PAGE_CAP && result < slice_len - base",
+            2i32
+        );
+        let step_39: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_38,
+            "result-param-diff-swapped",
+            result_param_diff_clamp_ok,
+            "let rem: u64 = slice_len - base;",
+            "let rem: u64 = base;",
+            2i32
+        );
+        let step_40: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+            move step_39,
+            "result-param-diff-wrong-arg",
+            result_param_diff_clamp_ok,
+            "sum_span(entries, base, span, 0u64, 0u64)",
+            "match base < entries.length { true -> sum_span(entries, base + 1u64, span, 0u64, 0u64), _ -> 0u64 }",
+            2i32
+        );
+        step_replace_refuse(
+            move step_40,
+            "result-param-diff-unclamped-arm",
+            result_param_diff_clamp_ok,
+            "true -> clamped,\n        _ -> rem",
+            "true -> clamped,\n        _ -> clamped",
+            2i32
+        )
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+    mutable exit_code: i32 = 1i32;
+    match |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> {},
+        |buf|::BufferOpenOutcome::Ok { buffer as r_buf } ->
+            match blocks? |src|::find_repo_root(move r_buf) {
+                |src|::RootOutcome::Failed { buffer as kept_root } -> |buf|::buffer_close(move kept_root),
+                |src|::RootOutcome::Ok { buffer as root_buf } -> {
+                    exit_code = blocks? run_with_root(@root_buf);
+                    |buf|::buffer_close(move root_buf);
+                }
+            }
+    };
+    |proc_exit|::ProcessExit::exit_process(exit_code);
+
+    machine run_with_root(
+        root_buf: @|buf|::ByteBuffer
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+        transition root_buf.length <= root_raw.length {
+            false -> 1i32,
+            true ->
+                match |buf|::buffer_open(32768u64) {
+                    |buf|::BufferOpenOutcome::Failed -> 1i32,
+                    |buf|::BufferOpenOutcome::Ok { buffer as b_init } ->
+                        match blocks? |src|::read_repo_file(@root_raw[0..root_buf.length], "source/library/core/cryptography/blake3.omg", move b_init) {
+                            |src|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                                |buf|::buffer_close(move kept_buffer);
+                                1i32
+                            },
+                            |src|::ReadFileOutcome::Ok { buffer as blake_buf } -> {
+                                let code: i32 = blocks? run_with_blake(@root_raw[0..root_buf.length], @blake_buf);
+                                |buf|::buffer_close(move blake_buf);
+                                code
+                            }
+                        }
+                }
+        }
+    }
+
+    machine run_with_blake(
+        root: @[u8],
+        blake_buf: @|buf|::ByteBuffer
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+        let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@blake_buf.run);
+        transition blake_buf.length <= b_raw.length {
+            false -> 1i32,
+            true ->
+                match |run|::case_store_open() {
+                    |run|::CaseStoreOutcome::Failed -> 1i32,
+                    |run|::CaseStoreOutcome::Ok { store } ->
+                        match |wire|::encoder_open() {
+                            |wire|::EncoderOpenOutcome::Failed -> {
+                                |run|::case_store_close(move store);
+                                1i32
+                            },
+                            |wire|::EncoderOpenOutcome::Ok { encoder } ->
+                                match populate_all(@b_raw[0..blake_buf.length], move store, move encoder) {
+                                    |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } -> {
+                                        |wire|::encoder_close(move kept_encoder);
+                                        |run|::case_store_close(move kept_store);
+                                        1i32
+                                    },
+                                    |run|::StoreAndEncoderOutcome::Ok { store as ready_store, encoder as ready_enc } -> {
+                                        |wire|::encoder_close(move ready_enc);
+                                        let code: i32 = blocks? |run|::dispatch_runner_cli(root, @ready_store, false);
+                                        |run|::case_store_close(move ready_store);
+                                        code
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}

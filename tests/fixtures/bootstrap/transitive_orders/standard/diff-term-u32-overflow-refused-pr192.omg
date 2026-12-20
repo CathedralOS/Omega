@@ -1,0 +1,17 @@
+
+data Lists {
+    pending_count: u64;
+    page_used: u32;
+}
+
+machine bad_cast(lists: @mutable Lists, pending: @[u64], value_base: u64, page: @mutable [u64]) -> u32
+    requires value_base <= lists.pending_count, lists.pending_count <= pending.length
+    requires (lists.page_used as u64) <= page.length
+    requires lists.pending_count - value_base <= 4294967296u64 - (lists.page_used as u64)
+{
+    let end: u64 = lists.pending_count;
+    let used: u32 = lists.page_used;
+    ((used as u64) + (end - value_base)) as u32
+}
+
+public machine main() -> u8 { 42u8 }

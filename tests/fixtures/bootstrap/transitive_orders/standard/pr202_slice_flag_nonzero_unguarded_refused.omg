@@ -1,0 +1,7 @@
+
+machine reduce_bad(locals: @[u64], slots: @[u64]) -> u64
+    requires locals.length == 0u64 || slots.length > 0u64 {
+    9u64 % slots.length
+}
+
+public machine main() -> u8 { 42u8 }

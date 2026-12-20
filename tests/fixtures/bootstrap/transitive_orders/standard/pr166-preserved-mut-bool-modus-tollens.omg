@@ -1,0 +1,36 @@
+
+data TableState {
+    entry_count: u64;
+    promoted: bool;
+}
+
+machine probe_slot(
+    state: @mutable TableState,
+    entries: @mutable [u64],
+    slots: @mutable [u64],
+    key: u64
+) -> u64 {
+    let entry_count: u64 = state.entry_count;
+    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+        true -> 0u64,
+        false ->
+            match !state.promoted {
+                true -> 1u64,
+                false -> {
+                    let start: u64 = key % slots.length;
+                    slots[start]
+                }
+            }
+    }
+}
+
+public machine main() -> u8 {
+    mutable st: TableState = TableState { entry_count: 2u64, promoted: true };
+    mutable entries: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    mutable slots: [u64; 4] = [7u64, 42u64, 9u64, 11u64];
+    let got: u64 = probe_slot(@mutable st, @mutable entries[..], @mutable slots[..], 5u64);
+    match got == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

@@ -1,0 +1,20 @@
+
+machine accept_count(n: u64, count: u64) -> u64
+    requires n <= count
+{
+    n
+}
+
+machine bad(count: u64, idx: u64, match_count: u64) -> u64
+    requires idx <= count && match_count <= 1u64
+{
+    transition idx == count {
+        true -> match_count,
+        false -> accept_count(match_count + 1u64, count)
+    }
+}
+
+machine main() -> u8 {
+    let _r: u64 = bad(1u64, 0u64, 1u64);
+    42u8
+}

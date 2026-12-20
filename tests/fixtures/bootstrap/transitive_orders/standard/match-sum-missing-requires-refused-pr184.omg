@@ -1,0 +1,11 @@
+
+machine add_prefixed_bad(flag: bool, a: u64, b: u64) -> u64 {
+    let prefix: u64 = match flag {
+        true -> a,
+        false -> 0u64
+    };
+    prefix + b
+}
+public machine main() -> u8 {
+    match add_prefixed_bad(true, 40u64, 2u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}

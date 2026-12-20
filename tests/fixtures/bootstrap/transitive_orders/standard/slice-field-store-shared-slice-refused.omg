@@ -1,0 +1,5 @@
+data Row [copy] { live: bool; }
+machine bad(rows: @[Row], idx: u64) {
+    match idx < rows.length { true -> { rows[idx].live = false; }, false -> {} }
+}
+machine main() -> u8 { let r: [Row; 1] = [Row { live: true }]; bad(@r[..], 0u64); 42 }

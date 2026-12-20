@@ -1,0 +1,12 @@
+
+machine bad_weak_right(left: @[u64], right: @[u64], li: u64, ri: u64) -> u64
+    requires li <= left.length && ri <= right.length
+{
+    transition {
+        li == left.length && ri == right.length -> 0u64,
+        ri == right.length || li <= left.length -> left[li],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

@@ -1,0 +1,16 @@
+
+const MAX_P: u8 = 4u8;
+
+machine step_pass(pass: u8, acc: u64) -> u64
+    terminates by MAX_P + 1u8 - pass
+{
+    match pass <= MAX_P {
+        true -> step_pass(pass + 1u8, acc),
+        false -> acc
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = step_pass(0u8, 0u64);
+    match a == 0u64 { true -> 42u8, false -> 1u8 }
+}

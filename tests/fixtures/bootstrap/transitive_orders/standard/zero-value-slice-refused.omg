@@ -1,0 +1,2 @@
+machine bad() -> u64 { let s: @[u8] = zero_value::<@[u8]>(); s.length }
+machine main() -> u8 { 42u8 }

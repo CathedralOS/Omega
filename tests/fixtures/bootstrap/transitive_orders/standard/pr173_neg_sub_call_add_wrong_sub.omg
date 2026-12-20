@@ -1,0 +1,17 @@
+
+machine go(base: u64, upper: u64) -> u64
+    requires base <= upper
+    ensures result >= base && result <= upper
+{
+    upper
+}
+
+machine lower_bound_bad(start: u64, len: u64) -> u64
+    requires start <= 1000u64 && len <= 1000u64
+    ensures result <= len
+{
+    let end_idx: u64 = start + len + 1u64;
+    go(start, end_idx) - start
+}
+
+public machine main() -> u8 { 0u8 }

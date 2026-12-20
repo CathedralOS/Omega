@@ -1,0 +1,35 @@
+
+machine check_sorted(xs: @[u64], count: u64, idx: u64) -> bool
+    requires count <= xs.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match idx + 1u64 == count {
+                true -> true,
+                false ->
+                    match xs[idx + 1u64] < xs[idx] {
+                        true -> false,
+                        false -> check_sorted(xs, count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine check_pair_sub1(xs: @[u64], count: u64, cursor: u64) -> bool
+    requires count >= 1u64 && count <= xs.length && cursor <= count - 1u64
+{
+    match cursor == count - 1u64 {
+        true -> true,
+        false -> xs[cursor] < xs[cursor + 1u64]
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 3] = [1u64, 5u64, 9u64];
+    match check_sorted(@arr[..], 3u64, 0u64) && check_pair_sub1(@arr[..], 3u64, 1u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

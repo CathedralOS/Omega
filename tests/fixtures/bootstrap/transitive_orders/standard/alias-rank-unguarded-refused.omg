@@ -1,0 +1,11 @@
+machine main() -> u8 { 42u8 }
+machine bad(cnt: u64, idx: u64) -> u64
+    requires idx <= cnt
+    terminates by cnt - idx
+{
+    let next_idx: u64 = idx;
+    transition next_idx <= cnt {
+        true -> bad(cnt, next_idx + 1u64),
+        false -> cnt
+    }
+}

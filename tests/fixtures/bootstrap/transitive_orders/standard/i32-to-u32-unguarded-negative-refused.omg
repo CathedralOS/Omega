@@ -1,0 +1,2 @@
+machine bad(v: i32) -> u32 { v as u32 }
+machine main() -> u8 { transition bad(1i32) == 1u32 { true -> 42, _ -> 1 } }

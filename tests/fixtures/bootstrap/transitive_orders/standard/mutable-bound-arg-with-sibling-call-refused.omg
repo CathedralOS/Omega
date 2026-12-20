@@ -1,0 +1,11 @@
+
+machine bump_m(m: @mutable u64) -> u32 { m = 10; 0u32 }
+machine need_le2(tag: u32, t: u64) -> u64 requires t <= 2 { t }
+machine bad() -> u64 {
+    mutable m: u64 = 0;
+    match m < 2 {
+        true -> need_le2(bump_m(@mutable m), m + 1),
+        _ -> 0
+    }
+}
+machine main() -> u8 { let _: u64 = bad(); 0 }

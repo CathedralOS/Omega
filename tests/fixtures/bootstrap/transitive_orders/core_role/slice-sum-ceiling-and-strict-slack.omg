@@ -1,0 +1,26 @@
+machine append(dst: @mutable [u8; 16], pos: @mutable u64, s: @[u8]) terminates? {
+    let base: u64 = $pos;
+    transition base <= 16 && s.length <= 16 - base {
+        true -> walk(dst, base, s, 0, pos),
+        _ -> {}
+    }
+    machine walk(dst: @mutable [u8; 16], base: u64, s: @[u8], i: u64, pos: @mutable u64)
+    requires base <= 16, s.length <= 16 - base terminates? {
+        transition i < s.length {
+            true -> step(dst, base, s, i, pos),
+            _ -> { $pos = base + s.length; }
+        }
+    }
+    machine step(dst: @mutable [u8; 16], base: u64, s: @[u8], i: u64, pos: @mutable u64)
+    requires base <= 16, s.length <= 16 - base, i < s.length terminates? {
+        dst[base + i] = s[i];
+        transition { _ -> walk(dst, base, s, i + 1, pos) }
+    }
+}
+machine main() -> u8 terminates? {
+    mutable out: [u8; 16];
+    mutable p: u64 = 0;
+    append(@mutable out, @mutable p, "ab");
+    append(@mutable out, @mutable p, "cd");
+    match p == 4 && out[0] == 97 && out[3] == 100 { true -> 42, _ -> 7 }
+}

@@ -1,0 +1,4 @@
+machine bad(s: @[u64], i: u64) -> u64 requires s.length <= 64u64 {
+    match i < s.length + 1u64 { true -> s[i], _ -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

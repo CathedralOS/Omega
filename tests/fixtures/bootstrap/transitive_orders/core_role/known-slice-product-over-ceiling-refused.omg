@@ -1,0 +1,7 @@
+machine take_scaled(count: u32, wide: @[u64]) -> u32
+    requires count <= 1000u32 && ((count * 2u32) as u64) <= wide.length { count }
+machine bad(count: u32) -> u32 requires count <= 65u32 {
+    mutable wide: [u64; 128];
+    take_scaled(count, @wide[..])
+}
+machine main() -> u8 { 42u8 }

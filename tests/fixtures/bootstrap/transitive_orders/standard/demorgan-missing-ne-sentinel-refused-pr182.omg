@@ -1,0 +1,14 @@
+
+public const NO_SLOT: u64 = 18446744073709551615u64;
+public machine bad_encode(count: u64, block: u64, common: u64) -> u32
+    requires count <= 1000000u64 && block < count
+{
+    let position: u64 = block + 1u64;
+    match common != NO_SLOT && common >= position {
+        true -> 0u32,
+        false -> common as u32
+    }
+}
+public machine main() -> u8 {
+    match bad_encode(100u64, 50u64, 42u64) == 42u32 { true -> 42u8, _ -> 1u8 }
+}

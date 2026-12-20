@@ -1,0 +1,23 @@
+machine bump(heads: @mutable [u32]) -> u32
+    requires heads.length >= 1u64
+{
+    heads[0u64] = 1u32;
+    1u32
+}
+
+machine take_mut_and_val(heads: @mutable [u32], val: u32) -> u32
+    requires heads.length >= 1u64
+{
+    val
+}
+
+machine bad_nested_mut(heads: @mutable [u32]) -> u32
+    requires heads.length >= 1u64
+{
+    take_mut_and_val(@mutable heads[0..1], bump(heads))
+}
+
+public machine main() -> u8 {
+    mutable heads: [u32; 2] = [0u32, 0u32];
+    match bad_nested_mut(@mutable heads[0..2]) == 1u32 { true -> 42u8, _ -> 1u8 }
+}

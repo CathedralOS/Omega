@@ -1,0 +1,13 @@
+machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(n: u64, d: u64) -> u64
+    requires d >= 1u64
+{
+    match n / d > 65u64 {
+        true -> 0u64,
+        false -> {
+            let q: u64 = n / d;
+            need_64(q)
+        }
+    }
+}

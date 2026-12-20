@@ -1,0 +1,17 @@
+
+machine sum_tail_offsets(path: @[u8], off1: u64, off2: u64) -> u64 {
+    match off1 <= path.length {
+        true -> {
+            let rel: @[u8] = @path[off1..path.length];
+            match off2 <= rel.length {
+                true -> off1 + off2,
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 {
+    let bytes: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    match sum_tail_offsets(@bytes[..], 2u64, 4u64) == 6u64 { true -> 42u8, _ -> 1u8 }
+}

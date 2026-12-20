@@ -1,0 +1,6 @@
+data Span [copy] { start: u64; end: u64; }
+machine check_span(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine bad(tok: Span, span_start: u64, span_end: u64) -> u64 requires span_start <= span_end {
+    match tok.start <= tok.end { false -> 0u64, true -> check_span(span_start, tok.end) }
+}
+machine main() -> u8 { let _r: u64 = bad(Span { start: 1u64, end: 2u64 }, 0u64, 1u64); 42 }

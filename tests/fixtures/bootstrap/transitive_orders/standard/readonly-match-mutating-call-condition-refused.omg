@@ -1,0 +1,15 @@
+
+machine bump(x: @mutable u64) -> u64 terminates? {
+    x = 100u64;
+    1u64
+}
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad() -> u64 terminates? {
+    mutable x: u64 = 5u64;
+    let r: u64 = match bump(@mutable x) > 0u64 {
+        true -> x,
+        _ -> 0u64
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad() & 255u64) as u8 }

@@ -1,0 +1,2 @@
+machine bad(buf: @[u8], needle: @[u8]) -> u64 { buf.length - needle.length }
+machine main() -> u8 { match bad("abcd", "ab") == 2 { true -> 42, _ -> 7 } }

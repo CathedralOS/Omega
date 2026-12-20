@@ -1,0 +1,30 @@
+
+machine fill_cnt(out_cnt: @mutable u64) -> u8 {
+    $out_cnt = 2u64;
+    0u8
+}
+
+machine sort_dedup(buf: @mutable [u64], n: u64) -> u64
+    requires n <= buf.length
+    ensures result <= n {
+    n
+}
+
+machine use_buf(buf: @[u64], n: u64) -> u8
+    requires n <= buf.length {
+    0u8
+}
+
+machine caller_bad_buf(buf: @mutable [u64], other: @mutable [u64]) -> u8 {
+    mutable cnt: u64 = 0u64;
+    let st: u8 = fill_cnt(@mutable cnt);
+    transition st != 0u8 || cnt > other.length {
+        true -> 0u8,
+        _ -> {
+            cnt = sort_dedup(other, cnt);
+            use_buf(@buf[..], cnt)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }

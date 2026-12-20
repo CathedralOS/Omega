@@ -1,0 +1,19 @@
+
+data DfsState [copy] {
+    visited: u64;
+    remaining: u64;
+}
+
+machine discover(state: DfsState) -> DfsState
+    ensures result.remaining <= state.remaining
+{
+    state
+}
+
+machine bad_edge(state: DfsState) -> DfsState
+    ensures result.remaining < state.remaining
+{
+    discover(state)
+}
+
+public machine main() -> u8 { 0u8 }

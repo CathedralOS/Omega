@@ -1,0 +1,15 @@
+
+machine read_via_ne_zero(arr: @[u8], idx: u64, upper: u64) -> u8
+    requires idx <= upper && upper <= arr.length
+{
+    let rem: u64 = upper - idx;
+    match rem != 0u64 && arr[idx] == 42u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 2] = [42u8, 0u8];
+    read_via_ne_zero(@buf[..], 0u64, 2u64)
+}

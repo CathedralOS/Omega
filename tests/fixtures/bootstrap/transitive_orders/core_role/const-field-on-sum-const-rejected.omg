@@ -1,0 +1,3 @@
+data S [copy] { case A(x: u32); case B; }
+const SC: S = S::A { x: 1u32 };
+machine main() -> u8 reaches none { let _x: u32 = SC.x; 42u8 }

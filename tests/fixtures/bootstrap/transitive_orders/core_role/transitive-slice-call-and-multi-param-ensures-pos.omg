@@ -1,0 +1,52 @@
+data Bucket [copy] { ok: bool; count: u64; }
+machine collect(buf: @[u64]) -> u64 ensures result <= buf.length { buf.length }
+machine collect_cond(buf: @[u64]) -> Bucket
+    ensures !result.ok || result.count <= buf.length
+{ Bucket { ok: true, count: buf.length } }
+machine clear(dst: @mutable [u64], count: u64)
+    requires count <= dst.length
+{}
+machine use_transitive(src: @[u64], dst: @mutable [u64]) -> u64
+    requires src.length < dst.length
+{
+    let n: u64 = collect(src);
+    clear(dst, n);
+    let v: u64 = dst[n];
+    let b: Bucket = collect_cond(src);
+    match b.ok {
+        true -> {
+            clear(dst, b.count);
+            let v2: u64 = dst[b.count];
+            match v == v2 { true -> v, false -> 0u64 }
+        },
+        false -> v
+    }
+}
+machine min_u64(a: u64, b: u64) -> u64
+    ensures result <= a
+    ensures result <= b
+{
+    transition a < b { true -> a, false -> b }
+}
+machine takes_at_most_8(n: u64) -> u64 requires n <= 8u64 { n }
+machine forward_second(a: u64, b: u64) -> u64 ensures result <= b { min_u64(a, b) }
+machine index_by_second(buf: @[u64], a: u64, b: u64) -> u64
+    requires b < buf.length
+{
+    let m: u64 = min_u64(a, b);
+    buf[m]
+}
+machine main() -> u8 {
+    mutable src: [u64; 2] = [10u64, 20u64];
+    mutable dst: [u64; 4] = [1u64, 2u64, 7u64, 9u64];
+    let r1: u64 = use_transitive(@src[..], @mutable dst[..]);
+    let m: u64 = min_u64(100u64, 8u64);
+    let r2: u64 = takes_at_most_8(m);
+    let r3: u64 = forward_second(50u64, 5u64);
+    let r4: u64 = index_by_second(@dst[..], 99u64, 3u64);
+    let r5: u64 = min_u64(99u64, 1000000u64) + 1u64;
+    match r1 == 7u64 && r2 == 8u64 && r3 == 5u64 && r4 == 9u64 && r5 == 100u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

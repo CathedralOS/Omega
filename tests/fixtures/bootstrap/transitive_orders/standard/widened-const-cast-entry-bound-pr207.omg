@@ -1,0 +1,39 @@
+
+const U32_LIM: u32 = 4294967295u32;
+const U16_LIM: u16 = 65535u16;
+
+machine check_u16(x: u32) -> u32
+    requires x <= (U16_LIM as u32) {
+    x
+}
+
+machine find_node(nodes: @[u64], len: u32) -> u64 {
+    let eff: u64 = match (len as u64) <= nodes.length {
+        true -> len as u64,
+        _ -> nodes.length
+    };
+    scan(nodes, eff, 0u64)
+
+    machine scan(nodes: @[u64], eff: u64, node_index: u64) -> u64
+        requires eff <= nodes.length && eff <= (U32_LIM as u64) && node_index <= eff
+        terminates by eff - node_index {
+        transition node_index < eff {
+            true ->
+                match nodes[node_index] == 42u64 {
+                    true -> nodes[node_index],
+                    _ -> scan(nodes, eff, node_index + 1u64)
+                },
+            _ -> 0u64
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 3] = [1u64, 42u64, 3u64];
+    let _k: u32 = check_u16(100u32);
+    let hit: u64 = find_node(@arr[..], 3u32);
+    match hit == 42u64 && _k == 100u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

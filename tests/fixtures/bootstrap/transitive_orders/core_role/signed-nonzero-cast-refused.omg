@@ -1,0 +1,4 @@
+machine f(x: i32) -> u32 {
+    transition x != 0 { true -> x as u32, false -> 0 }
+}
+machine main() -> u8 { match f(42) == 42 { true -> 42, _ -> 7 } }

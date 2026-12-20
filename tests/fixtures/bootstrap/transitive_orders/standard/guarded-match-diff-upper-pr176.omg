@@ -1,0 +1,25 @@
+
+public machine read_guarded(xs: @[u8], start: u64, end: u64, pos: u64) -> u8
+    requires start <= xs.length
+{
+    let local_valid: bool = start <= end && end <= xs.length;
+    let count: u64 = match local_valid {
+        true -> xs.length - start,
+        false -> 0u64
+    };
+    let ok: bool = local_valid && pos < count;
+    match ok {
+        true -> {
+            let next: u64 = start + pos;
+            match next < xs.length {
+                true -> xs[next],
+                false -> 2u8
+            }
+        },
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    let buf: [u8; 4] = [10u8, 42u8, 20u8, 30u8];
+    read_guarded(@buf[..], 1u64, 3u64, 0u64)
+}

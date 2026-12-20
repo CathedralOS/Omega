@@ -1,0 +1,20 @@
+[
+  {
+    "name": "omega",
+    "role": 1,
+    "files": [
+      "numeric/numeric_policy.omg",
+      "numeric/integer.omg"
+    ]
+  },
+  {
+    "name": "app",
+    "uses": [
+      "omega"
+    ],
+    "entry": "main.omg",
+    "files": [
+      "main.omg"
+    ]
+  }
+]

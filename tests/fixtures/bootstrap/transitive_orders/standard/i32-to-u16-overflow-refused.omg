@@ -1,0 +1,2 @@
+machine bad(v: i32) -> u16 { match v >= 0i32 { true -> v as u16, _ -> 0u16 } }
+machine main() -> u8 { transition bad(1i32) == 1u16 { true -> 42, _ -> 1 } }

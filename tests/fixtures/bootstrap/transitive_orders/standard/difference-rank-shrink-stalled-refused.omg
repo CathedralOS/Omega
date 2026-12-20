@@ -1,0 +1,11 @@
+
+machine loop_bad(lo: u64, hi: u64) -> u64
+    requires lo <= hi
+    terminates by hi - lo
+{
+    transition hi > lo {
+        true -> loop_bad(lo, hi),
+        _ -> lo
+    }
+}
+public machine main() -> u8 { let _x: u64 = loop_bad(0u64, 5u64); 42u8 }

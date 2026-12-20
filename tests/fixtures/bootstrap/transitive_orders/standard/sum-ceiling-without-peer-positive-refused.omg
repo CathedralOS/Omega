@@ -1,0 +1,3 @@
+machine g(x: u32) -> u32 requires x <= 128u32 { x }
+machine f(d: u32, r: u32) -> u32 requires d <= 128u32 && r <= 128u32 && d + r <= 128u32 { g(d + 1u32) }
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,26 @@
+
+public machine to_bits(signed_value: i64) -> u64 {
+    match signed_value >= 0i64 {
+        true -> signed_value as u64,
+        _ -> {
+            let shifted_negative: i64 = signed_value + 1i64;
+            let negated_magnitude: i64 = 0i64 - shifted_negative;
+            let unsigned_magnitude: u64 = negated_magnitude as u64;
+            unsigned_magnitude ^ 18446744073709551615u64
+        }
+    }
+}
+public machine min_for_pos(raw_max: u64) -> i64 {
+    match raw_max <= 9223372036854775807u64 {
+        true -> {
+            let max_pos: i64 = raw_max as i64;
+            (0i64 - max_pos) - 1i64
+        },
+        false -> 0i64
+    }
+}
+public machine main() -> u8 {
+    let a: u64 = to_bits(-1i64);
+    let b: i64 = min_for_pos(127u64);
+    match a == 18446744073709551615u64 && b == -128i64 { true -> 42u8, _ -> 1u8 }
+}

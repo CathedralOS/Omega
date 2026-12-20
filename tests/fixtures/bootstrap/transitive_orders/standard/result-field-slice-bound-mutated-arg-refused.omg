@@ -1,0 +1,11 @@
+
+data ScanOut [copy] { end: u64; }
+machine scan_to(lim: u64) -> ScanOut ensures result.end <= lim { ScanOut { end: lim } }
+machine accept_len(s: @[u64], idx: u64) -> u64 requires idx <= s.length { idx }
+machine bad(s: @[u64]) -> u64 requires s.length >= 1u64 {
+    mutable lim: u64 = 100u64;
+    let out: ScanOut = scan_to(lim);
+    lim = 0u64;
+    accept_len(s, out.end)
+}
+machine main() -> u8 { let a: [u64; 2] = [1u64, 2u64]; _ = bad(@a[..]); 0 }

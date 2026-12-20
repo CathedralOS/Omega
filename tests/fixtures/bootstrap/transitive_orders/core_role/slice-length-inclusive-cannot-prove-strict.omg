@@ -1,0 +1,5 @@
+machine need_lt(a: @[u8], b: @[u8]) -> u8 requires a.length < b.length { b[0] }
+machine bad(a: @[u8], b: @[u8]) -> u8 {
+    transition a.length <= b.length { true -> need_lt(a, b), _ -> 7 }
+}
+machine main() -> u8 { bad("a", "ab") }

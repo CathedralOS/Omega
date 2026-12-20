@@ -1,0 +1,6 @@
+machine step(lo: u64, hi: u64, span: u64) -> u64 requires lo <= hi, span == hi - lo { span }
+machine bad(lo: u64, other: u64, half: u64) -> u64 requires lo <= 10u64 && half <= 10u64 && other <= lo {
+    let mid: u64 = lo + half;
+    step(other, mid, half)
+}
+machine main() -> u8 { 42u8 }

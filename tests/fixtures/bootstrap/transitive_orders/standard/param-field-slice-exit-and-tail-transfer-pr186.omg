@@ -1,0 +1,47 @@
+data St [copy] {
+    pad: u64;
+    count: u64;
+}
+
+data Table [copy] {
+    buf: [u64; 4];
+    count: u64;
+}
+
+machine inner_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool
+    requires st.count <= buf.length
+    ensures st.count <= buf.length
+{
+    match st.count < buf.length {
+        true -> {
+            buf[st.count] = v;
+            st.count = st.count + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine wrap_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool
+    requires st.count <= buf.length
+    ensures st.count <= buf.length
+{
+    inner_insert(st, buf, v)
+}
+
+machine table_insert(t: @mutable Table, v: u64) -> bool
+    requires t.count <= 4u64
+    ensures t.count <= 4u64
+{
+    mutable st: St = St { pad: 0u64, count: t.count };
+    let ok: bool = wrap_insert(@mutable st, @mutable t.buf[..], v);
+    t.count = st.count;
+    ok
+}
+
+public machine main() -> u8 {
+    mutable t: Table;
+    t.count = 0u64;
+    let ok: bool = table_insert(@mutable t, 42u64);
+    match ok && t.count == 1u64 && t.buf[0u64] == 42u64 { true -> 42u8, _ -> 1u8 }
+}

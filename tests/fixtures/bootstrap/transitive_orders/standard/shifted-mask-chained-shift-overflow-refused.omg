@@ -1,0 +1,9 @@
+
+machine bad_qnan(exp_bits: u64, frac_bits: u64) -> u64
+requires exp_bits >= 2, exp_bits <= 12, frac_bits >= 1, frac_bits <= 53 terminates? {
+    ((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_qnan(8, 23);
+    42
+}

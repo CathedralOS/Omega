@@ -1,0 +1,14 @@
+
+machine appended_span(used: u32, count: u64) -> u32
+    requires count <= 4294967295u64 - (used as u64)
+{
+    count as u32
+}
+
+machine bad_finish(first: u64, index: u64) -> u32
+    requires first <= index && first <= 4294967295u64
+{
+    appended_span(first as u32, index - first)
+}
+
+public machine main() -> u8 { 42u8 }

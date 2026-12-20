@@ -1,0 +1,110 @@
+
+data StepKind [copy] {
+    case Keep;
+    case Bump;
+}
+machine id_step(k: StepKind) -> StepKind { k }
+machine decode_arm_body(k: StepKind) -> u8 {
+    match k {
+        StepKind::Keep -> {
+            let copy_k: StepKind = id_step(k);
+            match copy_k {
+                StepKind::Keep -> 11u8,
+                StepKind::Bump -> 22u8
+            }
+        },
+        StepKind::Bump -> 33u8
+    }
+}
+machine slice_check(s: @[u32], limit: u64) -> u32
+    requires limit <= s.length && limit > 0u64
+{
+    s[limit - 1u64]
+}
+machine reborrow_call(keys: @mutable [u32], count: u64) -> u32 {
+    let limit: u64 = match count <= keys.length {
+        true -> count,
+        false -> keys.length
+    };
+    transition limit == 0u64 {
+        true -> 0u32,
+        false -> slice_check(@keys[..], limit)
+    }
+}
+machine count_bumps(kinds: @[StepKind], idx: u64, acc: u64) -> u64
+    requires idx <= kinds.length && acc <= idx
+    ensures result <= kinds.length
+    terminates by kinds.length - idx
+{
+    match idx >= kinds.length {
+        true -> acc,
+        false -> {
+            let k: StepKind = kinds[idx];
+            let next_acc: u64 = match k {
+                StepKind::Keep -> acc,
+                StepKind::Bump -> acc + 1u64
+            };
+            count_bumps(kinds, idx + 1u64, next_acc)
+        }
+    }
+}
+machine joined_step(buf: @mutable [u32], start: u64, cur: u64, flag: bool, rem: u64) -> u64
+    requires start <= cur
+    ensures result >= cur
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> cur,
+        false -> {
+            let next_cur: u64 = match cur < buf.length {
+                false -> cur,
+                true -> match flag {
+                    false -> cur,
+                    true -> {
+                        buf[cur] = 7u32;
+                        cur + 1u64
+                    }
+                }
+            };
+            joined_step(buf, start, next_cur, false, rem - 1u64)
+        }
+    }
+}
+data SpanRange [copy] {
+    start: u64;
+    end: u64;
+}
+machine span_tail_len(s: @[u8], r: SpanRange) -> u64 {
+    transition r.start <= r.end && r.end <= s.length {
+        true -> s.length - r.start,
+        false -> 0u64
+    }
+}
+machine check_i64_min(x: i64, sub: i64) -> bool {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    let next_up: i64 = min_i64 - (-1i64);
+    let shifted: i64 = match sub <= 0i64 {
+        true -> min_i64 - sub,
+        false -> 0i64
+    };
+    next_up == x && shifted == min_i64
+}
+machine main() -> u8 {
+    mutable keys: [u32; 3];
+    keys[2u64] = 19u32;
+    let last: u32 = reborrow_call(@mutable keys[..], 5u64);
+    mutable ks: [StepKind; 3];
+    ks[0u64] = StepKind::Keep;
+    ks[1u64] = StepKind::Bump;
+    ks[2u64] = StepKind::Bump;
+    let bumps: u64 = count_bumps(@ks[..], 0u64, 0u64);
+    let arm_v: u8 = decode_arm_body(StepKind::Keep);
+    mutable buf: [u32; 2];
+    let after: u64 = joined_step(@mutable buf[..], 0u64, 0u64, true, 1u64);
+    let min_ok: bool = check_i64_min(-9223372036854775807i64, 0i64);
+    let tail: u64 = span_tail_len("abcdef", SpanRange { start: 2u64, end: 5u64 });
+    match last == 19u32 && bumps == 2u64 && arm_v == 11u8 && after == 1u64 && buf[0u64] == 7u32 && min_ok && tail == 4u64 {
+        true -> 42u8,
+        false -> 7u8
+    }
+}

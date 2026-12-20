@@ -1,0 +1,43 @@
+public data TerminalArtifactIdentity = [u8; 32];
+data DigestForward = TerminalArtifactIdentity;
+
+public data ReceivedArtifactHandle [copy] {
+    identity: TerminalArtifactIdentity;
+    prep_status: u8;
+}
+
+public machine artifact_identity_eq(
+    left: @TerminalArtifactIdentity,
+    right: @TerminalArtifactIdentity
+) -> bool {
+    scan(left, right, 0u64)
+    machine scan(left: @[u8; 32], right: @[u8; 32], idx: u64) -> bool
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                match left[idx] == right[idx] {
+                    true -> scan(left, right, idx + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine set_first(id: @mutable DigestForward, value: u8) {
+    id[0u64] = value;
+}
+
+public machine main() -> u8 {
+    mutable h1: ReceivedArtifactHandle;
+    mutable h2: ReceivedArtifactHandle;
+    set_first(@mutable h1.identity, 42u8);
+    set_first(@mutable h2.identity, 42u8);
+    match artifact_identity_eq(@h1.identity, @h2.identity) && (h1.identity[0u64] == 42u8) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

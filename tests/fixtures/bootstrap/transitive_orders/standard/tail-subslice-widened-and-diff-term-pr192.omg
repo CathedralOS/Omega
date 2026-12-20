@@ -1,0 +1,50 @@
+
+data Lists {
+    pending_count: u64;
+    page_used: u32;
+}
+
+machine insert_handles(page: @mutable [u64], used: u32, expressions: @[u64]) -> u64
+    requires (used as u64) <= page.length, expressions.length <= page.length - (used as u64)
+    requires expressions.length <= 4294967295u64 - (used as u64)
+{
+    append(@mutable page[(used as u64)..], expressions, 0u64);
+    expressions.length
+
+    machine append(output: @mutable [u64], exprs: @[u64], index: u64)
+        requires index <= exprs.length, exprs.length <= output.length
+        terminates by exprs.length - index
+    {
+        transition index < exprs.length {
+            true -> {
+                output[index] = exprs[index];
+                append(output, exprs, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine finish_values(lists: @mutable Lists, pending: @[u64], value_base: u64, page: @mutable [u64]) -> u32
+    requires value_base <= lists.pending_count, lists.pending_count <= pending.length
+    requires (lists.page_used as u64) <= page.length
+    requires lists.pending_count - value_base <= page.length - (lists.page_used as u64)
+    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64)
+{
+    let end: u64 = lists.pending_count;
+    let used: u32 = lists.page_used;
+    let _: u64 = insert_handles(page, used, @pending[value_base..end]);
+    lists.page_used = ((used as u64) + (end - value_base)) as u32;
+    lists.pending_count = value_base;
+    lists.page_used
+}
+
+public machine main() -> u8 {
+    let pending: [u64; 4] = [0u64, 10u64, 32u64, 99u64];
+    mutable page: [u64; 8];
+    let n: u64 = insert_handles(@mutable page[..], 2u32, @pending[1u64..3u64]);
+    transition n == 2u64 && page[2u64] == 10u64 && page[3u64] == 32u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

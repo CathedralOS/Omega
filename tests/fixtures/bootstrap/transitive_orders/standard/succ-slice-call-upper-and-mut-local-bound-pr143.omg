@@ -1,0 +1,40 @@
+data Frame { count: u64; }
+machine need_small(frame: @Frame) -> u64
+    requires frame.count <= 8u64
+{
+    frame.count
+}
+machine clamp_upper(value: u64, limit: u64) -> u64
+    ensures result <= limit
+{
+    match value <= limit {
+        true -> value,
+        false -> limit
+    }
+}
+machine step_counts(items: @[u64], cursor: u64, total: u64, flag: bool, frame_in: Frame) -> u64
+    requires cursor < items.length
+    requires total < items.length
+    requires frame_in.count <= 8u64
+{
+    let next_cursor: u64 = cursor + 1u64;
+    let inc: u64 = match flag { true -> 1u64, false -> 0u64 };
+    let next_total: u64 = total + inc;
+    let clamped: u64 = clamp_upper(cursor, items.length);
+    let bumped: u64 = match clamped != items.length {
+        true -> clamped + 1u64,
+        false -> clamped
+    };
+    mutable frame: Frame = frame_in;
+    let kept: u64 = need_small(@frame);
+    match next_cursor == 2u64 && next_total == 2u64 && bumped == 2u64 && kept == 3u64 {
+        true -> 42u64,
+        false -> 1u64
+    }
+}
+machine main() -> u8 {
+    let arr: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let fr: Frame = Frame { count: 3u64 };
+    let r: u64 = step_counts(@arr[..], 1u64, 1u64, true, fr);
+    match r == 42u64 { true -> 42u8, _ -> 1u8 }
+}

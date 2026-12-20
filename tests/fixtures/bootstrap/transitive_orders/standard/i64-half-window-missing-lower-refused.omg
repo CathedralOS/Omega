@@ -1,0 +1,7 @@
+machine main() -> u8 { 42u8 }
+machine bad(acc: i64) -> i64 {
+    transition acc < 4611686018427387904i64 {
+        true -> acc + acc,
+        false -> 0i64
+    }
+}

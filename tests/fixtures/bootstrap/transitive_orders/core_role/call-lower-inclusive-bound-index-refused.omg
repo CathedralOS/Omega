@@ -1,0 +1,23 @@
+
+machine find_delim(input: @[u8], start: u64) -> u64
+    requires start <= input.length
+    ensures result >= start && result <= input.length
+{
+    start
+}
+
+machine bad(input: @[u8], offset: u64) -> u8
+    requires offset <= input.length
+{
+    let nl: u64 = find_delim(input, offset);
+    match nl <= input.length {
+        true -> input[offset],
+        false -> 0u8
+    }
+}
+
+machine main() -> u8 {
+    let b: [u8; 2] = [1u8, 2u8];
+    let _x: u8 = bad(b[0u64..2u64], 0u64);
+    42u8
+}

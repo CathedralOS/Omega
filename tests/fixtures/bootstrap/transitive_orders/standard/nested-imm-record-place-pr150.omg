@@ -1,0 +1,27 @@
+const MAX_ARGS: u64 = 4u64;
+
+data Inner [copy] {
+    count: u64;
+}
+
+data Outer [copy] {
+    inner: Inner;
+}
+
+machine check_inner(rec: Inner) -> u64
+    requires rec.count <= MAX_ARGS
+{
+    rec.count
+}
+
+machine run_outer(outer: Outer) -> u64 {
+    match outer.inner.count > MAX_ARGS {
+        true -> 0u64,
+        false -> check_inner(outer.inner)
+    }
+}
+
+public machine main() -> u8 {
+    let o: Outer = Outer { inner: Inner { count: 3u64 } };
+    match run_outer(o) == 3u64 { true -> 42u8, _ -> 1u8 }
+}

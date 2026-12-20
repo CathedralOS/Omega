@@ -1,0 +1,7 @@
+machine take_single(count: u64, out: @[u64]) -> u64
+    requires count <= out.length { count }
+machine bad(count: u64) -> u64 requires count <= 66u64 {
+    mutable out: [u64; 65];
+    take_single(count, @out[..])
+}
+machine main() -> u8 { 42u8 }

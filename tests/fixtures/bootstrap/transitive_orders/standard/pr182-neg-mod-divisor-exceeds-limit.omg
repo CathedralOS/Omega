@@ -1,0 +1,11 @@
+
+machine bad_slot(sig: u64, limit: u64) -> u64
+    requires limit > 0u64 && limit < 1000u64
+    ensures result < limit
+{
+    sig % (limit + 1u64)
+}
+
+public machine main() -> u8 {
+    match bad_slot(5u64, 4u64) == 0u64 { true -> 42u8, false -> 1u8 }
+}

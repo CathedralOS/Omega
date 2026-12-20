@@ -1,0 +1,39 @@
+
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine take_le(n: u32) -> u32
+    requires (n as u64) <= MAX_SCRATCH
+{
+    n
+}
+
+machine take_ge(n: u32) -> u32
+    requires n >= 4u32
+{
+    n - 4u32
+}
+
+machine clamp_read(arr: @mutable [u32; 1]) -> u32 {
+    let v: u32 = match (arr[0u64] as u64) <= MAX_SCRATCH {
+        true -> arr[0u64],
+        _ -> MAX_SCRATCH as u32
+    };
+    take_le(v)
+}
+
+machine floor_read(arr: @mutable [u32; 1]) -> u32 {
+    match (arr[0u64] as u64) >= 4u64 {
+        true -> take_ge(arr[0u64]),
+        _ -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u32; 1] = [46u32];
+    let a: u32 = clamp_read(@mutable arr);
+    let b: u32 = floor_read(@mutable arr);
+    transition a == 46u32 && b == 42u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

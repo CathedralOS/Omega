@@ -1,0 +1,7 @@
+use {omega}/language/core/math/nat.omg;
+machine loop(idx: u64) -> u8
+requires idx <= 10u64
+terminates by idx -> |nat|::Nat::IncreasingTo(8u64) {
+    transition idx <= 8u64 { true -> loop(idx + 1u64), _ -> 0 }
+}
+machine main() -> u8 { loop(0u64) }

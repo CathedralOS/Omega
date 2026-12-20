@@ -1,0 +1,12 @@
+
+machine bad(block_count: u64, offsets: @mutable [u64])
+    requires block_count + 0u64 <= offsets.length
+{
+    offsets[0u64] = 0u64;
+}
+
+machine main() -> u8 {
+    mutable a: [u64; 1] = [0u64];
+    bad(0u64, @mutable a[0u64..1u64]);
+    42u8
+}

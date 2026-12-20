@@ -1,0 +1,11 @@
+public machine bad_narrow_u32(value: i64) -> u32 {
+    match value >= 0i64 && value <= 4294967296i64 {
+        true -> value as u32,
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    let x: u32 = bad_narrow_u32(42i64);
+    match x == 42u32 { true -> 42u8, false -> 1u8 }
+}

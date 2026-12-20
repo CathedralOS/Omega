@@ -1,0 +1,3 @@
+machine callee(root: u64, scan: u64) -> u64 requires scan <= root + 1u64 { scan }
+machine bad(root: u64) -> u64 { callee(root, 0u64) }
+machine main() -> u8 { let _r: u64 = bad(2u64); 42 }

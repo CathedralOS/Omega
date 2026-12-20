@@ -1,0 +1,11 @@
+machine read_span(bytes: @[u8], offset: u64, width: u64) -> u64
+    requires offset <= bytes.length
+    requires width <= bytes.length - offset
+{ offset + width }
+machine bad_partial(bytes: @mutable [u8], offset: u64, width: u64) -> u64 {
+    match bytes.length < 1u64 || bytes.length < width || offset > bytes.length - width {
+        true -> 0u64,
+        false -> read_span(bytes[1u64..], offset, width)
+    }
+}
+machine main() -> u8 { 0u8 }

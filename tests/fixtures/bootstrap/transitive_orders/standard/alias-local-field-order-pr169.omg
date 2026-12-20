@@ -1,0 +1,38 @@
+
+data Pos [copy] {
+    index: u64;
+    found: bool;
+}
+
+machine find_pos(entries: @[u64], key: u64) -> Pos
+    ensures result.index <= entries.length
+{
+    transition entries.length > 0u64 && entries[0] == key {
+        true -> Pos { index: 0u64, found: true },
+        false -> Pos { index: entries.length, found: false }
+    }
+}
+
+machine touch_at(entries: @mutable [u64], idx: u64, count: u64) -> u64
+    requires idx <= count, count <= entries.length
+{
+    count - idx
+}
+
+machine run_alias(entries: @mutable [u64], count: u64, key: u64) -> u64
+    requires count <= entries.length
+{
+    let pos: Pos = find_pos(@entries[0..count], key);
+    let idx: u64 = pos.index;
+    touch_at(entries, idx, count)
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 4] = [7u64, 8u64, 9u64, 10u64];
+    let r1: u64 = run_alias(@mutable arr[0..4], 3u64, 7u64);
+    let r2: u64 = run_alias(@mutable arr[0..4], 3u64, 99u64);
+    transition r1 == 3u64 && r2 == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,5 @@
+machine need(x: u64) -> u8 requires x < 64u64 { 42 }
+machine bad(x: u64) -> u8 requires x <= 64u64 {
+    transition x == 63u64 { true -> 1, _ -> need(x) }
+}
+machine main() -> u8 { bad(64u64) }

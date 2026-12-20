@@ -1,0 +1,30 @@
+
+machine bad_sp(
+    stack_cap: u64,
+    stride: u64,
+    sp: u64,
+    st_cap: u64,
+    st_len: u64,
+    sc_cap: u64,
+    sc_len: u64
+) -> u64
+    requires stack_cap >= 1u64
+        && stack_cap <= 1024u64
+        && stride == stack_cap + 1u64
+        && sp <= 1025u64
+        && st_cap <= 1024u64
+        && st_len <= st_cap
+        && sc_cap <= 1024u64
+        && sc_len <= sc_cap
+    terminates by stride * ((st_cap - st_len) + (sc_cap - sc_len)) + sp
+{
+    transition sc_len < sc_cap {
+        true -> bad_sp(stack_cap, stride, stride, st_cap, st_len, sc_cap, sc_len + 1u64),
+        false -> sp
+    }
+}
+
+public machine main() -> u8 {
+    let _x: u64 = bad_sp(2u64, 3u64, 0u64, 1u64, 0u64, 1u64, 0u64);
+    42u8
+}

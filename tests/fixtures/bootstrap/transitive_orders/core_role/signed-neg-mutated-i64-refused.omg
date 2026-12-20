@@ -1,0 +1,8 @@
+machine bad(x: i64) -> i64 {
+    mutable v: i64 = x;
+    transition v != -9223372036854775808i64 {
+        true -> { v = -9223372036854775808i64; -v },
+        _ -> 0i64
+    }
+}
+public machine main() -> u8 { let r: i64 = bad(1i64); match r == 0i64 { true -> 1u8, _ -> 42u8 } }

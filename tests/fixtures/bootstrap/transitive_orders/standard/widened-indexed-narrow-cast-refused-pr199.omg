@@ -1,0 +1,19 @@
+
+machine take_le_16(x: u64) -> u64
+    requires x <= 16u64
+{
+    x
+}
+
+machine bad_narrow(arr: @[u64; 1]) -> u64 {
+    match ((arr[0u64] & 255u64) as u8) <= 16u8 {
+        true -> take_le_16(arr[0u64]),
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 1] = [256u64];
+    let _x: u64 = bad_narrow(@arr);
+    42u8
+}

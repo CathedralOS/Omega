@@ -1,0 +1,9 @@
+machine bad(flag: bool, x: u64) -> u64 {
+    match flag {
+        true -> {
+            transition x < 10u64 { true -> 1u64 }
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { transition bad(true, 1u64) == 1u64 { true -> 42, _ -> 1 } }

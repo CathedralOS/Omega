@@ -1,0 +1,46 @@
+
+machine step(tag: u8, acc: u64) -> u64
+    requires tag >= 1u8
+    requires tag <= 10u8
+    requires acc <= (tag - 1u8) as u64
+    ensures result <= 9u64
+    terminates?
+{
+    transition tag <= 9u8 {
+        true -> {
+            let next_acc: u64 = match tag == 3u8 {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            step(tag + 1u8, next_acc)
+        },
+        _ -> acc
+    }
+}
+machine shifted_same(a: u64, b: u64) -> u64
+    requires b >= 1u64
+    requires a <= b - 1u64
+{
+    a + 1u64
+}
+machine cast_le(a: u64, b: u8) -> u64
+    requires b <= 200u8
+    requires a <= b as u64
+    ensures result <= 200u64
+{
+    a
+}
+machine cast_lt(a: u64, b: u8) -> u64
+    requires b <= 200u8
+    requires a < b as u64
+    ensures result <= 200u64
+{
+    a + 1u64
+}
+machine main() -> u8 {
+    let s: u64 = step(1u8, 0u64);
+    let u: u64 = shifted_same(40u64, 41u64);
+    let x: u64 = cast_le(10u64, 10u8);
+    let y: u64 = cast_lt(31u64, 32u8);
+    match (s == 1u64) && (u == 41u64) && (x + y == 42u64) { true -> 42u8, _ -> 1u8 }
+}

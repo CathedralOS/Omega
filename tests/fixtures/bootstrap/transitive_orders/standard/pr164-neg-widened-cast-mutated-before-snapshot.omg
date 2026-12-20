@@ -1,0 +1,20 @@
+public data ArenaHeader { count: u32; }
+
+public machine bad_push_term(header: @mutable ArenaHeader, terms: @mutable [u64], value: u64) -> u32 {
+    match (header.count as u64) >= terms.length || header.count >= 4294967294u32 {
+        true -> 4294967295u32,
+        _ -> {
+            header.count = header.count + 1u32;
+            let term_id: u32 = header.count;
+            terms[term_id as u64] = value;
+            term_id
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: ArenaHeader = ArenaHeader { count: 0u32 };
+    mutable terms: [u64; 2] = [0u64, 0u64];
+    let id: u32 = bad_push_term(@mutable h, @mutable terms[..], 42u64);
+    match id == 1u32 { true -> 42u8, false -> 1u8 }
+}

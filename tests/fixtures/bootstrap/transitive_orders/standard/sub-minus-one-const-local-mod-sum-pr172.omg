@@ -1,0 +1,55 @@
+
+const LIMIT_HALF: u64 = 100u64;
+
+machine check_arith(
+    walk: @[u64],
+    start: u64,
+    cycle_len: u64,
+    rot: u64,
+    pos: u64,
+    payload_arity: u64,
+    arity: u64,
+    acc: u64
+) -> u64
+    requires start <= walk.length
+    requires cycle_len <= walk.length - start
+    requires cycle_len > 0u64
+    requires rot < cycle_len
+    requires pos <= payload_arity
+    requires payload_arity <= arity
+    requires acc <= LIMIT_HALF + LIMIT_HALF + 1u64
+{
+    let limit: u64 = LIMIT_HALF + LIMIT_HALF + 1u64;
+    let rem: u64 = limit - acc;
+    match pos >= payload_arity {
+        true -> rem,
+        false -> {
+            let rev: u64 = arity - 1u64 - pos;
+            match rot <= 1000u64 && pos <= 1000u64 {
+                true -> {
+                    let src_off: u64 = (rot + pos) % cycle_len;
+                    let idx: u64 = start + src_off;
+                    match idx < walk.length {
+                        true -> {
+                            let wv: u64 = walk[idx];
+                            match wv <= 1000u64 && rev <= 1000u64 {
+                                true -> wv + rev,
+                                false -> rev
+                            }
+                        },
+                        false -> rev
+                    }
+                },
+                false -> rev
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let w: [u64; 4] = [10u64, 20u64, 40u64, 30u64];
+    match check_arith(@w[..], 1u64, 2u64, 1u64, 0u64, 2u64, 3u64, 50u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
