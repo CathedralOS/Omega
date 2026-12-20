@@ -1,0 +1,238 @@
+// Bounds::open_orders in structural/content_transformations/partition/intervals.rs.
+// Slots encode entry indices plus one. Zero denotes an empty bucket.
+const BOUNDS_ORDER_INLINE_LIMIT: u64 = 16;
+const MAX_U32_SLOT_ENTRIES: u64 = 4294967295;
+
+public data TermOrderPair [copy] {
+    lower: u64;
+    upper: u64;
+}
+
+public data BoundsOrderHeader [copy] {
+    entry_count: u64;
+    mutual_count: u64;
+}
+
+machine order_pair_eq(
+    left: TermOrderPair,
+    right: TermOrderPair
+) -> bool {
+    left.lower == right.lower && left.upper == right.upper
+}
+
+machine hash_order_pair(
+    pair: TermOrderPair
+) -> u64 {
+    let combined: u64 = (pair.lower *% 11400714819323198485u64) ^ (pair.upper *% 14029467366897019727u64);
+    combined ^ (combined >> 32u64)
+}
+
+machine bounds_order_scan_inline(
+    entries: @[TermOrderPair],
+    entry_count: u64,
+    pair: TermOrderPair,
+    position: u64
+) -> bool
+    requires position <= entry_count && entry_count <= entries.length
+    terminates by entry_count - position {
+    transition position == entry_count {
+        true -> false,
+        false ->
+            match order_pair_eq(entries[position], pair) {
+                true -> true,
+                false -> bounds_order_scan_inline(entries, entry_count, pair, position + 1u64)
+            }
+    }
+}
+
+machine clear_u32_slots_loop(
+    slots: @mutable [u32],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx {
+    transition idx == slots.length {
+        true -> {},
+        false -> {
+            slots[idx] = 0u32;
+            clear_u32_slots_loop(slots, idx + 1u64)
+        }
+    }
+}
+
+machine next_slot_wrap(
+    slot_position: u64,
+    cap: u64
+) -> u64
+    requires cap > 0u64 && slot_position < cap
+    ensures result < cap {
+    match slot_position + 1u64 == cap {
+        true -> 0u64,
+        false -> slot_position + 1u64
+    }
+}
+
+machine probe(
+    entries: @[TermOrderPair],
+    entry_count: u64,
+    slots: @[u32],
+    pair: TermOrderPair,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires entry_count <= entries.length
+    requires slots.length > 0u64 && slot_position < slots.length
+    ensures result <= slots.length
+    terminates by remaining_probes {
+    transition remaining_probes == 0u64 {
+        true -> slots.length,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entry_count && order_pair_eq(entries[entry_index], pair) {
+                        true -> slot_position,
+                        false -> {
+                            let next_pos: u64 = next_slot_wrap(slot_position, slots.length);
+                            probe(entries, entry_count, slots, pair, next_pos, remaining_probes - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_order(
+    entries: @[TermOrderPair],
+    slots: @mutable [u32],
+    count: u64,
+    pair: TermOrderPair
+) -> bool
+    requires count <= entries.length && count < MAX_U32_SLOT_ENTRIES && slots.length > 0 {
+    let first: u64 = hash_order_pair(pair) % slots.length;
+    let slot: u64 = probe(entries, count, @slots[..], pair, first, slots.length);
+    transition slot < slots.length && slots[slot] == 0 {
+        false -> false,
+        true -> {
+            slots[slot] = (count + 1) as u32;
+            true
+        }
+    }
+}
+
+machine promote(
+    entries: @[TermOrderPair],
+    entry_count: u64,
+    slots: @mutable [u32],
+    entry_index: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires entry_count <= MAX_U32_SLOT_ENTRIES
+    requires slots.length > 0u64
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index {
+    transition entry_index == entry_count {
+        true -> true,
+        false -> {
+            match index_order(entries, slots, entry_index, entries[entry_index]) {
+                false -> false,
+                true -> promote(entries, entry_count, slots, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+// Inline membership uses no buckets. Beyond the inline threshold the
+// caller retains the same index alongside the ordered entry prefix.
+public machine contains_order(
+    header: BoundsOrderHeader,
+    entries: @[TermOrderPair],
+    slots: @[u32],
+    pair: TermOrderPair
+) -> bool {
+    let count: u64 = header.entry_count;
+    transition {
+        count > entries.length -> false,
+        count <= BOUNDS_ORDER_INLINE_LIMIT -> bounds_order_scan_inline(entries, count, pair, 0),
+        count > slots.length || slots.length == 0 -> false,
+        _ -> {
+            let slot: u64 = probe(entries, count, slots, pair, hash_order_pair(pair) % slots.length, slots.length);
+            slot < slots.length && slots[slot] != 0
+        }
+    }
+}
+
+// A reverse order also creates a mutual order. Reserve both before
+// publishing either, including when this insertion builds the index.
+public machine record(
+    header: @mutable BoundsOrderHeader,
+    entries: @mutable [TermOrderPair],
+    slots: @mutable [u32],
+    mutual_orders: @mutable [TermOrderPair],
+    lower: u64,
+    upper: u64
+) -> bool {
+    let count: u64 = header.entry_count;
+    let mutual: u64 = header.mutual_count;
+    let pair: TermOrderPair = TermOrderPair { lower: lower, upper: upper };
+    let reverse: TermOrderPair = TermOrderPair { lower: upper, upper: lower };
+    let prior: BoundsOrderHeader = BoundsOrderHeader { entry_count: count, mutual_count: mutual };
+    transition {
+        lower == upper || count >= entries.length || count >= MAX_U32_SLOT_ENTRIES || mutual > mutual_orders.length -> false,
+        count >= BOUNDS_ORDER_INLINE_LIMIT && count >= slots.length -> false,
+        _ -> {
+            let paired: bool = contains_order(prior, @entries[..], @slots[..], reverse);
+            transition {
+                paired && mutual >= mutual_orders.length -> false,
+                !insert(entries, slots, count, pair) -> false,
+                _ -> {
+                    header.entry_count = count + 1;
+                    transition paired && mutual < mutual_orders.length {
+                        false -> true,
+                        true -> {
+                            mutual_orders[mutual] = pair;
+                            header.mutual_count = mutual + 1;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert(
+    entries: @mutable [TermOrderPair],
+    slots: @mutable [u32],
+    count: u64,
+    pair: TermOrderPair
+) -> bool
+    requires count < entries.length && count < MAX_U32_SLOT_ENTRIES {
+    transition {
+        count <= BOUNDS_ORDER_INLINE_LIMIT -> {
+            transition bounds_order_scan_inline(@entries[..], count, pair, 0) {
+                true -> false,
+                false -> {
+                    entries[count] = pair;
+                    transition {
+                        count < BOUNDS_ORDER_INLINE_LIMIT -> true,
+                        slots.length == 0 -> false,
+                        _ -> {
+                            clear_u32_slots_loop(slots, 0);
+                            promote(@entries[..], count + 1, slots, 0)
+                        }
+                    }
+                }
+            }
+        },
+        slots.length == 0 -> false,
+        !index_order(@entries[..], slots, count, pair) -> false,
+        _ -> {
+            entries[count] = pair;
+            true
+        }
+    }
+}

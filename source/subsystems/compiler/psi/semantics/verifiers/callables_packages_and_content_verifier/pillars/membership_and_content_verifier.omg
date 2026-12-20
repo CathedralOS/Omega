@@ -264,7 +264,7 @@ public machine verify_membership_cluster(
     }
 }
 
-// Stages 5–7: Content interval partition conservation (`interval_partition_conserved_slice`),
+// Stages 5–7: Content interval partition conservation (`interval_partition_conserved`),
 // quotient representations and opacity with one work slot per node, and content forwarding/shape checks over caller-owned slices.
 public machine verify_content_quotients_and_forwarding(
     config: @ContentQuotientsForwardingScalarConfig,
@@ -285,11 +285,11 @@ public machine verify_content_quotients_and_forwarding(
     transition opacity_nodes.length == 0u64 || opacity_visited_scratch.length < opacity_nodes.length || opacity_stack_scratch.length < opacity_nodes.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 2u64),
         false -> {
-            let disjoint_ok: bool = |content_intervals|::intervals_pairwise_disjoint(interval_outputs, interval_outputs.length);
+            let disjoint_ok: bool = |content_intervals|::intervals_pairwise_disjoint(interval_outputs);
             transition !disjoint_ok {
                 true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_INTERVALS_OVERLAP, interval_outputs.length),
                 false -> {
-                    let conserved_ok: bool = |content_intervals|::interval_partition_conserved_slice(interval_inputs, interval_outputs);
+                    let conserved_ok: bool = |content_intervals|::interval_partition_conserved(interval_inputs, interval_outputs);
                     transition !conserved_ok {
                         true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED, interval_outputs.length),
                         false -> {
