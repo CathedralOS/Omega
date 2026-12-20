@@ -43620,6 +43620,380 @@ public machine main() -> u8 {
     )
 
 
+def reversed_result_field_ensures_call_rec_arg_proj_read_and_widened_const_pr196_cases():
+    pos_reversed_result_field_ensures = rb"""
+data StepOut [copy] {
+    next_cursor: u64;
+    value: u64;
+}
+
+machine step_cursor(cursor: u64, cap: u64) -> StepOut
+    requires cursor <= cap
+    ensures cursor <= result.next_cursor && result.next_cursor <= cap
+{
+    transition cursor < cap {
+        true -> StepOut { next_cursor: cursor + 1u64, value: cursor },
+        false -> StepOut { next_cursor: cursor, value: cursor }
+    }
+}
+
+machine step_strict(cursor: u64, cap: u64) -> StepOut
+    requires cursor < cap
+    ensures cursor < result.next_cursor && result.next_cursor <= cap
+{
+    StepOut { next_cursor: cursor + 1u64, value: cursor }
+}
+
+machine scan_steps(cursor: u64, cap: u64) -> u64
+    requires cursor < cap
+    requires cap <= 1000u64
+{
+    let out1: StepOut = step_cursor(cursor, cap);
+    let delta1: u64 = out1.next_cursor - cursor;
+    let out2: StepOut = step_strict(cursor, cap);
+    let delta2: u64 = (out2.next_cursor - 1u64) - cursor;
+    delta1 + delta2 + 41u64
+}
+
+public machine main() -> u8 {
+    let total: u64 = scan_steps(3u64, 10u64);
+    transition total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_call_record_arg_bounds = rb"""
+data Page [copy] {
+    len: u64;
+    tag: u64;
+}
+
+machine empty_page() -> Page
+    ensures result.len == 0u64
+{
+    Page { len: 0u64, tag: 1u64 }
+}
+
+machine capped_page(v: u64) -> Page
+    requires v <= 16u64
+    ensures result.len <= 16u64
+{
+    Page { len: v, tag: 2u64 }
+}
+
+machine bounded_page(v: u64) -> Page
+    requires v >= 2u64 && v <= 16u64
+    ensures result.len >= 2u64 && result.len <= 16u64
+{
+    Page { len: v, tag: 3u64 }
+}
+
+machine consume_ceiling(p: Page) -> u64
+    requires p.len <= 16u64
+    ensures result <= 26u64
+{
+    p.len + 10u64
+}
+
+machine consume_interval(p: Page) -> u64
+    requires p.len >= 2u64 && p.len <= 16u64
+    ensures result <= 30u64
+{
+    (p.len - 2u64) + 16u64
+}
+
+public machine main() -> u8 {
+    let a: u64 = consume_ceiling(empty_page());
+    let b: u64 = consume_ceiling(capped_page(5u64));
+    let c: u64 = consume_interval(bounded_page(3u64));
+    transition a == 10u64 && b == 15u64 && c == 17u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_projected_index_read_guard = rb"""
+const MAX_VALS: u64 = 16u64;
+
+data Body [copy] {
+    def_count: u64;
+    other_count: u64;
+}
+
+machine need_le_max(x: u64) -> u64
+    requires x <= MAX_VALS
+{
+    x + 26u64
+}
+
+machine use_def_count(bodies: @[Body], cslot: u64) -> u64
+    requires cslot < bodies.length
+{
+    transition !(bodies[cslot].def_count > MAX_VALS) {
+        true -> need_le_max(bodies[cslot].def_count),
+        false -> 0u64
+    }
+}
+
+machine use_def_count_stmt(bodies: @[Body], cslot: u64) -> u64
+    requires cslot < bodies.length
+{
+    mutable out: u64 = 0u64;
+    match bodies[cslot].def_count > MAX_VALS {
+        true -> { out = 0u64; },
+        _ -> { out = need_le_max(bodies[cslot].def_count); }
+    };
+    out
+}
+
+public machine main() -> u8 {
+    let arr: [Body; 2] = [
+        Body { def_count: 16u64, other_count: 99u64 },
+        Body { def_count: 30u64, other_count: 1u64 }
+    ];
+    let got1: u64 = use_def_count(@arr[..], 0u64);
+    let got2: u64 = use_def_count_stmt(@arr[..], 0u64);
+    transition got1 == 42u64 && got2 == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_widened_cast_const_entry_bound = rb"""
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine step_scratch(rem: u32, acc: u64) -> u64
+    requires (rem as u64) <= MAX_SCRATCH && acc <= MAX_SCRATCH
+{
+    (rem as u64) + acc
+}
+
+machine step_strict_scratch(rem: u32) -> u64
+    requires (rem as u64) < MAX_SCRATCH
+    ensures result <= MAX_SCRATCH
+{
+    (rem as u64) + 1u64
+}
+
+public machine main() -> u8 {
+    let a: u64 = step_scratch(30u32, 12u64);
+    let b: u64 = step_strict_scratch(16383u32);
+    transition a == 42u64 && b == MAX_SCRATCH {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_reversed_ensures_violated = rb"""
+data StepOut [copy] {
+    next_cursor: u64;
+    value: u64;
+}
+
+machine bad_step(cursor: u64, cap: u64) -> StepOut
+    requires cursor >= 1u64 && cursor <= cap
+    ensures cursor <= result.next_cursor
+{
+    StepOut { next_cursor: cursor - 1u64, value: 0u64 }
+}
+
+public machine main() -> u8 {
+    let _o: StepOut = bad_step(2u64, 5u64);
+    42u8
+}
+"""
+    neg_reversed_ensures_strict_eq = rb"""
+data StepOut [copy] {
+    next_cursor: u64;
+    value: u64;
+}
+
+machine bad_strict(cursor: u64, cap: u64) -> StepOut
+    requires cursor < cap
+    ensures cursor < result.next_cursor
+{
+    StepOut { next_cursor: cursor, value: 0u64 }
+}
+
+public machine main() -> u8 {
+    let _o: StepOut = bad_strict(2u64, 5u64);
+    42u8
+}
+"""
+    neg_call_record_arg_ceiling_loose = rb"""
+data Page [copy] {
+    len: u64;
+}
+
+machine capped_17(v: u64) -> Page
+    requires v <= 17u64
+    ensures result.len <= 17u64
+{
+    Page { len: v }
+}
+
+machine consume_16(p: Page) -> u64
+    requires p.len <= 16u64
+{
+    p.len
+}
+
+public machine main() -> u8 {
+    let _x: u64 = consume_16(capped_17(5u64));
+    42u8
+}
+"""
+    neg_call_record_arg_missing_floor = rb"""
+data Page [copy] {
+    len: u64;
+}
+
+machine capped_16(v: u64) -> Page
+    requires v <= 16u64
+    ensures result.len <= 16u64
+{
+    Page { len: v }
+}
+
+machine consume_interval(p: Page) -> u64
+    requires p.len >= 2u64 && p.len <= 16u64
+{
+    p.len - 2u64
+}
+
+public machine main() -> u8 {
+    let _x: u64 = consume_interval(capped_16(5u64));
+    42u8
+}
+"""
+    neg_projected_index_read_mut_slice = rb"""
+const MAX_VALS: u64 = 16u64;
+
+data Body [copy] {
+    def_count: u64;
+    other_count: u64;
+}
+
+machine need_le_max(x: u64) -> u64
+    requires x <= MAX_VALS
+{
+    x
+}
+
+machine bad_mut_read(bodies: @mutable [Body], cslot: u64) -> u64
+    requires cslot < bodies.length
+{
+    transition !(bodies[cslot].def_count > MAX_VALS) {
+        true -> need_le_max(bodies[cslot].def_count),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [Body; 1] = [Body { def_count: 1u64, other_count: 0u64 }];
+    let _x: u64 = bad_mut_read(@mutable arr[..], 0u64);
+    42u8
+}
+"""
+    neg_projected_index_read_wrong_field = rb"""
+const MAX_VALS: u64 = 16u64;
+
+data Body [copy] {
+    def_count: u64;
+    other_count: u64;
+}
+
+machine need_le_max(x: u64) -> u64
+    requires x <= MAX_VALS
+{
+    x
+}
+
+machine bad_wrong_field(bodies: @[Body], cslot: u64) -> u64
+    requires cslot < bodies.length
+{
+    transition !(bodies[cslot].other_count > MAX_VALS) {
+        true -> need_le_max(bodies[cslot].def_count),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [Body; 1] = [Body { def_count: 99u64, other_count: 1u64 }];
+    let _x: u64 = bad_wrong_field(@arr[..], 0u64);
+    42u8
+}
+"""
+    neg_widened_cast_const_caller_over = rb"""
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine step_scratch(rem: u32) -> u64
+    requires (rem as u64) <= MAX_SCRATCH
+{
+    rem as u64
+}
+
+public machine main() -> u8 {
+    let _x: u64 = step_scratch(16385u32);
+    42u8
+}
+"""
+    neg_widened_cast_const_body_tighter = rb"""
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine need_le_100(x: u64) -> u64
+    requires x <= 100u64
+{
+    x
+}
+
+machine bad_body(rem: u32) -> u64
+    requires (rem as u64) <= MAX_SCRATCH
+{
+    need_le_100(rem as u64)
+}
+
+public machine main() -> u8 {
+    let _x: u64 = bad_body(50u32);
+    42u8
+}
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_reversed_result_field_ensures)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_call_record_arg_bounds)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_projected_index_read_guard)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_widened_cast_const_entry_bound)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_reversed_ensures_violated)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_reversed_ensures_strict_eq)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_call_record_arg_ceiling_loose)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_call_record_arg_missing_floor)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_projected_index_read_mut_slice)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_projected_index_read_wrong_field)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_widened_cast_const_caller_over)], 0, b"main", paths=["main.omg"])
+    n8, _, _, n8r = encode([("app", 0)], [], [(0, neg_widened_cast_const_body_tighter)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("reversed-result-field-ensures-pr196", p1, 42),
+            ("call-record-arg-ceiling-and-interval-pr196", p2, 42),
+            ("projected-index-read-guard-same-read-pr196", p3, 42),
+            ("widened-cast-const-entry-bound-pr196", p4, 42),
+        ],
+        [
+            ("reversed-result-field-ensures-violated-refused-pr196", n1, (2, n1r[0][1] + neg_reversed_ensures_violated.index(b"ensures cursor <= result.next_cursor"))),
+            ("reversed-result-field-ensures-strict-eq-refused-pr196", n2, (2, n2r[0][1] + neg_reversed_ensures_strict_eq.index(b"ensures cursor < result.next_cursor"))),
+            ("call-record-arg-ceiling-loose-refused-pr196", n3, (2, n3r[0][1] + neg_call_record_arg_ceiling_loose.index(b"consume_16(capped_17(5u64))"))),
+            ("call-record-arg-missing-floor-refused-pr196", n4, (2, n4r[0][1] + neg_call_record_arg_missing_floor.index(b"consume_interval(capped_16(5u64))"))),
+            ("projected-index-read-mut-slice-refused-pr196", n5, (2, n5r[0][1] + neg_projected_index_read_mut_slice.index(b"need_le_max(bodies[cslot].def_count)"))),
+            ("projected-index-read-wrong-field-refused-pr196", n6, (2, n6r[0][1] + neg_projected_index_read_wrong_field.index(b"need_le_max(bodies[cslot].def_count)"))),
+            ("widened-cast-const-caller-over-refused-pr196", n7, (2, n7r[0][1] + neg_widened_cast_const_caller_over.index(b"step_scratch(16385u32)"))),
+            ("widened-cast-const-body-tighter-refused-pr196", n8, (2, n8r[0][1] + neg_widened_cast_const_body_tighter.index(b"need_le_100(rem as u64)"))),
+        ],
+    )
+
+
 def fixed_array_len_transition_guard_match_move_and_signed_field_pr190_cases():
     pos_fixed_arr_and_narrow_sum = rb"""
 data Frame {
@@ -45583,6 +45957,9 @@ if __name__ == "__main__":
     b4_pr195_pos, b4_pr195_neg = crash_trap_arm_bounded_prod_readonly_guard_and_sub_upper_pr195_cases()
     programs.extend(b4_pr195_pos)
     refusals.extend(b4_pr195_neg)
+    rc_pr196_pos, rc_pr196_neg = reversed_result_field_ensures_call_rec_arg_proj_read_and_widened_const_pr196_cases()
+    programs.extend(rc_pr196_pos)
+    refusals.extend(rc_pr196_neg)
     run_cases(__doc__, programs, refusals)
 
 

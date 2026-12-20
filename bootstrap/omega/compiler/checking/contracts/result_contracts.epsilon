@@ -215,7 +215,21 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         transition path {
             OmegaResultFieldPath::Direct{field} -> record_field_leaf(row, field)
             OmegaResultFieldPath::Nested{outer, inner} -> nested_field_leaf(row, outer, inner)
+            _ -> record_field_path_rhs(row)
+        }
+    }
+    machine record_field_path_rhs(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_reversible_comparison(row.operator) == 1 {
+            true -> record_field_path_rhs_match(row, self.flip_exit_comparison(row),
+                self.resolve_result_field_path(source, state_index, row.right))
             _ -> record_param_field_pair_op(row)
+        }
+    }
+    machine record_field_path_rhs_match(orig: OmegaBinaryExpressionSyntax, flipped: OmegaBinaryExpressionSyntax, path: OmegaResultFieldPath) {
+        transition path {
+            OmegaResultFieldPath::Direct{field} -> record_field_leaf(flipped, field)
+            OmegaResultFieldPath::Nested{outer, inner} -> nested_field_leaf(flipped, outer, inner)
+            _ -> record_param_field_pair_op(orig)
         }
     }
     machine nested_field_leaf(row: OmegaBinaryExpressionSyntax, outer: i32, inner: i32) {
@@ -1201,7 +1215,27 @@ machine OmegaScalarCompiler::record_result_cond_target(
         transition path {
             OmegaResultFieldPath::Nested{outer, inner} ->
                 nested_op(outer, inner, self.field_types[inner], row)
+            _ -> leaf_rhs_check(row)
+        }
+    }
+    machine leaf_rhs_check(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_reversible_comparison(row.operator) == 1 {
+            true -> leaf_rhs_match(row, self.flip_exit_comparison(row),
+                self.resolve_result_field_path(source, state_index, row.right))
             _ -> leaf_bool_param_lower(row)
+        }
+    }
+    machine leaf_rhs_match(orig: OmegaBinaryExpressionSyntax, flipped: OmegaBinaryExpressionSyntax, path: OmegaResultFieldPath) {
+        transition path {
+            OmegaResultFieldPath::Direct{field} -> leaf_rhs_direct(field, flipped)
+            OmegaResultFieldPath::Nested{outer, inner} -> nested_op(outer, inner, self.field_types[inner], flipped)
+            _ -> leaf_bool_param_lower(orig)
+        }
+    }
+    machine leaf_rhs_direct(field: i32, flipped: OmegaBinaryExpressionSyntax) {
+        transition omega_unsigned_width(self.field_types[field]) > 0 {
+            true -> op(field, self.field_types[field], flipped)
+            _ -> {}
         }
     }
     machine leaf_bool_param_lower(row: OmegaBinaryExpressionSyntax) {
@@ -2306,7 +2340,21 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         transition path {
             OmegaResultFieldPath::Direct{field} -> field_leaf(row, field)
             OmegaResultFieldPath::Nested{outer, inner} -> nested_field_leaf(row, outer, inner)
+            _ -> field_path_rhs(row)
+        }
+    }
+    machine field_path_rhs(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_reversible_comparison(row.operator) == 1 {
+            true -> field_path_rhs_match(row, self.flip_exit_comparison(row),
+                self.resolve_result_field_path(source, state_index, row.right))
             _ -> param_field_const(row)
+        }
+    }
+    machine field_path_rhs_match(orig: OmegaBinaryExpressionSyntax, flipped: OmegaBinaryExpressionSyntax, path: OmegaResultFieldPath) {
+        transition path {
+            OmegaResultFieldPath::Direct{field} -> field_leaf(flipped, field)
+            OmegaResultFieldPath::Nested{outer, inner} -> nested_field_leaf(flipped, outer, inner)
+            _ -> param_field_const(orig)
         }
     }
     machine param_field_const(row: OmegaBinaryExpressionSyntax) {
@@ -3385,7 +3433,22 @@ machine OmegaScalarCompiler::prove_result_predicate(
             OmegaResultFieldPath::Direct{field} -> field_result(row, field)
             OmegaResultFieldPath::Nested{outer, inner} -> nested_field_result(row, outer, inner)
             OmegaResultFieldPath::Nested3{outer, mid, inner} -> nested3_field_result(row, outer, mid, inner)
+            _ -> field_result_path_rhs(row)
+        }
+    }
+    machine field_result_path_rhs(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_reversible_comparison(row.operator) == 1 {
+            true -> field_result_path_rhs_match(row, self.flip_exit_comparison(row),
+                self.resolve_result_field_path(source, state_index, row.right))
             _ -> slice_diff_result(row)
+        }
+    }
+    machine field_result_path_rhs_match(orig: OmegaBinaryExpressionSyntax, flipped: OmegaBinaryExpressionSyntax, path: OmegaResultFieldPath) {
+        transition path {
+            OmegaResultFieldPath::Direct{field} -> field_result(flipped, field)
+            OmegaResultFieldPath::Nested{outer, inner} -> nested_field_result(flipped, outer, inner)
+            OmegaResultFieldPath::Nested3{outer, mid, inner} -> nested3_field_result(flipped, outer, mid, inner)
+            _ -> slice_diff_result(orig)
         }
     }
     machine slice_diff_result(row: OmegaBinaryExpressionSyntax) {

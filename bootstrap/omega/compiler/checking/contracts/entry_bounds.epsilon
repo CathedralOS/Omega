@@ -365,24 +365,25 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine widened_literal_rhs(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax, target: i32, tw: i32) {
         transition self.parser.expressions[row.right].kind {
-            OmegaExpressionKind::Integer -> widened_literal_lhs(row, cast, target, tw)
+            OmegaExpressionKind::Integer -> widened_literal_lhs(row, cast, target, tw, 0)
+            OmegaExpressionKind::Path -> widened_literal_lhs(row, cast, target, tw, 1)
             _ -> unsupported()
         }
     }
-    machine widened_literal_lhs(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax, target: i32, tw: i32) {
+    machine widened_literal_lhs(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax, target: i32, tw: i32, is_const: i32) {
         transition self.parser.expressions[cast.value].kind {
-            OmegaExpressionKind::Path -> widened_literal_place(row, cast, target, tw)
+            OmegaExpressionKind::Path -> widened_literal_place(row, cast, target, tw, is_const)
             _ -> unsupported()
         }
     }
-    machine widened_literal_place(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax, target: i32, tw: i32) {
+    machine widened_literal_place(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax, target: i32, tw: i32, is_const: i32) {
         transition self.check_place(source, state_index, 0, cast.value, 0) {
-            1 -> widened_literal_formal(row, cast, target, tw, self.place_roots[cast.value], self.place_types[cast.value])
+            1 -> widened_literal_formal(row, cast, target, tw, is_const, self.place_roots[cast.value], self.place_types[cast.value])
             _ -> unsupported()
         }
     }
     machine widened_literal_formal(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax,
-        target: i32, tw: i32, root: i32, inner_kind: i32) {
+        target: i32, tw: i32, is_const: i32, root: i32, inner_kind: i32) {
         let first: i32 = self.state_first_parameter(state_index);
         let iw: i32 = omega_unsigned_width(inner_kind);
         transition (iw > 0) && (iw <= tw) &&
@@ -390,7 +391,22 @@ machine OmegaScalarCompiler::decode_entry_predicate(
             ((self.parameter_types[root] < 100000) || (self.parameter_types[root] >= 400000) ||
              ((self.place_fields[cast.value] >= 0) && (self.place_indirect[cast.value] == 0) &&
               (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
-            true -> widened_literal_scan(row, cast, target, iw)
+            true -> widened_literal_scan_mode(row, cast, target, is_const, iw)
+            _ -> unsupported()
+        }
+    }
+    machine widened_literal_scan_mode(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax,
+        target: i32, is_const: i32, iw: i32) {
+        transition is_const {
+            1 -> widened_literal_const(row, cast, target, iw)
+            _ -> widened_literal_scan(row, cast, target, iw)
+        }
+    }
+    machine widened_literal_const(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax,
+        target: i32, iw: i32) {
+        transition (self.resolve_exit_const_word(source, state_index, row.right, target) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> widened_literal_op(row, cast.value, iw, self.literal_value)
             _ -> unsupported()
         }
     }
@@ -2580,8 +2596,31 @@ machine OmegaScalarCompiler::prove_record_arg_word_ceiling(
             OmegaCheckedValueKind::ForwardedReference -> place(argument)
             OmegaCheckedValueKind::Place -> owned_place(argument)
             OmegaCheckedValueKind::RecordLiteral -> lit_scan(self.parser.struct_literals[self.parser.expressions[argument].payload0], 0)
+            OmegaCheckedValueKind::Call -> call_result_start(self.value_payloads[argument])
             OmegaCheckedValueKind::ZeroValue -> 1
             _ -> 0
+        }
+    }
+    machine call_result_start(callee: i32) {
+        transition callee >= 0 {
+            true -> call_result_scan(callee, 0)
+            _ -> 0
+        }
+    }
+    machine call_result_scan(callee: i32, idx: i32) {
+        transition idx < self.result_field_bound_count[callee] {
+            true -> call_result_row(callee, idx, self.result_field_bounds[self.result_field_bound_first[callee] + idx])
+            _ -> 0
+        }
+    }
+    machine call_result_row(callee: i32, idx: i32, row: OmegaResultFieldBound) {
+        transition (row.outer_field < 0) && (row.field == bound.field) &&
+            (((row.is_slice_len == 2) && (row.param_offset >= 0) &&
+              (omega_word_at_most(row.param_offset, 0, bound.maximum, bound.ceiling_high) == 1)) ||
+             ((row.is_slice_len == 8) &&
+              (omega_word_at_most(row.param_offset, row.strict, bound.maximum, bound.ceiling_high) == 1))) {
+            true -> 1
+            _ -> call_result_scan(callee, idx + 1)
         }
     }
     machine owned_place(origin: i32) {
@@ -2671,8 +2710,45 @@ machine OmegaScalarCompiler::prove_record_arg_interval(
             OmegaCheckedValueKind::ForwardedReference -> place(argument)
             OmegaCheckedValueKind::Place -> owned_place(argument)
             OmegaCheckedValueKind::RecordLiteral -> lit_scan(self.parser.struct_literals[self.parser.expressions[argument].payload0], 0)
+            OmegaCheckedValueKind::Call -> call_result_start(self.value_payloads[argument])
             OmegaCheckedValueKind::ZeroValue -> bound.minimum <= 0
             _ -> 0
+        }
+    }
+    machine call_result_start(callee: i32) {
+        let fkind: i32 = self.field_types[bound.field];
+        let has_lo: i32 = (omega_unsigned_width(fkind) > 0) && (bound.minimum <= 0);
+        let has_hi: i32 = bound.maximum < 0;
+        transition (callee >= 0) && (omega_unsigned_width(fkind) > 0) {
+            true -> call_result_scan(callee, 0, has_lo, has_hi)
+            _ -> 0
+        }
+    }
+    machine call_result_scan(callee: i32, idx: i32, has_lo: i32, has_hi: i32) {
+        transition (has_lo == 1) && (has_hi == 1) {
+            true -> 1
+            _ -> call_result_next(callee, idx, has_lo, has_hi)
+        }
+    }
+    machine call_result_next(callee: i32, idx: i32, has_lo: i32, has_hi: i32) {
+        transition idx < self.result_field_bound_count[callee] {
+            true -> call_result_row(callee, idx, has_lo, has_hi,
+                self.result_field_bounds[self.result_field_bound_first[callee] + idx])
+            _ -> 0
+        }
+    }
+    machine call_result_row(callee: i32, idx: i32, has_lo: i32, has_hi: i32, row: OmegaResultFieldBound) {
+        let match_field: i32 = (row.outer_field < 0) && (row.field == bound.field);
+        let got_lo: i32 = has_lo || (match_field &&
+            (((row.is_slice_len == 32) && (row.param_offset >= bound.minimum)) ||
+             ((row.is_slice_len == 8) && (row.strict == 0) && (row.param_offset >= 0) &&
+              (row.param_offset >= bound.minimum))));
+        let got_hi: i32 = has_hi || (match_field && (bound.maximum >= 0) &&
+            (((row.is_slice_len == 2) && (row.param_offset >= 0) && (row.param_offset <= bound.maximum)) ||
+             ((row.is_slice_len == 8) && (row.strict == 0) && (row.param_offset >= 0) &&
+              (row.param_offset <= bound.maximum))));
+        transition true {
+            true -> call_result_scan(callee, idx + 1, got_lo, got_hi)
         }
     }
     machine owned_place(origin: i32) {
@@ -7510,6 +7586,20 @@ machine OmegaScalarCompiler::prove_call_scalar_bound(
     machine check_local() {
         transition self.value_kinds[argument] {
             OmegaCheckedValueKind::Place -> check_place(self.place_roots[argument])
+            OmegaCheckedValueKind::ProjectedRead -> check_projected()
+            _ -> check_subrange_offset_sum()
+        }
+    }
+    machine check_projected() {
+        transition (omega_unsigned_width(self.cell_types[98304 + argument]) > 0) &&
+            (self.stable_predicate(state_index, argument) == 1) &&
+            ((min_val <= 0) ||
+             ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::IndexedFloor(argument, min_val), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::IndexedFloor(argument, min_val)) == 1)) &&
+            ((max_val < 0) ||
+             ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::IndexedCeiling(argument, max_val), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::IndexedCeiling(argument, max_val)) == 1)) {
+            true -> 1
             _ -> check_subrange_offset_sum()
         }
     }
