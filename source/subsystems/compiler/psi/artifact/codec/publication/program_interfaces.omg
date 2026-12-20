@@ -209,7 +209,7 @@ public machine bind_policy(
 ) -> bool {
     let machine_id: u64 = program.selected;
     transition {
-        machine_id == 0 || machine_id > 128 || !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, index, program, 128) -> false,
+        machine_id == 0 || machine_id > 256 || !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, index, program, 256) -> false,
         interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count || index >= interfaces.entries.length -> false,
         interfaces.schema_count > interfaces.schemas.length || interfaces.entries[index].schema_index >= interfaces.schema_count || interfaces.entries[index].schema_index >= interfaces.schemas.length ->
             false,

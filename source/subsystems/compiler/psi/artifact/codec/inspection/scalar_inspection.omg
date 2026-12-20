@@ -866,7 +866,7 @@ data CallTargets [copy] {
 
 data Reachability {
     loans: |inputs|::LoanLinks;
-    heads: [u64; 512];
+    heads: [u64; |scalar|::MAX_BLOCKS];
     rows: [CallTargets; 128];
     formals: [|callbacks|::Formal; 128];
 }

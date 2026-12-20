@@ -510,7 +510,7 @@ public data ScalarBlock [copy] {
     exit: ScalarExit;
 }
 
-public const MAX_BLOCKS: u64 = 512;
+public const MAX_BLOCKS: u64 = 1024;
 public const MAX_BLOCK_PARAMS: u64 = 1024;
 
 // Native scalar guards retain PSI value identities. Zero denotes an absent
@@ -533,12 +533,12 @@ public data ScalarBlocks {
     returns: |returns|::Table;
     choices: |choices|::Table;
     cases: |cases|::Table;
-    transfers: [|inputs|::BlockInputs; 512];
+    transfers: [|inputs|::BlockInputs; MAX_BLOCKS];
     records: |inputs|::Table;
-    guards: [CrashGuards; 512];
+    guards: [CrashGuards; MAX_BLOCKS];
     count: u64;
-    parents: [u64; 512];
-    rows: [ScalarBlock; 512];
+    parents: [u64; MAX_BLOCKS];
+    rows: [ScalarBlock; MAX_BLOCKS];
     param_count: u64;
     params: [ScalarValue; 1024];
     literal_count: u64;
