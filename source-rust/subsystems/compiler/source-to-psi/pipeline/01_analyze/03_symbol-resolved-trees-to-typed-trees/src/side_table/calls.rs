@@ -848,34 +848,15 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(owner) = generic_owner
                     && let Some(owner_sym) = SymbolId::new(owner)
                 {
-                    let owner_tparams = self.ast.roots.items.iter().find_map(|&item_handle| {
-                        if self.resolved.item_symbol(self.dense_index, item_handle)
-                            != Some(owner_sym)
-                        {
-                            return None;
-                        }
-                        let Item::Machine(machine) = self.ast.items.item(item_handle) else {
-                            return None;
-                        };
-                        Some(self.ast.items.type_parameters(machine.type_parameters))
-                    });
+                    let owner_tparams = self
+                        .find_machine_for_symbol(owner_sym)
+                        .map(|machine| self.ast.items.type_parameters(machine.type_parameters));
                     if let Some(param) = owner_tparams.and_then(|params| params.get(ordinal))
                         && param.bounds.multiplicity != language_core::Multiplicity::Affine
                         && let Some(row) = self.typed.type_pool.row(argument_type)
                         && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
                         && let Some(arg_sym) = SymbolId::new(row.data_first)
-                        && let Some(arg_data) =
-                            self.ast.roots.items.iter().find_map(|&item_handle| {
-                                if self.resolved.item_symbol(self.dense_index, item_handle)
-                                    != Some(arg_sym)
-                                {
-                                    return None;
-                                }
-                                let Item::Data(data) = self.ast.items.item(item_handle) else {
-                                    return None;
-                                };
-                                Some(data)
-                            })
+                        && let Some(arg_data) = self.data_definition_by_symbol(arg_sym)
                         && arg_data.properties.multiplicity != param.bounds.multiplicity
                     {
                         use language_core::Multiplicity;
@@ -908,50 +889,39 @@ impl<'input> SideTableTyper<'input> {
         if let Some(owner) = generic_owner
             && let Some(owner_sym) = SymbolId::new(owner)
             && !call.machine_arguments.is_empty()
-            && let Some((param_syms, sig_refs)) =
-                self.ast.roots.items.iter().find_map(|&item_handle| {
-                    if self.resolved.item_symbol(self.dense_index, item_handle) != Some(owner_sym) {
-                        return None;
-                    }
-                    let Item::Machine(machine) = self.ast.items.item(item_handle) else {
-                        return None;
-                    };
-                    let syms: Vec<Option<SymbolId>> = self
-                        .ast
-                        .items
-                        .type_parameters(machine.type_parameters)
-                        .iter()
-                        .map(|param| self.resolved.parameter_symbol(param.name.source_span()))
-                        .collect();
-                    let mut refs = Vec::new();
-                    if let Some(&state_handle) =
-                        self.ast.items.state_handles(machine.states).first()
-                    {
-                        let state = self.ast.items.state(state_handle);
-                        for &p in self.ast.items.state_parameters(state.parameters) {
-                            refs.push(self.ast.items.state_parameter(p).type_reference);
-                        }
-                        if state.return_type.is_valid() {
-                            refs.push(state.return_type);
-                        }
-                    }
-                    Some((syms, refs))
-                })
+            && let Some(machine) = self.find_machine_for_symbol(owner_sym)
         {
-            let bindings: Vec<(SymbolId, TypeReferenceHandle)> = param_syms
-                .into_iter()
-                .zip(call.machine_arguments.iter())
-                .filter_map(|(sym, arg)| {
-                    if arg.type_reference.is_valid() {
-                        sym.map(|s| (s, arg.type_reference))
-                    } else {
-                        None
-                    }
+            let bindings: Vec<_> = self
+                .ast
+                .items
+                .type_parameters(machine.type_parameters)
+                .iter()
+                .zip(&call.machine_arguments)
+                .filter_map(|(parameter, argument)| {
+                    let symbol = self
+                        .resolved
+                        .parameter_symbol(parameter.name.source_span())?;
+                    argument
+                        .type_reference
+                        .is_valid()
+                        .then_some((symbol, argument.type_reference))
                 })
                 .collect();
-            if !bindings.is_empty() {
-                for sig_ref in sig_refs {
-                    self.validate_nested_run_placements_in_ref(sig_ref, &bindings, span, 0);
+            if !bindings.is_empty()
+                && let Some(&entry) = self.ast.items.state_handles(machine.states).first()
+            {
+                let state = self.ast.items.state(entry);
+                for &parameter in self.ast.items.state_parameters(state.parameters) {
+                    let reference = self.ast.items.state_parameter(parameter).type_reference;
+                    self.validate_nested_run_placements_in_ref(reference, &bindings, span, 0);
+                }
+                if state.return_type.is_valid() {
+                    self.validate_nested_run_placements_in_ref(
+                        state.return_type,
+                        &bindings,
+                        span,
+                        0,
+                    );
                 }
             }
         }
@@ -3568,33 +3538,17 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
-        if let Some(owner_sym) = generic_owner
-            && let Some(param_refs) = self.ast.roots.items.iter().find_map(|&item| {
-                if let Item::Machine(machine) = self.ast.items.item(item)
-                    && self
-                        .resolved
-                        .item_symbol(self.dense_index, item)
-                        .map(SymbolId::raw)
-                        == Some(owner_sym)
-                    && let Some(&entry_state) = self.ast.items.state_handles(machine.states).first()
-                {
-                    let params = self
-                        .ast
-                        .items
-                        .state_parameters(self.ast.items.state(entry_state).parameters);
-                    Some(
-                        params
-                            .iter()
-                            .map(|&p| self.ast.items.state_parameter(p).type_reference)
-                            .collect::<Vec<_>>(),
-                    )
-                } else {
-                    None
-                }
-            })
+        if let Some(machine) = generic_owner
+            .and_then(SymbolId::new)
+            .and_then(|owner| self.find_machine_for_symbol(owner))
+            && let Some(&entry) = self.ast.items.state_handles(machine.states).first()
         {
+            let parameters = self
+                .ast
+                .items
+                .state_parameters(self.ast.items.state(entry).parameters);
             for (index, &argument_handle) in argument_handles.iter().enumerate() {
-                if let Some(&param_ref) = param_refs.get(index + arg_offset)
+                if let Some(&parameter) = parameters.get(index + arg_offset)
                     && let Some(raw_formal) = parameter_raw_types
                         .get(index + arg_offset)
                         .copied()
@@ -3603,7 +3557,7 @@ impl<'input> SideTableTyper<'input> {
                     let formal = self.substitute_and_expand_aliases(raw_formal, bindings, span);
                     self.check_binding_domains(
                         formal,
-                        param_ref,
+                        self.ast.items.state_parameter(parameter).type_reference,
                         argument_handle,
                         Destination::Argument,
                     );

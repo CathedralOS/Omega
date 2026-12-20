@@ -22,7 +22,7 @@ struct CustodyOutput {
 // Bounds recursive field-type walks so cyclic or deeply nested data definitions cannot diverge.
 const FIELD_DEPTH: usize = 8;
 
-impl SideTableTyper<'_> {
+impl<'input> SideTableTyper<'input> {
     /// Reject any boundary trait requirement whose result declares content-bearing
     /// custody that no owned input carries and no result lifetime ties to the
     /// borrowed input it can only come from.
@@ -400,15 +400,14 @@ impl SideTableTyper<'_> {
         None
     }
 
-    fn data_definition_by_symbol(&self, symbol: SymbolId) -> Option<&DataDefinition> {
-        for &item_handle in &self.ast.roots.items {
-            if self.resolved.item_symbol(self.dense_index, item_handle) == Some(symbol)
-                && let Item::Data(definition) = self.ast.items.item(item_handle)
-            {
-                return Some(definition);
-            }
-        }
-        None
+    pub(super) fn data_definition_by_symbol(
+        &self,
+        symbol: SymbolId,
+    ) -> Option<&'input DataDefinition> {
+        let Item::Data(definition) = self.root_declaration(symbol)? else {
+            return None;
+        };
+        Some(definition)
     }
 
     /// Each content-bearing domain the written type declares, with the
@@ -792,20 +791,13 @@ impl SideTableTyper<'_> {
                     })
                     .flatten()
             })?;
-        for &item_handle in &self.ast.roots.items {
-            if self.resolved.item_symbol(self.dense_index, item_handle) == Some(symbol)
-                && let Item::Machine(machine) = self.ast.items.item(item_handle)
-                && let Some(&first_state_handle) =
-                    self.ast.items.state_handles(machine.states).first()
-            {
-                let state = self.ast.items.state(first_state_handle);
-                return Some((
-                    self.ast.items.state_parameters(state.parameters),
-                    state.return_type,
-                ));
-            }
-        }
-        None
+        let machine = self.find_machine_for_symbol(symbol)?;
+        let &first = self.ast.items.state_handles(machine.states).first()?;
+        let state = self.ast.items.state(first);
+        Some((
+            self.ast.items.state_parameters(state.parameters),
+            state.return_type,
+        ))
     }
 
     pub(super) fn expression_borrows_local(&self, expression: ExpressionHandle) -> bool {

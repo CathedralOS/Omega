@@ -147,13 +147,9 @@ impl<'input> SideTableTyper<'input> {
             if visited.contains(&symbol) {
                 return None;
             }
-            let constant = self.ast.roots.items.iter().find_map(|&item| {
-                let Item::Const(constant) = self.ast.items.item(item) else {
-                    return None;
-                };
-                (self.resolved.item_symbol(self.dense_index, item) == Some(symbol))
-                    .then_some(constant)
-            })?;
+            let Item::Const(constant) = self.root_declaration(symbol)? else {
+                return None;
+            };
             if constant.type_reference.is_valid() {
                 return Some(DomainOperand::DeclaredConstant(constant.type_reference));
             }
@@ -984,14 +980,7 @@ impl<'input> SideTableTyper<'input> {
             ExpressionNode::Boolean(flag) => Some(DecodedCanonicalConstValue::Boolean(*flag)),
             ExpressionNode::Name { .. } => {
                 let sym = self.resolved.expression_symbol(self.dense_index, expr)?;
-                let item = self
-                    .ast
-                    .roots
-                    .items
-                    .iter()
-                    .copied()
-                    .find(|&h| self.resolved.item_symbol(self.dense_index, h) == Some(sym))?;
-                let Item::Const(const_def) = self.ast.items.item(item) else {
+                let Item::Const(const_def) = self.root_declaration(sym)? else {
                     return None;
                 };
                 let const_ty = const_def
@@ -1008,11 +997,7 @@ impl<'input> SideTableTyper<'input> {
             }
             ExpressionNode::StructLiteral(lit) => {
                 let data_sym = self.resolved.expression_symbol(self.dense_index, expr)?;
-                let item =
-                    self.ast.roots.items.iter().copied().find(|&h| {
-                        self.resolved.item_symbol(self.dense_index, h) == Some(data_sym)
-                    })?;
-                let Item::Data(data) = self.ast.items.item(item) else {
+                let Item::Data(data) = self.root_declaration(data_sym)? else {
                     return None;
                 };
                 let type_name = data.name.as_str(self.ast).to_owned();
@@ -1103,10 +1088,7 @@ impl<'input> SideTableTyper<'input> {
                                 TypeReferenceNode::Named(_) => {
                                     let sym =
                                         self.resolved.type_symbol(self.dense_index, arg_ref)?;
-                                    let item = self.ast.roots.items.iter().copied().find(|&h| {
-                                        self.resolved.item_symbol(self.dense_index, h) == Some(sym)
-                                    })?;
-                                    let Item::Const(const_def) = self.ast.items.item(item) else {
+                                    let Item::Const(const_def) = self.root_declaration(sym)? else {
                                         return None;
                                     };
                                     self.eval_canonical_const_expr(const_def.value(), None, 0)?
@@ -1179,15 +1161,9 @@ impl<'input> SideTableTyper<'input> {
         else {
             return false;
         };
-        let Some(&item_handle) = self.ast.roots.items.iter().find(|&&h| {
-            self.resolved
-                .item_symbol(self.dense_index, h)
-                .map(SymbolId::raw)
-                == Some(callee_sym)
-        }) else {
-            return false;
-        };
-        let Item::Machine(machine) = self.ast.items.item(item_handle) else {
+        let Some(machine) =
+            SymbolId::new(callee_sym).and_then(|symbol| self.find_machine_for_symbol(symbol))
+        else {
             return false;
         };
         if !machine.type_parameters.is_empty() || machine.spelling.is_some() {
@@ -1919,10 +1895,7 @@ impl<'input> SideTableTyper<'input> {
             return None;
         }
         let owner_sym = self.resolved.type_symbol(self.dense_index, unwrapped)?;
-        let data_item = self.ast.roots.items.iter().copied().find(|&item| {
-            self.resolved.item_symbol(self.dense_index, item) == Some(owner_sym)
-                && matches!(self.ast.items.item(item), Item::Data(_))
-        })?;
+        let data_item = self.root_handle(owner_sym)?;
         let Item::Data(data_def) = self.ast.items.item(data_item) else {
             return None;
         };

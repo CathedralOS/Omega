@@ -2873,37 +2873,19 @@ impl<'input> SideTableTyper<'input> {
         struct_literal: &syntax_trees::expression::TableStructLiteral,
         span: SourceSpan,
     ) {
-        let Some(trait_def) = self.ast.roots.items.iter().find_map(|&item_handle| {
-            if self
-                .resolved
-                .item_symbol(self.dense_index, item_handle)
-                .map(SymbolId::raw)
-                != Some(owner_symbol)
-            {
-                return None;
-            }
-            if let Item::Trait(t) = self.ast.items.item(item_handle) {
-                Some(t)
-            } else {
-                None
-            }
-        }) else {
+        let Some(Item::Trait(trait_def)) =
+            SymbolId::new(owner_symbol).and_then(|symbol| self.root_declaration(symbol))
+        else {
             return;
         };
         let base_trait = trait_def
             .refines
             .and_then(|ref_h| self.resolved.type_symbol(self.dense_index, ref_h))
-            .and_then(|base_sym| {
-                self.ast.roots.items.iter().find_map(|&item_handle| {
-                    if self.resolved.item_symbol(self.dense_index, item_handle) != Some(base_sym) {
-                        return None;
-                    }
-                    if let Item::Trait(t) = self.ast.items.item(item_handle) {
-                        Some(t)
-                    } else {
-                        None
-                    }
-                })
+            .and_then(|symbol| {
+                let Item::Trait(base) = self.root_declaration(symbol)? else {
+                    return None;
+                };
+                Some(base)
             });
         let effective_trait = base_trait.unwrap_or(trait_def);
         let wildcard_reach_closed = trait_def.refinement_clauses.iter().any(|clause| {

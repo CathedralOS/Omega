@@ -2284,6 +2284,30 @@ fn returned_call_borrows_follow_the_actual_arguments() {
 }
 
 #[test]
+fn forward_calls_check_the_selected_overloads_shared_lifetime() {
+    let source = "
+        machine forward<'input, 'other>(first: @'input u32, second: @'other u32) -> @'input u32 {
+            pick(first, first)
+        }
+        machine pick(value: bool) -> bool { value }
+        machine pick<'shared>(first: @'shared u32, second: @'shared u32) -> @'shared u32 { first }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let invalid =
+        parse_resolve_and_type(&source.replace("pick(first, first)", "pick(first, second)"));
+    assert!(invalid.resolved.is_ok());
+    assert!(
+        invalid
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "{:?}",
+        invalid.typing_diagnostics()
+    );
+}
+
+#[test]
 fn all_inputs_to_a_forwarded_lifetime_must_outlive_the_result() {
     let typed = parse_resolve_and_type(
         r#"

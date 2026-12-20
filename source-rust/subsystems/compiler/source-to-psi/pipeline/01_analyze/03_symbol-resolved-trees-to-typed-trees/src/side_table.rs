@@ -301,6 +301,21 @@ fn new_typer<'input>(
     resolved: &'input ResolvedSideTable,
 ) -> SideTableTyper<'input> {
     let counts = compute_side_table_counts(dense_index, resolved);
+    // Index the frozen roots before registration. Forward references can be
+    // queried while lowering declarations, including in member-only queries.
+    // Keep the first root for shared scope symbols, just like a source-order scan.
+    let mut root_by_symbol = Vec::with_capacity(ast.roots.items.len());
+    for &handle in &ast.roots.items {
+        if let Some(symbol) = resolved.item_symbol(dense_index, handle) {
+            let index = symbol.zero_based_index();
+            if index >= root_by_symbol.len() {
+                root_by_symbol.resize(index + 1, ItemHandle::invalid());
+            }
+            if !root_by_symbol[index].is_valid() {
+                root_by_symbol[index] = handle;
+            }
+        }
+    }
     SideTableTyper {
         refusal_messages: Vec::new(),
         unrestricted_boundary_parameters: Vec::new(),
@@ -309,6 +324,7 @@ fn new_typer<'input>(
         dense_index,
         resolved,
         typed: TypedSideTable::from_counts(counts),
+        root_by_symbol,
         data_names: FlatFnvMap::new(),
         data_symbols_by_name: FlatStrFnvMap::new(),
         data_symbols_by_source_name: FlatStrFnvMap::new(),
@@ -804,6 +820,7 @@ struct SideTableTyper<'input> {
     receiving: refusals::ReceivingContext<'input>,
 
     // Frozen frontend inputs and output side-table.
+    root_by_symbol: Vec<ItemHandle>,
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
@@ -895,6 +912,17 @@ struct SideTableTyper<'input> {
 }
 
 impl<'input> SideTableTyper<'input> {
+    fn root_handle(&self, symbol: SymbolId) -> Option<ItemHandle> {
+        self.root_by_symbol
+            .get(symbol.zero_based_index())
+            .copied()
+            .filter(|handle| handle.is_valid())
+    }
+
+    fn root_declaration(&self, symbol: SymbolId) -> Option<&'input Item> {
+        Some(self.ast.items.item(self.root_handle(symbol)?))
+    }
+
     fn is_never_type(&self, type_id: TypeId) -> bool {
         type_id == TypeId::NEVER || self.empty_data.contains(&type_id)
     }

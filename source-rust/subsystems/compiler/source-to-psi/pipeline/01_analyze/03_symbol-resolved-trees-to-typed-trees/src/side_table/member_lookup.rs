@@ -609,18 +609,14 @@ impl<'input> SideTableTyper<'input> {
             {
                 return true;
             }
-            for &item_handle in &self.ast.roots.items {
-                if self.resolved.item_symbol(self.dense_index, item_handle) == Some(symbol)
-                    && let Item::Const(constant) = self.ast.items.item(item_handle)
-                {
-                    let value = constant.value();
-                    let value_ty = self
-                        .dense_index
-                        .expression_slot(value)
-                        .and_then(|slot| self.typed.expression_type(slot))
-                        .unwrap_or(TypeId::UNIT);
-                    return self.is_boundary_slot_expression(value, value_ty, depth + 1);
-                }
+            if let Some(Item::Const(constant)) = self.root_declaration(symbol) {
+                let value = constant.value();
+                let value_ty = self
+                    .dense_index
+                    .expression_slot(value)
+                    .and_then(|slot| self.typed.expression_type(slot))
+                    .unwrap_or(TypeId::UNIT);
+                return self.is_boundary_slot_expression(value, value_ty, depth + 1);
             }
         }
         false

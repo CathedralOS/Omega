@@ -25,16 +25,7 @@ impl<'input> SideTableTyper<'input> {
                 self.resolved
                     .expression_symbol(self.dense_index, call.callee)
             })?;
-        let item = self
-            .ast
-            .roots
-            .items
-            .iter()
-            .copied()
-            .find(|&item| self.resolved.item_symbol(self.dense_index, item) == Some(symbol))?;
-        let Item::Machine(machine) = self.ast.items.item(item) else {
-            return None;
-        };
+        let machine = self.find_machine_for_symbol(symbol)?;
         let &[state] = self.ast.items.state_handles(machine.states) else {
             return None;
         };
@@ -100,16 +91,7 @@ impl<'input> SideTableTyper<'input> {
                     })
                     .flatten()
             })?;
-        let item = self
-            .ast
-            .roots
-            .items
-            .iter()
-            .copied()
-            .find(|&item| self.resolved.item_symbol(self.dense_index, item) == Some(symbol))?;
-        let Item::Machine(machine) = self.ast.items.item(item) else {
-            return None;
-        };
+        let machine = self.find_machine_for_symbol(symbol)?;
         if machine.name.as_str(self.ast) == "width_bits"
             && let [arg] = static_args
         {
@@ -483,15 +465,7 @@ impl<'input> SideTableTyper<'input> {
                         self.resolved
                             .expression_symbol(self.dense_index, call.callee)
                     })?;
-                let machine = self.ast.roots.items.iter().copied().find_map(|item| {
-                    if self.resolved.item_symbol(self.dense_index, item) != Some(callee_symbol) {
-                        return None;
-                    }
-                    let Item::Machine(machine) = self.ast.items.item(item) else {
-                        return None;
-                    };
-                    Some(machine)
-                })?;
+                let machine = self.find_machine_for_symbol(callee_symbol)?;
                 let &entry_state = self.ast.items.state_handles(machine.states).first()?;
                 let stmts = self
                     .ast
@@ -1213,18 +1187,11 @@ impl<'input> SideTableTyper<'input> {
                             })
                             .flatten()
                     })?;
-                let helper_name = self.ast.roots.items.iter().find_map(|&item| {
-                    if self.resolved.item_symbol(self.dense_index, item) != Some(callee_sym) {
-                        return None;
-                    }
-                    let Item::Machine(m) = self.ast.items.item(item) else {
-                        return None;
-                    };
-                    if m.name.source_span().source_id == self.ast.source_id {
-                        return None;
-                    }
-                    Some(m.name.as_str(self.ast))
-                })?;
+                let machine = self.find_machine_for_symbol(callee_sym)?;
+                if machine.name.source_span().source_id == self.ast.source_id {
+                    return None;
+                }
+                let helper_name = machine.name.as_str(self.ast);
                 match helper_name {
                     "is_integer" => Some(CarrierIntegerFamily::Any),
                     "is_signed_integer" => Some(CarrierIntegerFamily::Signed),
@@ -1644,13 +1611,7 @@ impl<'input> SideTableTyper<'input> {
                 self.resolved
                     .expression_symbol(self.dense_index, call.callee)
             })?;
-        let item = self
-            .ast
-            .roots
-            .items
-            .iter()
-            .copied()
-            .find(|&item| self.resolved.item_symbol(self.dense_index, item) == Some(symbol))?;
+        let item = self.root_handle(symbol)?;
         let Item::Machine(machine) = self.ast.items.item(item) else {
             return Some(true);
         };

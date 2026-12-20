@@ -401,14 +401,7 @@ impl<'input> SideTableTyper<'input> {
         &self,
         symbol: SymbolId,
     ) -> Option<&'input syntax_trees::item::Machine> {
-        let item_handle = self
-            .ast
-            .roots
-            .items
-            .iter()
-            .copied()
-            .find(|&item| self.resolved.item_symbol(self.dense_index, item) == Some(symbol))?;
-        match self.ast.items.item(item_handle) {
+        match self.root_declaration(symbol)? {
             Item::Machine(machine) => Some(machine),
             Item::Capability(_)
             | Item::Conformance(_)
@@ -724,21 +717,7 @@ impl<'input> SideTableTyper<'input> {
             }
             TypeKind::Data | TypeKind::GenericInstance => {
                 let symbol_raw = row.data_first;
-                let data_def = self.ast.roots.items.iter().find_map(|&item_handle| {
-                    if self
-                        .resolved
-                        .item_symbol(self.dense_index, item_handle)
-                        .map(SymbolId::raw)
-                        != Some(symbol_raw)
-                    {
-                        return None;
-                    }
-                    if let Item::Data(data) = self.ast.items.item(item_handle) {
-                        Some(data)
-                    } else {
-                        None
-                    }
-                })?;
+                let data_def = self.data_definition_by_symbol(SymbolId::new(symbol_raw)?)?;
                 Some(data_def.properties.multiplicity)
             }
             TypeKind::GenericParam | TypeKind::Tuple => None,
@@ -817,16 +796,7 @@ impl<'input> SideTableTyper<'input> {
                     && let Some(row) = self.typed.type_pool.row(argument_type)
                     && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
                     && let Some(arg_sym) = SymbolId::new(row.data_first)
-                    && let Some(arg_data) = self.ast.roots.items.iter().find_map(|&item_handle| {
-                        if self.resolved.item_symbol(self.dense_index, item_handle) != Some(arg_sym)
-                        {
-                            return None;
-                        }
-                        let Item::Data(data) = self.ast.items.item(item_handle) else {
-                            return None;
-                        };
-                        Some(data)
-                    })
+                    && let Some(arg_data) = self.data_definition_by_symbol(arg_sym)
                     && arg_data.properties.multiplicity != param.bounds.multiplicity
                 {
                     use language_core::Multiplicity;
