@@ -256,6 +256,34 @@ machine encode_two_const_units(
     }
 }
 
+// Lifetime errors must be reported before deciding whether the
+// signature has a supported storage representation. Exercise both
+// positions with the same pooled expression pressure as the data cases.
+machine indexed_signatures(
+    input: |run|::StoreAndEncoderOutcome
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let result: |run|::StoreAndEncoderOutcome = encode_two_const_units(
+        move input,
+        "indexed-unbound-result-lifetime",
+        "machine view<'a>(v:@'a u8)->@'missing u8{v}machine main()->u8{42}",
+        "",
+        false,
+        1i32
+    );
+    let parameter: |run|::StoreAndEncoderOutcome = encode_two_const_units(
+        move result,
+        "indexed-unbound-parameter-lifetime",
+        "machine view<'a>(v:@'missing [@'a u8])->u8{42}machine main()->u8{42}",
+        "",
+        false,
+        1i32
+    );
+    encode_two_const_units(move parameter, "indexed-scoped-reference-result", "machine view<'a>(v:@'a u8)->@'a u8{v}machine main()->u8{42}", "", false, 2i32)
+}
+
 machine add_later_file_case(
     state: |run|::StoreAndEncoderOutcome
 ) -> |run|::StoreAndEncoderOutcome
@@ -868,7 +896,7 @@ machine populate_all(
         false,
         2i32
     );
-    let s03: |run|::StoreAndEncoderOutcome = add_later_file_case(move scoped);
+    let s03: |run|::StoreAndEncoderOutcome = add_later_file_case(indexed_signatures(move scoped));
     let s04: |run|::StoreAndEncoderOutcome = step_single_exit(move s03, "named-const-sum-bound", sum_bound_ok);
     let s05: |run|::StoreAndEncoderOutcome = step_single_exit(move s04, "bitmask-bound", bitmask_bound_ok);
     let s06: |run|::StoreAndEncoderOutcome = step_single_exit(move s05, "nested-match-bounded-sum", nested_match_sum_ok);
