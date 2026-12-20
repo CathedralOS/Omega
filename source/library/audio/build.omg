@@ -1,3 +1,4 @@
+use pcm.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use {system}/audio/audio.omg as output;
@@ -8,7 +9,10 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "audio" };
-    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|output|::AudioOutput>(builder)];
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|output|::AudioOutput>(builder),
+        Build::service::<|output|::AudioInput>(builder)
+    ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @allowed[..]);
     Build::select_provider::<|audio|::AudioPlayback, |audio|::NativePlayback>(builder, windows_x86_64);
     Build::select_provider::<|audio|::AudioPlayback, |audio|::NativePlayback>(builder, macos_x86_64);
@@ -116,6 +120,98 @@ machine build(
         }
     );
     Build::bind_native::<|alsa|::Alsa::close>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libasound.so.2",
+                symbol: "snd_pcm_close",
+                version: "ALSA_0.9"
+            }
+        }
+    );
+    Build::select_provider::<|pcm|::NativeOutput, |alsa|::PcmOutput>(builder, linux_x86_64);
+    Build::select_provider::<|pcm|::NativeInput, |alsa|::PcmInput>(builder, linux_x86_64);
+    Build::bind_native::<|alsa|::AlsaCapture::open>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libasound.so.2",
+                symbol: "snd_pcm_open",
+                version: "ALSA_0.9"
+            }
+        }
+    );
+    Build::bind_native::<|alsa|::AlsaCapture::configure>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libasound.so.2",
+                symbol: "snd_pcm_set_params",
+                version: "ALSA_0.9"
+            }
+        }
+    );
+    Build::bind_native::<|alsa|::AlsaCapture::read>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libasound.so.2",
+                symbol: "snd_pcm_readi",
+                version: "ALSA_0.9"
+            }
+        }
+    );
+    Build::bind_native::<|alsa|::AlsaCapture::close>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libasound.so.2",
+                symbol: "snd_pcm_close",
+                version: "ALSA_0.9"
+            }
+        }
+    );
+    Build::select_provider::<|pcm|::NativeOutput, |alsa|::PcmOutput>(builder, linux_arm64);
+    Build::select_provider::<|pcm|::NativeInput, |alsa|::PcmInput>(builder, linux_arm64);
+    Build::bind_native::<|alsa|::AlsaCapture::open>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libasound.so.2",
+                symbol: "snd_pcm_open",
+                version: "ALSA_0.9"
+            }
+        }
+    );
+    Build::bind_native::<|alsa|::AlsaCapture::configure>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libasound.so.2",
+                symbol: "snd_pcm_set_params",
+                version: "ALSA_0.9"
+            }
+        }
+    );
+    Build::bind_native::<|alsa|::AlsaCapture::read>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libasound.so.2",
+                symbol: "snd_pcm_readi",
+                version: "ALSA_0.9"
+            }
+        }
+    );
+    Build::bind_native::<|alsa|::AlsaCapture::close>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {

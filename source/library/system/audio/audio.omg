@@ -1,6 +1,7 @@
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 public boundary trait AudioOutput {}
+public boundary trait AudioInput {}
 
 // Synchronous in-memory WAVE playback on targets with a native service.
 public boundary trait NativeWave {

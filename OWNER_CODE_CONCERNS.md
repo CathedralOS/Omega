@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Forwarding a mutable sample slice through a provider loses the access frame
+- Category: Branch per shape.
+- Where: [operation permissions](source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs#L3060), [PCM](source/library/audio/pcm.omg).
+- Saw: In NativeInput::read and its ALSA provider, change pointer: u64 to samples: @mutable [i16], require samples.length > 0 and frames <= samples.length, and take the address in the adapter instead. Building the audio/run/stream fixture for linux_x86_64 reports an internal error: a helper's memory accesses are unresolved in read.
+- Cost: A checked provider cannot keep the slice loan through the last call; the library must lower to an address earlier.
+- Reported: 2026-12-20, Codex, while testing ALSA capture.
+
 ### Restored bundled packages can reach product opening without a planning source
 - Category: Verifying costs more than writing.
 - Where: [project_build.rs:244](source-rust/subsystems/compiler/build/project_build.rs#L244), [package-manager project.rs:173](source-rust/subsystems/package-manager/project/project.rs#L173)
