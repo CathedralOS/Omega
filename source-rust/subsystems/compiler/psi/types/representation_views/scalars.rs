@@ -38,12 +38,14 @@ impl ScalarRepresentationViewPair {
                 Some(Self::BitsFloat { integer, format })
             }
             (ScalarType::Boolean, ScalarType::Integer(integer))
-                if !integer.is_address() && matches!(integer.bits(), Some(8)) =>
+                if !integer.is_address()
+                    && matches!(integer.bits(), Some(ScalarType::BOOLEAN_STORAGE_BITS)) =>
             {
                 Some(Self::BooleanByte { integer })
             }
             (ScalarType::Integer(integer), ScalarType::Boolean)
-                if !integer.is_address() && matches!(integer.bits(), Some(8)) =>
+                if !integer.is_address()
+                    && matches!(integer.bits(), Some(ScalarType::BOOLEAN_STORAGE_BITS)) =>
             {
                 Some(Self::ByteBoolean { integer })
             }
@@ -170,7 +172,7 @@ pub const fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
             }
         }
         ScalarType::Callable(_) => Some(8),
-        ScalarType::Boolean => Some(1),
+        ScalarType::Boolean => Some((ScalarType::BOOLEAN_STORAGE_BITS / 8) as u8),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Some(4),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => Some(8),
     }

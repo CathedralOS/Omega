@@ -350,20 +350,11 @@ pub(crate) fn emit(
     // Both signed and unsigned bytes are already extended to word registers.
     // Comparing that word with zero tests the byte without changing its bits.
     if normalization == selected_instructions::SelectedInstructionKind::MaterializeBooleanNotEqual {
-        builder.emit(
-            selected_instructions::SelectedInstructionKind::CompareI64Zero,
-            constraints.keys.compare_i64_zero,
-            &[input],
+        return builder.emit_nonzero_boolean(
+            input,
+            *result,
             operation_provenance(operation, vec![*operand, result.value]),
-        )?;
-        let output = builder.register(result.value, result.definition_site, scalar_type)?;
-        builder.emit(
-            normalization,
-            constraints.keys.materialize_boolean,
-            &[output],
-            super::super::value_provenance(result.value),
-        )?;
-        return Ok(output);
+        );
     }
     if normalization == selected_instructions::SelectedInstructionKind::CopyI64
         && builder.conversion_alias_plan.can_alias(result.value)

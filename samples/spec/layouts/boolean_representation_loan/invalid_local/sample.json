@@ -3,6 +3,6 @@
   "entry": "main.omg",
   "rejection_contains": [
     "cannot prove the value of this cast is in the domain it adds",
-    "domain `bool::FalseOnly` requires `self == false`"
+    "domain `bool8::FalseOnly` requires `self == false`"
   ]
 }

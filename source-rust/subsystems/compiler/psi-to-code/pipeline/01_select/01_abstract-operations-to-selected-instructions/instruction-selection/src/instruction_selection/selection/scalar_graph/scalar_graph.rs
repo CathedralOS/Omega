@@ -1876,6 +1876,30 @@ impl Builder<'_> {
         )
     }
 
+    /// A byte read can expose any bit pattern. Materialize truth before the
+    /// value reaches a call, comparison or subsequent Boolean store.
+    pub(crate) fn emit_nonzero_boolean(
+        &mut self,
+        input: VirtualRegisterId,
+        result: legalized_operations::LegalizedValueDefinition,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::CompareI64Zero,
+            self.constraints.keys.compare_i64_zero,
+            &[input],
+            provenance,
+        )?;
+        let output = self.register(result.value, result.definition_site, result.scalar_type)?;
+        self.emit(
+            SelectedInstructionKind::MaterializeBooleanNotEqual,
+            self.constraints.keys.materialize_boolean,
+            &[output],
+            value_provenance(result.value),
+        )?;
+        Ok(output)
+    }
+
     pub(crate) fn emit_copy_i64(
         &mut self,
         source: VirtualRegisterId,

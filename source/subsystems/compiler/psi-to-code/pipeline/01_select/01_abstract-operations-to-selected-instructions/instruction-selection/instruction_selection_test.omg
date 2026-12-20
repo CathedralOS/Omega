@@ -597,14 +597,14 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
     // 5. structural_storage_and_activation/primitive_locals_lowering: load normalization predicate
     let s_i32: |ssa_pl|::PrimScalarDef = |ssa_pl|::PrimScalarDef {
         value_id: 1u64,
-        is_integer: true,
+        kind: |ssa_pl|::PrimScalarKind::Integer,
         bits: 32u16,
         is_signed: true,
         shape_bytes: 4u32
     };
     let u_u64: |ssa_pl|::PrimScalarDef = |ssa_pl|::PrimScalarDef {
         value_id: 2u64,
-        is_integer: true,
+        kind: |ssa_pl|::PrimScalarKind::Integer,
         bits: 64u16,
         is_signed: false,
         shape_bytes: 8u32

@@ -225,6 +225,15 @@ public data ScalarValue [copy] {
     scalar_type: ScalarType;
 }
 
+public machine boolean_storage_type(
+    width: u64
+) -> ScalarType {
+    match width == (|places|::BOOLEAN_STORAGE_BITS as u64) {
+        true -> boolean_type(),
+        false -> unknown_type()
+    }
+}
+
 public machine boolean_type(
 ) -> ScalarType {
     ScalarType { tag: |places|::SCALAR_BOOLEAN, .. }

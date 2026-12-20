@@ -37,7 +37,9 @@ public const PLACE_TRIVIAL_AFFINE_CONSTRUCTED: u8 = 7u8;
 public const PLACE_BLOCK_PARAMETER: u8 = 8u8;
 
 // ScalarType wire tags (`terms/scalar_types.rs`) used by RepresentationView.
+// Tag 1 carries no width field. Its materialized value occupies one byte.
 public const SCALAR_BOOLEAN: u8 = 1u8;
+public const BOOLEAN_STORAGE_BITS: u16 = 8u16;
 public const SCALAR_INTEGER: u8 = 2u8;
 public const SCALAR_IEEE_FLOAT: u8 = 3u8;
 public const SCALAR_CALLABLE: u8 = 4u8;
