@@ -1245,21 +1245,8 @@ machine OmegaScalarCompiler::select_construction_unit(@mutable self, source: @[u
     }
     machine load() {
         self.load_construction_unit(source, unit, 0);
-        transition self.parser.status {
-            OmegaParserStatus::Complete -> 1
-            OmegaParserStatus::LexicalFailure -> lexical_reject()
-            OmegaParserStatus::SyntaxFailure -> syntax_reject()
-            OmegaParserStatus::Incomplete -> incomplete()
-            _ -> internal()
-        }
+        return self.construction_parse_succeeded();
     }
-    machine lexical_reject() {
-        self.record_reject(omega_lexical_reject_code(self.parser.scan.diagnostic_code), 4, self.parser.diagnostic_start);
-        return 0;
-    }
-    machine syntax_reject() { self.record_reject(-1, 4, self.parser.diagnostic_start); return 0; }
-    machine incomplete() { self.record_incomplete(4, self.parser.incomplete_start); return 0; }
-    machine internal() { self.record_internal(); return 0; }
 }
 
 machine OmegaScalarCompiler::select_construction_unit_full(@mutable self, source: @[u8], unit: i32) -> i32 {
@@ -1282,21 +1269,8 @@ machine OmegaScalarCompiler::select_construction_unit_full(@mutable self, source
     }
     machine load() {
         self.load_construction_unit(source, unit, 1);
-        transition self.parser.status {
-            OmegaParserStatus::Complete -> 1
-            OmegaParserStatus::LexicalFailure -> lexical_reject()
-            OmegaParserStatus::SyntaxFailure -> syntax_reject()
-            OmegaParserStatus::Incomplete -> incomplete()
-            _ -> internal()
-        }
+        return self.construction_parse_succeeded();
     }
-    machine lexical_reject() {
-        self.record_reject(omega_lexical_reject_code(self.parser.scan.diagnostic_code), 4, self.parser.diagnostic_start);
-        return 0;
-    }
-    machine syntax_reject() { self.record_reject(-1, 4, self.parser.diagnostic_start); return 0; }
-    machine incomplete() { self.record_incomplete(4, self.parser.incomplete_start); return 0; }
-    machine internal() { self.record_internal(); return 0; }
 }
 
 // Global signatures and effect proofs use retained state facts. Body, source

@@ -633,6 +633,38 @@ machine OmegaScalarCompiler::record_incomplete(
     }
 }
 
+// Dependency bodies can first be parsed on demand. Preserve the same
+// diagnostics and resource fields as the initial parse at every load.
+machine OmegaScalarCompiler::construction_parse_succeeded(@mutable self) -> i32 {
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> 1
+        OmegaParserStatus::LexicalFailure -> lexical_reject()
+        OmegaParserStatus::SyntaxFailure -> syntax_reject()
+        OmegaParserStatus::Incomplete -> incomplete()
+        OmegaParserStatus::ResourceFailure -> resource()
+        _ -> internal()
+    }
+    machine lexical_reject() {
+        self.record_reject(omega_lexical_reject_code(self.parser.scan.diagnostic_code), 4, self.parser.diagnostic_start);
+        return 0;
+    }
+    machine syntax_reject() { self.record_reject(-1, 4, self.parser.diagnostic_start); return 0; }
+    machine incomplete() { self.record_incomplete(4, self.parser.incomplete_start); return 0; }
+    machine internal() { self.record_internal(); return 0; }
+
+    // Parser exhaustion already carries its assigned wire fields.
+    machine resource() {
+        self.status = OmegaScalarCompilationStatus::ResourceFailure;
+        self.outcome_tag = 2;
+        self.outcome_space = 4;
+        self.outcome_code = omega_parser_resource_code(self.parser.resource);
+        self.outcome_coordinate = self.parser.diagnostic_start;
+        self.outcome_limit = self.parser.resource_limit;
+        self.outcome_requested = self.parser.resource_requested;
+        return 0;
+    }
+}
+
 machine OmegaScalarCompiler::record_internal(@mutable self) {
     self.status = OmegaScalarCompilationStatus::InternalFailure;
     self.outcome_tag = 3;
@@ -6114,25 +6146,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.layout_depth = 0;
     self.tape.initialize();
     self.prepare_construction(source, entry);
-    transition self.parser.status {
-        OmegaParserStatus::Complete -> check_roots()
-        OmegaParserStatus::LexicalFailure -> lexical_reject()
-        OmegaParserStatus::SyntaxFailure -> reject(-1, 4, self.parser.diagnostic_start)
-        OmegaParserStatus::Incomplete -> incomplete(4, self.parser.incomplete_start)
-        OmegaParserStatus::ResourceFailure -> resource()
-        _ -> internal()
-    }
-
-    // The scanner retains the exact lexical diagnostic on LexicalFailure;
-    // its code projects onto the contract's Reject codes 2..9 at the first
-    // byte of the retained diagnostic span under canonical-source
-    // coordinates.
-    machine lexical_reject() {
-        let code: i32 = omega_lexical_reject_code(
-            self.parser.scan.diagnostic_code);
-        transition true {
-            true -> reject(code, 4, self.parser.diagnostic_start)
-        }
+    transition self.construction_parse_succeeded() {
+        1 -> check_roots()
+        _ -> {}
     }
 
     // A memberless service names an effect. An operation-bearing boundary
@@ -6552,9 +6568,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine unit_import_view(unit: i32) {
         self.load_construction_unit(source, unit, 0);
-        transition self.parser.status {
-            OmegaParserStatus::Complete -> unit_import_check(unit)
-            _ -> internal()
+        transition self.construction_parse_succeeded() {
+            1 -> unit_import_check(unit)
+            _ -> {}
         }
     }
     machine unit_import_check(unit: i32) {
@@ -7893,9 +7909,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine start_unit_bodies(unit: i32) {
         self.load_construction_unit(source, unit, 1);
-        transition self.parser.status {
-            OmegaParserStatus::Complete -> nested_parameters(unit)
-            _ -> internal()
+        transition self.construction_parse_succeeded() {
+            1 -> nested_parameters(unit)
+            _ -> {}
         }
     }
     machine nested_parameters(unit: i32) {
@@ -8285,17 +8301,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // request contract assigns its provision codes.
     machine incomplete(space: i32, coordinate: i32) {
         self.record_incomplete(space, coordinate);
-    }
-
-    // Parser exhaustion already carries its assigned wire fields.
-    machine resource() {
-        self.status = OmegaScalarCompilationStatus::ResourceFailure;
-        self.outcome_tag = 2;
-        self.outcome_space = 4;
-        self.outcome_code = omega_parser_resource_code(self.parser.resource);
-        self.outcome_coordinate = self.parser.diagnostic_start;
-        self.outcome_limit = self.parser.resource_limit;
-        self.outcome_requested = self.parser.resource_requested;
     }
 
     machine internal() {
