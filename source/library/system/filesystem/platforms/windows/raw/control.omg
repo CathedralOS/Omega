@@ -206,6 +206,43 @@ machine windows_filesystem_native_hard_link(
     }
 }
 
+machine windows_filesystem_native_symlink(
+    target: @[u8] in |paths|::Path,
+    link: @[u8] in |paths|::Path,
+    kind: |win_fs|::SymlinkTarget
+) -> i32
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks? {
+    mutable wide_target: [u16; 32768];
+    mutable wide_link: [u16; 32768];
+    let target_count: i64 = |utf8|::to_terminated_utf16(target as - |paths|::Path, @mutable wide_target[..]);
+    wide_target[32767] = 0;
+    let native_wide_target: [u16; 32768] in |win_io|::WindowsNativePath = wide_target as + |win_io|::WindowsNativePath;
+    let link_count: i64 = |utf8|::to_terminated_utf16(link as - |paths|::Path, @mutable wide_link[..]);
+    wide_link[32767] = 0;
+    let native_wide_link: [u16; 32768] in |win_io|::WindowsNativePath = wide_link as + |win_io|::WindowsNativePath;
+    transition target_count > 0 && link_count > 0 {
+        true -> {
+            let flags: u32 = match kind {
+                |win_fs|::SymlinkTarget::File -> 0,
+                |win_fs|::SymlinkTarget::Directory -> 1
+            };
+            // Allow unprivileged creation where enabled. Only retry an
+            // unrecognized flag (ERROR_INVALID_PARAMETER) on older Windows.
+            let created: u8 = blocks? |win_io|::WindowsFilesystemIo::c_symbolic_link(@native_wide_link, @native_wide_target, flags + 2);
+            let status: i32 = windows_filesystem_native_completion_status(created as i32);
+            transition status == -87 {
+                true -> {
+                    let legacy: u8 = blocks? |win_io|::WindowsFilesystemIo::c_symbolic_link(@native_wide_link, @native_wide_target, flags);
+                    windows_filesystem_native_completion_status(legacy as i32)
+                },
+                false -> status
+            }
+        },
+        false -> -87
+    }
+}
+
 // FILETIME is two little-endian DWORDs, not an arbitrary borrowed Omega u64.
 // Encode the public by-value timestamps into their native records before
 // lending them. A forwarded shared scalar loan may describe narrower storage;

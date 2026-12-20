@@ -83,6 +83,11 @@ public data WindowsDirectoryEntryResult {
     case Entry(entry: WindowsDirectoryEntry);
 }
 
+public data SymlinkTarget [copy] {
+    case File;
+    case Directory;
+}
+
 // Each operation declares only the filesystem reach it needs. Cursor, sync,
 // handle management, and `last_error` declare `reaches none` (they do not
 // read/write file content or mutate the namespace); note that `reaches none` on
@@ -294,6 +299,15 @@ public boundary trait WindowsFilesystemHost {
     machine rename_file(
         from: @[u8] in |paths|::Path,
         to: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    // Select the target kind even when the target does not exist yet.
+    machine symlink(
+        target: @[u8] in |paths|::Path,
+        link: @[u8] in |paths|::Path,
+        kind: SymlinkTarget
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation
         blocks?;
