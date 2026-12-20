@@ -4,10 +4,15 @@ Record reflection pairs each closed visit with the field specializations selecte
 
 The product driver calls
 [`prepare_syntax_side_table_with_adapters`](src/side_table_preparation.rs)
-once for the frozen program. It builds a [declaration index](src/side_table_preparation/declaration_index.rs)
-before evaluating constants and closing generic calls. Stage 05 reads the
+to evaluate constants and close generic calls over frozen syntax. Stage 05 reads the
 resulting [`PreparedSideTable`](../../../representations/prepared-source/side_table.rs)
 and still refuses missing specializations, unresolved fields and unsupported shapes.
+
+Specialization keys contain constant IDs. During folding, the prepared table
+indexes integers and nullary cases by their full value so repeated arguments
+reuse the first ID without scanning every earlier constant. The index stores
+pool positions. Growing it leaves the IDs and the order of the pool intact.
+
 A helper nested in a selected method keeps the enclosing specialization in
 its key. Sibling requirements use that conformance even when another method
 has the same type arguments. The prepared argument list puts captured
