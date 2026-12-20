@@ -61,10 +61,15 @@ public machine set_descriptor_mode(
         false -> {
             let slot_idx: u64 = descriptor as u64;
             let previous: i32 = table.modes[slot_idx];
-            table.modes[slot_idx] = mode;
-            transition (previous == O_U16TEXT || previous == O_U8TEXT) {
-                true -> O_WTEXT,
-                false -> previous
+            transition (!is_valid_descriptor_mode(previous)) {
+                true -> -1i32,
+                false -> {
+                    table.modes[slot_idx] = mode;
+                    transition (previous == O_U16TEXT || previous == O_U8TEXT) {
+                        true -> O_WTEXT,
+                        false -> previous
+                    }
+                }
             }
         }
     }
@@ -236,6 +241,50 @@ machine grant_bsearch_loop(
     }
 }
 
+machine grants_table_is_valid_and_sorted(
+    entries: @[ProgramGrantEntry],
+    count: u64,
+    pool: @[u8],
+    pool_used: u64
+) -> bool
+    requires count <= entries.length && pool_used <= pool.length {
+    check_loop(entries, count, pool, pool_used, 0u64, false, 0u64, 0u64)
+
+    machine check_loop(
+        items: @[ProgramGrantEntry],
+        limit: u64,
+        bytes: @[u8],
+        used: u64,
+        idx: u64,
+        has_prev: bool,
+        prev_start: u64,
+        prev_end: u64
+    ) -> bool
+        requires limit <= items.length && used <= bytes.length && idx <= limit
+        requires !has_prev || (prev_start <= prev_end && prev_end <= used)
+        terminates by limit - idx {
+        transition idx >= limit {
+            true -> true,
+            false -> {
+                let entry: ProgramGrantEntry = items[idx];
+                transition entry.path_start <= entry.path_end && entry.path_end <= used {
+                    false -> false,
+                    true -> {
+                        let order_ok: bool = match has_prev {
+                            false -> true,
+                            true -> cmp_bytes_loop(@bytes[prev_start..prev_end], @bytes[entry.path_start..entry.path_end], 0u64) < 0i32
+                        };
+                        match order_ok {
+                            false -> false,
+                            true -> check_loop(items, limit, bytes, used, idx + 1u64, true, entry.path_start, entry.path_end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine lookup_program_grant(
     entries: @[ProgramGrantEntry],
     count: u64,
@@ -243,12 +292,12 @@ public machine lookup_program_grant(
     path: @[u8]
 ) -> GrantLookupResult
     requires count <= entries.length {
-    match count == 0u64 {
+    match count == 0u64 || !validate_logical_program_path(path) {
         true -> GrantLookupResult { found: false, index: 0u64 },
         false -> {
             let first: ProgramGrantEntry = entries[0u64];
             match first.path_start <= first.path_end && first.path_end <= pool.length {
-                false -> grant_bsearch_loop(entries, count, pool, 0u64, count, path),
+                false -> GrantLookupResult { found: false, index: 0u64 },
                 true -> {
                     let first_ord: i32 = cmp_bytes_loop(@pool[first.path_start..first.path_end], path, 0u64);
                     match first_ord == 0i32 {
@@ -263,7 +312,7 @@ public machine lookup_program_grant(
                                         false -> {
                                             let last: ProgramGrantEntry = entries[last_index];
                                             match last.path_start <= last.path_end && last.path_end <= pool.length {
-                                                false -> grant_bsearch_loop(entries, count, pool, 1u64, last_index, path),
+                                                false -> GrantLookupResult { found: false, index: 0u64 },
                                                 true -> {
                                                     let last_ord: i32 = cmp_bytes_loop(@pool[last.path_start..last.path_end], path, 0u64);
                                                     match last_ord == 0i32 {
@@ -336,7 +385,7 @@ public machine insert_program_grant(
 ) -> GrantInsertResult
     requires count <= entries.length && pool_used <= pool.length
     ensures result.new_count <= entries.length && result.new_pool_used <= pool.length {
-    transition (validate_logical_program_path(path)) {
+    transition (validate_logical_program_path(path) && grants_table_is_valid_and_sorted(@entries[..], count, @pool[..], pool_used)) {
         false -> GrantInsertResult {
                 status: GRANT_ERR_INVALID_PATH,
                 new_count: count,
@@ -417,7 +466,7 @@ public machine windows_translate_handle(
                         true -> WindowsTranslateResult { status: WIN_TRANS_OUTSIDE, native: 0i64 },
                         false -> {
                             let slot: WindowsHandleSlot = slots[idx];
-                            transition (slot.state == WIN_HANDLE_OPEN) {
+                            transition (slot.state == WIN_HANDLE_OPEN && slot.native != 0i64 && slot.native != -1i64) {
                                 true -> WindowsTranslateResult { status: WIN_TRANS_OK, native: slot.native },
                                 false -> {
                                     transition (slot.state == WIN_HANDLE_UNCERTAIN) {
@@ -496,12 +545,19 @@ public machine windows_close_handle(
             transition (idx >= len) {
                 true -> {},
                 false -> {
-                    transition (succeeded) {
+                    // Only open handles transition on close; `WIN_HANDLE_UNCERTAIN`
+                    // tombstones stay permanently quarantined and empty slots remain empty.
+                    transition (slots[idx].state == WIN_HANDLE_OPEN) {
+                        false -> {},
                         true -> {
-                            slots[idx] = WindowsHandleSlot { state: WIN_HANDLE_EMPTY, native: 0i64 };
-                        },
-                        false -> {
-                            slots[idx] = WindowsHandleSlot { state: WIN_HANDLE_UNCERTAIN, native: 0i64 };
+                            transition (succeeded) {
+                                true -> {
+                                    slots[idx] = WindowsHandleSlot { state: WIN_HANDLE_EMPTY, native: 0i64 };
+                                },
+                                false -> {
+                                    slots[idx] = WindowsHandleSlot { state: WIN_HANDLE_UNCERTAIN, native: 0i64 };
+                                }
+                            }
                         }
                     }
                 }
@@ -566,7 +622,13 @@ public machine wasi_fd_kind(
             let idx: u64 = (fd - 3u32) as u64;
             transition (idx >= len) {
                 true -> WASI_FD_CLOSED,
-                false -> fds[idx]
+                false -> {
+                    let kind: u8 = fds[idx];
+                    match kind == WASI_FD_PREOPEN || kind == WASI_FD_FILE || kind == WASI_FD_DIR {
+                        true -> kind,
+                        false -> WASI_FD_CLOSED
+                    }
+                }
             }
         }
     }
@@ -579,7 +641,7 @@ public machine wasi_alloc_fd(
 ) -> WasiFdAllocResult
     requires len <= fds.length && fds.length <= 1048576u64
     ensures result.new_len <= fds.length {
-    transition (len >= fds.length) {
+    transition (len == 0u64 || len >= fds.length || (kind != WASI_FD_FILE && kind != WASI_FD_DIR)) {
         true -> WasiFdAllocResult { ok: false, fd: 0u32, new_len: len },
         false -> {
             fds[len] = kind;
@@ -595,7 +657,7 @@ public machine wasi_close_fd(
 ) -> bool
     requires len <= fds.length {
     transition (fd == 3u32) {
-        true -> true,
+        true -> len > 0u64 && fds[0u64] == WASI_FD_PREOPEN,
         false -> {
             transition (fd < 3u32) {
                 true -> false,
@@ -605,9 +667,9 @@ public machine wasi_close_fd(
                         true -> false,
                         false -> {
                             let prev: u8 = fds[idx];
-                            transition (prev == WASI_FD_CLOSED) {
-                                true -> false,
-                                false -> {
+                            transition (prev == WASI_FD_FILE || prev == WASI_FD_DIR) {
+                                false -> false,
+                                true -> {
                                     fds[idx] = WASI_FD_CLOSED;
                                     true
                                 }

@@ -75,4 +75,24 @@ public machine test_dense_guest_descriptor_table_and_tombstones()
     require_true(|gdt|::close_descriptor(@mutable modeled, @mutable slots[..], 4i32, true) == |gdt|::FD_OK);
     let i5: |gdt|::IssueFdResult = |gdt|::issue_descriptor(@modeled, @mutable slots[..], 105i32, |gdt|::ACCESS_READ_WRITE);
     require_true(i5.status == |gdt|::FD_OK && i5.guest_fd == 4i32);
+
+    // Negative: issuing negative native_fd or corrupt access tag fails closed without mutating slots.
+    require_true(|gdt|::close_descriptor(@mutable modeled, @mutable slots[..], 4i32, true) == |gdt|::FD_OK);
+    let bad_fd: |gdt|::IssueFdResult = |gdt|::issue_descriptor(@modeled, @mutable slots[..], -1i32, |gdt|::ACCESS_READ_ONLY);
+    require_true(bad_fd.status == |gdt|::FD_ERR_INVALID_ARGUMENT && bad_fd.guest_fd == -1i32);
+    let bad_access: |gdt|::IssueFdResult = |gdt|::issue_descriptor(@modeled, @mutable slots[..], 106i32, 99u8);
+    require_true(bad_access.status == |gdt|::FD_ERR_INVALID_ARGUMENT && bad_access.guest_fd == -1i32);
+    require_true(slots[4u64].state == |gdt|::SLOT_FREE);
+
+    // Negative: corrupt open slot with negative native_fd or unknown access fails closed on lookup and write check.
+    slots[4u64] = |gdt|::DescriptorSlot {
+        state: |gdt|::SLOT_OPEN,
+        native_fd: -5i32,
+        access: |gdt|::ACCESS_READ_WRITE
+    };
+    require_true(|gdt|::lookup_descriptor(@modeled, @slots[..], 4i32).status == |gdt|::FD_ERR_BAD_FD);
+    require_true(|gdt|::check_write_allowed(@modeled, @slots[..], 4i32) == |gdt|::FD_ERR_BAD_FD);
+    slots[4u64] = |gdt|::DescriptorSlot { state: |gdt|::SLOT_OPEN, native_fd: 106i32, access: 99u8 };
+    require_true(|gdt|::lookup_descriptor(@modeled, @slots[..], 4i32).status == |gdt|::FD_ERR_BAD_FD);
+    require_true(|gdt|::check_write_allowed(@modeled, @slots[..], 4i32) == |gdt|::FD_ERR_BAD_FD);
 }

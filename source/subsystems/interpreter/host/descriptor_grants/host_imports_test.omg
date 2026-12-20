@@ -190,3 +190,87 @@ public machine test_wasi_handle_tables()
     let p2: |hi|::WasiPollableAllocResult = |hi|::wasi_alloc_pollable(@mutable pollables[..], poll_len, 9000u64);
     assert_true(p2.ok && p2.id == 2u32);
 }
+
+public machine test_descriptor_grants_tombstone_and_corruption_hardening()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap {
+    // 1. Corrupt previous mode in DescriptorModeTable fails closed without mutating slot.
+    mutable bad_modes: |hi|::DescriptorModeTable = |hi|::descriptor_mode_table_new();
+    bad_modes.modes[1u64] = 999i32;
+    assert_true(|hi|::set_descriptor_mode(@mutable bad_modes, 1i32, |hi|::O_BINARY) == -1i32);
+    assert_true(bad_modes.modes[1u64] == 999i32);
+
+    // 2. Windows `WIN_HANDLE_UNCERTAIN` tombstones cannot be cleared by a later close, and empty slots cannot be poisoned.
+    mutable win_slots: [|hi|::WindowsHandleSlot; 4];
+    mutable win_len: u64 = 0u64;
+    let wa1: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable win_slots[..], win_len, 100i64);
+    assert_true(wa1.ok && wa1.guest == 3i64);
+    win_len = wa1.new_len;
+    let wa2: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable win_slots[..], win_len, 200i64);
+    assert_true(wa2.ok && wa2.guest == 4i64);
+    win_len = wa2.new_len;
+
+    |hi|::windows_close_handle(@mutable win_slots[..], win_len, 3i64, false);
+    assert_true(|hi|::windows_translate_handle(@win_slots[..], win_len, 3i64).status == |hi|::WIN_TRANS_UNCERTAIN);
+    // Attempting a subsequent successful close on tombstoned guest 3 must NOT clear the tombstone!
+    |hi|::windows_close_handle(@mutable win_slots[..], win_len, 3i64, true);
+    assert_true(|hi|::windows_translate_handle(@win_slots[..], win_len, 3i64).status == |hi|::WIN_TRANS_UNCERTAIN);
+    // Closing already-empty guest 4 with succeeded=false must NOT poison it as Uncertain!
+    |hi|::windows_close_handle(@mutable win_slots[..], win_len, 4i64, true);
+    |hi|::windows_close_handle(@mutable win_slots[..], win_len, 4i64, false);
+    assert_true(|hi|::windows_translate_handle(@win_slots[..], win_len, 4i64).status == |hi|::WIN_TRANS_OUTSIDE);
+    // Corrupt open slot holding sentinel native handle 0 or -1 fails closed.
+    win_slots[1u64] = |hi|::WindowsHandleSlot { state: |hi|::WIN_HANDLE_OPEN, native: -1i64 };
+    assert_true(|hi|::windows_translate_handle(@win_slots[..], win_len, 4i64).status == |hi|::WIN_TRANS_OUTSIDE);
+
+    // 3. WASI preopen absence, invalid allocation kinds, uninitialized table, and corrupt slot tags fail closed.
+    mutable no_preopen_fds: [u8; 4];
+    let no_preopen_len: u64 = |hi|::wasi_init_fds(@mutable no_preopen_fds[..], false);
+    assert_true(!|hi|::wasi_close_fd(@mutable no_preopen_fds[..], no_preopen_len, 3u32));
+    assert_true(!|hi|::wasi_alloc_fd(@mutable no_preopen_fds[..], 0u64, |hi|::WASI_FD_FILE).ok);
+    assert_true(!|hi|::wasi_alloc_fd(@mutable no_preopen_fds[..], no_preopen_len, |hi|::WASI_FD_CLOSED).ok);
+    assert_true(!|hi|::wasi_alloc_fd(@mutable no_preopen_fds[..], no_preopen_len, |hi|::WASI_FD_PREOPEN).ok);
+    assert_true(!|hi|::wasi_alloc_fd(@mutable no_preopen_fds[..], no_preopen_len, 99u8).ok);
+    let wf1: |hi|::WasiFdAllocResult = |hi|::wasi_alloc_fd(@mutable no_preopen_fds[..], no_preopen_len, |hi|::WASI_FD_FILE);
+    assert_true(wf1.ok && wf1.fd == 4u32);
+    no_preopen_fds[1u64] = 99u8;
+    assert_true(|hi|::wasi_fd_kind(@no_preopen_fds[..], wf1.new_len, 4u32) == |hi|::WASI_FD_CLOSED);
+    assert_true(!|hi|::wasi_close_fd(@mutable no_preopen_fds[..], wf1.new_len, 4u32));
+
+    // 4. Program grant table rejects unsorted/corrupt existing entries and invalid lookup paths cleanly.
+    mutable grants: [|hi|::ProgramGrantEntry; 4];
+    mutable grant_pool: [u8; 64];
+    let p_a: [u8; 4] = "/a/1";
+    let p_b: [u8; 4] = "/b/2";
+    let p_c: [u8; 4] = "/c/3";
+    let ins_a: |hi|::GrantInsertResult = |hi|::insert_program_grant(@mutable grants[..], 0u64, @mutable grant_pool[..], 0u64, @p_a[..], 1000u64, 1u64);
+    assert_true(ins_a.status == |hi|::GRANT_OK);
+    let ins_b: |hi|::GrantInsertResult = |hi|::insert_program_grant(
+        @mutable grants[..],
+        ins_a.new_count,
+        @mutable grant_pool[..],
+        ins_a.new_pool_used,
+        @p_b[..],
+        1000u64,
+        2u64
+    );
+    assert_true(ins_b.status == |hi|::GRANT_OK);
+    // Corrupt order (swap entries 0 and 1) -> insert fails closed without mutating count/pool.
+    let tmp_g: |hi|::ProgramGrantEntry = grants[0u64];
+    grants[0u64] = grants[1u64];
+    grants[1u64] = tmp_g;
+    let bad_ins: |hi|::GrantInsertResult = |hi|::insert_program_grant(
+        @mutable grants[..],
+        ins_b.new_count,
+        @mutable grant_pool[..],
+        ins_b.new_pool_used,
+        @p_c[..],
+        1000u64,
+        3u64
+    );
+    assert_true(bad_ins.status == |hi|::GRANT_ERR_INVALID_PATH && bad_ins.new_count == ins_b.new_count && bad_ins.new_pool_used == ins_b.new_pool_used);
+    // Corrupt span on first entry -> lookup fails closed.
+    grants[0u64].path_start = 10u64;
+    grants[0u64].path_end = 5u64;
+    assert_true(!|hi|::lookup_program_grant(@grants[..], ins_b.new_count, @grant_pool[..], @p_b[..]).found);
+}
