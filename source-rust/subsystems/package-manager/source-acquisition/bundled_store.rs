@@ -1,16 +1,18 @@
 // Custody-verified private artifact store (`PrivateArtifactStoreRoot`) with atomic staging and bounded LRU eviction under `<current_user_cache_base()>/CathedralOS/Omega/`.
 
 use super::SourceResolveError;
-use super::custody::platform::verify_capability_cache_node_owner_and_mode;
 #[cfg(target_os = "macos")]
 use super::custody::platform::verify_macos_open_cache_extended_acl_custody;
+use super::custody::platform::{
+    same_capability_file_identity, verify_capability_cache_node_owner_and_mode,
+};
 use super::custody::publication::{create_private_cache_directory, retain_private_cache_directory};
 use super::custody::tree::{StorageCustodyKind, verify_retained_cache_custody_root};
 use super::limits::STAGING_SEQUENCE;
 use super::storage::current_user_cache_base;
 use super::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
 use platform_custody::capability::fs::{
-    Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions,
+    Dir as CapabilityDirectory, FollowSymlinks, OpenOptions as CapabilityOpenOptions,
 };
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -167,12 +169,13 @@ impl PrivateArtifactStoreRoot {
         entry_name: &str,
         maximum_bytes: usize,
     ) -> Result<Option<Vec<u8>>, SourceResolveError> {
+        validate_entry_name(&self.root, entry_name)?;
+        let entry_path = self.root.join(entry_name);
         let metadata = match self.dir.symlink_metadata(entry_name) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io_error(&self.root.join(entry_name), error)),
+            Err(error) => return Err(io_error(&entry_path, error)),
         };
-        let entry_path = self.root.join(entry_name);
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             return Err(super::custody::tree::cache_custody_invalid(
                 StorageCustodyKind::LocalSnapshot,
@@ -185,11 +188,29 @@ impl PrivateArtifactStoreRoot {
             &entry_path,
             &metadata,
         )?;
-        let file = match self.dir.open(entry_name) {
-            Ok(file) => file.into_std(),
+        let mut open_options = CapabilityOpenOptions::new();
+        open_options.read(true).follow(FollowSymlinks::No);
+        let capability_file = match self.dir.open_with(entry_name, &open_options) {
+            Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(io_error(&entry_path, error)),
         };
+        let open_capability_meta = capability_file.metadata().at(&entry_path)?;
+        if !open_capability_meta.is_file()
+            || !same_capability_file_identity(&metadata, &open_capability_meta)
+        {
+            return Err(super::custody::tree::cache_custody_invalid(
+                StorageCustodyKind::LocalSnapshot,
+                &entry_path,
+                "stored bundled record changed between classification and no-follow open",
+            ));
+        }
+        verify_capability_cache_node_owner_and_mode(
+            StorageCustodyKind::LocalSnapshot,
+            &entry_path,
+            &open_capability_meta,
+        )?;
+        let file = capability_file.into_std();
         #[cfg(target_os = "macos")]
         verify_macos_open_cache_extended_acl_custody(
             StorageCustodyKind::LocalSnapshot,
@@ -273,6 +294,7 @@ impl PrivateArtifactStoreRoot {
         entry_name: &str,
         bytes: &[u8],
     ) -> Result<(), SourceResolveError> {
+        validate_entry_name(&self.root, entry_name)?;
         let sequence = STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let stage_name = format!(".stage-{}-{sequence}.tmp", std::process::id());
         let mut options = CapabilityOpenOptions::new();
@@ -384,6 +406,24 @@ impl PrivateArtifactStoreRoot {
         }
         evicted_bytes
     }
+}
+
+fn validate_entry_name(root: &Path, entry_name: &str) -> Result<(), SourceResolveError> {
+    if entry_name.is_empty()
+        || entry_name == "."
+        || entry_name == ".."
+        || entry_name.starts_with(".stage-")
+        || entry_name.contains('/')
+        || entry_name.contains('\\')
+        || entry_name.contains('\0')
+    {
+        return Err(super::custody::tree::cache_custody_invalid(
+            StorageCustodyKind::LocalSnapshot,
+            &root.join(entry_name),
+            "artifact store entry name must be a single non-staging filename",
+        ));
+    }
+    Ok(())
 }
 
 fn contains_sorted_str(sorted: &[&str], target: &str) -> bool {
@@ -514,6 +554,35 @@ mod tests {
             std::os::unix::fs::symlink(store_path.join("first.bin"), store_path.join("link.bin"))
                 .unwrap();
             assert!(root.read_verified_entry("link.bin", 16).is_err());
+
+            // Negative 3: reject group/world-writable files inside the private store directory.
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                store_path.join("second.bin"),
+                std::fs::Permissions::from_mode(0o666),
+            )
+            .unwrap();
+            assert!(root.read_verified_entry("second.bin", 64).is_err());
+        }
+
+        // Negative 4: reject empty, traversal, nested, NUL, and staging-prefixed entry names.
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "nested/entry.bin",
+            "nested\\entry.bin",
+            "bad\0name.bin",
+            ".stage-1-0.tmp",
+        ] {
+            assert!(
+                root.write_verified_entry(invalid, b"payload").is_err(),
+                "write must reject invalid entry name `{invalid:?}`"
+            );
+            assert!(
+                root.read_verified_entry(invalid, 64).is_err(),
+                "read must reject invalid entry name `{invalid:?}`"
+            );
         }
     }
 
