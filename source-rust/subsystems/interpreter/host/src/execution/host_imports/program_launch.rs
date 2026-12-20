@@ -6,6 +6,10 @@ use bounded_process::{
     BoundedCaptureBudget, BoundedCaptureLimits, BoundedProcessInput, BoundedProcessLimits,
     BoundedProcessPrepared, BoundedProcessRunError, run_bounded_process_truncating,
 };
+use platform_custody::capability::{
+    ambient_authority,
+    fs::{Dir as CapabilityDir, FollowSymlinks, OpenOptions as CapabilityOpenOptions},
+};
 use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMappings};
 use platform_custody::temporary_directory::TemporaryDirectory;
 use semantic_vocabulary::{
@@ -13,7 +17,7 @@ use semantic_vocabulary::{
     IntegerValue, ScalarType,
 };
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -353,12 +357,39 @@ impl RuntimeProgramGrant {
     }
 
     fn verify_pinned_before_launch(&self) -> Result<(), String> {
-        let mut file = File::open(&self.canonical_path).map_err(|e| {
+        let parent = self.canonical_path.parent().ok_or_else(|| {
             format!(
-                "pinned executable for `{}` is no longer accessible: {e}",
+                "pinned executable for `{}` has no parent directory",
                 self.logical_path
             )
         })?;
+        let leaf = self.canonical_path.file_name().ok_or_else(|| {
+            format!(
+                "pinned executable for `{}` has no file name",
+                self.logical_path
+            )
+        })?;
+        let directory =
+            CapabilityDir::open_ambient_dir(parent, ambient_authority()).map_err(|e| {
+                format!(
+                    "pinned executable for `{}` parent is no longer accessible: {e}",
+                    self.logical_path
+                )
+            })?;
+        let mut open_options = CapabilityOpenOptions::new();
+        open_options
+            .read(true)
+            .follow(FollowSymlinks::No)
+            .nonblock(true);
+        let mut file = directory
+            .open_with(leaf, &open_options)
+            .map_err(|e| {
+                format!(
+                    "pinned executable for `{}` is no longer accessible: {e}",
+                    self.logical_path
+                )
+            })?
+            .into_std();
         let metadata = file.metadata().map_err(|e| {
             format!(
                 "pinned executable for `{}` metadata failed: {e}",
@@ -579,36 +610,37 @@ fn validate_timeout(logical_path: &str, timeout: Option<Duration>) -> Result<u64
         })
 }
 
-fn join_validated_scratch_path(work_dir: &Path, validated_relative: &str) -> PathBuf {
-    let mut joined = work_dir.to_path_buf();
+fn relative_scratch_path(validated_relative: &str) -> PathBuf {
+    let mut relative = PathBuf::new();
     for segment in validated_relative.split('/') {
-        joined.push(segment);
+        relative.push(segment);
     }
-    joined
+    relative
 }
 
-fn safe_scratch_path(work_dir: &Path, raw: &[u8]) -> Result<PathBuf, String> {
+fn safe_relative_scratch_path(raw: &[u8]) -> Result<PathBuf, String> {
     let text = validate_resource_path(raw).map_err(str::to_owned)?;
-    Ok(join_validated_scratch_path(work_dir, text))
+    Ok(relative_scratch_path(text))
 }
 
-struct ReadonlyCleanup(Vec<PathBuf>);
+// Remove the private work tree strictly through its open capability handle on
+// drop so child-created symlinks, junctions, or read-only files cannot redirect
+// cleanup outside `work_dir` or strand scratch files.
+struct WorkDirCleanup(Option<CapabilityDir>);
 
-impl Drop for ReadonlyCleanup {
+impl WorkDirCleanup {
+    fn dir(&self) -> &CapabilityDir {
+        self.0
+            .as_ref()
+            .expect("work directory handle remains open until drop")
+    }
+}
+
+impl Drop for WorkDirCleanup {
     fn drop(&mut self) {
-        #[cfg(windows)]
-        for path in &self.0 {
-            if let Ok(metadata) = fs::symlink_metadata(path) {
-                let mut permissions = metadata.permissions();
-                if permissions.readonly() {
-                    #[allow(clippy::permissions_set_readonly_false)]
-                    permissions.set_readonly(false);
-                    let _ = fs::set_permissions(path, permissions);
-                }
-            }
+        if let Some(dir) = self.0.take() {
+            let _ = dir.remove_open_dir_all();
         }
-        #[cfg(not(windows))]
-        let _ = &self.0;
     }
 }
 
@@ -649,35 +681,49 @@ fn process_limits(timeout: Duration) -> BoundedProcessLimits {
 fn stage_read_file(
     file: &mut File,
     display_path: &str,
-    target: PathBuf,
+    work: &CapabilityDir,
+    target: &Path,
     bytes_left: &mut usize,
     files_left: &mut usize,
-    readonly_paths: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
     *files_left = files_left
         .checked_sub(1)
         .ok_or_else(|| "program inputs exceed their staged file count budget".to_owned())?;
     let mut contents = Vec::new();
     let limit = (*bytes_left as u64).saturating_add(1);
-    file.by_ref()
+    Read::by_ref(file)
         .take(limit)
         .read_to_end(&mut contents)
         .map_err(|e| format!("cannot read program resource `{display_path}`: {e}"))?;
     *bytes_left = bytes_left
         .checked_sub(contents.len())
         .ok_or_else(|| "program inputs exceed their staging budget".to_owned())?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        work.create_dir_all(parent)
             .map_err(|e| format!("cannot prepare scratch directory for input: {e}"))?;
     }
-    fs::write(&target, &contents).map_err(|e| format!("cannot stage program input: {e}"))?;
-    let mut permissions = fs::metadata(&target)
+    let mut create_options = CapabilityOpenOptions::new();
+    create_options
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .follow(FollowSymlinks::No);
+    let mut staged = work
+        .open_with(target, &create_options)
+        .map_err(|e| format!("cannot stage program input: {e}"))?;
+    staged
+        .write_all(&contents)
+        .map_err(|e| format!("cannot stage program input: {e}"))?;
+    let mut permissions = staged
+        .metadata()
         .map_err(|e| format!("cannot inspect staged program input: {e}"))?
         .permissions();
     permissions.set_readonly(true);
-    fs::set_permissions(&target, permissions)
+    staged
+        .set_permissions(permissions)
         .map_err(|e| format!("cannot protect staged program input: {e}"))?;
-    readonly_paths.push(target);
     Ok(())
 }
 
@@ -685,11 +731,10 @@ fn stage_read_directory(
     mappings: &DirectoryMappings,
     guest_dir: &str,
     rel_dir: &str,
-    work_dir: &Path,
+    work: &CapabilityDir,
     depth: usize,
     bytes_left: &mut usize,
     files_left: &mut usize,
-    readonly_paths: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
     if depth > MAX_STAGED_DEPTH {
         return Err(format!(
@@ -702,8 +747,8 @@ fn stage_read_directory(
     let dir = mapping
         .subtree(relative)
         .map_err(|e| format!("cannot open readable program directory `{rel_dir}`: {e}"))?;
-    let target_dir = safe_scratch_path(work_dir, rel_dir.as_bytes())?;
-    fs::create_dir_all(&target_dir)
+    let target_dir = safe_relative_scratch_path(rel_dir.as_bytes())?;
+    work.create_dir_all(&target_dir)
         .map_err(|e| format!("cannot prepare scratch directory for `{rel_dir}`: {e}"))?;
     let entries = dir
         .list_entries()
@@ -716,11 +761,10 @@ fn stage_read_directory(
                 mappings,
                 &child_guest,
                 &child_rel,
-                work_dir,
+                work,
                 depth + 1,
                 bytes_left,
                 files_left,
-                readonly_paths,
             )?;
         } else {
             let (file_mapping, file_relative) =
@@ -732,15 +776,8 @@ fn stage_read_directory(
             let mut file = file_mapping
                 .open_read(file_relative)
                 .map_err(|e| format!("cannot open readable program resource `{child_rel}`: {e}"))?;
-            let target = safe_scratch_path(work_dir, child_rel.as_bytes())?;
-            stage_read_file(
-                &mut file,
-                &child_rel,
-                target,
-                bytes_left,
-                files_left,
-                readonly_paths,
-            )?;
+            let target = safe_relative_scratch_path(child_rel.as_bytes())?;
+            stage_read_file(&mut file, &child_rel, work, &target, bytes_left, files_left)?;
         }
     }
     Ok(())
@@ -749,10 +786,9 @@ fn stage_read_directory(
 fn stage_read_path(
     mappings: &DirectoryMappings,
     raw_path: &[u8],
-    work_dir: &Path,
+    work: &CapabilityDir,
     bytes_left: &mut usize,
     files_left: &mut usize,
-    readonly_paths: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
     let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
     let guest_path = format!("/{rel_text}");
@@ -767,25 +803,17 @@ fn stage_read_path(
             mappings,
             &guest_path,
             rel_text,
-            work_dir,
+            work,
             0,
             bytes_left,
             files_left,
-            readonly_paths,
         )
     } else {
         let mut file = mapping
             .open_read(relative)
             .map_err(|e| format!("cannot open readable program resource `{rel_text}`: {e}"))?;
-        let target = join_validated_scratch_path(work_dir, rel_text);
-        stage_read_file(
-            &mut file,
-            rel_text,
-            target,
-            bytes_left,
-            files_left,
-            readonly_paths,
-        )
+        let target = relative_scratch_path(rel_text);
+        stage_read_file(&mut file, rel_text, work, &target, bytes_left, files_left)
     }
 }
 
@@ -809,34 +837,43 @@ fn verify_writable_grant<'a>(
 fn write_back_outputs(
     mappings: &DirectoryMappings,
     write_paths: &FlatBytePaths,
-    work_dir: &Path,
+    work: &CapabilityDir,
 ) -> Result<(), String> {
-    use std::io::Write;
+    let mut open_options = CapabilityOpenOptions::new();
+    open_options
+        .read(true)
+        .follow(FollowSymlinks::No)
+        .nonblock(true);
     let mut budget = MAX_STAGED_BYTES;
     for raw_path in write_paths.iter() {
         let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
-        let scratch = join_validated_scratch_path(work_dir, rel_text);
-        let metadata = match fs::symlink_metadata(&scratch) {
+        let scratch_relative = relative_scratch_path(rel_text);
+        let staged = match work.open_with(&scratch_relative, &open_options) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
                 return Err(format!(
                     "cannot inspect program output `{rel_text}`: {error}"
                 ));
             }
-            Ok(metadata) => metadata,
+            Ok(file) => file,
         };
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
+        let metadata = staged
+            .metadata()
+            .map_err(|error| format!("cannot inspect program output `{rel_text}`: {error}"))?;
+        if !metadata.is_file() {
             return Err(format!(
                 "program output `{rel_text}` must be a regular file inside scratch"
             ));
         }
-        let len = usize::try_from(metadata.len())
-            .map_err(|_| "program output exceeds its staging budget".to_owned())?;
-        budget = budget
-            .checked_sub(len)
-            .ok_or_else(|| "program outputs exceed their staging budget".to_owned())?;
-        let bytes = fs::read(&scratch)
+        let mut bytes = Vec::new();
+        let limit = (budget as u64).saturating_add(1);
+        staged
+            .take(limit)
+            .read_to_end(&mut bytes)
             .map_err(|e| format!("cannot read staged program output `{rel_text}`: {e}"))?;
+        budget = budget
+            .checked_sub(bytes.len())
+            .ok_or_else(|| "program outputs exceed their staging budget".to_owned())?;
         let guest_path = format!("/{rel_text}");
         let (mapping, relative) = mappings
             .resolve_file(guest_path.as_bytes())
@@ -917,8 +954,11 @@ fn execute_grant(
     let work_dir = scratch.path().join("work");
     fs::create_dir(&work_dir)
         .map_err(|e| format!("cannot create private scratch work directory: {e}"))?;
+    let work = WorkDirCleanup(Some(
+        CapabilityDir::open_ambient_dir(&work_dir, ambient_authority())
+            .map_err(|e| format!("cannot open private scratch work directory: {e}"))?,
+    ));
 
-    let mut readonly_paths = Vec::new();
     let mut bytes_left = MAX_STAGED_BYTES;
     let mut files_left = MAX_STAGED_FILES;
     if !grant.read_paths.is_empty() || !grant.write_paths.is_empty() {
@@ -932,22 +972,23 @@ fn execute_grant(
             stage_read_path(
                 mappings,
                 read_path,
-                &work_dir,
+                work.dir(),
                 &mut bytes_left,
                 &mut files_left,
-                &mut readonly_paths,
             )?;
         }
         for write_path in grant.write_paths.iter() {
             let rel_text = verify_writable_grant(mappings, write_path)?;
-            let target = join_validated_scratch_path(&work_dir, rel_text);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)
+            let target = relative_scratch_path(rel_text);
+            if let Some(parent) = target.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                work.dir()
+                    .create_dir_all(parent)
                     .map_err(|e| format!("cannot prepare scratch directory for output: {e}"))?;
             }
         }
     }
-    let _cleanup = ReadonlyCleanup(readonly_paths);
 
     let mut command = Command::new(&grant.canonical_path);
     command
@@ -996,7 +1037,7 @@ fn execute_grant(
             if !grant.write_paths.is_empty()
                 && let Some(mappings) = mapped_directories
             {
-                write_back_outputs(mappings, &grant.write_paths, &work_dir)?;
+                write_back_outputs(mappings, &grant.write_paths, work.dir())?;
             }
 
             let elapsed_ns = u64::try_from(output.elapsed.as_nanos()).unwrap_or(u64::MAX);
@@ -1537,5 +1578,69 @@ mod tests {
             resolve_mapped_executable_grant("/bin/escaped", Some(&mappings)).is_err(),
             "symlink escaping mapped directory must be refused"
         );
+    }
+
+    #[test]
+    fn write_back_outputs_blocks_intermediate_symlinks_named_pipes_and_accepts_regular_files() {
+        let dir = TemporaryDirectory::create("launch-write-back", false).unwrap();
+        let output_root = dir.path().join("mapped_out");
+        let outside = dir.path().join("outside");
+        let work_dir = dir.path().join("work");
+        fs::create_dir(&output_root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::create_dir(&work_dir).unwrap();
+        fs::write(outside.join("secret.txt"), b"top-secret").unwrap();
+
+        let mut mappings = DirectoryMappings::default();
+        mappings
+            .grant(&output_root, "/out", DirectoryAccess::ReadWrite)
+            .unwrap();
+        let work = CapabilityDir::open_ambient_dir(&work_dir, ambient_authority()).unwrap();
+
+        // Positive control: a regular file inside `work_dir/out/result.txt` writes back cleanly.
+        work.create_dir_all(Path::new("out")).unwrap();
+        fs::write(work_dir.join("out/result.txt"), b"clean-output").unwrap();
+        let ok_paths =
+            FlatBytePaths::from_validated_paths("/tools/app", [b"out/result.txt".as_slice()])
+                .unwrap();
+        write_back_outputs(&mappings, &ok_paths, &work).unwrap();
+        assert_eq!(
+            fs::read(output_root.join("result.txt")).unwrap(),
+            b"clean-output"
+        );
+
+        #[cfg(unix)]
+        {
+            // Intermediate directory symlink replacing `work_dir/out` with `outside`
+            // must be refused instead of exfiltrating `outside/secret.txt`.
+            fs::remove_dir_all(work_dir.join("out")).unwrap();
+            std::os::unix::fs::symlink(&outside, work_dir.join("out")).unwrap();
+            let escape_paths =
+                FlatBytePaths::from_validated_paths("/tools/app", [b"out/secret.txt".as_slice()])
+                    .unwrap();
+            assert!(
+                write_back_outputs(&mappings, &escape_paths, &work).is_err(),
+                "intermediate symlink in scratch must not exfiltrate host files"
+            );
+            assert!(!output_root.join("secret.txt").exists());
+
+            // A named pipe at the declared output leaf must fail closed without blocking.
+            fs::remove_file(work_dir.join("out")).unwrap();
+            work.create_dir_all(Path::new("out")).unwrap();
+            let fifo_path = work_dir.join("out/pipe.bin");
+            let status = std::process::Command::new("mkfifo")
+                .arg(&fifo_path)
+                .status()
+                .unwrap();
+            assert!(status.success(), "mkfifo failed");
+            let fifo_paths =
+                FlatBytePaths::from_validated_paths("/tools/app", [b"out/pipe.bin".as_slice()])
+                    .unwrap();
+            assert!(
+                write_back_outputs(&mappings, &fifo_paths, &work).is_err(),
+                "named pipe output must fail closed without blocking"
+            );
+            assert!(!output_root.join("pipe.bin").exists());
+        }
     }
 }
