@@ -803,7 +803,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
 /// The first registration also supplies the product's primary entry contract.
 pub fn compile_test_cohort(
     source: &crate::StageSource<'_>,
-    bindings: &[crate::declaration_selection::ProductEntryBinding],
+    bindings: &[crate::registered_tests::TestBinding],
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     let activation = source
@@ -1001,7 +1001,7 @@ fn compile_product(
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
     review_declarations: Option<&mut Option<PackageDeclarations>>,
-    test_bindings: &[crate::declaration_selection::ProductEntryBinding],
+    test_bindings: &[crate::registered_tests::TestBinding],
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product_for_extent_target(
         source,
@@ -1160,7 +1160,7 @@ fn disabled_test_group_machine_items(
     files: &crate::source_inputs::SourceMap,
     imports: &[crate::source_symbols::SourceScopedTopLevelBinding],
     product: &ProductSourceInputs<'_>,
-    test_bindings: &[crate::declaration_selection::ProductEntryBinding],
+    test_bindings: &[crate::registered_tests::TestBinding],
 ) -> Vec<syntax_trees::item::ItemHandle> {
     let disabled_groups: Vec<_> = product
         .policy
@@ -1178,7 +1178,7 @@ fn disabled_test_group_machine_items(
     let selected_spans: Vec<source_text::SourceSpan> = product
         .root_binding_requests
         .iter()
-        .chain(test_bindings.iter())
+        .chain(test_bindings.iter().map(|binding| &binding.test))
         .map(|binding| binding.source_span)
         .collect();
     let mut deferred = Vec::new();
@@ -1322,7 +1322,7 @@ fn compile_product_for_extent_target(
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
     review_declarations: Option<&mut Option<PackageDeclarations>>,
-    test_bindings: &[crate::declaration_selection::ProductEntryBinding],
+    test_bindings: &[crate::registered_tests::TestBinding],
     extent_target_override: Option<&str>,
     imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
@@ -1661,10 +1661,18 @@ fn compile_product_for_extent_target(
         }
     }
     let typed_nodes = stats.typed.total_node_count;
+    let resolved_tests = test_bindings
+        .iter()
+        .map(|binding| binding.resolve(&typed, &source.parsed.files))
+        .collect::<Result<Vec<_>, _>>()?;
+    let adapters = resolved_tests
+        .iter()
+        .filter_map(|test| test.adapter_request())
+        .collect::<Vec<_>>();
     let mut prepared_side_table = timings.record_scope_counted(
         stages::PREPARE,
         |_| {
-            typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_options(
+            typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_adapters(
                 &typed.ast,
                 &typed.dense_index,
                 &typed.resolved,
@@ -1673,6 +1681,7 @@ fn compile_product_for_extent_target(
                     specialization_requests: &request.specialization_requests,
                     explicit_provider_bindings: &extent_providers,
                 },
+                &adapters,
             )
         },
         |prepared| {
@@ -1851,8 +1860,15 @@ fn compile_product_for_extent_target(
                     .then(|| prepared_source::side_table::SpecId::from_zero_based(slot_index))
             })
     };
-    let entry_specialization =
-        entry_specialization.or_else(|| explicit_entry_machine.and_then(find_spec_by_machine_name));
+    let test_specs = resolved_tests
+        .iter()
+        .map(|test| test.entry_spec(&prepared_side_table))
+        .collect::<Result<Vec<_>, _>>()?;
+    let entry_specialization = test_specs
+        .first()
+        .copied()
+        .or(entry_specialization)
+        .or_else(|| explicit_entry_machine.and_then(find_spec_by_machine_name));
     let entry_specialization = if entry_specialization.is_none()
         && let Some(binding) = prepared_product.root_bindings.iter().find(|binding| {
             selected_binding
@@ -1889,28 +1905,13 @@ fn compile_product_for_extent_target(
         .iter()
         .map(|export| export.symbol.raw())
         .collect();
-    let mut test_symbols = Vec::with_capacity(test_bindings.len());
-    for binding in test_bindings {
-        let roots = collect_root_bindings_from_side_tables(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            ProductNames {
-                sources: &source.parsed.files,
-                resolved: &typed.resolved,
-            },
-            std::slice::from_ref(binding),
-        )?;
-        let [root] = roots.as_slice() else {
-            return Err(vec![Diagnostic::error("test requires one entry binding")]);
-        };
-        let symbol = root.implementation_symbol;
-        crate::driver::side_table_pipeline::entry_specialization_for_symbol(
-            &prepared_side_table,
-            symbol,
-        )?;
-        test_symbols.push(symbol.raw());
-        extra_root_symbols.push(symbol.raw());
+    for test in &resolved_tests {
+        extra_root_symbols.push(test.test.raw());
+        if let Some(adapter) = test.adapter
+            && !extra_root_symbols.contains(&adapter.raw())
+        {
+            extra_root_symbols.push(adapter.raw());
+        }
     }
     for binding in &prepared_product.callback_bindings {
         if !extra_root_symbols.contains(&binding.implementation_symbol.raw()) {
@@ -2976,7 +2977,10 @@ fn compile_product_for_extent_target(
                 .and_then(|symbol| extra_root_machines.machine_for_symbol(symbol));
             prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
                 target_name: entry.target_name,
-                entry_machine: extra_root_machines.machine_for_symbol(entry.entry_symbol_id),
+                entry_machine: match test_specs.first() {
+                    Some(&spec) => extra_root_machines.machine_for_spec(spec),
+                    None => extra_root_machines.machine_for_symbol(entry.entry_symbol_id),
+                },
                 boundary_schema: entry.boundary_schema,
                 semantic_arrival_requirement: entry.semantic_arrival_requirement,
                 physical_arrival_requirement: entry.physical_arrival_requirement.as_deref(),
@@ -3536,14 +3540,18 @@ fn compile_product_for_extent_target(
         &descriptions,
         &dependency_applications,
     )?;
-    let test_entries = test_symbols
+    let test_entries = test_specs
         .into_iter()
-        .map(|symbol| {
+        .map(|spec| {
             extra_root_machines
-                .machine_for_symbol(symbol)
+                .machine_for_spec(spec)
                 .ok_or_else(|| vec![Diagnostic::error("lowering lost a registered test entry")])
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let selected_machines = resolved_tests
+        .iter()
+        .map(|test| extra_root_machines.machine_for_symbol(test.test.raw()))
+        .collect::<Vec<_>>();
     let exported_data = if prepared_product.policy.native_export_constants.is_empty() {
         Vec::new()
     } else {
@@ -3651,6 +3659,18 @@ fn compile_product_for_extent_target(
             },
         )
     })?;
+    for ((binding, &entry), selected) in test_bindings
+        .iter()
+        .zip(&test_entries)
+        .zip(selected_machines)
+    {
+        crate::registered_tests::verify_adapter(
+            binding,
+            &checked.program().elaboration().module,
+            entry,
+            selected,
+        )?;
+    }
     validate_foreign_crash_routes(
         &checked.program().elaboration().module,
         &exports,
