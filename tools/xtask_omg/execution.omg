@@ -10,16 +10,16 @@ use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/console_process/console_process.omg as cp;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/console_process/console_process.omg;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as fs_paths;
 use {system}/process_list/process_list.omg as proc_list;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/hashes/sha256.omg;
 
 public const DEFAULT_TIMEOUT_MILLISECONDS: u64 = 1800000;
-public const MAX_CAPTURED_BYTES: u64 = 16777216;
+public const MAX_CAPTURED_BYTES: u64 = 18446744073709551615;
 
 // Bound exit latency when a descendant inherited the pipe ends. With
 // ordinary children the kernel wakes the caller on pipe activity or EOF.
@@ -28,7 +28,8 @@ public machine capture_wait_ms(
     deadline_ticks: u64,
     frequency: u64,
     enforce_timeout: bool
-) -> u32 {
+) -> u32
+    reaches none {
     transition {
         !enforce_timeout -> 100,
         now_ticks >= deadline_ticks -> 0,
@@ -66,7 +67,7 @@ public machine release_command_output(
 )
     crashes? Trap
     crashes? Abort
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory {
     let CommandOutput {
         succeeded as _,
         spawn_failed as _,
@@ -75,11 +76,11 @@ public machine release_command_output(
         elapsed_milliseconds as _,
         stdout_truncated as _,
         stderr_truncated as _,
-        stdout as stdout_buf,
-        stderr as stderr_buf
+        stdout as stdout_storage,
+        stderr as stderr_storage
     } = move output;
-    |bytes|::buffer_release(move stdout_buf);
-    |bytes|::buffer_release(move stderr_buf);
+    |bytes|::buffer_release(move stdout_storage);
+    |bytes|::buffer_release(move stderr_storage);
 }
 
 public machine reserve_directory(
@@ -92,9 +93,9 @@ public machine reserve_directory(
         true ->
             match blocks? |fs_helpers|::ensure_parent_directory(path) {
                 |fs_helpers|::WriteOutcome::Ok ->
-                    match blocks? |fs|::Filesystem::create_dir_all(path as + |fs_paths|::Path) {
-                        |fs|::UnitResult::Ok -> true,
-                        |fs|::UnitResult::Error { kind as _ } -> false
+                    match blocks? |filesystem|::Filesystem::create_dir_all(path as + |fs_paths|::Path) {
+                        |filesystem|::UnitResult::Ok -> true,
+                        |filesystem|::UnitResult::Error { kind as _ } -> false
                     },
                 |fs_helpers|::WriteOutcome::InvalidPath -> false,
                 |fs_helpers|::WriteOutcome::Failed -> false
@@ -110,13 +111,13 @@ public machine reserve_unique_directory(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |time_host|::TimeHost + |vm|::OsPageMemory {
+    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     transition |byte_obs|::no_nul(parent) {
         false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
         true ->
-            match blocks? |fs|::Filesystem::create_dir_all(parent as + |fs_paths|::Path) {
-                |fs|::UnitResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
-                |fs|::UnitResult::Ok -> {
+            match blocks? |filesystem|::Filesystem::create_dir_all(parent as + |fs_paths|::Path) {
+                |filesystem|::UnitResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
+                |filesystem|::UnitResult::Ok -> {
                     let process_id: u32 = |proc_list|::ProcessListHost::current_id();
                     let initial_nonce: u64 = |time_host|::TimeHost::monotonic_ticks();
                     let is_win: bool = |host_platform|::HostPlatform::is_windows();
@@ -137,25 +138,25 @@ public machine reserve_unique_directory(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory {
+        reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
         transition attempts >= 1024 {
             true -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move buffer },
             false -> {
-                mutable mut_buf: |bytes|::DynamicBytes = move buffer;
-                |bytes|::buffer_clear(@mutable mut_buf);
-                mutable name_buf: [u8; 64];
-                let name_len: u64 = format_pid_nonce(process_id, nonce, @mutable name_buf[..]);
-                match |bytes|::path_join_to_buffer(move mut_buf, parent, @name_buf[0..name_len], is_win) {
+                mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
+                |bytes|::buffer_clear(@mutable mutable_buffer);
+                mutable name_buffer: [u8; 64];
+                let name_len: u64 = format_pid_nonce(process_id, nonce, @mutable name_buffer[..]);
+                match |bytes|::path_join_to_buffer(move mutable_buffer, parent, @name_buffer[0..name_len], is_win) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as candidate } -> {
                         let raw_cand: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@candidate.run);
                         let candidate_path: @[u8] = @raw_cand[0..|bytes|::min_u64(candidate.length, raw_cand.length)];
-                        let create_res: |fs|::UnitResult = blocks? create_dir_checked(candidate_path);
+                        let create_res: |filesystem|::UnitResult = blocks? create_dir_checked(candidate_path);
                         match create_res {
-                            |fs|::UnitResult::Ok -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move candidate },
-                            |fs|::UnitResult::Error { kind } ->
+                            |filesystem|::UnitResult::Ok -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move candidate },
+                            |filesystem|::UnitResult::Error { kind } ->
                                 match kind {
-                                    |fs|::ErrorKind::AlreadyExists ->
+                                    |filesystem|::ErrorKind::AlreadyExists ->
                                         blocks? try_create_unique(parent, process_id, nonce +| 1, is_win, attempts + 1, move candidate),
                                     _ -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move candidate }
                                 }
@@ -167,12 +168,12 @@ public machine reserve_unique_directory(
 
         machine create_dir_checked(
             path: @[u8]
-        ) -> |fs|::UnitResult
+        ) -> |filesystem|::UnitResult
             blocks?
             reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
             transition |byte_obs|::no_nul(path) {
-                false -> |fs|::UnitResult::Error { kind: |fs|::ErrorKind::InvalidInput },
-                true -> blocks? |fs|::Filesystem::create_dir(path as + |fs_paths|::Path)
+                false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+                true -> blocks? |filesystem|::Filesystem::create_dir(path as + |fs_paths|::Path)
             }
         }
     }
@@ -208,7 +209,7 @@ public machine write_new_file(
     transition |byte_obs|::no_nul(path) {
         false -> false,
         true -> {
-            let options: |fs|::OpenOptions = |fs|::OpenOptions {
+            let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
                 read: false,
                 write: true,
                 append: false,
@@ -216,15 +217,15 @@ public machine write_new_file(
                 create: true,
                 create_new: true
             };
-            match blocks? |fs|::Filesystem::open_with(path as + |fs_paths|::Path, options) {
-                |fs|::OpenResult::Error { kind as _ } -> false,
-                |fs|::OpenResult::Ok { file } -> {
+            match blocks? |filesystem|::Filesystem::open_with(path as + |fs_paths|::Path, options) {
+                |filesystem|::OpenResult::Error { kind as _ } -> false,
+                |filesystem|::OpenResult::Ok { file } -> {
                     let wrote: bool = blocks? |fs_helpers|::write_all_to_open_file(file, content);
-                    let flushed: |fs|::UnitResult = blocks? |fs|::Filesystem::sync_data(file);
-                    _ = blocks? |fs|::Filesystem::close(file);
+                    let flushed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::sync_data(file);
+                    _ = blocks? |filesystem|::Filesystem::close(file);
                     match flushed {
-                        |fs|::UnitResult::Ok -> wrote,
-                        |fs|::UnitResult::Error { kind as _ } -> false
+                        |filesystem|::UnitResult::Ok -> wrote,
+                        |filesystem|::UnitResult::Error { kind as _ } -> false
                     }
                 }
             }
@@ -242,7 +243,7 @@ public machine write_json_file(
     transition |byte_obs|::no_nul(path) {
         false -> false,
         true -> {
-            let options: |fs|::OpenOptions = |fs|::OpenOptions {
+            let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
                 read: false,
                 write: true,
                 append: false,
@@ -250,15 +251,15 @@ public machine write_json_file(
                 create: true,
                 create_new: false
             };
-            match blocks? |fs|::Filesystem::open_with(path as + |fs_paths|::Path, options) {
-                |fs|::OpenResult::Error { kind as _ } -> false,
-                |fs|::OpenResult::Ok { file } -> {
+            match blocks? |filesystem|::Filesystem::open_with(path as + |fs_paths|::Path, options) {
+                |filesystem|::OpenResult::Error { kind as _ } -> false,
+                |filesystem|::OpenResult::Ok { file } -> {
                     let wrote: bool = blocks? |fs_helpers|::write_all_to_open_file(file, json_bytes);
-                    let flushed: |fs|::UnitResult = blocks? |fs|::Filesystem::sync_data(file);
-                    _ = blocks? |fs|::Filesystem::close(file);
+                    let flushed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::sync_data(file);
+                    _ = blocks? |filesystem|::Filesystem::close(file);
                     match flushed {
-                        |fs|::UnitResult::Ok -> wrote,
-                        |fs|::UnitResult::Error { kind as _ } -> false
+                        |filesystem|::UnitResult::Ok -> wrote,
+                        |filesystem|::UnitResult::Error { kind as _ } -> false
                     }
                 }
             }
@@ -281,15 +282,10 @@ public machine run_recorded(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let is_win: bool = |host_platform|::HostPlatform::is_windows();
-    let dir_ok: bool = blocks? reserve_directory(directory);
-    let reserved_ok: bool = match dir_ok {
-        false -> false,
-        true -> blocks? reserve_recording_files(directory, name, is_win, executable, working_directory, timeout_milliseconds)
-    };
-    transition reserved_ok {
-        false ->
+    transition timeout_milliseconds == 0u64 {
+        true ->
             CommandOutput {
                 succeeded: false,
                 spawn_failed: true,
@@ -301,64 +297,87 @@ public machine run_recorded(
                 stdout: move stdout_buffer,
                 stderr: move stderr_buffer
             },
-        true -> {
-            let outcome: CommandOutput = blocks? run_command_with_timeout(
-                executable,
-                arguments,
-                working_directory,
-                environment,
-                timeout_milliseconds,
-                move stdout_buffer,
-                move stderr_buffer
-            );
-            let succeeded: bool = outcome.succeeded;
-            let spawn_failed: bool = outcome.spawn_failed;
-            let timed_out: bool = outcome.timed_out;
-            let exit_code: u32 = outcome.exit_code;
-            let elapsed_ms: u64 = outcome.elapsed_milliseconds;
-            let out_trunc: bool = outcome.stdout_truncated;
-            let err_trunc: bool = outcome.stderr_truncated;
-            let CommandOutput {
-                succeeded as _,
-                spawn_failed as _,
-                timed_out as _,
-                exit_code as _,
-                elapsed_milliseconds as _,
-                stdout_truncated as _,
-                stderr_truncated as _,
-                stdout as captured_out,
-                stderr as captured_err
-            } = move outcome;
-            let wrote_files: bool = blocks? write_outputs_and_receipt(
-                directory,
-                name,
-                is_win,
-                executable,
-                working_directory,
-                succeeded,
-                spawn_failed,
-                timed_out,
-                exit_code,
-                elapsed_ms,
-                timeout_milliseconds,
-                @captured_out,
-                @captured_err
-            );
-            let final_succeeded: bool = succeeded && wrote_files;
-            let final_exit_code: u32 = match !wrote_files && exit_code == 0u32 {
-                true -> 1u32,
-                false -> exit_code
+        false -> {
+            let dir_ok: bool = blocks? reserve_directory(directory);
+            let reserved_ok: bool = match dir_ok {
+                false -> false,
+                true -> blocks? reserve_recording_files(directory, name, is_win, executable, arguments, working_directory, environment, timeout_milliseconds)
             };
-            CommandOutput {
-                succeeded: final_succeeded,
-                spawn_failed: spawn_failed,
-                timed_out: timed_out,
-                exit_code: final_exit_code,
-                elapsed_milliseconds: elapsed_ms,
-                stdout_truncated: out_trunc,
-                stderr_truncated: err_trunc,
-                stdout: move captured_out,
-                stderr: move captured_err
+            match reserved_ok {
+                false ->
+                    CommandOutput {
+                        succeeded: false,
+                        spawn_failed: true,
+                        timed_out: false,
+                        exit_code: 1,
+                        elapsed_milliseconds: 0,
+                        stdout_truncated: false,
+                        stderr_truncated: false,
+                        stdout: move stdout_buffer,
+                        stderr: move stderr_buffer
+                    },
+                true -> {
+                    let outcome: CommandOutput = blocks? run_command_with_timeout(
+                        executable,
+                        arguments,
+                        working_directory,
+                        environment,
+                        timeout_milliseconds,
+                        move stdout_buffer,
+                        move stderr_buffer
+                    );
+                    let succeeded: bool = outcome.succeeded;
+                    let spawn_failed: bool = outcome.spawn_failed;
+                    let timed_out: bool = outcome.timed_out;
+                    let exit_code: u32 = outcome.exit_code;
+                    let elapsed_ms: u64 = outcome.elapsed_milliseconds;
+                    let out_trunc: bool = outcome.stdout_truncated;
+                    let err_trunc: bool = outcome.stderr_truncated;
+                    let CommandOutput {
+                        succeeded as _,
+                        spawn_failed as _,
+                        timed_out as _,
+                        exit_code as _,
+                        elapsed_milliseconds as _,
+                        stdout_truncated as _,
+                        stderr_truncated as _,
+                        stdout as captured_out,
+                        stderr as captured_err
+                    } = move outcome;
+                    let wrote_files: bool = blocks? write_outputs_and_receipt(
+                        directory,
+                        name,
+                        is_win,
+                        executable,
+                        arguments,
+                        working_directory,
+                        environment,
+                        succeeded,
+                        spawn_failed,
+                        timed_out,
+                        exit_code,
+                        elapsed_ms,
+                        timeout_milliseconds,
+                        @captured_out,
+                        @captured_err
+                    );
+                    let final_succeeded: bool = succeeded && wrote_files;
+                    let final_exit_code: u32 = match !wrote_files && exit_code == 0u32 {
+                        true -> 1u32,
+                        false -> exit_code
+                    };
+                    CommandOutput {
+                        succeeded: final_succeeded,
+                        spawn_failed: spawn_failed,
+                        timed_out: timed_out,
+                        exit_code: final_exit_code,
+                        elapsed_milliseconds: elapsed_ms,
+                        stdout_truncated: out_trunc,
+                        stderr_truncated: err_trunc,
+                        stdout: move captured_out,
+                        stderr: move captured_err
+                    }
+                }
             }
         }
     }
@@ -368,14 +387,16 @@ public machine run_recorded(
         name: @[u8],
         is_win: bool,
         executable: @[u8],
+        arguments: @[@[u8]],
         working_directory: @[u8],
+        environment: @[@[u8]],
         timeout_ms: u64
     ) -> bool
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory {
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
         let out_reserved: bool = blocks? reserve_empty_file(directory, name, ".stdout", is_win);
         transition out_reserved {
             false -> false,
@@ -389,7 +410,9 @@ public machine run_recorded(
                             name,
                             is_win,
                             executable,
+                            arguments,
                             working_directory,
+                            environment,
                             false,
                             false,
                             false,
@@ -413,11 +436,11 @@ public machine run_recorded(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory {
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
         transition |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
-            |bytes|::BufferCreateOutcome::Ok { buffer as path_buf } ->
-                match build_suffixed_path(move path_buf, directory, name, suffix, is_win) {
+            |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
+                match build_suffixed_path(move path_storage, directory, name, suffix, is_win) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
                         false
@@ -438,7 +461,9 @@ public machine run_recorded(
         name: @[u8],
         is_win: bool,
         executable: @[u8],
+        arguments: @[@[u8]],
         working_directory: @[u8],
+        environment: @[@[u8]],
         succeeded: bool,
         spawn_failed: bool,
         timed_out: bool,
@@ -452,7 +477,7 @@ public machine run_recorded(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory {
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
         let wrote_out: bool = blocks? write_stream_file(directory, name, ".stdout", is_win, captured_out);
         let wrote_err: bool = blocks? write_stream_file(directory, name, ".stderr", is_win, captured_err);
         let wrote_receipt: bool = blocks? write_receipt_file_mode(
@@ -460,7 +485,9 @@ public machine run_recorded(
             name,
             is_win,
             executable,
+            arguments,
             working_directory,
+            environment,
             succeeded,
             spawn_failed,
             timed_out,
@@ -483,13 +510,13 @@ public machine run_recorded(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory {
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
         let raw_content: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@content.run);
         let content_slice: @[u8] = @raw_content[0..|bytes|::min_u64(content.length, raw_content.length)];
         transition |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
-            |bytes|::BufferCreateOutcome::Ok { buffer as path_buf } ->
-                match build_suffixed_path(move path_buf, directory, name, suffix, is_win) {
+            |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
+                match build_suffixed_path(move path_storage, directory, name, suffix, is_win) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
                         false
@@ -510,7 +537,9 @@ public machine run_recorded(
         name: @[u8],
         is_win: bool,
         executable: @[u8],
+        arguments: @[@[u8]],
         working_directory: @[u8],
+        environment: @[@[u8]],
         succeeded: bool,
         spawn_failed: bool,
         timed_out: bool,
@@ -523,51 +552,100 @@ public machine run_recorded(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
+        let stdout_path_result: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(4096);
+        transition stdout_path_result {
             |bytes|::BufferCreateOutcome::Failed -> false,
-            |bytes|::BufferCreateOutcome::Ok { buffer as path_buf } ->
-                match build_suffixed_path(move path_buf, directory, name, ".json", is_win) {
+            |bytes|::BufferCreateOutcome::Ok { buffer as stdout_backing_bytes } ->
+                match build_suffixed_path(move stdout_backing_bytes, directory, name, ".stdout", is_win) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
                         false
                     },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as json_path } ->
+                    |bytes|::BufferAppendOutcome::Ok { buffer as stdout_path_buffer } ->
                         match |bytes|::buffer_allocate(4096) {
                             |bytes|::BufferCreateOutcome::Failed -> {
-                                |bytes|::buffer_release(move json_path);
+                                |bytes|::buffer_release(move stdout_path_buffer);
                                 false
                             },
-                            |bytes|::BufferCreateOutcome::Ok { buffer as receipt_buf } ->
-                                match build_receipt_json(
-                                        move receipt_buf,
-                                        executable,
-                                        working_directory,
-                                        succeeded,
-                                        spawn_failed,
-                                        timed_out,
-                                        exit_code,
-                                        elapsed_ms,
-                                        timeout_ms
-                                    ) {
+                            |bytes|::BufferCreateOutcome::Ok { buffer as stderr_backing_bytes } ->
+                                match build_suffixed_path(move stderr_backing_bytes, directory, name, ".stderr", is_win) {
                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                         |bytes|::buffer_release(move failed);
-                                        |bytes|::buffer_release(move json_path);
+                                        |bytes|::buffer_release(move stdout_path_buffer);
                                         false
                                     },
-                                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_json } -> {
-                                        let raw_p: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@json_path.run);
-                                        let path_slice: @[u8] = @raw_p[0..|bytes|::min_u64(json_path.length, raw_p.length)];
-                                        let raw_j: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_json.run);
-                                        let j_slice: @[u8] = @raw_j[0..|bytes|::min_u64(ready_json.length, raw_j.length)];
-                                        let wrote: bool = match create_only_new {
-                                            true -> blocks? write_new_file(path_slice, j_slice),
-                                            false -> blocks? write_json_file(path_slice, j_slice)
-                                        };
-                                        |bytes|::buffer_release(move ready_json);
-                                        |bytes|::buffer_release(move json_path);
-                                        wrote
-                                    }
+                                    |bytes|::BufferAppendOutcome::Ok { buffer as stderr_path_buffer } ->
+                                        match |bytes|::buffer_allocate(4096) {
+                                            |bytes|::BufferCreateOutcome::Failed -> {
+                                                |bytes|::buffer_release(move stderr_path_buffer);
+                                                |bytes|::buffer_release(move stdout_path_buffer);
+                                                false
+                                            },
+                                            |bytes|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
+                                                match build_suffixed_path(move path_buffer, directory, name, ".json", is_win) {
+                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+                                                        |bytes|::buffer_release(move failed);
+                                                        |bytes|::buffer_release(move stderr_path_buffer);
+                                                        |bytes|::buffer_release(move stdout_path_buffer);
+                                                        false
+                                                    },
+                                                    |bytes|::BufferAppendOutcome::Ok { buffer as json_path } ->
+                                                        match |bytes|::buffer_allocate(4096) {
+                                                            |bytes|::BufferCreateOutcome::Failed -> {
+                                                                |bytes|::buffer_release(move json_path);
+                                                                |bytes|::buffer_release(move stderr_path_buffer);
+                                                                |bytes|::buffer_release(move stdout_path_buffer);
+                                                                false
+                                                            },
+                                                            |bytes|::BufferCreateOutcome::Ok { buffer as receipt_buffer } -> {
+                                                                let raw_out_path: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@stdout_path_buffer.run);
+                                                                let stdout_path: @[u8] = @raw_out_path[0..|bytes|::min_u64(stdout_path_buffer.length, raw_out_path.length)];
+                                                                let raw_err_path: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@stderr_path_buffer.run);
+                                                                let stderr_path: @[u8] = @raw_err_path[0..|bytes|::min_u64(stderr_path_buffer.length, raw_err_path.length)];
+                                                                let built_receipt: |bytes|::BufferAppendOutcome = build_receipt_json(
+                                                                    move receipt_buffer,
+                                                                    is_win,
+                                                                    executable,
+                                                                    arguments,
+                                                                    working_directory,
+                                                                    environment,
+                                                                    stdout_path,
+                                                                    stderr_path,
+                                                                    succeeded,
+                                                                    spawn_failed,
+                                                                    timed_out,
+                                                                    exit_code,
+                                                                    elapsed_ms,
+                                                                    timeout_ms,
+                                                                    create_only_new
+                                                                );
+                                                                |bytes|::buffer_release(move stderr_path_buffer);
+                                                                |bytes|::buffer_release(move stdout_path_buffer);
+                                                                match built_receipt {
+                                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+                                                                        |bytes|::buffer_release(move failed);
+                                                                        |bytes|::buffer_release(move json_path);
+                                                                        false
+                                                                    },
+                                                                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_json } -> {
+                                                                        let raw_p: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@json_path.run);
+                                                                        let path_slice: @[u8] = @raw_p[0..|bytes|::min_u64(json_path.length, raw_p.length)];
+                                                                        let raw_j: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_json.run);
+                                                                        let j_slice: @[u8] = @raw_j[0..|bytes|::min_u64(ready_json.length, raw_j.length)];
+                                                                        let wrote: bool = match create_only_new {
+                                                                            true -> blocks? write_new_file(path_slice, j_slice),
+                                                                            false -> blocks? write_json_file(path_slice, j_slice)
+                                                                        };
+                                                                        |bytes|::buffer_release(move ready_json);
+                                                                        |bytes|::buffer_release(move json_path);
+                                                                        wrote
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
                                 }
                         }
                 }
@@ -583,10 +661,10 @@ public machine run_recorded(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |vm|::OsPageMemory {
-        mutable mut_buf: |bytes|::DynamicBytes = move buffer;
-        |bytes|::buffer_clear(@mutable mut_buf);
-        match |bytes|::path_join_to_buffer(move mut_buf, directory, name, is_win) {
+        reaches |virtual_memory|::OsPageMemory {
+        mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
+        |bytes|::buffer_clear(@mutable mutable_buffer);
+        match |bytes|::path_join_to_buffer(move mutable_buffer, directory, name, is_win) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as base_path } -> |bytes|::buffer_append_bytes(move base_path, suffix)
         }
@@ -594,59 +672,363 @@ public machine run_recorded(
 
     machine build_receipt_json(
         buffer: |bytes|::DynamicBytes,
+        is_win: bool,
         executable: @[u8],
+        arguments: @[@[u8]],
         working_directory: @[u8],
+        environment: @[@[u8]],
+        stdout_path: @[u8],
+        stderr_path: @[u8],
         succeeded: bool,
         spawn_failed: bool,
         timed_out: bool,
         exit_code: u32,
         elapsed_ms: u64,
-        timeout_ms: u64
+        timeout_ms: u64,
+        is_initial_reservation: bool
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |vm|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move buffer, "{\n") {
+        reaches |virtual_memory|::OsPageMemory {
+        let container_kind: @[u8] = match is_win {
+            true -> "windows_job",
+            false -> "unix_process_group"
+        };
+        let step0: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(move buffer, "{\n");
+        let step1: |bytes|::BufferAppendOutcome = append_string_or_fail(move step0, "program", executable, true);
+        let step2: |bytes|::BufferAppendOutcome = append_arguments_array_field(move step1, arguments);
+        let step3: |bytes|::BufferAppendOutcome = append_string_or_fail(move step2, "directory", working_directory, true);
+        let step4: |bytes|::BufferAppendOutcome = append_environment_object_field(move step3, environment);
+        let step5: |bytes|::BufferAppendOutcome = append_string_or_fail(move step4, "stdout", stdout_path, true);
+        let step6: |bytes|::BufferAppendOutcome = append_string_or_fail(move step5, "stderr", stderr_path, true);
+        let step7: |bytes|::BufferAppendOutcome = append_u64_or_fail(move step6, "timeout_ms", timeout_ms, true);
+        let step8: |bytes|::BufferAppendOutcome = append_bool_or_fail(move step7, "timed_out", timed_out, true);
+        let step9: |bytes|::BufferAppendOutcome = append_bool_or_fail(move step8, "succeeded", succeeded, true);
+        let step10: |bytes|::BufferAppendOutcome = append_bool_or_fail(move step9, "spawn_failed", spawn_failed, true);
+        let step11: |bytes|::BufferAppendOutcome = append_optional_container(move step10, !is_initial_reservation && !spawn_failed, container_kind);
+        let step12: |bytes|::BufferAppendOutcome = append_post_run_fields(move step11, is_initial_reservation, spawn_failed, timed_out, succeeded, exit_code);
+        let step13: |bytes|::BufferAppendOutcome = append_u64_or_fail(move step12, "elapsed_ms", elapsed_ms, false);
+        match step13 {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-            |bytes|::BufferAppendOutcome::Ok { buffer as b1 } ->
-                match |json|::append_json_string_field(move b1, 1, "program", executable, true) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as b2 } ->
-                        match |json|::append_json_string_field(move b2, 1, "directory", working_directory, true) {
+            |bytes|::BufferAppendOutcome::Ok { buffer as finished } -> |bytes|::buffer_append_bytes(move finished, "}\n")
+        }
+
+        machine append_identity_or_fail(
+            outcome: |bytes|::BufferAppendOutcome
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition outcome {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } -> |bytes|::buffer_append_bytes(move current_buffer, "")
+            }
+        }
+
+        machine append_optional_container(
+            outcome: |bytes|::BufferAppendOutcome,
+            should_emit: bool,
+            kind_name: @[u8]
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition should_emit {
+                true -> append_process_container_field(move outcome, kind_name),
+                false -> append_identity_or_fail(move outcome)
+            }
+        }
+
+        machine append_post_run_fields(
+            outcome: |bytes|::BufferAppendOutcome,
+            is_initial_reservation: bool,
+            spawn_failed: bool,
+            timed_out: bool,
+            succeeded: bool,
+            exit_code: u32
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition is_initial_reservation {
+                true -> append_identity_or_fail(move outcome),
+                false -> {
+                    let after_exit: |bytes|::BufferAppendOutcome = append_optional_exit_code(move outcome, !spawn_failed && !timed_out, exit_code);
+                    let cleanup_value: @[u8] = match !spawn_failed {
+                        true -> "closed",
+                        false -> "not_spawned"
+                    };
+                    let after_cleanup: |bytes|::BufferAppendOutcome = append_string_or_fail(move after_exit, "container_cleanup", cleanup_value, true);
+                    let after_timeout: |bytes|::BufferAppendOutcome = append_optional_timeout_cleanup(move after_cleanup, timed_out, cleanup_value);
+                    append_optional_error_label(move after_timeout, !succeeded, timed_out, spawn_failed)
+                }
+            }
+        }
+
+        machine append_optional_exit_code(
+            outcome: |bytes|::BufferAppendOutcome,
+            should_emit: bool,
+            exit_code: u32
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition should_emit {
+                true -> append_u64_or_fail(move outcome, "exit_code", exit_code as u64, true),
+                false -> append_identity_or_fail(move outcome)
+            }
+        }
+
+        machine append_optional_timeout_cleanup(
+            outcome: |bytes|::BufferAppendOutcome,
+            should_emit: bool,
+            cleanup_value: @[u8]
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition should_emit {
+                true -> append_string_or_fail(move outcome, "timeout_cleanup", cleanup_value, true),
+                false -> append_identity_or_fail(move outcome)
+            }
+        }
+
+        machine append_optional_error_label(
+            outcome: |bytes|::BufferAppendOutcome,
+            should_emit: bool,
+            timed_out: bool,
+            spawn_failed: bool
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition should_emit {
+                false -> append_identity_or_fail(move outcome),
+                true -> {
+                    let error_label: @[u8] = match timed_out {
+                        true -> "command exceeded timeout",
+                        false ->
+                            match spawn_failed {
+                                true -> "start command failed",
+                                false -> "command failed"
+                            }
+                    };
+                    append_string_or_fail(move outcome, "error", error_label, true)
+                }
+            }
+        }
+
+        machine append_string_or_fail(
+            outcome: |bytes|::BufferAppendOutcome,
+            key: @[u8],
+            value: @[u8],
+            trailing_comma: bool
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition outcome {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } ->
+                    |json|::append_json_string_field(move current_buffer, 1, key, value, trailing_comma)
+            }
+        }
+
+        machine append_u64_or_fail(
+            outcome: |bytes|::BufferAppendOutcome,
+            key: @[u8],
+            value: u64,
+            trailing_comma: bool
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition outcome {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } ->
+                    |json|::append_json_u64_field(move current_buffer, 1, key, value, trailing_comma)
+            }
+        }
+
+        machine append_bool_or_fail(
+            outcome: |bytes|::BufferAppendOutcome,
+            key: @[u8],
+            value: bool,
+            trailing_comma: bool
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition outcome {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } ->
+                    |json|::append_json_bool_field(move current_buffer, 1, key, value, trailing_comma)
+            }
+        }
+
+        machine append_process_container_field(
+            outcome: |bytes|::BufferAppendOutcome,
+            kind_name: @[u8]
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition outcome {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } ->
+                    match |json|::append_json_key_prefix(move current_buffer, 1, "process_container") {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as opened } ->
+                            match |bytes|::buffer_append_bytes(move opened, "{\n") {
+                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                |bytes|::BufferAppendOutcome::Ok { buffer as with_brace } ->
+                                    match |json|::append_json_string_field(move with_brace, 2, "kind", kind_name, false) {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                            |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as with_kind } -> |bytes|::buffer_append_bytes(move with_kind, "  },\n")
+                                    }
+                            }
+                    }
+            }
+        }
+
+        machine append_arguments_array_field(
+            outcome: |bytes|::BufferAppendOutcome,
+            arguments: @[@[u8]]
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition outcome {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } ->
+                    match |json|::append_json_key_prefix(move current_buffer, 1, "arguments") {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as keyed } ->
+                            match |bytes|::buffer_append_bytes(move keyed, "[") {
+                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                |bytes|::BufferAppendOutcome::Ok { buffer as opened } ->
+                                    match append_argument_items(move opened, arguments, 0u64) {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                            |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as items } -> |bytes|::buffer_append_bytes(move items, "],\n")
+                                    }
+                            }
+                    }
+            }
+
+            machine append_argument_items(
+                buffer: |bytes|::DynamicBytes,
+                items: @[@[u8]],
+                position: u64
+            ) -> |bytes|::BufferAppendOutcome
+                requires position <= items.length
+                crashes? Trap
+                crashes? Abort
+                reaches |virtual_memory|::OsPageMemory
+                terminates by items.length - position {
+                transition position >= items.length {
+                    true -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
+                    false -> {
+                        let sep_added: |bytes|::BufferAppendOutcome = match position > 0u64 {
+                            true -> |bytes|::buffer_append_bytes(move buffer, ", "),
+                            false -> |bytes|::buffer_append_bytes(move buffer, "")
+                        };
+                        match sep_added {
                             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                            |bytes|::BufferAppendOutcome::Ok { buffer as b3 } ->
-                                match |json|::append_json_u64_field(move b3, 1, "timeout_ms", timeout_ms, true) {
+                            |bytes|::BufferAppendOutcome::Ok { buffer as ready } ->
+                                match |json|::append_json_string(move ready, items[position]) {
                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                    |bytes|::BufferAppendOutcome::Ok { buffer as b4 } ->
-                                        match |json|::append_json_bool_field(move b4, 1, "timed_out", timed_out, true) {
-                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                            |bytes|::BufferAppendOutcome::Ok { buffer as b5 } ->
-                                                match |json|::append_json_bool_field(move b5, 1, "succeeded", succeeded, true) {
-                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                        |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                                    |bytes|::BufferAppendOutcome::Ok { buffer as b6 } ->
-                                                        match |json|::append_json_bool_field(move b6, 1, "spawn_failed", spawn_failed, true) {
-                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                                            |bytes|::BufferAppendOutcome::Ok { buffer as b7 } ->
-                                                                match |json|::append_json_u64_field(move b7, 1, "exit_code", exit_code as u64, true) {
-                                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                                        |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                                                    |bytes|::BufferAppendOutcome::Ok { buffer as b8 } ->
-                                                                        match |json|::append_json_u64_field(move b8, 1, "elapsed_ms", elapsed_ms, false) {
-                                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                                                            |bytes|::BufferAppendOutcome::Ok { buffer as b9 } ->
-                                                                                |bytes|::buffer_append_bytes(move b9, "}\n")
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
+                                    |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_argument_items(move written, items, position + 1u64)
                                 }
                         }
+                    }
                 }
+            }
+        }
+
+        machine append_environment_object_field(
+            outcome: |bytes|::BufferAppendOutcome,
+            environment: @[@[u8]]
+        ) -> |bytes|::BufferAppendOutcome
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition outcome {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } ->
+                    match |json|::append_json_key_prefix(move current_buffer, 1, "environment_overrides") {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as keyed } ->
+                            match |bytes|::buffer_append_bytes(move keyed, "{") {
+                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                |bytes|::BufferAppendOutcome::Ok { buffer as opened } ->
+                                    match append_env_items(move opened, environment, 0u64) {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                            |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as items } -> |bytes|::buffer_append_bytes(move items, "},\n")
+                                    }
+                            }
+                    }
+            }
+
+            machine append_env_items(
+                buffer: |bytes|::DynamicBytes,
+                entries: @[@[u8]],
+                position: u64
+            ) -> |bytes|::BufferAppendOutcome
+                requires position <= entries.length
+                crashes? Trap
+                crashes? Abort
+                reaches |virtual_memory|::OsPageMemory
+                terminates by entries.length - position {
+                transition position >= entries.length {
+                    true -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
+                    false -> {
+                        let sep_added: |bytes|::BufferAppendOutcome = match position > 0u64 {
+                            true -> |bytes|::buffer_append_bytes(move buffer, ", "),
+                            false -> |bytes|::buffer_append_bytes(move buffer, "")
+                        };
+                        match sep_added {
+                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                            |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
+                                let entry: @[u8] = entries[position];
+                                let equals_pos: u64 = match |bytes|::find_byte_from(entry, 61u8, 0u64) {
+                                    |bytes|::FindOutcome::Found { index } -> |bytes|::min_u64(index, entry.length),
+                                    |bytes|::FindOutcome::NotFound -> entry.length
+                                };
+                                let safe_equals: u64 = |bytes|::min_u64(equals_pos, entry.length);
+                                let env_key: @[u8] = @entry[0..safe_equals];
+                                let after_eq: u64 = match safe_equals < entry.length {
+                                    true -> safe_equals + 1u64,
+                                    false -> entry.length
+                                };
+                                let has_value: bool = safe_equals < entry.length;
+                                match |json|::append_json_string(move ready, env_key) {
+                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                    |bytes|::BufferAppendOutcome::Ok { buffer as with_key } ->
+                                        match |bytes|::buffer_append_bytes(move with_key, ": ") {
+                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                            |bytes|::BufferAppendOutcome::Ok { buffer as with_colon } -> {
+                                                let with_val: |bytes|::BufferAppendOutcome = match has_value {
+                                                    true -> |json|::append_json_string(move with_colon, @entry[after_eq..entry.length]),
+                                                    false -> |bytes|::buffer_append_bytes(move with_colon, "null")
+                                                };
+                                                match with_val {
+                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                        |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                                    |bytes|::BufferAppendOutcome::Ok { buffer as written } ->
+                                                        append_env_items(move written, entries, position + 1u64)
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -671,7 +1053,7 @@ public machine resolve_program_in_path(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     let has_separator: bool = match |bytes|::find_byte_from(program, 47, 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound ->
@@ -727,7 +1109,7 @@ public machine resolve_program_in_path(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         transition start <= env_slice.length {
             false -> PathResolveOutcome::NotFound { path_buffer: move candidate },
             true -> {
@@ -776,7 +1158,7 @@ public machine resolve_program_in_path(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         transition end < env_slice.length {
             true -> blocks? scan_segments(program, env_slice, separator, is_win, end + 1, move candidate),
             false -> PathResolveOutcome::NotFound { path_buffer: move candidate }
@@ -793,10 +1175,10 @@ public machine resolve_program_in_path(
         blocks?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemMetadataQuery + |vm|::OsPageMemory {
-        mutable mut_buf: |bytes|::DynamicBytes = move buffer;
-        |bytes|::buffer_clear(@mutable mut_buf);
-        match |bytes|::path_join_to_buffer(move mut_buf, directory, program, is_win) {
+        reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
+        |bytes|::buffer_clear(@mutable mutable_buffer);
+        match |bytes|::path_join_to_buffer(move mutable_buffer, directory, program, is_win) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> PathResolveOutcome::NotFound { path_buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as joined } ->
                 match append_exe {
@@ -831,55 +1213,94 @@ public machine resolve_program_in_path(
         transition |byte_obs|::no_nul(candidate_path) {
             false -> false,
             true ->
-                match blocks? |fs|::Filesystem::metadata_path(candidate_path as + |fs_paths|::Path) {
-                    |fs|::MetadataResult::Ok { meta } ->
+                match blocks? |filesystem|::Filesystem::metadata_path(candidate_path as + |fs_paths|::Path) {
+                    |filesystem|::MetadataResult::Ok { meta } ->
                         match meta.kind {
-                            |fs|::FileKind::File -> true,
+                            |filesystem|::FileKind::File -> true,
                             _ -> false
                         },
-                    |fs|::MetadataResult::Error { kind as _ } -> false
+                    |filesystem|::MetadataResult::Error { kind as _ } -> false
                 }
         }
     }
 }
 
 public machine drain_available_pipe(
-    pipe: @|cp|::PipeReader,
+    pipe: @|console_process|::PipeReader,
     buffer: |bytes|::DynamicBytes,
     limit: u64,
     was_truncated: bool
 ) -> DrainPipeOutcome
     blocks?
+    terminates?
     crashes? Trap
     crashes? Abort
-    reaches |vm|::OsPageMemory {
-    transition blocks? |cp|::PipeProbe::available(pipe) {
-        |cp|::PipeTransferOutcome::Error { kind as _ } -> DrainPipeOutcome { buffer: move buffer, truncated: was_truncated },
-        |cp|::PipeTransferOutcome::Ok { count } ->
-            match count == 0 {
-                true -> DrainPipeOutcome { buffer: move buffer, truncated: was_truncated },
-                false -> {
-                    mutable chunk: [u8; 65536];
-                    let to_read: u64 = |bytes|::min_u64(count, 65536);
-                    match blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable chunk[..], to_read) {
-                        |cp|::PipeTransferOutcome::Error { kind as _ } -> DrainPipeOutcome { buffer: move buffer, truncated: was_truncated },
-                        |cp|::PipeTransferOutcome::Ok { count as read_count } ->
-                            match read_count == 0 {
-                                true -> DrainPipeOutcome { buffer: move buffer, truncated: was_truncated },
-                                false -> {
-                                    let safe_read: u64 = |bytes|::min_u64(read_count, 65536);
-                                    append_capped(move buffer, @chunk[0..safe_read], limit, was_truncated)
+    reaches |virtual_memory|::OsPageMemory {
+    mutable chunk: [u8; 65536];
+    blocks? step_available(pipe, move buffer, @mutable chunk[..], limit, was_truncated)
+
+    machine step_available(
+        pipe: @|console_process|::PipeReader,
+        buffer: |bytes|::DynamicBytes,
+        chunk: @mutable [u8],
+        limit: u64,
+        was_truncated: bool
+    ) -> DrainPipeOutcome
+        blocks?
+        requires chunk.length == 65536u64
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition was_truncated {
+            true -> DrainPipeOutcome { buffer: move buffer, truncated: true, read_error: false },
+            false ->
+                match blocks? |console_process|::PipeProbe::available(pipe) {
+                    |console_process|::PipeTransferOutcome::Error { kind } ->
+                        match kind {
+                            |console_process|::ProcessErrorKind::Interrupted -> blocks? step_available(pipe, move buffer, chunk, limit, false),
+                            _ -> DrainPipeOutcome { buffer: move buffer, truncated: false, read_error: true }
+                        },
+                    |console_process|::PipeTransferOutcome::Ok { count } ->
+                        match count == 0u64 {
+                            true -> DrainPipeOutcome { buffer: move buffer, truncated: false, read_error: false },
+                            false -> {
+                                let to_read: u64 = |bytes|::min_u64(count, 65536u64);
+                                match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, chunk, to_read) {
+                                    |console_process|::PipeTransferOutcome::Error { kind } ->
+                                        match kind {
+                                            |console_process|::ProcessErrorKind::Interrupted -> blocks? step_available(pipe, move buffer, chunk, limit, false),
+                                            _ -> DrainPipeOutcome { buffer: move buffer, truncated: false, read_error: true }
+                                        },
+                                    |console_process|::PipeTransferOutcome::Ok { count as read_count } ->
+                                        match read_count == 0u64 {
+                                            true -> DrainPipeOutcome { buffer: move buffer, truncated: false, read_error: false },
+                                            false -> {
+                                                let safe_read: u64 = |bytes|::min_u64(read_count, 65536u64);
+                                                let next_state: DrainPipeOutcome = append_capped(move buffer, @chunk[0..safe_read], limit, false);
+                                                let DrainPipeOutcome {
+                                                    buffer as next_buffer,
+                                                    truncated as next_trunc,
+                                                    read_error as _
+                                                } = move next_state;
+                                                match next_trunc {
+                                                    true -> DrainPipeOutcome { buffer: move next_buffer, truncated: true, read_error: false },
+                                                    false -> blocks? step_available(pipe, move next_buffer, chunk, limit, false)
+                                                }
+                                            }
+                                        }
                                 }
                             }
-                    }
+                        }
                 }
-            }
+        }
     }
 }
 
 public data DrainPipeOutcome {
     buffer: |bytes|::DynamicBytes;
     truncated: bool;
+    read_error: bool;
 }
 
 machine append_capped(
@@ -890,24 +1311,29 @@ machine append_capped(
 ) -> DrainPipeOutcome
     crashes? Trap
     crashes? Abort
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory {
     let used: u64 = buffer.length;
     transition used >= limit {
-        true -> DrainPipeOutcome { buffer: move buffer, truncated: true },
+        true -> DrainPipeOutcome { buffer: move buffer, truncated: true, read_error: false },
         false -> {
             let room: u64 = limit - used;
             let take: u64 = |bytes|::min_u64(chunk.length, room);
             let now_truncated: bool = was_truncated || (chunk.length > room);
             match |bytes|::buffer_append_bytes(move buffer, @chunk[0..take]) {
-                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> DrainPipeOutcome { buffer: move failed, truncated: true },
-                |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> DrainPipeOutcome { buffer: move appended, truncated: now_truncated }
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> DrainPipeOutcome { buffer: move failed, truncated: true, read_error: false },
+                |bytes|::BufferAppendOutcome::Ok { buffer as appended } ->
+                    DrainPipeOutcome {
+                        buffer: move appended,
+                        truncated: now_truncated,
+                        read_error: false
+                    }
             }
         }
     }
 }
 
 public machine drain_pipe_to_eof(
-    pipe: @|cp|::PipeReader,
+    pipe: @|console_process|::PipeReader,
     buffer: |bytes|::DynamicBytes,
     limit: u64,
     was_truncated: bool
@@ -916,12 +1342,12 @@ public machine drain_pipe_to_eof(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory {
     mutable chunk: [u8; 131072];
     blocks? step_eof(pipe, move buffer, @mutable chunk[..], limit, was_truncated)
 
     machine step_eof(
-        pipe: @|cp|::PipeReader,
+        pipe: @|console_process|::PipeReader,
         buffer: |bytes|::DynamicBytes,
         chunk: @mutable [u8],
         limit: u64,
@@ -932,22 +1358,30 @@ public machine drain_pipe_to_eof(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |vm|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory {
         transition was_truncated {
-            true -> DrainPipeOutcome { buffer: move buffer, truncated: true },
+            true -> DrainPipeOutcome { buffer: move buffer, truncated: true, read_error: false },
             false ->
-                match blocks? |cp|::ConsoleProcessService::read_pipe(pipe, chunk, 131072) {
-                    |cp|::PipeTransferOutcome::Error { kind as _ } -> DrainPipeOutcome { buffer: move buffer, truncated: false },
-                    |cp|::PipeTransferOutcome::Ok { count as read_count } ->
+                match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, chunk, 131072) {
+                    |console_process|::PipeTransferOutcome::Error { kind } ->
+                        match kind {
+                            |console_process|::ProcessErrorKind::Interrupted -> blocks? step_eof(pipe, move buffer, chunk, limit, false),
+                            _ -> DrainPipeOutcome { buffer: move buffer, truncated: false, read_error: true }
+                        },
+                    |console_process|::PipeTransferOutcome::Ok { count as read_count } ->
                         match read_count == 0 {
-                            true -> DrainPipeOutcome { buffer: move buffer, truncated: false },
+                            true -> DrainPipeOutcome { buffer: move buffer, truncated: false, read_error: false },
                             false -> {
                                 let safe_read: u64 = |bytes|::min_u64(read_count, 131072);
                                 let next_state: DrainPipeOutcome = append_capped(move buffer, @chunk[0..safe_read], limit, false);
-                                let DrainPipeOutcome { buffer as next_buf, truncated as next_trunc } = move next_state;
+                                let DrainPipeOutcome {
+                                    buffer as next_buffer,
+                                    truncated as next_trunc,
+                                    read_error as _
+                                } = move next_state;
                                 match next_trunc {
-                                    true -> DrainPipeOutcome { buffer: move next_buf, truncated: true },
-                                    false -> blocks? step_eof(pipe, move next_buf, chunk, limit, false)
+                                    true -> DrainPipeOutcome { buffer: move next_buffer, truncated: true, read_error: false },
+                                    false -> blocks? step_eof(pipe, move next_buffer, chunk, limit, false)
                                 }
                             }
                         }
@@ -969,17 +1403,17 @@ public machine run_command_with_timeout(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
     let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
     let deadline_ticks: u64 = compute_deadline_ticks(start_ticks, freq, timeout_milliseconds);
-    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
-        stdin: |cp|::StreamMode::Null,
-        stdout: |cp|::StreamMode::Pipe,
-        stderr: |cp|::StreamMode::Pipe
+    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
+        stdin: |console_process|::StreamMode::Null,
+        stdout: |console_process|::StreamMode::Pipe,
+        stderr: |console_process|::StreamMode::Pipe
     };
-    transition blocks? |cp|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
-        |cp|::SpawnOutcome::Error { kind as _ } ->
+    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+        |console_process|::SpawnOutcome::Error { kind as _ } ->
             CommandOutput {
                 succeeded: false,
                 spawn_failed: true,
@@ -991,14 +1425,14 @@ public machine run_command_with_timeout(
                 stdout: move stdout_buffer,
                 stderr: move stderr_buffer
             },
-        |cp|::SpawnOutcome::Ok { child as spawned } -> {
-            let |cp|::SpawnedChild {
+        |console_process|::SpawnOutcome::Ok { child as spawned } -> {
+            let |console_process|::SpawnedChild {
                 process as proc_handle,
                 stdin as stdin_pipe,
                 stdout as stdout_pipe,
                 stderr as stderr_pipe
             } = move spawned;
-            _ = |cp|::ConsoleProcessService::close_writer(move stdin_pipe);
+            _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
             blocks? poll_until_done(
                 move proc_handle,
                 move stdout_pipe,
@@ -1048,9 +1482,9 @@ public machine run_command_with_timeout(
     }
 
     machine poll_until_done(
-        proc_handle: |cp|::ChildProcess,
-        out_pipe: |cp|::PipeReader,
-        err_pipe: |cp|::PipeReader,
+        proc_handle: |console_process|::ChildProcess,
+        out_pipe: |console_process|::PipeReader,
+        err_pipe: |console_process|::PipeReader,
         stdout_buffer: |bytes|::DynamicBytes,
         stderr_buffer: |bytes|::DynamicBytes,
         out_trunc: bool,
@@ -1064,43 +1498,24 @@ public machine run_command_with_timeout(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let out_step: DrainPipeOutcome = blocks? drain_available_pipe(@out_pipe, move stdout_buffer, MAX_CAPTURED_BYTES, out_trunc);
-        let DrainPipeOutcome { buffer as out_buf, truncated as out_trunc_now } = move out_step;
+        let DrainPipeOutcome {
+            buffer as out_buffer,
+            truncated as out_trunc_now,
+            read_error as out_read_err
+        } = move out_step;
         let err_step: DrainPipeOutcome = blocks? drain_available_pipe(@err_pipe, move stderr_buffer, MAX_CAPTURED_BYTES, err_trunc);
-        let DrainPipeOutcome { buffer as err_buf, truncated as err_trunc_now } = move err_step;
-        transition |cp|::ConsoleProcessService::try_wait_launched(move proc_handle) {
-            |cp|::WaitPollOutcome::Exited { status } -> {
-                let final_out: DrainPipeOutcome = blocks? drain_pipe_to_eof(@out_pipe, move out_buf, MAX_CAPTURED_BYTES, out_trunc_now);
-                let DrainPipeOutcome { buffer as final_out_buf, truncated as final_out_trunc } = move final_out;
-                let final_err: DrainPipeOutcome = blocks? drain_pipe_to_eof(@err_pipe, move err_buf, MAX_CAPTURED_BYTES, err_trunc_now);
-                let DrainPipeOutcome { buffer as final_err_buf, truncated as final_err_trunc } = move final_err;
-                _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-                _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
-                let code: u32 = match status {
-                    |cp|::ExitStatus::Exited { code as exit_u32 } -> exit_u32,
-                    |cp|::ExitStatus::Signaled { signal } ->
-                        match signal > 0 {
-                            true -> ((4294967296i64 - (signal as i64)) as u32),
-                            false -> 1
-                        },
-                    |cp|::ExitStatus::Unknown -> 1
-                };
-                CommandOutput {
-                    succeeded: code == 0,
-                    spawn_failed: false,
-                    timed_out: false,
-                    exit_code: code,
-                    elapsed_milliseconds: elapsed_ms_since(start_ticks, freq),
-                    stdout_truncated: final_out_trunc,
-                    stderr_truncated: final_err_trunc,
-                    stdout: move final_out_buf,
-                    stderr: move final_err_buf
-                }
-            },
-            |cp|::WaitPollOutcome::Error { kind as _ } -> {
-                _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-                _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+        let DrainPipeOutcome {
+            buffer as err_buffer,
+            truncated as err_trunc_now,
+            read_error as err_read_err
+        } = move err_step;
+        transition out_read_err || err_read_err {
+            true -> {
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move proc_handle);
+                _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
                 CommandOutput {
                     succeeded: false,
                     spawn_failed: false,
@@ -1109,57 +1524,653 @@ public machine run_command_with_timeout(
                     elapsed_milliseconds: elapsed_ms_since(start_ticks, freq),
                     stdout_truncated: out_trunc_now,
                     stderr_truncated: err_trunc_now,
-                    stdout: move out_buf,
-                    stderr: move err_buf
+                    stdout: move out_buffer,
+                    stderr: move err_buffer
                 }
             },
-            |cp|::WaitPollOutcome::Running { child as still_running } -> {
-                let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let expired: bool = enforce_timeout && now_ticks >= deadline_ticks;
-                match expired {
-                    true -> {
-                        _ = blocks? |cp|::ConsoleProcessService::terminate(move still_running);
-                        let final_out: DrainPipeOutcome = blocks? drain_pipe_to_eof(@out_pipe, move out_buf, MAX_CAPTURED_BYTES, out_trunc_now);
-                        let DrainPipeOutcome { buffer as final_out_buf, truncated as final_out_trunc } = move final_out;
-                        let final_err: DrainPipeOutcome = blocks? drain_pipe_to_eof(@err_pipe, move err_buf, MAX_CAPTURED_BYTES, err_trunc_now);
-                        let DrainPipeOutcome { buffer as final_err_buf, truncated as final_err_trunc } = move final_err;
-                        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-                        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+            false ->
+                match |console_process|::ConsoleProcessService::try_wait_launched(move proc_handle) {
+                    |console_process|::WaitPollOutcome::Exited { status } -> {
+                        let final_out: DrainPipeOutcome = blocks? drain_pipe_to_eof(@out_pipe, move out_buffer, MAX_CAPTURED_BYTES, out_trunc_now);
+                        let DrainPipeOutcome {
+                            buffer as final_out_buffer,
+                            truncated as final_out_trunc,
+                            read_error as final_out_read_err
+                        } = move final_out;
+                        let final_err: DrainPipeOutcome = blocks? drain_pipe_to_eof(@err_pipe, move err_buffer, MAX_CAPTURED_BYTES, err_trunc_now);
+                        let DrainPipeOutcome {
+                            buffer as final_err_buffer,
+                            truncated as final_err_trunc,
+                            read_error as final_err_read_err
+                        } = move final_err;
+                        _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
+                        let raw_code: u32 = match status {
+                            |console_process|::ExitStatus::Exited { code as exit_u32 } -> exit_u32,
+                            |console_process|::ExitStatus::Signaled { signal } ->
+                                match signal > 0 {
+                                    true -> ((4294967296i64 - (signal as i64)) as u32),
+                                    false -> 1
+                                },
+                            |console_process|::ExitStatus::Unknown -> 1
+                        };
+                        let any_read_err: bool = final_out_read_err || final_err_read_err;
+                        let code: u32 = match any_read_err && raw_code == 0u32 {
+                            true -> 1u32,
+                            false -> raw_code
+                        };
                         CommandOutput {
-                            succeeded: false,
+                            succeeded: code == 0 && !any_read_err,
                             spawn_failed: false,
-                            timed_out: true,
-                            exit_code: 1,
+                            timed_out: false,
+                            exit_code: code,
                             elapsed_milliseconds: elapsed_ms_since(start_ticks, freq),
                             stdout_truncated: final_out_trunc,
                             stderr_truncated: final_err_trunc,
-                            stdout: move final_out_buf,
-                            stderr: move final_err_buf
+                            stdout: move final_out_buffer,
+                            stderr: move final_err_buffer
                         }
                     },
-                    false -> {
-                        blocks? |cp|::PipeProbe::wait_activity(
-                            @still_running,
-                            @out_pipe,
-                            @err_pipe,
-                            capture_wait_ms(now_ticks, deadline_ticks, freq, enforce_timeout)
-                        );
-                        blocks? poll_until_done(
-                            move still_running,
-                            move out_pipe,
-                            move err_pipe,
-                            move out_buf,
-                            move err_buf,
-                            out_trunc_now,
-                            err_trunc_now,
-                            start_ticks,
-                            deadline_ticks,
-                            freq,
-                            enforce_timeout
-                        )
+                    |console_process|::WaitPollOutcome::Error { kind as _ } -> {
+                        _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
+                        CommandOutput {
+                            succeeded: false,
+                            spawn_failed: false,
+                            timed_out: false,
+                            exit_code: 1,
+                            elapsed_milliseconds: elapsed_ms_since(start_ticks, freq),
+                            stdout_truncated: out_trunc_now,
+                            stderr_truncated: err_trunc_now,
+                            stdout: move out_buffer,
+                            stderr: move err_buffer
+                        }
+                    },
+                    |console_process|::WaitPollOutcome::Running { child as still_running } -> {
+                        let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                        let expired: bool = enforce_timeout && now_ticks >= deadline_ticks;
+                        match expired {
+                            true -> {
+                                _ = blocks? |console_process|::ConsoleProcessService::terminate(move still_running);
+                                let final_out: DrainPipeOutcome = blocks? drain_pipe_to_eof(@out_pipe, move out_buffer, MAX_CAPTURED_BYTES, out_trunc_now);
+                                let DrainPipeOutcome {
+                                    buffer as final_out_buffer,
+                                    truncated as final_out_trunc,
+                                    read_error as _
+                                } = move final_out;
+                                let final_err: DrainPipeOutcome = blocks? drain_pipe_to_eof(@err_pipe, move err_buffer, MAX_CAPTURED_BYTES, err_trunc_now);
+                                let DrainPipeOutcome {
+                                    buffer as final_err_buffer,
+                                    truncated as final_err_trunc,
+                                    read_error as _
+                                } = move final_err;
+                                _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
+                                CommandOutput {
+                                    succeeded: false,
+                                    spawn_failed: false,
+                                    timed_out: true,
+                                    exit_code: 1,
+                                    elapsed_milliseconds: elapsed_ms_since(start_ticks, freq),
+                                    stdout_truncated: final_out_trunc,
+                                    stderr_truncated: final_err_trunc,
+                                    stdout: move final_out_buffer,
+                                    stderr: move final_err_buffer
+                                }
+                            },
+                            false -> {
+                                blocks? |console_process|::PipeProbe::wait_activity(
+                                    @still_running,
+                                    @out_pipe,
+                                    @err_pipe,
+                                    capture_wait_ms(now_ticks, deadline_ticks, freq, enforce_timeout)
+                                );
+                                blocks? poll_until_done(
+                                    move still_running,
+                                    move out_pipe,
+                                    move err_pipe,
+                                    move out_buffer,
+                                    move err_buffer,
+                                    out_trunc_now,
+                                    err_trunc_now,
+                                    start_ticks,
+                                    deadline_ticks,
+                                    freq,
+                                    enforce_timeout
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public data InheritedStdinOutcome [copy] {
+    case SpawnFailed;
+    case WaitFailed;
+    case WriteFailed(exit_code: i32);
+    case Completed(exit_code: i32);
+}
+
+machine map_exit_status_i32(
+    status: |console_process|::ExitStatus
+) -> i32
+    reaches none {
+    transition status {
+        |console_process|::ExitStatus::Exited { code } ->
+            match code <= 2147483647u32 {
+                true -> code as i32,
+                false -> 0i32 - ((4294967295u32 - code) as i32) - 1i32
+            },
+        |console_process|::ExitStatus::Signaled { signal } ->
+            match signal > 0u32 && signal <= 2147483519u32 {
+                true -> 128i32 + (signal as i32),
+                false -> 1i32
+            },
+        |console_process|::ExitStatus::Unknown -> 1i32
+    }
+}
+
+machine write_all_pipe_ignoring_broken_pipe(
+    pipe: @|console_process|::PipeWriter,
+    bytes: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches none {
+    blocks? step(pipe, bytes, 0u64, bytes.length)
+
+    machine step(
+        pipe: @|console_process|::PipeWriter,
+        bytes: @[u8],
+        offset: u64,
+        remaining: u64
+    ) -> bool
+        blocks?
+        requires remaining <= bytes.length && offset == bytes.length - remaining
+        terminates?
+        reaches none {
+        transition remaining == 0u64 {
+            true -> true,
+            false ->
+                match blocks? |console_process|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]) {
+                    |console_process|::PipeTransferOutcome::Ok { count } ->
+                        match count == 0u64 {
+                            true -> false,
+                            false ->
+                                match count <= remaining && offset <= bytes.length - count {
+                                    true -> blocks? step(pipe, bytes, offset + count, remaining - count),
+                                    false -> blocks? step(pipe, bytes, bytes.length, 0u64)
+                                }
+                        },
+                    |console_process|::PipeTransferOutcome::Error { kind } ->
+                        match kind {
+                            |console_process|::ProcessErrorKind::Interrupted -> blocks? step(pipe, bytes, offset, remaining),
+                            |console_process|::ProcessErrorKind::BrokenPipe -> true,
+                            _ -> false
+                        }
+                }
+        }
+    }
+}
+
+public machine run_command_inherited(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]]
+) -> i32
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch {
+    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
+        stdin: |console_process|::StreamMode::Null,
+        stdout: |console_process|::StreamMode::Inherit,
+        stderr: |console_process|::StreamMode::Inherit
+    };
+    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+        |console_process|::SpawnOutcome::Error { kind as _ } -> 127i32,
+        |console_process|::SpawnOutcome::Ok { child as spawned } -> {
+            let |console_process|::SpawnedChild {
+                process as proc_handle,
+                stdin as stdin_pipe,
+                stdout as stdout_pipe,
+                stderr as stderr_pipe
+            } = move spawned;
+            _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+            _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+            _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+            match blocks? |console_process|::ConsoleProcessService::wait(move proc_handle) {
+                |console_process|::WaitOutcome::Error { kind as _ } -> 1i32,
+                |console_process|::WaitOutcome::Ok { status } -> map_exit_status_i32(status)
+            }
+        }
+    }
+}
+
+public machine run_inherited_with_stdin(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]],
+    stdin_bytes: @[u8]
+) -> InheritedStdinOutcome
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch {
+    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
+        stdin: |console_process|::StreamMode::Pipe,
+        stdout: |console_process|::StreamMode::Inherit,
+        stderr: |console_process|::StreamMode::Inherit
+    };
+    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+        |console_process|::SpawnOutcome::Error { kind as _ } -> InheritedStdinOutcome::SpawnFailed,
+        |console_process|::SpawnOutcome::Ok { child as spawned } -> {
+            let |console_process|::SpawnedChild {
+                process as proc_handle,
+                stdin as stdin_pipe,
+                stdout as stdout_pipe,
+                stderr as stderr_pipe
+            } = move spawned;
+            _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+            _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+            let write_ok: bool = blocks? write_all_pipe_ignoring_broken_pipe(@stdin_pipe, stdin_bytes);
+            _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+            match blocks? |console_process|::ConsoleProcessService::wait(move proc_handle) {
+                |console_process|::WaitOutcome::Error { kind as _ } -> InheritedStdinOutcome::WaitFailed,
+                |console_process|::WaitOutcome::Ok { status } -> {
+                    let exit_code: i32 = map_exit_status_i32(status);
+                    match write_ok {
+                        true -> InheritedStdinOutcome::Completed { exit_code: exit_code },
+                        false -> InheritedStdinOutcome::WriteFailed { exit_code: exit_code }
                     }
                 }
             }
+        }
+    }
+}
+
+data PumpStep [copy] {
+    next_offset: u64;
+    write_failed: bool;
+    done: bool;
+}
+
+public machine run_command_with_stdin(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]],
+    stdin_bytes: @[u8],
+    timeout_milliseconds: u64,
+    stdout_buffer: |bytes|::DynamicBytes,
+    stderr_buffer: |bytes|::DynamicBytes
+) -> CommandOutput
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    let ticks_per_second: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+    let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+    let deadline_ticks: u64 = compute_stdin_deadline(start_ticks, ticks_per_second, timeout_milliseconds);
+    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
+        stdin: |console_process|::StreamMode::Pipe,
+        stdout: |console_process|::StreamMode::Pipe,
+        stderr: |console_process|::StreamMode::Pipe
+    };
+    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+        |console_process|::SpawnOutcome::Error { kind as _ } ->
+            CommandOutput {
+                succeeded: false,
+                spawn_failed: true,
+                timed_out: false,
+                exit_code: 1u32,
+                elapsed_milliseconds: elapsed_ms_since_start(start_ticks, ticks_per_second),
+                stdout_truncated: false,
+                stderr_truncated: false,
+                stdout: move stdout_buffer,
+                stderr: move stderr_buffer
+            },
+        |console_process|::SpawnOutcome::Ok { child as spawned } -> {
+            let |console_process|::SpawnedChild {
+                process as proc_handle,
+                stdin as stdin_pipe,
+                stdout as stdout_pipe,
+                stderr as stderr_pipe
+            } = move spawned;
+            let active_stdin: |console_process|::PipeWriter = prepare_stdin_pipe(move stdin_pipe, stdin_bytes.length == 0u64);
+            blocks? poll_stdin_loop(
+                move proc_handle,
+                move active_stdin,
+                move stdout_pipe,
+                move stderr_pipe,
+                stdin_bytes,
+                0u64,
+                false,
+                move stdout_buffer,
+                move stderr_buffer,
+                false,
+                false,
+                start_ticks,
+                deadline_ticks,
+                ticks_per_second,
+                timeout_milliseconds > 0u64
+            )
+        }
+    }
+
+    machine prepare_stdin_pipe(
+        stdin_pipe: |console_process|::PipeWriter,
+        close_now: bool
+    ) -> |console_process|::PipeWriter
+        reaches none {
+        transition close_now {
+            true -> {
+                _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                |console_process|::PipeWriter { handle: 0u64 }
+            },
+            false -> {
+                _ = |console_process|::ConsoleProcessService::set_writer_nonblocking(@stdin_pipe);
+                stdin_pipe
+            }
+        }
+    }
+
+    machine compute_stdin_deadline(
+        start_ticks: u64,
+        ticks_per_second: u64,
+        timeout_milliseconds: u64
+    ) -> u64
+        reaches none {
+        transition timeout_milliseconds == 0u64 || ticks_per_second == 0u64 {
+            true -> start_ticks,
+            false -> {
+                let seconds: u64 = timeout_milliseconds / 1000u64;
+                let rem_milliseconds: u64 = timeout_milliseconds % 1000u64;
+                let extra_ticks: u64 = (seconds *| ticks_per_second) +| ((rem_milliseconds *| ticks_per_second) / 1000u64);
+                start_ticks +| extra_ticks
+            }
+        }
+    }
+
+    machine elapsed_ms_since_start(
+        start_ticks: u64,
+        ticks_per_second: u64
+    ) -> u64
+        reaches |time_host|::TimeHost {
+        let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        transition now_ticks <= start_ticks || ticks_per_second == 0u64 {
+            true -> 0u64,
+            false -> {
+                let delta: u64 = now_ticks - start_ticks;
+                (delta *| 1000u64) / ticks_per_second
+            }
+        }
+    }
+
+    machine pump_stdin_chunk(
+        stdin_pipe: @|console_process|::PipeWriter,
+        stdin_bytes: @[u8],
+        offset: u64
+    ) -> PumpStep
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch {
+        transition !|console_process|::pipe_writer_is_open(stdin_pipe) || offset >= stdin_bytes.length {
+            true -> PumpStep {
+                    next_offset: offset,
+                    write_failed: false,
+                    done: offset >= stdin_bytes.length
+                },
+            false ->
+                match blocks? |console_process|::ConsoleProcessService::write_pipe_nonblocking(stdin_pipe, @stdin_bytes[offset..stdin_bytes.length]) {
+                    |console_process|::PipeTransferOutcome::Ok { count } ->
+                        match count == 0u64 {
+                            true -> PumpStep { next_offset: offset, write_failed: false, done: false },
+                            false -> {
+                                let step_bytes: u64 = |bytes|::min_u64(count, stdin_bytes.length - offset);
+                                blocks? pump_stdin_chunk(stdin_pipe, stdin_bytes, offset + step_bytes)
+                            }
+                        },
+                    |console_process|::PipeTransferOutcome::Error { kind } ->
+                        match kind {
+                            |console_process|::ProcessErrorKind::Interrupted -> blocks? pump_stdin_chunk(stdin_pipe, stdin_bytes, offset),
+                            |console_process|::ProcessErrorKind::BrokenPipe -> PumpStep { next_offset: offset, write_failed: false, done: true },
+                            _ -> PumpStep { next_offset: offset, write_failed: true, done: true }
+                        }
+                }
+        }
+    }
+
+    machine close_stdin_if_open(
+        stdin_pipe: |console_process|::PipeWriter
+    )
+        reaches none {
+        transition |console_process|::pipe_writer_is_open(@stdin_pipe) {
+            true -> {
+                _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+            },
+            false -> {
+                let |console_process|::PipeWriter { handle as _ } = move stdin_pipe;
+            }
+        }
+    }
+
+    machine advance_stdin_pipe(
+        stdin_pipe: |console_process|::PipeWriter,
+        close_now: bool
+    ) -> |console_process|::PipeWriter
+        reaches none {
+        transition close_now {
+            true -> {
+                close_stdin_if_open(move stdin_pipe);
+                |console_process|::PipeWriter { handle: 0u64 }
+            },
+            false -> stdin_pipe
+        }
+    }
+
+    machine poll_stdin_loop(
+        proc_handle: |console_process|::ChildProcess,
+        stdin_pipe: |console_process|::PipeWriter,
+        out_pipe: |console_process|::PipeReader,
+        err_pipe: |console_process|::PipeReader,
+        stdin_bytes: @[u8],
+        stdin_offset: u64,
+        stdin_failed: bool,
+        stdout_buffer: |bytes|::DynamicBytes,
+        stderr_buffer: |bytes|::DynamicBytes,
+        out_trunc: bool,
+        err_trunc: bool,
+        start_ticks: u64,
+        deadline_ticks: u64,
+        ticks_per_second: u64,
+        enforce_timeout: bool
+    ) -> CommandOutput
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        let pump_step: PumpStep = match |console_process|::pipe_writer_is_open(@stdin_pipe) {
+            true -> blocks? pump_stdin_chunk(@stdin_pipe, stdin_bytes, stdin_offset),
+            false -> PumpStep {
+                    next_offset: stdin_offset,
+                    write_failed: stdin_failed,
+                    done: true
+                }
+        };
+        let next_stdin_failed: bool = stdin_failed || pump_step.write_failed;
+        let next_stdin_offset: u64 = pump_step.next_offset;
+        let should_close_stdin: bool = |console_process|::pipe_writer_is_open(@stdin_pipe) && pump_step.done;
+        let next_stdin_pipe: |console_process|::PipeWriter = advance_stdin_pipe(move stdin_pipe, should_close_stdin);
+        let out_step: DrainPipeOutcome = blocks? drain_available_pipe(@out_pipe, move stdout_buffer, MAX_CAPTURED_BYTES, out_trunc);
+        let DrainPipeOutcome {
+            buffer as out_buffer,
+            truncated as out_trunc_now,
+            read_error as out_read_err
+        } = move out_step;
+        let err_step: DrainPipeOutcome = blocks? drain_available_pipe(@err_pipe, move stderr_buffer, MAX_CAPTURED_BYTES, err_trunc);
+        let DrainPipeOutcome {
+            buffer as err_buffer,
+            truncated as err_trunc_now,
+            read_error as err_read_err
+        } = move err_step;
+        transition out_read_err || err_read_err {
+            true -> {
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move proc_handle);
+                close_stdin_if_open(move next_stdin_pipe);
+                _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
+                CommandOutput {
+                    succeeded: false,
+                    spawn_failed: false,
+                    timed_out: false,
+                    exit_code: 1u32,
+                    elapsed_milliseconds: elapsed_ms_since_start(start_ticks, ticks_per_second),
+                    stdout_truncated: out_trunc_now,
+                    stderr_truncated: err_trunc_now,
+                    stdout: move out_buffer,
+                    stderr: move err_buffer
+                }
+            },
+            false ->
+                match |console_process|::ConsoleProcessService::try_wait_launched(move proc_handle) {
+                    |console_process|::WaitPollOutcome::Exited { status } -> {
+                        close_stdin_if_open(move next_stdin_pipe);
+                        let final_out: DrainPipeOutcome = blocks? drain_pipe_to_eof(@out_pipe, move out_buffer, MAX_CAPTURED_BYTES, out_trunc_now);
+                        let DrainPipeOutcome {
+                            buffer as final_out_buffer,
+                            truncated as final_out_trunc,
+                            read_error as final_out_read_err
+                        } = move final_out;
+                        let final_err: DrainPipeOutcome = blocks? drain_pipe_to_eof(@err_pipe, move err_buffer, MAX_CAPTURED_BYTES, err_trunc_now);
+                        let DrainPipeOutcome {
+                            buffer as final_err_buffer,
+                            truncated as final_err_trunc,
+                            read_error as final_err_read_err
+                        } = move final_err;
+                        _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
+                        let raw_code: u32 = match status {
+                            |console_process|::ExitStatus::Exited { code as exit_u32 } -> exit_u32,
+                            |console_process|::ExitStatus::Signaled { signal } ->
+                                match signal > 0u32 {
+                                    true -> (4294967296i64 - (signal as i64)) as u32,
+                                    false -> 1u32
+                                },
+                            |console_process|::ExitStatus::Unknown -> 1u32
+                        };
+                        let any_fail: bool = next_stdin_failed || final_out_read_err || final_err_read_err;
+                        let final_code: u32 = match any_fail && raw_code == 0u32 {
+                            true -> 1u32,
+                            false -> raw_code
+                        };
+                        CommandOutput {
+                            succeeded: final_code == 0u32 && !any_fail,
+                            spawn_failed: false,
+                            timed_out: false,
+                            exit_code: final_code,
+                            elapsed_milliseconds: elapsed_ms_since_start(start_ticks, ticks_per_second),
+                            stdout_truncated: final_out_trunc,
+                            stderr_truncated: final_err_trunc,
+                            stdout: move final_out_buffer,
+                            stderr: move final_err_buffer
+                        }
+                    },
+                    |console_process|::WaitPollOutcome::Error { kind as _ } -> {
+                        close_stdin_if_open(move next_stdin_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
+                        CommandOutput {
+                            succeeded: false,
+                            spawn_failed: false,
+                            timed_out: false,
+                            exit_code: 1u32,
+                            elapsed_milliseconds: elapsed_ms_since_start(start_ticks, ticks_per_second),
+                            stdout_truncated: out_trunc_now,
+                            stderr_truncated: err_trunc_now,
+                            stdout: move out_buffer,
+                            stderr: move err_buffer
+                        }
+                    },
+                    |console_process|::WaitPollOutcome::Running { child as still_running } -> {
+                        let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                        let expired: bool = enforce_timeout && now_ticks >= deadline_ticks;
+                        match expired {
+                            true -> {
+                                _ = blocks? |console_process|::ConsoleProcessService::terminate(move still_running);
+                                close_stdin_if_open(move next_stdin_pipe);
+                                let final_out: DrainPipeOutcome = blocks? drain_pipe_to_eof(@out_pipe, move out_buffer, MAX_CAPTURED_BYTES, out_trunc_now);
+                                let DrainPipeOutcome {
+                                    buffer as final_out_buffer,
+                                    truncated as final_out_trunc,
+                                    read_error as _
+                                } = move final_out;
+                                let final_err: DrainPipeOutcome = blocks? drain_pipe_to_eof(@err_pipe, move err_buffer, MAX_CAPTURED_BYTES, err_trunc_now);
+                                let DrainPipeOutcome {
+                                    buffer as final_err_buffer,
+                                    truncated as final_err_trunc,
+                                    read_error as _
+                                } = move final_err;
+                                _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
+                                CommandOutput {
+                                    succeeded: false,
+                                    spawn_failed: false,
+                                    timed_out: true,
+                                    exit_code: 1u32,
+                                    elapsed_milliseconds: elapsed_ms_since_start(start_ticks, ticks_per_second),
+                                    stdout_truncated: final_out_trunc,
+                                    stderr_truncated: final_err_trunc,
+                                    stdout: move final_out_buffer,
+                                    stderr: move final_err_buffer
+                                }
+                            },
+                            false -> {
+                                let wait_interval_ms: u32 = capture_wait_ms(now_ticks, deadline_ticks, ticks_per_second, enforce_timeout);
+                                let resumed_stdin_offset: u64 = match |console_process|::pipe_writer_is_open(@next_stdin_pipe) && next_stdin_offset < stdin_bytes.length {
+                                    true -> {
+                                        let sent: bool = blocks? |console_process|::PipeProbe::wait_or_write(
+                                            @still_running,
+                                            @out_pipe,
+                                            @next_stdin_pipe,
+                                            stdin_bytes[next_stdin_offset],
+                                            wait_interval_ms
+                                        );
+                                        match sent {
+                                            true -> next_stdin_offset + 1u64,
+                                            false -> next_stdin_offset
+                                        }
+                                    },
+                                    false -> {
+                                        blocks? |console_process|::PipeProbe::wait_activity(@still_running, @out_pipe, @err_pipe, wait_interval_ms);
+                                        next_stdin_offset
+                                    }
+                                };
+                                blocks? poll_stdin_loop(
+                                    move still_running,
+                                    move next_stdin_pipe,
+                                    move out_pipe,
+                                    move err_pipe,
+                                    stdin_bytes,
+                                    resumed_stdin_offset,
+                                    next_stdin_failed,
+                                    move out_buffer,
+                                    move err_buffer,
+                                    out_trunc_now,
+                                    err_trunc_now,
+                                    start_ticks,
+                                    deadline_ticks,
+                                    ticks_per_second,
+                                    enforce_timeout
+                                )
+                            }
+                        }
+                    }
+                }
         }
     }
 }

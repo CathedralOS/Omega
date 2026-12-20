@@ -2,38 +2,30 @@
 // Mirrors `tools/xtask/src/main.rs` and strictly names the portable IR `Psi`.
 
 use alpha_forge.omg;
+use branch_cleanup.omg;
 use bytes.omg;
+use claims.omg;
+use codex_run.omg;
+use doctor.omg;
 use filesystem_helpers.omg as fs_helpers;
+use fmt.omg;
 use gamma_invoke.omg;
+use provenance.omg;
 use rust_producer_omission.omg;
 use source_closure.omg;
+use string_list.omg as slist;
+use worktree.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/extent.omg as extent_mod;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
+use {system}/process_list/process_list.omg as proc_list;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-
-public const MAX_CLI_ARGS: u64 = 256;
-const MAX_CLI_ARENA: u64 = 262144;
-
-domain CliArgsWorkspace::CliArgsStorage;
-
-data ArgSpan [copy] {
-    offset: u64;
-    length: u64;
-}
-
-public data CliArgsWorkspace {
-    spans: [ArgSpan; 256];
-    arena: [u8; 262144];
-    arg_count: u64;
-    arena_len: u64;
-}
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine usage_text(
 ) -> @[u8]
@@ -45,65 +37,69 @@ machine is_known_unmigrated_subcommand(
     name: @[u8]
 ) -> bool
     reaches none {
-    |bytes|::slice_equal(name, "fmt") || |bytes|::slice_equal(name, "check-boundary") || |bytes|::slice_equal(name, "branch-cleanup") || |bytes|::slice_equal(
+    |bytes|::slice_equal(name, "check-boundary") || |bytes|::slice_equal(name, "check-rules") || |bytes|::slice_equal(name, "check-portable-services")
+        || |bytes|::slice_equal(name, "sample-gate") || |bytes|::slice_equal(name, "status-pack") || |bytes|::slice_equal(name, "qualify") || |bytes|::slice_equal(
         name,
-        "check-rules"
-    ) || |bytes|::slice_equal(name, "check-portable-services") || |bytes|::slice_equal(name, "sample-gate") || |bytes|::slice_equal(name, "status-pack")
-        || |bytes|::slice_equal(name, "qualify") || |bytes|::slice_equal(name, "bench") || |bytes|::slice_equal(name, "audit-diff") || |bytes|::slice_equal(
-        name,
-        "doctor"
-    ) || |bytes|::slice_equal(name, "claims") || |bytes|::slice_equal(name, "codex-run") || |bytes|::slice_equal(name, "provenance") || |bytes|::slice_equal(
-        name,
-        "release-bundle"
-    ) || |bytes|::slice_equal(name, "worktree") || |bytes|::slice_equal(name, "vm")
+        "bench"
+    ) || |bytes|::slice_equal(name, "audit-diff") || |bytes|::slice_equal(name, "release-bundle") || |bytes|::slice_equal(name, "vm")
+}
+
+data CollectArgsOutcome {
+    case Failed;
+    case Ok(list: |slist|::DynamicStringList);
 }
 
 machine collect_cli_arguments(
-    workspace: @mutable CliArgsWorkspace,
-    scratch_arg: |bytes|::DynamicBytes
-) -> bool
+) -> CollectArgsOutcome
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+    reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory
     terminates? {
-    // Argument 0 is the program name; collect arguments starting at index 1.
-    step(1, workspace, move scratch_arg)
+    // Argument 0 is the program name; collect arguments starting at index 1 into a growable VM string list.
+    transition |slist|::list_allocate() {
+        |slist|::StringListCreateOutcome::Failed -> CollectArgsOutcome::Failed,
+        |slist|::StringListCreateOutcome::Ok { list as init_list } ->
+            match |bytes|::buffer_allocate(4096u64) {
+                |bytes|::BufferCreateOutcome::Failed -> {
+                    |slist|::list_release(move init_list);
+                    CollectArgsOutcome::Failed
+                },
+                |bytes|::BufferCreateOutcome::Ok { buffer as scratch_buffer } -> step(1u64, move init_list, move scratch_buffer)
+            }
+    }
 
     machine step(
         index: u64,
-        workspace: @mutable CliArgsWorkspace,
+        list: |slist|::DynamicStringList,
         scratch_arg: |bytes|::DynamicBytes
-    ) -> bool
+    ) -> CollectArgsOutcome
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory
+        reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory
         terminates? {
-        transition |fs_helpers|::read_argument_to_buffer(index, move scratch_arg) {
-            |fs_helpers|::ArgReadOutcome::End { buffer as done_buf } -> {
-                |bytes|::buffer_release(move done_buf);
-                true
+        mutable reused: |bytes|::DynamicBytes = move scratch_arg;
+        |bytes|::buffer_clear(@mutable reused);
+        transition |fs_helpers|::read_argument_to_buffer(index, move reused) {
+            |fs_helpers|::ArgReadOutcome::End { buffer as done_buffer } -> {
+                |bytes|::buffer_release(move done_buffer);
+                CollectArgsOutcome::Ok { list: move list }
             },
-            |fs_helpers|::ArgReadOutcome::Failed { buffer as fail_buf } -> {
-                |bytes|::buffer_release(move fail_buf);
-                false
+            |fs_helpers|::ArgReadOutcome::Failed { buffer as fail_buffer } -> {
+                |bytes|::buffer_release(move fail_buffer);
+                |slist|::list_release(move list);
+                CollectArgsOutcome::Failed
             },
-            |fs_helpers|::ArgReadOutcome::Ok { buffer as arg_buf } -> {
-                let raw_arg: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arg_buf.run);
-                let slice: @[u8] = @raw_arg[0..|bytes|::min_u64(arg_buf.length, raw_arg.length)];
-                let count: u64 = workspace.arg_count;
-                let arena_len: u64 = workspace.arena_len;
-                match count < MAX_CLI_ARGS && arena_len <= MAX_CLI_ARENA && slice.length <= (MAX_CLI_ARENA - arena_len) {
-                    true -> {
-                        let copied_len: u64 = |bytes|::copy_bytes(@mutable workspace.arena[arena_len..MAX_CLI_ARENA], slice);
-                        workspace.spans[count] = ArgSpan { offset: arena_len, length: copied_len };
-                        workspace.arg_count = count + 1;
-                        workspace.arena_len = arena_len +| copied_len;
-                        step(index +| 1, workspace, move arg_buf)
+            |fs_helpers|::ArgReadOutcome::Ok { buffer as arg_buffer } -> {
+                let raw_argument_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arg_buffer.run);
+                let argument_slice: @[u8] = @raw_argument_bytes[0..|bytes|::min_u64(arg_buffer.length, raw_argument_bytes.length)];
+                let pushed: |slist|::StringListAppendOutcome = |slist|::list_push(move list, argument_slice);
+                match pushed {
+                    |slist|::StringListAppendOutcome::Failed { list as failed_list } -> {
+                        |bytes|::buffer_release(move arg_buffer);
+                        |slist|::list_release(move failed_list);
+                        CollectArgsOutcome::Failed
                     },
-                    false -> {
-                        |bytes|::buffer_release(move arg_buf);
-                        false
-                    }
+                    |slist|::StringListAppendOutcome::Ok { list as updated_list } -> step(index +| 1u64, move updated_list, move arg_buffer)
                 }
             }
         }
@@ -112,13 +108,13 @@ machine collect_cli_arguments(
 
 machine dispatch_command(
     subcommand: @[u8],
-    rest_args: @[@[u8]]
+    arguments: @|slist|::DynamicStringList
 ) -> i32
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |core_wait|::WaitWake + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     transition |bytes|::slice_equal(subcommand, "-h") || |bytes|::slice_equal(subcommand, "--help") || |bytes|::slice_equal(subcommand, "help") {
         true -> {
             |console|::Console::write_line(usage_text());
@@ -126,31 +122,59 @@ machine dispatch_command(
         },
         false ->
             match |bytes|::slice_equal(subcommand, "alpha-forge") {
-                true -> blocks? |alpha_forge|::run_cli(rest_args),
+                true -> blocks? |alpha_forge|::run_cli(arguments, 1u64),
                 false ->
                     match |bytes|::slice_equal(subcommand, "gamma-invoke") {
-                        true -> blocks? |gamma_invoke|::run_cli(rest_args),
+                        true -> blocks? |gamma_invoke|::run_cli(arguments, 1u64),
                         false ->
                             match |bytes|::slice_equal(subcommand, "source-closure") {
-                                true -> blocks? |source_closure|::run_cli(rest_args),
+                                true -> blocks? |source_closure|::run_cli(arguments, 1u64),
                                 false ->
                                     match |bytes|::slice_equal(subcommand, "rust-producer-omission") {
-                                        true -> blocks? |rust_producer_omission|::run_cli(rest_args),
+                                        true -> blocks? |rust_producer_omission|::run_cli(arguments, 1u64),
                                         false ->
-                                            match is_known_unmigrated_subcommand(subcommand) {
-                                                true -> {
-                                                    |stderr|::ErrorConsole::write("xtask: subcommand `");
-                                                    |stderr|::ErrorConsole::write(subcommand);
-                                                    |stderr|::ErrorConsole::write_line("` is not yet migrated in omega-xtask (Phase X1)");
-                                                    2
-                                                },
-                                                false -> {
-                                                    |stderr|::ErrorConsole::write("xtask: unknown command `");
-                                                    |stderr|::ErrorConsole::write(subcommand);
-                                                    |stderr|::ErrorConsole::write_line("`\n");
-                                                    |stderr|::ErrorConsole::write_line(usage_text());
-                                                    2
-                                                }
+                                            match |bytes|::slice_equal(subcommand, "doctor") {
+                                                true -> blocks? |doctor|::run_cli(arguments, 1u64),
+                                                false ->
+                                                    match |bytes|::slice_equal(subcommand, "fmt") {
+                                                        true -> blocks? |fmt|::run_cli(arguments, 1u64),
+                                                        false ->
+                                                            match |bytes|::slice_equal(subcommand, "provenance") {
+                                                                true -> blocks? |provenance|::run_cli(arguments, 1u64),
+                                                                false ->
+                                                                    match |bytes|::slice_equal(subcommand, "worktree") {
+                                                                        true -> blocks? |worktree|::run_cli(arguments, 1u64),
+                                                                        false ->
+                                                                            match |bytes|::slice_equal(subcommand, "codex-run") {
+                                                                                true -> blocks? |codex_run|::run_cli(arguments, 1u64),
+                                                                                false ->
+                                                                                    match |bytes|::slice_equal(subcommand, "claims") {
+                                                                                        true -> blocks? |claims|::run_cli(arguments, 1u64),
+                                                                                        false ->
+                                                                                            match |bytes|::slice_equal(subcommand, "branch-cleanup") {
+                                                                                                true -> blocks? |branch_cleanup|::run_cli(arguments, 1u64),
+                                                                                                false ->
+                                                                                                    match is_known_unmigrated_subcommand(subcommand) {
+                                                                                                        true -> {
+                                                                                                            |stderr|::ErrorConsole::write("xtask: subcommand `");
+                                                                                                            |stderr|::ErrorConsole::write(subcommand);
+                                                                                                            |stderr|::ErrorConsole::write_line("` is not yet migrated in omega-xtask (Phase X2)");
+                                                                                                            2
+                                                                                                        },
+                                                                                                        false -> {
+                                                                                                            |stderr|::ErrorConsole::write("xtask: unknown command `");
+                                                                                                            |stderr|::ErrorConsole::write(subcommand);
+                                                                                                            |stderr|::ErrorConsole::write_line("`\n");
+                                                                                                            |stderr|::ErrorConsole::write_line(usage_text());
+                                                                                                            2
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
                                             }
                                     }
                             }
@@ -159,351 +183,32 @@ machine dispatch_command(
     }
 }
 
-machine run_with_workspace(
-    workspace: @mutable CliArgsWorkspace
-) -> i32
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096) {
-        |bytes|::BufferCreateOutcome::Failed -> 1,
-        |bytes|::BufferCreateOutcome::Ok { buffer as arg_buf } -> {
-            let ok: bool = collect_cli_arguments(workspace, move arg_buf);
-            match ok {
-                false -> {
-                    |stderr|::ErrorConsole::write_line("xtask: failed to read command arguments");
-                    2
-                },
-                true ->
-                    match workspace.arg_count == 0 {
-                        true -> {
-                            |console|::Console::write_line(usage_text());
-                            0
-                        },
-                        false ->
-                            match workspace.arg_count > MAX_CLI_ARGS {
-                                true -> {
-                                    |stderr|::ErrorConsole::write_line("xtask: too many command arguments");
-                                    2
-                                },
-                                false -> {
-                                    let arg_count: u64 = workspace.arg_count;
-                                    let slices: [@[u8]; 256] = [
-                                        arg_slice(workspace, 0),
-                                        arg_slice(workspace, 1),
-                                        arg_slice(workspace, 2),
-                                        arg_slice(workspace, 3),
-                                        arg_slice(workspace, 4),
-                                        arg_slice(workspace, 5),
-                                        arg_slice(workspace, 6),
-                                        arg_slice(workspace, 7),
-                                        arg_slice(workspace, 8),
-                                        arg_slice(workspace, 9),
-                                        arg_slice(workspace, 10),
-                                        arg_slice(workspace, 11),
-                                        arg_slice(workspace, 12),
-                                        arg_slice(workspace, 13),
-                                        arg_slice(workspace, 14),
-                                        arg_slice(workspace, 15),
-                                        arg_slice(workspace, 16),
-                                        arg_slice(workspace, 17),
-                                        arg_slice(workspace, 18),
-                                        arg_slice(workspace, 19),
-                                        arg_slice(workspace, 20),
-                                        arg_slice(workspace, 21),
-                                        arg_slice(workspace, 22),
-                                        arg_slice(workspace, 23),
-                                        arg_slice(workspace, 24),
-                                        arg_slice(workspace, 25),
-                                        arg_slice(workspace, 26),
-                                        arg_slice(workspace, 27),
-                                        arg_slice(workspace, 28),
-                                        arg_slice(workspace, 29),
-                                        arg_slice(workspace, 30),
-                                        arg_slice(workspace, 31),
-                                        arg_slice(workspace, 32),
-                                        arg_slice(workspace, 33),
-                                        arg_slice(workspace, 34),
-                                        arg_slice(workspace, 35),
-                                        arg_slice(workspace, 36),
-                                        arg_slice(workspace, 37),
-                                        arg_slice(workspace, 38),
-                                        arg_slice(workspace, 39),
-                                        arg_slice(workspace, 40),
-                                        arg_slice(workspace, 41),
-                                        arg_slice(workspace, 42),
-                                        arg_slice(workspace, 43),
-                                        arg_slice(workspace, 44),
-                                        arg_slice(workspace, 45),
-                                        arg_slice(workspace, 46),
-                                        arg_slice(workspace, 47),
-                                        arg_slice(workspace, 48),
-                                        arg_slice(workspace, 49),
-                                        arg_slice(workspace, 50),
-                                        arg_slice(workspace, 51),
-                                        arg_slice(workspace, 52),
-                                        arg_slice(workspace, 53),
-                                        arg_slice(workspace, 54),
-                                        arg_slice(workspace, 55),
-                                        arg_slice(workspace, 56),
-                                        arg_slice(workspace, 57),
-                                        arg_slice(workspace, 58),
-                                        arg_slice(workspace, 59),
-                                        arg_slice(workspace, 60),
-                                        arg_slice(workspace, 61),
-                                        arg_slice(workspace, 62),
-                                        arg_slice(workspace, 63),
-                                        arg_slice(workspace, 64),
-                                        arg_slice(workspace, 65),
-                                        arg_slice(workspace, 66),
-                                        arg_slice(workspace, 67),
-                                        arg_slice(workspace, 68),
-                                        arg_slice(workspace, 69),
-                                        arg_slice(workspace, 70),
-                                        arg_slice(workspace, 71),
-                                        arg_slice(workspace, 72),
-                                        arg_slice(workspace, 73),
-                                        arg_slice(workspace, 74),
-                                        arg_slice(workspace, 75),
-                                        arg_slice(workspace, 76),
-                                        arg_slice(workspace, 77),
-                                        arg_slice(workspace, 78),
-                                        arg_slice(workspace, 79),
-                                        arg_slice(workspace, 80),
-                                        arg_slice(workspace, 81),
-                                        arg_slice(workspace, 82),
-                                        arg_slice(workspace, 83),
-                                        arg_slice(workspace, 84),
-                                        arg_slice(workspace, 85),
-                                        arg_slice(workspace, 86),
-                                        arg_slice(workspace, 87),
-                                        arg_slice(workspace, 88),
-                                        arg_slice(workspace, 89),
-                                        arg_slice(workspace, 90),
-                                        arg_slice(workspace, 91),
-                                        arg_slice(workspace, 92),
-                                        arg_slice(workspace, 93),
-                                        arg_slice(workspace, 94),
-                                        arg_slice(workspace, 95),
-                                        arg_slice(workspace, 96),
-                                        arg_slice(workspace, 97),
-                                        arg_slice(workspace, 98),
-                                        arg_slice(workspace, 99),
-                                        arg_slice(workspace, 100),
-                                        arg_slice(workspace, 101),
-                                        arg_slice(workspace, 102),
-                                        arg_slice(workspace, 103),
-                                        arg_slice(workspace, 104),
-                                        arg_slice(workspace, 105),
-                                        arg_slice(workspace, 106),
-                                        arg_slice(workspace, 107),
-                                        arg_slice(workspace, 108),
-                                        arg_slice(workspace, 109),
-                                        arg_slice(workspace, 110),
-                                        arg_slice(workspace, 111),
-                                        arg_slice(workspace, 112),
-                                        arg_slice(workspace, 113),
-                                        arg_slice(workspace, 114),
-                                        arg_slice(workspace, 115),
-                                        arg_slice(workspace, 116),
-                                        arg_slice(workspace, 117),
-                                        arg_slice(workspace, 118),
-                                        arg_slice(workspace, 119),
-                                        arg_slice(workspace, 120),
-                                        arg_slice(workspace, 121),
-                                        arg_slice(workspace, 122),
-                                        arg_slice(workspace, 123),
-                                        arg_slice(workspace, 124),
-                                        arg_slice(workspace, 125),
-                                        arg_slice(workspace, 126),
-                                        arg_slice(workspace, 127),
-                                        arg_slice(workspace, 128),
-                                        arg_slice(workspace, 129),
-                                        arg_slice(workspace, 130),
-                                        arg_slice(workspace, 131),
-                                        arg_slice(workspace, 132),
-                                        arg_slice(workspace, 133),
-                                        arg_slice(workspace, 134),
-                                        arg_slice(workspace, 135),
-                                        arg_slice(workspace, 136),
-                                        arg_slice(workspace, 137),
-                                        arg_slice(workspace, 138),
-                                        arg_slice(workspace, 139),
-                                        arg_slice(workspace, 140),
-                                        arg_slice(workspace, 141),
-                                        arg_slice(workspace, 142),
-                                        arg_slice(workspace, 143),
-                                        arg_slice(workspace, 144),
-                                        arg_slice(workspace, 145),
-                                        arg_slice(workspace, 146),
-                                        arg_slice(workspace, 147),
-                                        arg_slice(workspace, 148),
-                                        arg_slice(workspace, 149),
-                                        arg_slice(workspace, 150),
-                                        arg_slice(workspace, 151),
-                                        arg_slice(workspace, 152),
-                                        arg_slice(workspace, 153),
-                                        arg_slice(workspace, 154),
-                                        arg_slice(workspace, 155),
-                                        arg_slice(workspace, 156),
-                                        arg_slice(workspace, 157),
-                                        arg_slice(workspace, 158),
-                                        arg_slice(workspace, 159),
-                                        arg_slice(workspace, 160),
-                                        arg_slice(workspace, 161),
-                                        arg_slice(workspace, 162),
-                                        arg_slice(workspace, 163),
-                                        arg_slice(workspace, 164),
-                                        arg_slice(workspace, 165),
-                                        arg_slice(workspace, 166),
-                                        arg_slice(workspace, 167),
-                                        arg_slice(workspace, 168),
-                                        arg_slice(workspace, 169),
-                                        arg_slice(workspace, 170),
-                                        arg_slice(workspace, 171),
-                                        arg_slice(workspace, 172),
-                                        arg_slice(workspace, 173),
-                                        arg_slice(workspace, 174),
-                                        arg_slice(workspace, 175),
-                                        arg_slice(workspace, 176),
-                                        arg_slice(workspace, 177),
-                                        arg_slice(workspace, 178),
-                                        arg_slice(workspace, 179),
-                                        arg_slice(workspace, 180),
-                                        arg_slice(workspace, 181),
-                                        arg_slice(workspace, 182),
-                                        arg_slice(workspace, 183),
-                                        arg_slice(workspace, 184),
-                                        arg_slice(workspace, 185),
-                                        arg_slice(workspace, 186),
-                                        arg_slice(workspace, 187),
-                                        arg_slice(workspace, 188),
-                                        arg_slice(workspace, 189),
-                                        arg_slice(workspace, 190),
-                                        arg_slice(workspace, 191),
-                                        arg_slice(workspace, 192),
-                                        arg_slice(workspace, 193),
-                                        arg_slice(workspace, 194),
-                                        arg_slice(workspace, 195),
-                                        arg_slice(workspace, 196),
-                                        arg_slice(workspace, 197),
-                                        arg_slice(workspace, 198),
-                                        arg_slice(workspace, 199),
-                                        arg_slice(workspace, 200),
-                                        arg_slice(workspace, 201),
-                                        arg_slice(workspace, 202),
-                                        arg_slice(workspace, 203),
-                                        arg_slice(workspace, 204),
-                                        arg_slice(workspace, 205),
-                                        arg_slice(workspace, 206),
-                                        arg_slice(workspace, 207),
-                                        arg_slice(workspace, 208),
-                                        arg_slice(workspace, 209),
-                                        arg_slice(workspace, 210),
-                                        arg_slice(workspace, 211),
-                                        arg_slice(workspace, 212),
-                                        arg_slice(workspace, 213),
-                                        arg_slice(workspace, 214),
-                                        arg_slice(workspace, 215),
-                                        arg_slice(workspace, 216),
-                                        arg_slice(workspace, 217),
-                                        arg_slice(workspace, 218),
-                                        arg_slice(workspace, 219),
-                                        arg_slice(workspace, 220),
-                                        arg_slice(workspace, 221),
-                                        arg_slice(workspace, 222),
-                                        arg_slice(workspace, 223),
-                                        arg_slice(workspace, 224),
-                                        arg_slice(workspace, 225),
-                                        arg_slice(workspace, 226),
-                                        arg_slice(workspace, 227),
-                                        arg_slice(workspace, 228),
-                                        arg_slice(workspace, 229),
-                                        arg_slice(workspace, 230),
-                                        arg_slice(workspace, 231),
-                                        arg_slice(workspace, 232),
-                                        arg_slice(workspace, 233),
-                                        arg_slice(workspace, 234),
-                                        arg_slice(workspace, 235),
-                                        arg_slice(workspace, 236),
-                                        arg_slice(workspace, 237),
-                                        arg_slice(workspace, 238),
-                                        arg_slice(workspace, 239),
-                                        arg_slice(workspace, 240),
-                                        arg_slice(workspace, 241),
-                                        arg_slice(workspace, 242),
-                                        arg_slice(workspace, 243),
-                                        arg_slice(workspace, 244),
-                                        arg_slice(workspace, 245),
-                                        arg_slice(workspace, 246),
-                                        arg_slice(workspace, 247),
-                                        arg_slice(workspace, 248),
-                                        arg_slice(workspace, 249),
-                                        arg_slice(workspace, 250),
-                                        arg_slice(workspace, 251),
-                                        arg_slice(workspace, 252),
-                                        arg_slice(workspace, 253),
-                                        arg_slice(workspace, 254),
-                                        arg_slice(workspace, 255)
-                                    ];
-                                    let subcommand: @[u8] = slices[0];
-                                    let rest_args: @[@[u8]] = @slices[1..arg_count];
-                                    blocks? dispatch_command(subcommand, rest_args)
-                                }
-                            }
-                    }
-            }
-        }
-    }
-
-    machine arg_slice<'a>(
-        workspace: @'a CliArgsWorkspace,
-        index: u64
-    ) -> @'a [u8]
-        reaches none {
-        transition index < workspace.arg_count && index < MAX_CLI_ARGS {
-            false -> @workspace.arena[0..0],
-            true -> {
-                let span: ArgSpan = workspace.spans[index];
-                let end: u64 = |bytes|::min_u64(span.offset +| span.length, MAX_CLI_ARENA);
-                let start: u64 = |bytes|::min_u64(span.offset, end);
-                @workspace.arena[start..end]
-            }
-        }
-    }
-}
-
 public machine main()
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-    let size: u64 = size_of::<CliArgsWorkspace>();
-    let capacity: u64 = |vm|::page_round_up_4k(size);
-    transition capacity == 0 || capacity < size {
-        true -> |proc_exit|::ProcessExit::exit_process(1),
-        false ->
-            match |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> |proc_exit|::ProcessExit::exit_process(1),
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run_mod|::Run<CliArgsWorkspace in CliArgsWorkspace::CliArgsStorage, CliArgsWorkspace> in |run_mod|::Run::Live<CliArgsWorkspace in CliArgsWorkspace::CliArgsStorage, CliArgsWorkspace> = |run_mod|::Run::initialize_zeroed::<CliArgsWorkspace in CliArgsWorkspace::CliArgsStorage, CliArgsWorkspace>(move extent);
-                    let slots: @mutable [CliArgsWorkspace] = |run_mod|::Run::as_mut_slice::<CliArgsWorkspace in CliArgsWorkspace::CliArgsStorage, CliArgsWorkspace>(@mutable storage);
-                    match slots.length > 0 {
-                        true -> {
-                            let exit_code: i32 = blocks? run_with_workspace(@mutable slots[0]);
-                            let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_plain::<CliArgsWorkspace in CliArgsWorkspace::CliArgsStorage, CliArgsWorkspace>(move storage);
-                            |vm|::VirtualMemoryHost::deallocate(move retired);
-                            |proc_exit|::ProcessExit::exit_process(exit_code);
-                        },
-                        false -> {
-                            let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_plain::<CliArgsWorkspace in CliArgsWorkspace::CliArgsStorage, CliArgsWorkspace>(move storage);
-                            |vm|::VirtualMemoryHost::deallocate(move retired);
-                            |proc_exit|::ProcessExit::exit_process(1);
-                        }
-                    }
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |proc_list|::ProcessListHost + |core_wait|::WaitWake + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
+    transition collect_cli_arguments() {
+        CollectArgsOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("xtask: failed to read command arguments");
+            |proc_exit|::ProcessExit::exit_process(2);
+        },
+        CollectArgsOutcome::Ok { list as arguments } ->
+            match arguments.count == 0u64 {
+                true -> {
+                    |console|::Console::write_line(usage_text());
+                    |slist|::list_release(move arguments);
+                    |proc_exit|::ProcessExit::exit_process(0);
+                },
+                false -> {
+                    let raw_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(arguments.text.length, raw_text.length)];
+                    let span: |slist|::StringSpanRange = |slist|::list_span(@arguments, 0u64, full_text.length);
+                    let subcommand: @[u8] = @full_text[span.start..span.end];
+                    let exit_code: i32 = blocks? dispatch_command(subcommand, @arguments);
+                    |slist|::list_release(move arguments);
+                    |proc_exit|::ProcessExit::exit_process(exit_code);
                 }
             }
     }

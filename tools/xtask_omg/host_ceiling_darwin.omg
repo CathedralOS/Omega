@@ -1,0 +1,52 @@
+// macOS host CPU ceiling observation (`/usr/lib/libSystem.B.dylib` `_getpriority`
+// and `{system}/cpu_topology`).
+// Mirrors `tools/xtask/src/host_ceiling.rs` (`mod platform` on macOS).
+
+use bytes.omg;
+use host_ceiling.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/cpu_topology/cpu_topology.omg as topology;
+use {system}/virtual_memory/virtual_memory.omg;
+
+const PRIO_DARWIN_PROCESS: i32 = 4i32;
+
+public boundary trait DarwinHostCeilingIo {
+    machine getpriority(
+        which: i32,
+        who: u32
+    ) -> i32
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+}
+
+public DarwinHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
+    machine observe(
+    ) -> |host_ceiling|::HostCeilingObservation
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |core_wait|::WaitWake + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
+        let topo: |topology|::CpuTopology = |topology|::query();
+        let logical_cpus: u64 = |bytes|::max_u64(topo.logical_cores, 1u64);
+        let priority: i32 = DarwinHostCeilingIo::getpriority(PRIO_DARWIN_PROCESS, 0u32);
+        let is_background: bool = priority == 1i32;
+        |host_ceiling|::HostCeilingObservation {
+            platform_kind: 2u8,
+            logical_cpus: logical_cpus,
+            has_cpus: false,
+            cpus: 0u64,
+            affinity_ok: false,
+            affinity_mask: 0u64,
+            idle_class: false,
+            has_job_affinity: false,
+            job_affinity_mask: 0u64,
+            is_background: is_background,
+            cgroup_capped: false,
+            nice_valid: false,
+            nice_value: 0i64
+        }
+    }
+}
