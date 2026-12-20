@@ -1,0 +1,9 @@
+machine accept(first: u32, last: u32) -> u8 requires first <= last { 42 }
+machine chain(first: u32, middle: u32, next: u32, last: i32) -> u8
+requires first <= middle + 2, middle <= 100, next <= 100, last <= 100 {
+    match middle + 3 <= next && next <= last + 1 {
+        true -> accept(first, last),
+        _ -> 7
+    }
+}
+machine main() -> u8 { chain(12, 10, 13, 12) }

@@ -1,0 +1,4 @@
+weighted	exit	42
+off-by-one	refuse	2
+overflow	refuse	2
+sign-mismatch	refuse	2
