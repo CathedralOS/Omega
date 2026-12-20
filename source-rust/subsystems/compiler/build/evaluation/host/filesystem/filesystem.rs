@@ -814,6 +814,7 @@ fn resolve_directory_prefix(
     facets: Option<&FilesystemFacets>,
     prefix: &TerminalStructuralValue,
 ) -> Result<Option<usize>, String> {
+    const HOST_MARKER_BAND_START: u64 = 1 << 59;
     if let Some(slot) = marker_index(markers, prefix) {
         return match markers[slot].kind {
             MarkerKind::Directory { .. } => Ok(Some(slot)),
@@ -827,7 +828,26 @@ fn resolve_directory_prefix(
             ),
         };
     }
-    if facets.is_some_and(|facets| &facets.directories == prefix) {
+    let Some(facets) = facets else {
+        return Err(
+            "directory mapping requires the original BuildDirectories or a list issued by this activation"
+                .into(),
+        );
+    };
+    if &facets.directories == prefix {
+        return Ok(None);
+    }
+    // `BuildDirectories` is a `[copy]` empty record passed by value into
+    // `Build::map_*` / `Build::forward_*`. Reading `plan.directories` or
+    // passing an authored empty `BuildDirectories {}` produces a guest
+    // allocation strictly below the host marker bands (`1 << 59`) with the
+    // exact `BuildDirectories` structural type, matching `ChildFilesystem`
+    // and `DependencyOptions`.
+    if prefix.opaque_identity > 0
+        && prefix.opaque_identity < HOST_MARKER_BAND_START
+        && prefix.structural_type == facets.directories.structural_type
+        && prefix.path.is_empty()
+    {
         return Ok(None);
     }
     Err(
@@ -1004,6 +1024,13 @@ mod tests {
             Some(0)
         );
         assert!(resolve_directory_prefix(&markers, Some(&facets), &issued_receipt).is_err());
+        let copied_guest_directories = TerminalStructuralValue::minted(92, dir_type, Vec::new());
+        assert_eq!(
+            resolve_directory_prefix(&markers, Some(&facets), &copied_guest_directories).unwrap(),
+            None
+        );
+        let wrong_type_guest = TerminalStructuralValue::minted(92, other_type, Vec::new());
+        assert!(resolve_directory_prefix(&markers, Some(&facets), &wrong_type_guest).is_err());
         let forged_guest = TerminalStructuralValue::minted(0, dir_type, Vec::new());
         assert!(resolve_directory_prefix(&markers, Some(&facets), &forged_guest).is_err());
         let foreign_host = TerminalStructuralValue::minted(1 << 61, dir_type, Vec::new());
