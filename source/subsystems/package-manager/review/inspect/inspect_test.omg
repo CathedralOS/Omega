@@ -3467,3 +3467,437 @@ public machine test_package_display_index_heapsort_large_reversed(
     assert_true(|prep|::find_package_display_entry_by_digest(@entries_out[..], @needle_high) == 127u64);
     assert_true(|prep|::find_package_display_entry_by_digest(@entries_out[..], @needle_missing) == 128u64);
 }
+
+machine fill_sentinel_bytes(
+    buf: @mutable [u8],
+    fill_byte: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = fill_byte;
+            fill_sentinel_bytes(buf, fill_byte, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine all_bytes_equal(
+    buf: @[u8],
+    expected_byte: u8,
+    idx: u64
+) -> bool
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    transition idx < buf.length {
+        true ->
+            match buf[idx] == expected_byte {
+                true -> all_bytes_equal(buf, expected_byte, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine test_rendering_control_escaping_and_atomic_no_partial_writes(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap {
+    // 1. Rust `{:?}` control-byte escaping in `writer_push_quoted` (`\0`, `\u{1}`, `\u{b}`, `\u{1f}`, `\u{7f}`, `'`).
+    let ctrl_in: [u8; 8] = [0u8, 1u8, 11u8, 31u8, 127u8, 39u8, 34u8, 92u8];
+    let ctrl_exp: [u8; 31] = [
+        34u8,
+        92u8,
+        48u8,
+        92u8,
+        117u8,
+        123u8,
+        49u8,
+        125u8,
+        92u8,
+        117u8,
+        123u8,
+        98u8,
+        125u8,
+        92u8,
+        117u8,
+        123u8,
+        49u8,
+        102u8,
+        125u8,
+        92u8,
+        117u8,
+        123u8,
+        55u8,
+        102u8,
+        125u8,
+        39u8,
+        92u8,
+        34u8,
+        92u8,
+        92u8,
+        34u8
+    ];
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..64u64], 165u8, 0u64);
+    mutable w_ctrl_short: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|ren|::writer_push_quoted(@mutable w_ctrl_short, @mutable bufs.out_buf[0u64..30u64], @ctrl_in[..]) == |ren|::RENDER_ERR_CAPACITY);
+    assert_true(w_ctrl_short.len == 0u64);
+    assert_true(all_bytes_equal(@bufs.out_buf[0u64..64u64], 165u8, 0u64));
+
+    mutable w_ctrl_ok: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|ren|::writer_push_quoted(@mutable w_ctrl_ok, @mutable bufs.out_buf[0u64..31u64], @ctrl_in[..]) == |ren|::RENDER_OK);
+    assert_true(w_ctrl_ok.len == 31u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..31u64], @ctrl_exp[..]));
+    assert_true(all_bytes_equal(@bufs.out_buf[31u64..64u64], 165u8, 0u64));
+
+    // 2. Atomic `writer_push_u64` and `writer_push_hex` (1-byte-short preserves sentinel, exact-fit succeeds).
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..32u64], 165u8, 0u64);
+    mutable w_u64: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|ren|::writer_push_u64(@mutable w_u64, @mutable bufs.out_buf[0u64..4u64], 12345u64) == |ren|::RENDER_ERR_CAPACITY);
+    assert_true(w_u64.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..32u64], 165u8, 0u64));
+    assert_true(|ren|::writer_push_u64(@mutable w_u64, @mutable bufs.out_buf[0u64..5u64], 12345u64) == |ren|::RENDER_OK);
+    assert_true(w_u64.len == 5u64 && |ren|::bytes_eq(@bufs.out_buf[0u64..5u64], "12345"));
+
+    let hex_src: [u8; 3] = [18u8, 52u8, 171u8];
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..32u64], 165u8, 0u64);
+    mutable w_hex: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|ren|::writer_push_hex(@mutable w_hex, @mutable bufs.out_buf[0u64..5u64], @hex_src[..]) == |ren|::RENDER_ERR_CAPACITY);
+    assert_true(w_hex.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..32u64], 165u8, 0u64));
+    assert_true(|ren|::writer_push_hex(@mutable w_hex, @mutable bufs.out_buf[0u64..6u64], @hex_src[..]) == |ren|::RENDER_OK);
+    assert_true(w_hex.len == 6u64 && |ren|::bytes_eq(@bufs.out_buf[0u64..6u64], "1234ab"));
+
+    // 3. `render_package_key`: invalid lineage takes precedence over tiny buffer, and 1-byte-short leaves buffer untouched.
+    let pkg_pool: [u8; 9] = "org/repop";
+    mutable zero_d: [u8; 32];
+    let bad_lineage: |ren|::SourceLineageView = |ren|::SourceLineageView {
+        kind: 9u8,
+        git_transport: 0u8,
+        has_a: false,
+        a: |ren|::TextSpan { start: 0u64, len: 8u64 },
+        b: |ren|::TextSpan { start: 0u64, len: 0u64 },
+        has_port: false,
+        port: 0u16,
+        c: |ren|::TextSpan { start: 0u64, len: 0u64 },
+        digest: zero_d
+    };
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..128u64], 165u8, 0u64);
+    mutable w_pk: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|ren|::render_package_key(
+        @mutable w_pk,
+        @mutable bufs.out_buf[0u64..4u64],
+        "package",
+        "demo",
+        zero_d,
+        @pkg_pool[..],
+        @bad_lineage,
+        |ren|::GIT_FIELDS_LABELLED
+    ) == |ren|::RENDER_ERR_INVALID_INPUT);
+    assert_true(w_pk.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    let good_lineage: |ren|::SourceLineageView = |ren|::SourceLineageView {
+        kind: |ren|::LINEAGE_WORKSPACE,
+        git_transport: 0u8,
+        has_a: true,
+        a: |ren|::TextSpan { start: 0u64, len: 8u64 },
+        b: |ren|::TextSpan { start: 0u64, len: 0u64 },
+        has_port: false,
+        port: 0u16,
+        c: |ren|::TextSpan { start: 0u64, len: 0u64 },
+        digest: zero_d
+    };
+    let pk_measure: |ren|::RenderMeasureResult = |ren|::measure_package_key("package", "demo", @pkg_pool[..], @good_lineage, |ren|::GIT_FIELDS_LABELLED);
+    assert_true(pk_measure.status == |ren|::RENDER_OK);
+    match pk_measure.bytes > 1u64 && pk_measure.bytes < 128u64 {
+        true -> {
+            assert_true(|ren|::render_package_key(
+                @mutable w_pk,
+                @mutable bufs.out_buf[0u64..pk_measure.bytes - 1u64],
+                "package",
+                "demo",
+                zero_d,
+                @pkg_pool[..],
+                @good_lineage,
+                |ren|::GIT_FIELDS_LABELLED
+            ) == |ren|::RENDER_ERR_CAPACITY);
+            assert_true(w_pk.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+            assert_true(|ren|::render_package_key(
+                @mutable w_pk,
+                @mutable bufs.out_buf[0u64..pk_measure.bytes],
+                "package",
+                "demo",
+                zero_d,
+                @pkg_pool[..],
+                @good_lineage,
+                |ren|::GIT_FIELDS_LABELLED
+            ) == |ren|::RENDER_OK);
+            assert_true(w_pk.len == pk_measure.bytes);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 4. `render_source_inspection`: invalid span precedence over tiny buffer, and 1-byte-short sentinel preservation.
+    let src_pool: [u8; 15] = "./pkgsha256:abc";
+    let empty_sp: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 0u64 };
+    let bad_src_sum: |srep|::SourceInspectionSummary = |srep|::SourceInspectionSummary {
+        source_kind: |srep|::SOURCE_KIND_LOCAL_PATH,
+        locator: |ren|::TextSpan { start: 0u64, len: 5u64 },
+        has_transport_profile: false,
+        transport_profile: empty_sp,
+        has_requested_rev: false,
+        requested_rev: empty_sp,
+        has_resolved_commit: false,
+        resolved_commit: empty_sp,
+        has_resolved_tree: false,
+        resolved_tree: empty_sp,
+        content_identity: |ren|::TextSpan { start: 10u64, len: 99u64 },
+        file_count: 3u64,
+        byte_count: 128u64
+    };
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..128u64], 165u8, 0u64);
+    mutable sw_bad: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|srep|::render_source_inspection(@mutable sw_bad, @mutable bufs.out_buf[0u64..8u64], @bad_src_sum, @src_pool[..]) == |srep|::SOURCE_REPORT_ERR_INVALID_SPAN);
+    assert_true(sw_bad.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    let ok_src_sum: |srep|::SourceInspectionSummary = |srep|::SourceInspectionSummary {
+        source_kind: |srep|::SOURCE_KIND_LOCAL_PATH,
+        locator: |ren|::TextSpan { start: 0u64, len: 5u64 },
+        has_transport_profile: false,
+        transport_profile: empty_sp,
+        has_requested_rev: false,
+        requested_rev: empty_sp,
+        has_resolved_commit: false,
+        resolved_commit: empty_sp,
+        has_resolved_tree: false,
+        resolved_tree: empty_sp,
+        content_identity: |ren|::TextSpan { start: 5u64, len: 10u64 },
+        file_count: 3u64,
+        byte_count: 128u64
+    };
+    assert_true(|srep|::render_source_inspection(@mutable sw_bad, @mutable bufs.out_buf[0u64..113u64], @ok_src_sum, @src_pool[..]) == |srep|::SOURCE_REPORT_ERR_CAPACITY);
+    assert_true(sw_bad.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+    assert_true(|srep|::render_source_inspection(@mutable sw_bad, @mutable bufs.out_buf[0u64..114u64], @ok_src_sum, @src_pool[..]) == |srep|::SOURCE_REPORT_OK);
+    assert_true(sw_bad.len == 114u64);
+
+    // 5. `render_source_inspection_report` & `render_ungranted_restricted_build_request`: 1-byte-short atomic sentinel preservation.
+    let rpool: [u8; 21] = "local/tmp/pkgdeadbeef";
+    let sreq_rep: |sreq|::SourceInspectionReport = |sreq|::SourceInspectionReport {
+        source_kind: |ren|::TextSpan { start: 0u64, len: 5u64 },
+        locator: |ren|::TextSpan { start: 5u64, len: 8u64 },
+        has_transport_profile: false,
+        transport_profile: empty_sp,
+        has_requested_rev: false,
+        requested_rev: empty_sp,
+        has_resolved_commit: false,
+        resolved_commit: empty_sp,
+        has_resolved_tree: false,
+        resolved_tree: empty_sp,
+        content_identity: |ren|::TextSpan { start: 13u64, len: 8u64 },
+        file_count: 3u64,
+        byte_count: 420u64
+    };
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..128u64], 165u8, 0u64);
+    mutable w_sreq: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|sreq|::render_source_inspection_report(@mutable w_sreq, @mutable bufs.out_buf[0u64..109u64], @rpool[..], @sreq_rep) == |ren|::RENDER_ERR_CAPACITY);
+    assert_true(w_sreq.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+    assert_true(|sreq|::render_source_inspection_report(@mutable w_sreq, @mutable bufs.out_buf[0u64..110u64], @rpool[..], @sreq_rep) == |ren|::RENDER_OK);
+    assert_true(w_sreq.len == 110u64);
+
+    let gpool: [u8; 46] = "linux_x86_64run:/bin/shbuild.omgmacos_arm64dep";
+    let grant_req: |rbg|::UngrantedRestrictedBuildRequestView = |rbg|::UngrantedRestrictedBuildRequestView {
+        package_digest: make_d32(18u8),
+        purpose: |ren|::PURPOSE_PRODUCT,
+        target: |ren|::TextSpan { start: 0u64, len: 12u64 },
+        has_build_host: true,
+        build_host: |ren|::TextSpan { start: 32u64, len: 11u64 },
+        meaning: |ren|::TextSpan { start: 12u64, len: 11u64 },
+        has_call_path: true,
+        call_path: |ren|::TextSpan { start: 23u64, len: 9u64 },
+        has_request_path: false,
+        path_root: make_d32(1u8),
+        path_steps_start: 0u64,
+        path_steps_len: 0u64
+    };
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..160u64], 165u8, 0u64);
+    mutable w_rbg: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|rbg|::render_ungranted_restricted_build_request(
+        @mutable w_rbg,
+        @mutable bufs.out_buf[0u64..144u64],
+        @gpool[..],
+        @grant_req,
+        @bufs.path_steps[0u64..0u64]
+    ) == |ren|::RENDER_ERR_CAPACITY);
+    assert_true(w_rbg.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..160u64], 165u8, 0u64));
+    assert_true(|rbg|::render_ungranted_restricted_build_request(
+        @mutable w_rbg,
+        @mutable bufs.out_buf[0u64..145u64],
+        @gpool[..],
+        @grant_req,
+        @bufs.path_steps[0u64..0u64]
+    ) == |ren|::RENDER_OK);
+    assert_true(w_rbg.len == 145u64);
+
+    // 6. `BoundedOutput` primitives & `render_package_inspection_report`: atomic sentinel preservation under tight ceiling & missing dependency path.
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..64u64], 165u8, 0u64);
+    mutable bo_u64: |prep|::BoundedOutput = |prep|::bounded_output_new(4u64);
+    assert_true(|prep|::bounded_push_u64(@mutable bo_u64, @mutable bufs.out_buf[0u64..64u64], 12345u64) == |prep|::REPORT_ERR_BYTE_LIMIT);
+    assert_true(bo_u64.failed && bo_u64.writer.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..64u64], 165u8, 0u64));
+
+    mutable bo_q: |prep|::BoundedOutput = |prep|::bounded_output_new(5u64);
+    assert_true(|prep|::bounded_push_quoted(@mutable bo_q, @mutable bufs.out_buf[0u64..64u64], "abcd") == |prep|::REPORT_ERR_BYTE_LIMIT);
+    assert_true(bo_q.failed && bo_q.writer.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..64u64], 165u8, 0u64));
+
+    mutable bo_h: |prep|::BoundedOutput = |prep|::bounded_output_new(5u64);
+    assert_true(|prep|::bounded_push_hex(@mutable bo_h, @mutable bufs.out_buf[0u64..64u64], @hex_src[..]) == |prep|::REPORT_ERR_BYTE_LIMIT);
+    assert_true(bo_h.failed && bo_h.writer.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..64u64], 165u8, 0u64));
+
+    // Full `render_package_inspection_report`: missing dependency path & 1-byte-short ceiling both leave `out_buf` untouched.
+    let rep_pool: [u8; 25] = "linux_x86_64rootpkg/a.omg";
+    let root_lin: |ren|::SourceLineageView = |ren|::SourceLineageView {
+        kind: |ren|::LINEAGE_WORKSPACE,
+        git_transport: 0u8,
+        has_a: true,
+        a: |ren|::TextSpan { start: 16u64, len: 9u64 },
+        b: empty_sp,
+        has_port: false,
+        port: 0u16,
+        c: empty_sp,
+        digest: zero_d
+    };
+    let root_res: |ren|::ResolutionView = |ren|::ResolutionView {
+        kind: |ren|::RES_WORKSPACE,
+        commit_len: 0u64,
+        commit: zero_d,
+        tree_len: 0u64,
+        tree: zero_d,
+        content: make_d32(5u8)
+    };
+    mutable rep_pkgs: [|prr|::GraphPackageNode; 1] = [|prr|::GraphPackageNode { name: |ren|::TextSpan { start: 12u64, len: 4u64 }, key_digest: make_d32(1u8), lineage: root_lin, resolution: root_res, has_dependency_path: false, path_root_digest: make_d32(1u8), path_step_offset: 0u64, path_step_count: 0u64, unchanged: false, source_changed: false, audit_recommended: false, occurrence_offset: 0u64, occurrence_count: 0u64 }];
+    let graph_sum: |prr|::GraphSummary = |prr|::GraphSummary {
+        root_name: |ren|::TextSpan { start: 12u64, len: 4u64 },
+        root_digest: make_d32(1u8),
+        root_lineage: root_lin,
+        root_role: |prr|::ROOT_ROLE_PACKAGE,
+        package_offset: 0u64,
+        package_count: 1u64,
+        edge_offset: 0u64,
+        edge_count: 0u64
+    };
+    let rep_in: |prr|::PackageInspectionReportInput = |prr|::PackageInspectionReportInput {
+        target_identity: |ren|::TextSpan { start: 0u64, len: 12u64 },
+        has_accepted: false,
+        accepted_target_matches: true,
+        accepted_graph: graph_sum,
+        has_fresh: true,
+        requires_review: false,
+        fresh_graph: graph_sum,
+        has_unavailable: false,
+        unavailable_reason: empty_sp,
+        verbose: true
+    };
+    let empty_edges: [|prr|::GraphEdgeRow; 0] = [];
+    let empty_steps: [|prr|::InspectionPathStep; 0] = [];
+    let empty_acc_occ: [|prr|::AcceptedOccurrenceRow; 0] = [];
+    let empty_hist: [|prr|::AcceptedHistoricalRow; 0] = [];
+    let empty_fresh: [|prr|::FreshReviewOccurrenceRow; 0] = [];
+    let empty_stages: [|prr|::PreparationStageRow; 0] = [];
+    let empty_reach: [|prr|::PreparationReachEntry; 0] = [];
+    let empty_settled: [|ren|::TextSpan; 0] = [];
+    let empty_sealed: [|prep|::SealedOutputEntry; 0] = [];
+
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..1024u64], 165u8, 0u64);
+    let miss_res: |prr|::PackageInspectionReportResult = |prr|::render_package_inspection_report(
+        rep_in,
+        @rep_pkgs[..],
+        @empty_edges[..],
+        @empty_steps[..],
+        @empty_acc_occ[..],
+        @empty_hist[..],
+        @empty_fresh[..],
+        @empty_stages[..],
+        @empty_reach[..],
+        @empty_settled[..],
+        @empty_sealed[..],
+        @rep_pool[..],
+        1024u64,
+        @mutable bufs.out_buf[0u64..1024u64]
+    );
+    assert_true(miss_res.status == |prr|::REPORT_ERR_MISSING_DEPENDENCY_PATH && miss_res.written_bytes == 0u64);
+    assert_true(all_bytes_equal(@bufs.out_buf[0u64..1024u64], 165u8, 0u64));
+
+    // Now supply dependency path: measure exact length via full render, verify 1-byte-short leaves sentinel intact, exact-fit succeeds.
+    rep_pkgs[0u64].has_dependency_path = true;
+    let ok_res: |prr|::PackageInspectionReportResult = |prr|::render_package_inspection_report(
+        rep_in,
+        @rep_pkgs[..],
+        @empty_edges[..],
+        @empty_steps[..],
+        @empty_acc_occ[..],
+        @empty_hist[..],
+        @empty_fresh[..],
+        @empty_stages[..],
+        @empty_reach[..],
+        @empty_settled[..],
+        @empty_sealed[..],
+        @rep_pool[..],
+        1024u64,
+        @mutable bufs.secondary_out_buf[0u64..1024u64]
+    );
+    assert_true(ok_res.status == |prep|::REPORT_OK);
+    match ok_res.written_bytes > 1u64 && ok_res.written_bytes < 1024u64 {
+        true -> {
+            fill_sentinel_bytes(@mutable bufs.out_buf[0u64..1024u64], 165u8, 0u64);
+            let short_res: |prr|::PackageInspectionReportResult = |prr|::render_package_inspection_report(
+                rep_in,
+                @rep_pkgs[..],
+                @empty_edges[..],
+                @empty_steps[..],
+                @empty_acc_occ[..],
+                @empty_hist[..],
+                @empty_fresh[..],
+                @empty_stages[..],
+                @empty_reach[..],
+                @empty_settled[..],
+                @empty_sealed[..],
+                @rep_pool[..],
+                ok_res.written_bytes - 1u64,
+                @mutable bufs.out_buf[0u64..1024u64]
+            );
+            assert_true(short_res.status == |prep|::REPORT_ERR_BYTE_LIMIT && short_res.written_bytes == 0u64);
+            assert_true(all_bytes_equal(@bufs.out_buf[0u64..1024u64], 165u8, 0u64));
+
+            let exact_res: |prr|::PackageInspectionReportResult = |prr|::render_package_inspection_report(
+                rep_in,
+                @rep_pkgs[..],
+                @empty_edges[..],
+                @empty_steps[..],
+                @empty_acc_occ[..],
+                @empty_hist[..],
+                @empty_fresh[..],
+                @empty_stages[..],
+                @empty_reach[..],
+                @empty_settled[..],
+                @empty_sealed[..],
+                @rep_pool[..],
+                ok_res.written_bytes,
+                @mutable bufs.out_buf[0u64..1024u64]
+            );
+            assert_true(exact_res.status == |prep|::REPORT_OK);
+            match exact_res.written_bytes == ok_res.written_bytes {
+                true -> {
+                    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..exact_res.written_bytes], @bufs.secondary_out_buf[0u64..ok_res.written_bytes]));
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
