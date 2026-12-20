@@ -1344,6 +1344,7 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
                 size_bytes: 8,
             },
         },
+        use_vex_xmm_saves: false,
     };
 
     let lea_escaped: &[u8] = &[0x48, 0x8d, 0x74, 0x24, 0x20]; // lea 0x20(%rsp), %rsi
@@ -3273,6 +3274,7 @@ fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_
                 size_bytes: 8,
             },
         },
+        use_vex_xmm_saves: false,
     };
 
     let lea_spill: &[u8] = &[0x48, 0x8d, 0x74, 0x24, 0x10]; // lea 0x10(%rsp), %rsi

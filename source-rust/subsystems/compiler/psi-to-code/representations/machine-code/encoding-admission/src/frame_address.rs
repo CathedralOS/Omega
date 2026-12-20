@@ -1026,6 +1026,7 @@ mod tests {
                             size_bytes: 8,
                         },
                 },
+                use_vex_xmm_saves: false,
             }]);
         let instruction = PostAllocationMachineInstruction {
             instruction: SelectedInstructionId(1),
@@ -1718,6 +1719,7 @@ mod tests {
                         size_bytes: 8,
                     },
                 },
+                use_vex_xmm_saves: false,
             }]);
         frame.post_allocation_machine =
             post_allocation_machine::PostAllocationMachinePlanHandle::of(&machine);

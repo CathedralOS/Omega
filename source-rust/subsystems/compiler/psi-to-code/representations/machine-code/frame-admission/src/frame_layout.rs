@@ -1797,6 +1797,7 @@ mod tests {
                     size_bytes: 8,
                 },
             },
+            use_vex_xmm_saves: false,
         };
 
         assert_eq!(super::committed_extent(&make_row(16, 24)), Some(0));

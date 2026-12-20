@@ -173,7 +173,7 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
     let e_shentsize = usize::from(read_u16_le(bytes, 58)?);
     let e_shnum = usize::from(read_u16_le(bytes, 60)?);
 
-    if e_ehsize < 64 || e_phnum == 0 || e_phentsize != 56 {
+    if e_ehsize < 64 || e_phnum == 0 || e_phentsize != 56 || e_phoff < e_ehsize {
         return Err(ImageVerificationError::InvalidHeaderLayout);
     }
     let ph_table_end = e_phoff
@@ -188,9 +188,10 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
     }
 
     let mut load_count = 0usize;
-    // On AArch64 require a full 4-byte instruction word inside `p_filesz` so
+    // On fixed-width 32-bit instruction ISAs (AArch64 and scalar LP64D RISC-V
+    // without RVC) require a full 4-byte instruction word inside `p_filesz` so
     // `e_entry` cannot straddle into zero-fill BSS.
-    let entry_width = if architecture == Architecture::Aarch64 {
+    let entry_width = if matches!(architecture, Architecture::Aarch64 | Architecture::Riscv64) {
         4
     } else {
         1
@@ -263,7 +264,7 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
     }
 
     if e_shnum > 0 {
-        if e_shentsize != 64 {
+        if e_shentsize != 64 || e_shoff < e_ehsize {
             return Err(ImageVerificationError::InvalidHeaderLayout);
         }
         let sh_table_end = e_shoff
@@ -364,6 +365,14 @@ pub fn verify_pe64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVeri
     }
 
     let file_len = bytes.len() as u64;
+    if architecture == Architecture::Aarch64 && entry_rva != 0 && !entry_rva.is_multiple_of(4) {
+        return Err(ImageVerificationError::InvalidEntryPoint);
+    }
+    let entry_width = if architecture == Architecture::Aarch64 {
+        4
+    } else {
+        1
+    };
     // IMAGE_FILE_DLL = 0x2000: only DLLs may omit an entry point (`entry_rva == 0`).
     let mut entry_covered = (coff_characteristics & 0x2000) != 0 && entry_rva == 0;
     for index in 0..section_count {
@@ -403,9 +412,19 @@ pub fn verify_pe64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVeri
                 return Err(ImageVerificationError::OutOfBoundsRegion);
             }
         }
+        // Check against the initialized bytes mapped by the loader (bounded by
+        // `virtual_size` when non-zero, and by `raw_size` on disk) so entry
+        // cannot land in file-alignment padding past `virtual_size` or straddle
+        // a fixed-width ARM64 instruction word.
+        let initialized_span = if virtual_size == 0 {
+            raw_size
+        } else {
+            raw_size.min(virtual_size)
+        };
         if (characteristics & 0x2000_0000) != 0
             && u64::from(entry_rva) >= virtual_address
-            && u64::from(entry_rva) - virtual_address < raw_size
+            && initialized_span.saturating_sub(u64::from(entry_rva) - virtual_address)
+                >= entry_width
         {
             entry_covered = true;
         }
@@ -507,6 +526,9 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
                 {
                     return Err(ImageVerificationError::WriteExecuteViolation);
                 }
+                if (initprot & !maxprot) != 0 {
+                    return Err(ImageVerificationError::InvalidHeaderLayout);
+                }
                 if filesize > vmsize
                     || fileoff
                         .checked_add(filesize)
@@ -595,10 +617,19 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
                 {
                     return Err(ImageVerificationError::InvalidCodeSignature);
                 }
-                // CS_MAGIC_EMBEDDED_SIGNATURE = 0xFADE_0CC0 (big-endian), followed by SuperBlob length.
+                // CS_MAGIC_EMBEDDED_SIGNATURE = 0xFADE_0CC0 (big-endian), followed by SuperBlob
+                // length and BlobIndex entry count (8 bytes per index entry after the 12-byte header).
                 let superblob_len = read_u32_be(bytes, dataoff + 4)? as usize;
+                let blob_count = read_u32_be(bytes, dataoff + 8)? as usize;
+                let index_end = 12usize
+                    .checked_add(
+                        blob_count
+                            .checked_mul(8)
+                            .ok_or(ImageVerificationError::InvalidCodeSignature)?,
+                    )
+                    .ok_or(ImageVerificationError::InvalidCodeSignature)?;
                 if read_u32_be(bytes, dataoff)? != 0xfade_0cc0
-                    || superblob_len < 12
+                    || superblob_len < index_end
                     || superblob_len > datasize
                 {
                     return Err(ImageVerificationError::InvalidCodeSignature);
@@ -619,6 +650,14 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
     }
 
     if let Some(entry) = entry_offset {
+        if architecture == Architecture::Aarch64 && !entry.is_multiple_of(4) {
+            return Err(ImageVerificationError::InvalidEntryPoint);
+        }
+        let entry_width = if architecture == Architecture::Aarch64 {
+            4
+        } else {
+            1
+        };
         let mut entry_covered = false;
         let mut seg_cursor = 32usize;
         for _ in 0..command_count {
@@ -628,7 +667,11 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
                 let fileoff = read_u64_le(bytes, seg_cursor + 40)?;
                 let filesize = read_u64_le(bytes, seg_cursor + 48)?;
                 let initprot = read_u32_le(bytes, seg_cursor + 60)?;
-                if (initprot & 4) != 0 && entry >= fileoff && entry - fileoff < filesize {
+                if (initprot & 4) != 0
+                    && entry >= fileoff
+                    && (fileoff != 0 || entry >= commands_end as u64)
+                    && filesize.saturating_sub(entry - fileoff) >= entry_width
+                {
                     entry_covered = true;
                     break;
                 }
@@ -887,6 +930,99 @@ mod tests {
         write_u32_be(&mut macho_bad_sb_len, 0x4004, 0x200);
         assert_eq!(
             verify_macho64_image(&macho_bad_sb_len),
+            Err(ImageVerificationError::InvalidCodeSignature)
+        );
+    }
+
+    #[test]
+    fn enforces_entry_word_alignment_header_bounds_and_macho_prot_and_superblob_invariants() {
+        // ELF64: e_phoff inside the 64-byte ELF header is rejected.
+        let mut elf_bad_phoff = minimal_elf64_x64();
+        write_u64_le(&mut elf_bad_phoff, 32, 32);
+        assert_eq!(
+            verify_elf64_image(&elf_bad_phoff),
+            Err(ImageVerificationError::InvalidHeaderLayout)
+        );
+
+        // ELF64 RISC-V 64 LP64D requires a full 4-byte instruction inside p_filesz.
+        let mut elf_rv64 = minimal_elf64_x64();
+        write_u16_le(&mut elf_rv64, 18, 243); // EM_RISCV
+        write_u32_le(&mut elf_rv64, 48, 0x4); // EF_RISCV_FLOAT_ABI_DOUBLE
+        write_u64_le(&mut elf_rv64, 64 + 32, 6); // p_filesz = 6 bytes
+        write_u64_le(&mut elf_rv64, 24, 0x40_1000); // 6 bytes remain >= 4
+        assert!(verify_elf64_image(&elf_rv64).is_ok());
+        write_u64_le(&mut elf_rv64, 24, 0x40_1004); // only 2 bytes remain < 4
+        assert_eq!(
+            verify_elf64_image(&elf_rv64),
+            Err(ImageVerificationError::InvalidEntryPoint)
+        );
+
+        // PE32+: entry past VirtualSize in file-alignment padding is rejected.
+        let mut pe_pad_entry = minimal_pe64_x64();
+        let sect0 = 0x98 + 240;
+        write_u32_le(&mut pe_pad_entry, sect0 + 8, 8); // VirtualSize = 8, SizeOfRawData = 0x200
+        write_u32_le(&mut pe_pad_entry, 0x98 + 16, 0x1004);
+        assert!(verify_pe64_image(&pe_pad_entry).is_ok());
+        write_u32_le(&mut pe_pad_entry, 0x98 + 16, 0x1008);
+        assert_eq!(
+            verify_pe64_image(&pe_pad_entry),
+            Err(ImageVerificationError::InvalidEntryPoint)
+        );
+
+        // PE32+ ARM64: entry must be 4-byte aligned and leave a full 4-byte instruction.
+        let mut pe_arm64 = minimal_pe64_x64();
+        write_u16_le(&mut pe_arm64, 0x84, 0xaa64);
+        write_u32_le(&mut pe_arm64, sect0 + 8, 6); // VirtualSize = 6
+        write_u32_le(&mut pe_arm64, 0x98 + 16, 0x1000);
+        assert!(verify_pe64_image(&pe_arm64).is_ok());
+        write_u32_le(&mut pe_arm64, 0x98 + 16, 0x1002); // misaligned
+        assert_eq!(
+            verify_pe64_image(&pe_arm64),
+            Err(ImageVerificationError::InvalidEntryPoint)
+        );
+        write_u32_le(&mut pe_arm64, 0x98 + 16, 0x1004); // only 2 bytes left
+        assert_eq!(
+            verify_pe64_image(&pe_arm64),
+            Err(ImageVerificationError::InvalidEntryPoint)
+        );
+
+        // Mach-O ARM64: misaligned entry, entry inside header/load commands, and straddling entry are rejected.
+        let macho = minimal_macho64_arm64();
+        let mut macho_unaligned = macho.clone();
+        write_u64_le(&mut macho_unaligned, 112, 0x202);
+        assert_eq!(
+            verify_macho64_image(&macho_unaligned),
+            Err(ImageVerificationError::InvalidEntryPoint)
+        );
+        let mut macho_in_header = macho.clone();
+        write_u64_le(&mut macho_in_header, 112, 0x20); // inside commands (0..144)
+        assert_eq!(
+            verify_macho64_image(&macho_in_header),
+            Err(ImageVerificationError::InvalidEntryPoint)
+        );
+        let mut macho_straddle = macho.clone();
+        write_u64_le(&mut macho_straddle, 32 + 48, 0x202); // filesize = 0x202
+        write_u64_le(&mut macho_straddle, 112, 0x200); // only 2 bytes left
+        assert_eq!(
+            verify_macho64_image(&macho_straddle),
+            Err(ImageVerificationError::InvalidEntryPoint)
+        );
+
+        // Mach-O: initprot exceeding maxprot is rejected.
+        let mut macho_bad_prot = macho.clone();
+        write_u32_le(&mut macho_bad_prot, 32 + 56, 1); // maxprot = R
+        write_u32_le(&mut macho_bad_prot, 32 + 60, 5); // initprot = R | X
+        assert_eq!(
+            verify_macho64_image(&macho_bad_prot),
+            Err(ImageVerificationError::InvalidHeaderLayout)
+        );
+
+        // Mach-O: SuperBlob blob_count overflowing superblob_len is rejected.
+        let mut macho_bad_count = macho.clone();
+        write_u32_be(&mut macho_bad_count, 0x4004, 12); // superblob_len = 12
+        write_u32_be(&mut macho_bad_count, 0x4008, 1); // 1 blob requires 20 bytes
+        assert_eq!(
+            verify_macho64_image(&macho_bad_count),
             Err(ImageVerificationError::InvalidCodeSignature)
         );
     }

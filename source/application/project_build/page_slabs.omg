@@ -10,11 +10,14 @@ use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 
 public domain<T> T::ParsedSlabMemory;
 public domain<T> T::ResolvedSlabMemory;
 public domain<T> T::TypedSlabMemory;
 public domain<T> T::PreparedSlabMemory;
+public domain<T> T::Stage03SlabMemory;
+public domain<T> T::Stage06SlabMemory;
 
 public const DEFAULT_PAGE_CAPACITY: u64 = 64u64;
 public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
@@ -626,6 +629,110 @@ machine allocate_prepared(
                                         false -> PreparedAllocation::Ready { storage: move run }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Stage03Workspace slab --------------------------------------------------
+
+public data Stage03Allocation {
+    case Ready(storage: |run|::Run<|frontend|::Stage03Workspace in Stage03SlabMemory, |frontend|::Stage03Workspace> in |run|::Run::Live<|frontend|::Stage03Workspace in Stage03SlabMemory, |frontend|::Stage03Workspace>);
+    case Failed;
+}
+
+public machine release_stage03(
+    storage: |run|::Run<|frontend|::Stage03Workspace in Stage03SlabMemory, |frontend|::Stage03Workspace> in |run|::Run::Live<|frontend|::Stage03Workspace in Stage03SlabMemory, |frontend|::Stage03Workspace>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|frontend|::Stage03Workspace in Stage03SlabMemory, |frontend|::Stage03Workspace>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+public machine allocate_stage03(
+) -> Stage03Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let size: u64 = size_of::<|frontend|::Stage03Workspace>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition size == 0 || rounded < size || rounded == 0 {
+        true -> Stage03Allocation::Failed,
+        false -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> Stage03Allocation::Failed,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    transition extent.length == 0 || extent.length < size {
+                        true -> {
+                            |vm|::VirtualMemoryHost::deallocate(move extent);
+                            Stage03Allocation::Failed
+                        },
+                        false -> {
+                            let storage: |run|::Run<|frontend|::Stage03Workspace in Stage03SlabMemory, |frontend|::Stage03Workspace> in |run|::Run::Live<|frontend|::Stage03Workspace in Stage03SlabMemory, |frontend|::Stage03Workspace> = |run|::Run::initialize_zeroed::<|frontend|::Stage03Workspace in Stage03SlabMemory, |frontend|::Stage03Workspace>(move extent);
+                            transition storage.count < 1 {
+                                true -> {
+                                    release_stage03(move storage);
+                                    Stage03Allocation::Failed
+                                },
+                                false -> Stage03Allocation::Ready { storage: move storage }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Stage06Workspace slab --------------------------------------------------
+
+public data Stage06Allocation {
+    case Ready(storage: |run|::Run<|frontend|::Stage06Workspace in Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in Stage06SlabMemory, |frontend|::Stage06Workspace>);
+    case Failed;
+}
+
+public machine release_stage06(
+    storage: |run|::Run<|frontend|::Stage06Workspace in Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in Stage06SlabMemory, |frontend|::Stage06Workspace>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|frontend|::Stage06Workspace in Stage06SlabMemory, |frontend|::Stage06Workspace>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+public machine allocate_stage06(
+) -> Stage06Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let size: u64 = size_of::<|frontend|::Stage06Workspace>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition size == 0 || rounded < size || rounded == 0 {
+        true -> Stage06Allocation::Failed,
+        false -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> Stage06Allocation::Failed,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    transition extent.length == 0 || extent.length < size {
+                        true -> {
+                            |vm|::VirtualMemoryHost::deallocate(move extent);
+                            Stage06Allocation::Failed
+                        },
+                        false -> {
+                            let storage: |run|::Run<|frontend|::Stage06Workspace in Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in Stage06SlabMemory, |frontend|::Stage06Workspace> = |run|::Run::initialize_zeroed::<|frontend|::Stage06Workspace in Stage06SlabMemory, |frontend|::Stage06Workspace>(move extent);
+                            transition storage.count < 1 {
+                                true -> {
+                                    release_stage06(move storage);
+                                    Stage06Allocation::Failed
+                                },
+                                false -> Stage06Allocation::Ready { storage: move storage }
                             }
                         }
                     }

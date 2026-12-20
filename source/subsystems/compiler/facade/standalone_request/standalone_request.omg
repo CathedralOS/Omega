@@ -10,9 +10,9 @@ public const OCREQ_LINEAGE_DIGEST_BYTES: u64 = 32u64;
 public const OCOUT_BASE_FRAME_BYTES: u64 = 40u64;
 public const OCOUT_SOURCE_FRAME_BYTES: u64 = 48u64;
 
-public const OCREQ_SUBJECT_LIMIT_BYTES: u64 = 67108864u64;
+public const OCREQ_SUBJECT_LIMIT_BYTES: u64 = 201326592u64;
 public const OCREQ_INVOCATION_LIMIT_BYTES: u64 = 1048576u64;
-public const OCREQ_STAGING_LIMIT_BYTES: u64 = 65536u64;
+public const OCREQ_STAGING_LIMIT_BYTES: u64 = OCREQ_HEADER_BYTES + OCREQ_SUBJECT_LIMIT_BYTES + OCREQ_INVOCATION_LIMIT_BYTES;
 
 public const HALT_COMPLETE: u8 = 0u8;
 public const HALT_REJECT: u8 = 1u8;
@@ -181,7 +181,7 @@ public machine scalar_resource_default_limit(
 ) -> u64
     reaches none {
     match resource_code {
-        1u32 -> 67108864u64,
+        1u32 -> OCREQ_SUBJECT_LIMIT_BYTES,
         2u32 -> 1048576u64,
         3u32 -> 4096u64,
         4u32 -> 4096u64,
@@ -206,7 +206,7 @@ public machine scalar_resource_default_limit(
         23u32 -> 0u64,
         24u32 -> 0u64,
         25u32 -> 0u64,
-        26u32 -> 65536u64,
+        26u32 -> OCREQ_STAGING_LIMIT_BYTES,
         27u32 -> 128u64,
         28u32 -> 65536u64,
         29u32 -> 4096u64,

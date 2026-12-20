@@ -7,7 +7,6 @@ use {system}/filesystem/filesystem.omg as fs;
 use project_build/local_build_imports.omg as local;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/activation/returned_plan.omg as returned;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {omega_source}/source.omg as src;
 use {backend_target}/target_profile.omg as targets;
@@ -21,7 +20,6 @@ public data Subject {
     prefix_len: u64;
     bytes: [u8; 1048576];
     source: |local|::Captured;
-    checked: |frontend|::Stage06Workspace;
     manifest: |planner|::ParsedBuildManifest;
     plan: |planner|::ValidatedBuildPlan;
 }

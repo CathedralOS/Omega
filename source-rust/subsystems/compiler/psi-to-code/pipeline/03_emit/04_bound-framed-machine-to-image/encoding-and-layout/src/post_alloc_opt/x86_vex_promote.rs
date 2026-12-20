@@ -28,6 +28,7 @@ pub(super) fn promote_legacy_sse_to_vex(
     fragment: &mut FunctionFragment,
     successors: &SuccessorGraph,
     contracts: Option<&SelectedProgramContracts>,
+    entry_avx_proven: bool,
 ) -> bool {
     let block_count = fragment.blocks.len();
     if block_count == 0 {
@@ -37,7 +38,8 @@ pub(super) fn promote_legacy_sse_to_vex(
     let deployment_features = contracts
         .map(|program| program.x86_deployment_features().with_implied())
         .unwrap_or(target::X86FeatureSet::EMPTY);
-    let deployment_has_avx = deployment_features.contains(target::X86TargetFeature::Avx);
+    let deployment_has_avx =
+        entry_avx_proven || deployment_features.contains(target::X86TargetFeature::Avx);
     let deployment_has_avx2 = deployment_features.contains(target::X86TargetFeature::Avx2);
 
     let (block_has_avx, block_has_avx2) = if deployment_has_avx2 {
@@ -767,7 +769,12 @@ mod tests {
             splat_i64,
         ]]);
         let successors = SuccessorGraph::from_edges(&[&[]]);
-        assert!(promote_legacy_sse_to_vex(&mut fragment, &successors, None));
+        assert!(promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            false
+        ));
 
         // 1-byte: vmovd xmm0, eax (c5 f9 6e c0) + vpbroadcastb xmm0, xmm0 (c4 e2 79 78 c0)
         assert_eq!(
@@ -812,7 +819,12 @@ mod tests {
             pshufd_splat,
         ]]);
         let successors = SuccessorGraph::from_edges(&[&[]]);
-        assert!(promote_legacy_sse_to_vex(&mut fragment, &successors, None));
+        assert!(promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            false
+        ));
 
         assert_eq!(
             fragment.blocks[0].instructions[1].bytes,
@@ -853,7 +865,12 @@ mod tests {
             vec![movdqu.clone()],
         ]);
         let successors = SuccessorGraph::from_edges(&[&[1, 2], &[3], &[3], &[]]);
-        assert!(promote_legacy_sse_to_vex(&mut fragment, &successors, None));
+        assert!(promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            false
+        ));
 
         // Block 1 (AVX2) promoted to vmovdqu.
         assert_eq!(
@@ -872,7 +889,12 @@ mod tests {
         let movdqu = vec![0xf3, 0x0f, 0x6f, 0x1f];
         let mut fragment = make_fragment(vec![vec![shlx, movdqu.clone()]]);
         let successors = SuccessorGraph::from_edges(&[&[]]);
-        assert!(!promote_legacy_sse_to_vex(&mut fragment, &successors, None));
+        assert!(!promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            false
+        ));
         assert_eq!(fragment.blocks[0].instructions[1].bytes, movdqu);
     }
 }

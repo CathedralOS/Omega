@@ -345,6 +345,14 @@ def _blake3_compress(cv, block_words, counter, block_len, flags):
 
 def blake3_digest(data: bytes) -> bytes:
     """Reference pure-Python 256-bit BLAKE3 digest."""
+    # Keep the independent implementation available on a blank host.
+    if len(data) >= 1024 * 1024:
+        try:
+            from blake3 import blake3
+        except ImportError:
+            pass
+        else:
+            return blake3(data).digest()
     stack = []
     chunk_counter = 0
     pos = 0
@@ -404,9 +412,19 @@ def _owner(kind, build, core=b"C" * 32, default=b"D" * 32):
     return _word(kind) + _word(build) + core + (default if build == 2 else b"")
 
 
-def _ocreq(subject):
+OCREQ_SUBJECT_LIMIT = 192 * 1024 * 1024
+OCREQ_INVOCATION_LIMIT = 1024 * 1024
+
+
+def alpha_invocation(subject):
+    if len(subject) > OCREQ_SUBJECT_LIMIT:
+        raise ValueError("OCREQ subject exceeds capacity")
     commitment = blake3_digest(b"omega.ocreq.subject.blake3.v1\x00" + subject)
-    invocation = _word(4) + _field(b"alpha_bootstrap") + _word(0) + commitment
+    return _word(4) + _field(b"alpha_bootstrap") + _word(0) + commitment
+
+
+def _ocreq(subject):
+    invocation = alpha_invocation(subject)
     return (b"OCREQ\x01\x00\x00" + _word(len(subject)) + _word(len(invocation))
             + subject + invocation)
 
@@ -639,7 +657,8 @@ def ocreq_multi_package_request(
             else:
                 snap_bytes.append(u32(3) + field(path) + field(extra))
         row = (
-            _owner(pkg.get("owner", 1), pkg.get("build", 2))
+            _owner(pkg.get("owner", 1), pkg.get("build", 2),
+                   pkg.get("core", b"C" * 32), pkg.get("default", b"D" * 32))
             + (
                 field(pkg["name"])
                 + field(pkg["lineage_payload"])
@@ -661,6 +680,8 @@ def ocreq_multi_package_request(
         subject_parts.append(u32(requester) + u32(scope) + field(alias) + u32(target))
     subject_parts.append(u32(root_package) + u32(root_role))
     subject = b"".join(subject_parts)
+    if product == 4 and target_profile == b"alpha_bootstrap" and commitment_override is None:
+        return _ocreq(subject), row_offsets
     commitment = (
         commitment_override
         if commitment_override is not None

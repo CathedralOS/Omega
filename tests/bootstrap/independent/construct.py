@@ -334,7 +334,6 @@ CLI_PACKAGES = (
     ('psi_semantics_sync_progress_and_reachability', 'source/subsystems/compiler/psi/semantics/storage/synchronization/progress-and-reachability', 0),
     ('synchronization', 'source/subsystems/compiler/psi/semantics/storage/synchronization/adapter', 0),
     ('synchronous_calls', 'source/subsystems/compiler/psi/semantics/invocations/synchronous-calls', 0),
-    ('terminal_flow_storage_and_writes', 'source/subsystems/compiler/psi/semantics/storage/terminal-flow-storage-and-writes', 0),
     ('theorem_data_subjects', 'source/subsystems/compiler/psi/semantics/proofs/claims/theorem-data-subjects', 0),
     ('theorems', 'source/subsystems/compiler/psi/semantics/proofs/claims/theorems', 0),
     ('type_graph', 'source/subsystems/compiler/psi/semantics/storage/type-graph', 0),
@@ -1267,6 +1266,7 @@ CLI_DEPENDENCIES = {
         'application_source_to_native',
         'application_test_groups',
         'build_entry',
+        'build_host_native_bindings',
         'build_host_requests',
         'compiler_build_manifest_planner',
         'product_publication',
@@ -1583,7 +1583,7 @@ CLI_DEPENDENCIES = {
     'psi_home_layout': (),
     'psi_types_structural_queries': (),
     'psi_types_values': (),
-    'psi_semantics': ('psi_semantics_proofs', 'psi_semantics_access_lifecycles', 'psi_semantics_access_policies', 'psi_semantics_access_ram', 'access_referent', 'access_view_plans', 'psi_semantics_accessor_boundaries', 'activation_demand', 'activation_lease_park', 'activation_progress', 'activation_step_resume', 'psi_semantics_activation_storage', 'psi_semantics_affine_schedule_and_prepared_owner', 'psi_semantics_arrival_calling_storage', 'body_services', 'borrowed_call_frame', 'borrowed_result_leaves', 'psi_semantics_borrowed_storage_write_frames', 'psi_semantics_boundary_access_permissions', 'psi_semantics_boundary_invocations', 'boundary_results', 'psi_semantics_byte_operations', 'psi_semantics_byte_sequence_predicates', 'call_composition_and_layout_target', 'call_composition_views', 'psi_semantics_call_projection', 'callable_envelopes', 'callable_reachable', 'callable_refinement', 'callable_solver', 'callable_values_core_and_validation', 'callable_values_sources', 'callable_values_terminal_projection', 'callable_values_terminal', 'caller_matching', 'calls', 'psi_callables_packages_and_content_verifier', 'closed_conformances', 'psi_closed_predicates', 'closed_reach', 'complete_claims', 'psi_semantics_content_ancestry', 'psi_semantics_content_domain_and_correspondence', 'psi_semantics_content_forwarding_and_shape', 'psi_semantics_content_intervals_and_quotients', 'psi_semantics_content_partition_returns', 'content_quotient_opacity', 'psi_semantics_content_quotient_operations', 'psi_semantics_content_transformations_core', 'control_graph', 'declared_results', 'psi_semantics_default_bindings', 'psi_default_integer_layouts', 'psi_semantics_descriptor_contents', 'psi_descriptor_dataflow_analysis', 'psi_descriptor_dataflow_case_flow_core', 'psi_descriptor_dataflow_case_flow', 'psi_descriptor_dataflow_contents_queries', 'psi_descriptor_dataflow_engine', 'psi_descriptor_dataflow_location_map', 'psi_descriptor_dataflow_prepared_worker', 'psi_descriptor_dataflow_slot_inventory', 'psi_descriptor_dataflow_state_write_frames', 'psi_descriptor_dataflow_states_summaries', 'psi_descriptor_dataflow_storage_resolution', 'psi_descriptor_dataflow_summaries', 'psi_descriptor_dataflow_transfer', 'psi_semantics_descriptor_definitions', 'descriptor_flow_edge', 'descriptor_invocations', 'psi_semantics_descriptor_lifetimes_index', 'psi_semantics_descriptor_lifetimes_transport', 'psi_semantics_descriptor_live_positions', 'psi_semantics_descriptor_loan_choices', 'descriptor_regions', 'psi_semantics_descriptor_residences', 'descriptor_results_core', 'descriptor_source_origins', 'psi_semantics_descriptor_terminal_flow', 'psi_semantics_element_effects', 'psi_semantics_evaluation_scope', 'evidence_calls', 'psi_semantics_fixed_image', 'fixed_index_symmetry', 'inhabitation', 'isolated_requirements', 'leaf_operations', 'loan_choices', 'lock_order_analyzer_calls_cleanup', 'lock_order_analyzer_engine', 'lock_order_analyzer_helpers', 'lock_order_checks', 'lock_order_execution_and_preemption', 'lock_order_orchestration', 'lock_order_transfer', 'lock_order_types', 'psi_semantics_logical_providers', 'membership_analysis', 'membership_contracts', 'membership_inputs', 'psi_semantics_membership_presentations', 'membership_promises', 'membership_state', 'membership_validation', 'psi_semantics_module_analyses', 'native_borrows', 'psi_semantics_nominal_cleanup_and_carriers', 'normal_completion', 'psi_semantics_numeric_primitives', 'psi_semantics_operation_cohorts', 'psi_semantics_operation_rows', 'operational_dependencies', 'owned_shape_transfers', 'psi_semantics_owned_structure_claims', 'psi_ownership_and_sync_verifier', 'psi_semantics_package_construction', 'package_field_paths', 'psi_semantics_package_opening', 'psi_semantics_package_restoration', 'package_returned', 'psi_semantics_package_subjects_and_owned', 'package_substitution', 'package_witnesses', 'packages', 'partial_affine', 'psi_semantics_payload_contracts', 'psi_semantics_payload_entry', 'psi_semantics_payload_history', 'payload_premises', 'payload_reachability', 'psi_semantics_payload_retirement', 'psi_semantics_payload_versions', 'psi_semantics_plain_affine_claims_and_indices', 'plain_affine_fences_permissions', 'plain_affine_liveness_transferred', 'psi_semantics_plain_affine_regions_and_access', 'plain_affine_walk_and_frontiers', 'plain_affine', 'primitive_store_memberships', 'psi_semantics_private_cell_control_and_effects', 'psi_semantics_private_cell_effect_calls_and_guards', 'private_cell_operands_and_sequence', 'psi_semantics_private_cell_waits_and_continuations', 'private_cells_activation_and_scalar_access', 'private_cells_aggregate_and_opaque', 'private_cells_engine', 'private_cells_storage_and_dispatch', 'private_cells_storage_location', 'private_parameters', 'psi_semantics_private_storage_contents_and_views', 'psi_semantics_private_storage_locations_and_lock_checks', 'program_launcher', 'psi_semantics_proof_bearing_scalar', 'psi_semantics_provider_candidates', 'psi_semantics_provider_invocations', 'reference_call_results', 'reference_completion', 'reference_ends', 'reference_loan_sources', 'reference_origins', 'reference_storage_geometry', 'psi_semantics_reference_views', 'representation_geometry', 'psi_semantics_resident_references', 'psi_semantics_returned_addresses', 'run_custody_crashes', 'psi_semantics_scalar_arrays', 'scalar_evaluation_roots', 'psi_semantics_scalar_observations', 'scalar_ordering', 'psi_semantics_scalar_origins', 'psi_semantics_scalar_producers', 'psi_semantics_scalar_qualifications', 'psi_semantics_scalar_requirements', 'psi_semantics_scalar_target_ranges', 'psi_semantics_shared_mutation', 'spin_conditions', 'psi_semantics_spin_observations_and_helpers', 'psi_semantics_spin_orbits_and_subjects', 'psi_semantics_spin_predicates_and_resident_custody', 'spin_trace_and_cycles', 'static_reach', 'psi_semantics_storage_bounds', 'psi_semantics_storage_collections', 'psi_semantics_storage_dependencies', 'psi_semantics_storage_entry', 'storage_regions', 'psi_semantics_structural_effects', 'psi_semantics_structural_projections', 'psi_semantics_structural_qualifications', 'psi_semantics_structural_store', 'psi_semantics_structural_substitution', 'psi_semantics_substitution_clauses', 'psi_semantics_supply_contracts', 'psi_semantics_supply_packages_and_issuance', 'psi_semantics_supply_services_and_package_fields', 'suspension_frontier', 'suspension_loans', 'psi_semantics_sync_component_and_owned_steps', 'psi_semantics_sync_facts_and_async_workers', 'sync_model', 'psi_semantics_sync_progress_and_reachability', 'synchronization', 'synchronous_calls', 'terminal_flow_storage_and_writes', 'theorem_data_subjects', 'theorems', 'type_graph', 'value_identity', 'terminal_work', 'zeroed_structural',
+    'psi_semantics': ('psi_semantics_proofs', 'psi_semantics_access_lifecycles', 'psi_semantics_access_policies', 'psi_semantics_access_ram', 'access_referent', 'access_view_plans', 'psi_semantics_accessor_boundaries', 'activation_demand', 'activation_lease_park', 'activation_progress', 'activation_step_resume', 'psi_semantics_activation_storage', 'psi_semantics_affine_schedule_and_prepared_owner', 'psi_semantics_arrival_calling_storage', 'body_services', 'borrowed_call_frame', 'borrowed_result_leaves', 'psi_semantics_borrowed_storage_write_frames', 'psi_semantics_boundary_access_permissions', 'psi_semantics_boundary_invocations', 'boundary_results', 'psi_semantics_byte_operations', 'psi_semantics_byte_sequence_predicates', 'call_composition_and_layout_target', 'call_composition_views', 'psi_semantics_call_projection', 'callable_envelopes', 'callable_reachable', 'callable_refinement', 'callable_solver', 'callable_values_core_and_validation', 'callable_values_sources', 'callable_values_terminal_projection', 'callable_values_terminal', 'caller_matching', 'calls', 'psi_callables_packages_and_content_verifier', 'closed_conformances', 'psi_closed_predicates', 'closed_reach', 'complete_claims', 'psi_semantics_content_ancestry', 'psi_semantics_content_domain_and_correspondence', 'psi_semantics_content_forwarding_and_shape', 'psi_semantics_content_intervals_and_quotients', 'psi_semantics_content_partition_returns', 'content_quotient_opacity', 'psi_semantics_content_quotient_operations', 'psi_semantics_content_transformations_core', 'control_graph', 'declared_results', 'psi_semantics_default_bindings', 'psi_default_integer_layouts', 'psi_semantics_descriptor_contents', 'psi_descriptor_dataflow_analysis', 'psi_descriptor_dataflow_case_flow_core', 'psi_descriptor_dataflow_case_flow', 'psi_descriptor_dataflow_contents_queries', 'psi_descriptor_dataflow_engine', 'psi_descriptor_dataflow_location_map', 'psi_descriptor_dataflow_prepared_worker', 'psi_descriptor_dataflow_slot_inventory', 'psi_descriptor_dataflow_state_write_frames', 'psi_descriptor_dataflow_states_summaries', 'psi_descriptor_dataflow_storage_resolution', 'psi_descriptor_dataflow_summaries', 'psi_descriptor_dataflow_transfer', 'psi_semantics_descriptor_definitions', 'descriptor_flow_edge', 'descriptor_invocations', 'psi_semantics_descriptor_lifetimes_index', 'psi_semantics_descriptor_lifetimes_transport', 'psi_semantics_descriptor_live_positions', 'psi_semantics_descriptor_loan_choices', 'descriptor_regions', 'psi_semantics_descriptor_residences', 'descriptor_results_core', 'descriptor_source_origins', 'psi_semantics_descriptor_terminal_flow', 'psi_semantics_element_effects', 'psi_semantics_evaluation_scope', 'evidence_calls', 'psi_semantics_fixed_image', 'fixed_index_symmetry', 'inhabitation', 'isolated_requirements', 'leaf_operations', 'loan_choices', 'lock_order_analyzer_calls_cleanup', 'lock_order_analyzer_engine', 'lock_order_analyzer_helpers', 'lock_order_checks', 'lock_order_execution_and_preemption', 'lock_order_orchestration', 'lock_order_transfer', 'lock_order_types', 'psi_semantics_logical_providers', 'membership_analysis', 'membership_contracts', 'membership_inputs', 'psi_semantics_membership_presentations', 'membership_promises', 'membership_state', 'membership_validation', 'psi_semantics_module_analyses', 'native_borrows', 'psi_semantics_nominal_cleanup_and_carriers', 'normal_completion', 'psi_semantics_numeric_primitives', 'psi_semantics_operation_cohorts', 'psi_semantics_operation_rows', 'operational_dependencies', 'owned_shape_transfers', 'psi_semantics_owned_structure_claims', 'psi_ownership_and_sync_verifier', 'psi_semantics_package_construction', 'package_field_paths', 'psi_semantics_package_opening', 'psi_semantics_package_restoration', 'package_returned', 'psi_semantics_package_subjects_and_owned', 'package_substitution', 'package_witnesses', 'packages', 'partial_affine', 'psi_semantics_payload_contracts', 'psi_semantics_payload_entry', 'psi_semantics_payload_history', 'payload_premises', 'payload_reachability', 'psi_semantics_payload_retirement', 'psi_semantics_payload_versions', 'psi_semantics_plain_affine_claims_and_indices', 'plain_affine_fences_permissions', 'plain_affine_liveness_transferred', 'psi_semantics_plain_affine_regions_and_access', 'plain_affine_walk_and_frontiers', 'plain_affine', 'primitive_store_memberships', 'psi_semantics_private_cell_control_and_effects', 'psi_semantics_private_cell_effect_calls_and_guards', 'private_cell_operands_and_sequence', 'psi_semantics_private_cell_waits_and_continuations', 'private_cells_activation_and_scalar_access', 'private_cells_aggregate_and_opaque', 'private_cells_engine', 'private_cells_storage_and_dispatch', 'private_cells_storage_location', 'private_parameters', 'psi_semantics_private_storage_contents_and_views', 'psi_semantics_private_storage_locations_and_lock_checks', 'program_launcher', 'psi_semantics_proof_bearing_scalar', 'psi_semantics_provider_candidates', 'psi_semantics_provider_invocations', 'reference_call_results', 'reference_completion', 'reference_ends', 'reference_loan_sources', 'reference_origins', 'reference_storage_geometry', 'psi_semantics_reference_views', 'representation_geometry', 'psi_semantics_resident_references', 'psi_semantics_returned_addresses', 'run_custody_crashes', 'psi_semantics_scalar_arrays', 'scalar_evaluation_roots', 'psi_semantics_scalar_observations', 'scalar_ordering', 'psi_semantics_scalar_origins', 'psi_semantics_scalar_producers', 'psi_semantics_scalar_qualifications', 'psi_semantics_scalar_requirements', 'psi_semantics_scalar_target_ranges', 'psi_semantics_shared_mutation', 'spin_conditions', 'psi_semantics_spin_observations_and_helpers', 'psi_semantics_spin_orbits_and_subjects', 'psi_semantics_spin_predicates_and_resident_custody', 'spin_trace_and_cycles', 'static_reach', 'psi_semantics_storage_bounds', 'psi_semantics_storage_collections', 'psi_semantics_storage_dependencies', 'psi_semantics_storage_entry', 'storage_regions', 'psi_semantics_structural_effects', 'psi_semantics_structural_projections', 'psi_semantics_structural_qualifications', 'psi_semantics_structural_store', 'psi_semantics_structural_substitution', 'psi_semantics_substitution_clauses', 'psi_semantics_supply_contracts', 'psi_semantics_supply_packages_and_issuance', 'psi_semantics_supply_services_and_package_fields', 'suspension_frontier', 'suspension_loans', 'psi_semantics_sync_component_and_owned_steps', 'psi_semantics_sync_facts_and_async_workers', 'sync_model', 'psi_semantics_sync_progress_and_reachability', 'synchronization', 'synchronous_calls', 'theorem_data_subjects', 'theorems', 'type_graph', 'value_identity', 'terminal_work', 'zeroed_structural',
         'psi_dataflow_and_cells_verifier',
     ),
     'psi_semantics_proofs': ('proof_admission_affine_and_quotient_bounds', 'psi_bounded_affine_bound_mapping', 'bounded_affine_remainder', 'bounded_affine_witness_checking', 'bounded_arithmetic_bitwise_prefix', 'bounded_arithmetic_bounds', 'bounded_arithmetic_multiple_remainder', 'bounded_arithmetic_numerals', 'proof_admission_bounded_denotation_core', 'bounded_bounds_chain', 'bounded_bounds_chain_parse', 'bounded_bounds_correlated_rem', 'bounded_bounds_order_cast', 'bounded_bounds_shift_mul_quot', 'psi_proof_admission', 'bounded_data_subjects_and_theorems', 'bounded_denotation_carriers', 'psi_bounded_elaboration_driver', 'psi_bounded_elaboration_term_cache', 'proof_admission_equality_and_normalization', 'psi_bounded_equality_closed_eval', 'psi_bounded_equality_transport', 'psi_bounded_float_integer_conversion', 'proof_admission_float_rules_and_admission', 'bounded_forbidden_root_chains', 'proof_admission_integer_bounds_and_open_terms', 'psi_bounded_integer_cast_chains', 'proof_admission_integer_order_rules', 'proof_admission_kernel_word_deciders', 'bounded_propositions_booleans', 'psi_bounded_propositions_equality', 'psi_bounded_propositions_float_meaning', 'psi_bounded_propositions_logical', 'proof_admission_shift_and_forbidden_root', 'bounded_source_theories', 'proof_admission_traversal_and_denotation', 'proof_admission_value_equalities', 'bounded_vocabulary_and_bound_rules', 'psi_mathematical_binary_arithmetic_and_whnf', 'psi_mathematical_bitwise_and_binary_bridge', 'psi_mathematical_kernel', 'psi_mathematical_division_and_remainder', 'psi_mathematical_ieee_and_bitwise_arithmetic', 'psi_mathematical_ieee_order_div_sqrt_and_narrow', 'psi_mathematical_integer_arithmetic', 'psi_mathematical_quotient_and_levels',
@@ -1920,7 +1920,6 @@ CLI_DEPENDENCIES = {
     'psi_semantics_sync_progress_and_reachability': (),
     'synchronization': ('sync_model',),
     'synchronous_calls': (),
-    'terminal_flow_storage_and_writes': (),
     'theorem_data_subjects': (),
     'theorems': (),
     'type_graph': (),
@@ -3639,6 +3638,7 @@ CLI_DEPENDENCIES = {
     'selected_aegraph_dp_extract': ('wire', 'compiler_foundation'),
     'selected_aegraph_egraph': ('compiler_checked_output',),
     'selected_instructions_to_bound_framed_machine': (
+        'wire',
         'bound_framed_machine',
         'native_selected_instructions',
         'backend_target',
@@ -3940,7 +3940,72 @@ def product_role(role):
     return 0 if role == 3 else role
 
 
-def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, target='hosted'):
+def alpha_request(packages, dependencies, sources, builds):
+    """Project the captured files into OCREQ, before closed-set arena encoding."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'conformance'))
+    try:
+        from vectors import (OCREQ_SUBJECT_LIMIT, blake3_package_key, ocreq_multi_package_request)
+    finally:
+        sys.path.pop(0)
+
+    if len(packages) > 2048 or len(dependencies) > 8192 or len(sources) + len(builds) > 8192:
+        raise ValueError('Alpha request inventory exceeds capacity')
+    snapshots = [{} for _ in packages]
+    total = 0
+    for owner, path, data in sources + builds:
+        total += len(data)
+        if total > OCREQ_SUBJECT_LIMIT:
+            raise ValueError('Alpha source content exceeds subject capacity')
+        relative = PurePosixPath(path)
+        if relative.is_absolute() or '..' in relative.parts or not relative.name:
+            raise ValueError('invalid Alpha snapshot path')
+        rows = snapshots[owner]
+        for parent in relative.parents:
+            if parent != PurePosixPath('.'):
+                key = parent.as_posix().encode()
+                if rows.setdefault(key, None) is not None:
+                    raise ValueError('file used as snapshot directory')
+        key = relative.as_posix().encode()
+        if key in rows:
+            raise ValueError('duplicate Alpha snapshot path')
+        rows[key] = data
+
+    # Bind the workspace and core to the captured bytes, independently of
+    # checkout location. Build selection stays with the receiving compiler.
+    identities = []
+    for rows in snapshots:
+        state = hashlib.sha256()
+        for path, data in sorted(rows.items()):
+            state.update(struct.pack('<I', len(path)) + path)
+            state.update(b'D' if data is None else b'F' + hashlib.sha256(data).digest())
+        identities.append(state.digest())
+    workspace = hashlib.sha256(b''.join(identities)).digest()
+    core, = [index for index, (_, _, role) in enumerate(packages) if role == 1]
+    default = hashlib.sha256(snapshots[core][b'defaults/build.omg']).digest()
+    ordered = []
+    for index, (name, directory, _) in enumerate(packages):
+        member = directory.encode()
+        lineage = b'\x03' + workspace + struct.pack('<I', len(member)) + member
+        rows = snapshots[index]
+        package = dict(name=name.encode(), lineage_payload=lineage, member=member,
+                       revision=workspace, tree=identities[index], content=identities[index],
+                       core=identities[core], default=default, build=1 if b'build.omg' in rows else 2,
+                       role=2 if index == 0 else 1,
+                       snapshots=[(1, path, None) if data is None else (2, path, (0, data))
+                                  for path, data in sorted(rows.items())])
+        ordered.append((blake3_package_key(name.encode(), lineage), index, package))
+    ordered.sort()
+    indices = {original: index for index, (_, original, _) in enumerate(ordered)}
+    edges = sorted((indices[owner], 1, alias.encode(), indices[target])
+                   for owner, target, alias in dependencies)
+    wire, _ = ocreq_multi_package_request([package for _, _, package in ordered], edges, indices[0])
+    return wire
+
+
+def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, target='hosted', ocreq=False):
+    if ocreq and (not with_build_sources or target != 'alpha_bootstrap'):
+        raise ValueError('OCREQ requires the Alpha capture including Build sources')
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
     package_specs, dependency_edges = package_graph(snapshot=snapshot, revision=revision)
@@ -3987,6 +4052,13 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, ta
             if source is None:
                 raise ValueError('package has neither its own Build nor a captured core default')
             build_entries.append((requester, source))
+    if ocreq:
+        relative_sources = [(owner, PurePosixPath(path).relative_to(package_specs[owner][1]).as_posix(), data)
+                            for owner, path, data in sources]
+        wire = alpha_request(package_specs, dependency_edges, relative_sources, build_sources)
+        return wire, {'contract': 'OCREQ V1 Alpha capture', 'input_sha256': digest(wire),
+                      'input_bytes': len(wire), 'source_bytes': sum(len(data) for _, _, data in sources),
+                      'source_count': len(sources), 'build_count': len(build_sources)}
     wire, packages, edges, units, build_rows = _encode(
         [(name, role) for name, _, role in package_specs], dependency_edges,
         [(package, data) for package, _, data in sources], entry_unit, ENTRY_NAME,
@@ -4067,6 +4139,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, default=ROOT / 'build/omega-construction/input.bin')
     source = parser.add_mutually_exclusive_group()
+    source.add_argument('--ocreq', action='store_true',
+                        help='capture the Alpha OCREQ V1 request including authored Build sources')
     source.add_argument('--with-build-sources', action='store_true',
                         help='include package-owned Build sources and entry selections in a closed-set v2 input')
     source.add_argument('--prepared-revision', metavar='COMMIT',
@@ -4076,6 +4150,8 @@ def main():
     parser.add_argument('--output', type=Path, default=ROOT / 'build/omega-construction/omega.tape')
     args = parser.parse_args()
     producer = args.epsilon_compiler
+    if args.ocreq and producer is not None:
+        parser.error('--epsilon-compiler consumes closed-set packets, use the fixed-point gate for OCREQ')
     if producer is not None:
         paths = [args.input, args.input.with_suffix('.json'), args.input.with_suffix('.result.json'),
                  producer, args.output]
@@ -4084,7 +4160,7 @@ def main():
     manifest_path = args.input.with_suffix('.json')
     prepared = args.prepared_revision is not None
     try:
-        wire, manifest = compiler_input(with_build_sources=prepared or args.with_build_sources,
+        wire, manifest = compiler_input(with_build_sources=prepared or args.with_build_sources or args.ocreq, ocreq=args.ocreq,
                                         revision=args.prepared_revision, target='alpha_bootstrap')
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
@@ -4104,6 +4180,9 @@ def main():
         args.input.parent.mkdir(parents=True, exist_ok=True)
         args.input.write_bytes(wire)
         manifest_path.write_text(manifest_text)
+    if args.ocreq:
+        print(f'Alpha OCREQ: {len(wire)} bytes sha256={manifest["input_sha256"]}')
+        return 0
     print(f'compiler closure: {len(manifest["units"])} units, {manifest["source_bytes"]} source bytes; entry {manifest["units"][manifest["entry_unit"]]["path"]}::{ENTRY_NAME.decode()}')
     print(f'input: {args.input} sha256={manifest["input_sha256"]}')
     if producer is None:

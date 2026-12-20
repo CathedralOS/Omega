@@ -35,6 +35,8 @@ struct PeView<'a> {
     bytes: &'a [u8],
     machine: u16,
     optional_header: usize, // File offset of the PE32+ optional header.
+    optional_size: usize,
+    number_of_rva_and_sizes: u32,
     sections: Vec<(u32, u32, usize, usize)>, // `(virtual_address, virtual_size, raw_pointer, raw_size)` per section.
 }
 
@@ -58,9 +60,20 @@ impl<'a> PeView<'a> {
             usize::from(u16_at(pe.checked_add(20).ok_or_else(|| {
                 "PE optional header size offset overflows".to_owned()
             })?)?);
+        if optional_size < 112 {
+            return Err("PE optional header is smaller than PE32+ header".into());
+        }
         let optional_header = pe
             .checked_add(24)
             .ok_or_else(|| "PE optional header offset overflows".to_owned())?;
+        if u16_at(optional_header)? != 0x020b {
+            return Err("image optional header is not PE32+".into());
+        }
+        let number_of_rva_and_sizes = u32_at(
+            optional_header
+                .checked_add(108)
+                .ok_or_else(|| "PE NumberOfRvaAndSizes offset overflows".to_owned())?,
+        )?;
         let section_table = optional_header
             .checked_add(optional_size)
             .ok_or_else(|| "PE section table offset overflows".to_owned())?;
@@ -105,11 +118,30 @@ impl<'a> PeView<'a> {
             bytes,
             machine,
             optional_header,
+            optional_size,
+            number_of_rva_and_sizes,
             sections,
         })
     }
 
     fn directory(&self, index: usize) -> Result<(u32, u32), String> {
+        if index >= self.number_of_rva_and_sizes as usize {
+            return Err(format!(
+                "PE optional header omits data directory {index} (NumberOfRvaAndSizes = {})",
+                self.number_of_rva_and_sizes
+            ));
+        }
+        let directory_end = index
+            .checked_add(1)
+            .and_then(|next| next.checked_mul(8))
+            .and_then(|bytes| 112usize.checked_add(bytes))
+            .ok_or_else(|| "PE data directory offset overflows".to_owned())?;
+        if directory_end > self.optional_size {
+            return Err(format!(
+                "PE optional header size {} does not contain data directory {index}",
+                self.optional_size
+            ));
+        }
         let entry = index
             .checked_mul(8)
             .and_then(|delta| self.optional_header.checked_add(112)?.checked_add(delta))
@@ -196,6 +228,7 @@ fn sorted_rows(
 fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>, String> {
     let mut frames: Vec<PeFunctionFrame> = Vec::with_capacity((size / 12) as usize);
     let mut previous_end = 0;
+    let mut previous_row: Option<(u32, u32, u32)> = None;
     for (row, begin) in sorted_rows(pe, rva, size, 12)? {
         let end_rva = row
             .checked_add(4)
@@ -218,12 +251,17 @@ fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>
                 saved: decoded.saved,
                 epilogue_offsets: Vec::new(),
             }),
-            Some((parent_begin, parent_end)) => {
-                // A chained row continues the function its parent ends.
+            Some((parent_begin, parent_end, parent_info)) => {
+                // A chained row continues the exact immediately preceding
+                // RUNTIME_FUNCTION row of the same function.
                 let function = frames
                     .last_mut()
-                    .filter(|function| function.end_rva == parent_end && parent_end == begin)
-                    .filter(|function| function.begin_rva <= parent_begin)
+                    .filter(|function| {
+                        previous_row == Some((parent_begin, parent_end, parent_info))
+                            && function.end_rva == parent_end
+                            && parent_end == begin
+                            && function.begin_rva <= parent_begin
+                    })
                     .ok_or_else(|| {
                         format!("x64 chained row at {begin:#x} has no adjacent parent")
                     })?;
@@ -242,6 +280,7 @@ fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>
                 function.saved.extend(decoded.saved);
             }
         }
+        previous_row = Some((begin, end, info));
     }
     for frame in &mut frames {
         if sort_and_has_duplicate_register(&mut frame.saved) {
@@ -278,7 +317,7 @@ fn sort_and_has_duplicate_register(saved: &mut [(MachineRegister, u64)]) -> bool
 struct X64Info {
     frame_bytes: u64,
     saved: Vec<(MachineRegister, u64)>,
-    parent: Option<(u32, u32)>,
+    parent: Option<(u32, u32, u32)>,
 }
 
 fn decode_x64_info(pe: &PeView<'_>, info: u32) -> Result<X64Info, String> {
@@ -378,7 +417,7 @@ fn decode_x64_info(pe: &PeView<'_>, info: u32) -> Result<X64Info, String> {
                 .checked_add(4)
                 .ok_or_else(|| format!("x64 chained UNWIND_INFO at {info:#x} overflows RVA"))?,
         )?;
-        let _parent_info = pe.u32_at(
+        let parent_info = pe.u32_at(
             parent_offset
                 .checked_add(8)
                 .ok_or_else(|| format!("x64 chained UNWIND_INFO at {info:#x} overflows RVA"))?,
@@ -388,7 +427,7 @@ fn decode_x64_info(pe: &PeView<'_>, info: u32) -> Result<X64Info, String> {
                 "x64 chained UNWIND_INFO at {info:#x} has invalid parent range {parent_begin:#x}..{parent_end:#x}"
             ));
         }
-        Some((parent_begin, parent_end))
+        Some((parent_begin, parent_end, parent_info))
     } else {
         None
     };

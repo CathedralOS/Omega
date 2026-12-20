@@ -444,9 +444,9 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
 
     machine check_subject_extent() {
         let subject_length: i32 = self.envelope.subject_end - self.envelope.subject_start;
-        transition subject_length <= 134217728 {
+        transition subject_length <= 201326592 {
             true -> check_invocation_extent()
-            _ -> refuse_extent(1, 8, 134217728, subject_length)
+            _ -> refuse_extent(1, 8, 201326592, subject_length)
         }
     }
 

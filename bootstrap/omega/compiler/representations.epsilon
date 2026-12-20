@@ -53,9 +53,8 @@ data OmegaRequestEnvelope {
     invocation_end: i32;
 }
 
-// A request-local index over the immutable subject. The largest adapter
-// stages 131072 bytes. Each named row needs at least 78 bytes and only
-// the final root can omit its named identity.
+// The package count is checked independently of the request byte budget
+// before indexing the 2048 owner rows.
 data OmegaRequestOwner {
     key_start: i32;
     key_end: i32;

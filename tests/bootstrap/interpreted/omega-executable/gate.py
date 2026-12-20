@@ -5,8 +5,8 @@
 ENTRY_IDENTITIES = {
     "main.epsilon": (1769,
                      "bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f"),
-    "main_ocreq.epsilon": (10289,
-                           "e141de6ebd1529705d49510c5a6b0465378f7c8ee2bd3425563250d198130aac"),
+    "main_ocreq.epsilon": (10438,
+                           "406eb6c577aa96602397b831ca8d963a7211b36061e80a8de857ead990fd2ed6"),
     "matrix/controls.epsilon": (3561,
                            "34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8"),
     "matrix/controls_b.epsilon": (3415,
@@ -47,24 +47,29 @@ from gate_lib import (env_seconds, evaluate, require_identity,  # noqa: E402
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "conformance"))
-from vectors import _ocreq, ocreq_request
+from vectors import OCREQ_SUBJECT_LIMIT, OCREQ_INVOCATION_LIMIT, alpha_invocation, ocreq_request
 
 
 def fixed_point_request(path, expected_digest):
-    # The bound main_ocreq.epsilon entry retains at most 131072 bytes.
+    # Check both extents before allocating or hashing the body. Probe for
+    # trailing data even when the declared frame fills both provisions.
     with path.open("rb") as stream:
-        request = stream.read(131072 + 1)
-    if len(request) > 131072:
-        raise SystemExit("Compiler request exceeds main_ocreq.epsilon capacity (131072 bytes)")
+        header = stream.read(16)
+        if len(header) != 16 or header[:8] != b"OCREQ\x01\x00\x00":
+            raise SystemExit("Expected OCREQ V1 header")
+        subject_size, invocation_size = struct.unpack_from("<II", header, 8)
+        if subject_size > OCREQ_SUBJECT_LIMIT or invocation_size > OCREQ_INVOCATION_LIMIT:
+            raise SystemExit("Compiler request exceeds section capacity")
+        size = subject_size + invocation_size
+        body = stream.read(size + 1)
+        if len(body) != size:
+            raise SystemExit("Truncated compiler request or trailing bytes")
+    subject = memoryview(body)[:subject_size]
+    if body[subject_size:] != alpha_invocation(subject):
+        raise SystemExit("Expected canonical Alpha OCREQ V1 request")
+    request = header + body
     if hashlib.sha256(request).hexdigest() != expected_digest:
         raise SystemExit("Compiler request SHA-256 differs from the supplied pin")
-    if len(request) < 16:
-        raise SystemExit("Truncated compiler request")
-    subject_size = struct.unpack_from("<I", request, 8)[0]
-    # Reframe the exact subject to check the product, target, empty admissions,
-    # lengths and BLAKE3 commitment. D owns subject admission.
-    if request != _ocreq(request[16:16 + subject_size]):
-        raise SystemExit("Expected canonical Alpha OCREQ V1 request")
     return request
 
 

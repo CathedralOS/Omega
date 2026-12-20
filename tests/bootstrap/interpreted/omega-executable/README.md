@@ -172,7 +172,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 10,289 | `e141de6ebd1529705d49510c5a6b0465378f7c8ee2bd3425563250d198130aac` |
+| `main_ocreq.epsilon` | 10,438 | `406eb6c577aa96602397b831ca8d963a7211b36061e80a8de857ead990fd2ed6` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
@@ -265,13 +265,25 @@ bytes does the gate publish `fixed-point/` with `compiler.ocreq`,
 `omega0_compiler_bytecode.tape`, `omega_compiler_bytecode.tape`, and
 `manifest.json`. A previous bundle prevents a rerun in that directory.
 
-This check measures reproducibility for the supplied subject. The caller
-must establish that the subject is the intended compiler closure. The
-[closed-set packet](../../independent/WHOLE_REQUEST.md) is a different
-format. The current [D entry](../../conformance/omega/main_ocreq.epsilon)
-accepts at most 131072 bytes and selects default Builds and `main`.
-The [Alpha entry](../../../../source/application/execution/alpha_entry/alpha_entry.omg)
-stages 65536 request bytes and 64 files. The full compiler requires authored
-Builds, `entry_start`, and larger inputs. Product admission, shared product
-tests and blank-host reconstruction remain open in
+To frame the working compiler capture for this gate, run
+
+```sh
+python3 tests/bootstrap/independent/construct.py --ocreq --input build/compiler.ocreq
+```
+
+Supply the printed SHA-256 and request path together. This mode encodes the
+captured files and authored Builds directly as OCREQ V1. The default
+[closed-set packet](../../independent/WHOLE_REQUEST.md) remains specific to
+its own constructor. The capture uses content-derived workspace identities
+and the explicit Product graph. It does not establish acquisition provenance
+or execute Builds. The optional Python `blake3` module speeds large commitments.
+
+[D](../../conformance/omega/main_ocreq.epsilon) and the
+[Alpha entry](../../../../source/application/execution/alpha_entry/alpha_entry.omg)
+allow a 192 MiB subject and 1 MiB invocation plus the 16-byte header.
+Alpha indexes up to 8,192 files and 8,192 Product edges. These provisions
+cover framing only. The enclosing evaluator has its own input and heap
+limits. D still selects default Builds and `main`. The compiler requires
+authored Builds and `entry_start`. Product admission, shared product tests
+and blank-host reconstruction remain open in
 [TASKS_BOOTSTRAP.md](../../../../TASKS_BOOTSTRAP.md).

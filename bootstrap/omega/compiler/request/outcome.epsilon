@@ -69,7 +69,7 @@ machine omega_compiler_resource_space(code: i32) -> i32 {
 // provisions no capacity for the family, and 0 also marks an unassigned code.
 machine omega_compiler_resource_limit(code: i32) -> i32 {
     transition code {
-        1 -> 134217728
+        1 -> 201326592
         2 -> 1048576
         3 -> 4096
         4 -> 4096
@@ -94,7 +94,7 @@ machine omega_compiler_resource_limit(code: i32) -> i32 {
         23 -> 0
         24 -> 0
         25 -> 0
-        26 -> 65536
+        26 -> 202375184
         27 -> 128
         28 -> 65536
         29 -> 4096
