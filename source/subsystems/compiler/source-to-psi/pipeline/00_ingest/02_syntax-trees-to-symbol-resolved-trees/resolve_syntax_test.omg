@@ -161,6 +161,31 @@ public machine test_named_openings_bind_only_in_their_own_scope_and_witness_slot
     require_ok(|resolver|::lookup_lexical(@resolved, root, name, |resolver|::NS_TYPE) == 0);
 }
 
+public machine test_import_aliases_keep_the_importer_and_registration_order()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let sparse: u64 = |rside|::MAX_IMPORTED_FILES + 7;
+    resolved.file_aliases[0] = |rside|::FileAlias { importer: sparse, name: 1, scope: 9, .. };
+    resolved.file_aliases[1] = |rside|::FileAlias { importer: 7, name: 2, scope: 6, .. };
+    resolved.file_aliases[2] = |rside|::FileAlias { importer: 3, name: 1, scope: 8, .. };
+    resolved.file_aliases[3] = |rside|::FileAlias { importer: 7, name: 1, scope: 4, .. };
+    resolved.file_alias_count = 4;
+    require_ok(|declarations|::imported_scope(@resolved, 7, 1, 0).scope == 4);
+    // Declaration insertion synchronizes the index after import registration.
+    require_ok(|rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, 0, 0, false, 0, 0, 0) != 0);
+    require_ok(|declarations|::imported_scope(@resolved, 7, 1, 0).scope == 4);
+    require_ok(|declarations|::imported_scope(@resolved, sparse, 1, 0).scope == 9);
+    require_ok(|declarations|::imported_scope(@resolved, sparse, 2, 0).scope == 0);
+    require_ok(|declarations|::imported_scope(@resolved, 7, 2, 2).scope == 0);
+    resolved.file_alias_count = 3;
+    require_ok(|declarations|::imported_scope(@resolved, 7, 1, 0).scope == 0);
+    |rside|::sync_symbol_index(@mutable resolved);
+    require_ok(|declarations|::imported_scope(@resolved, 7, 1, 0).scope == 0);
+    require_ok(|declarations|::imported_scope(@resolved, 7, 2, 0).scope == 6);
+}
+
 public machine test_qualified_types_and_applied_cases_use_the_importers_file()
     satisfies ResolveSyntaxTests::run
     crashes? Trap {

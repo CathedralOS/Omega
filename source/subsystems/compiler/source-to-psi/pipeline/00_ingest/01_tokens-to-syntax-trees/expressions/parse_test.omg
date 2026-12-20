@@ -1,5 +1,6 @@
 use context.omg as ctx;
 use expressions.omg as ep;
+use operators/operators.omg;
 use operators/postfix.omg;
 use parse.omg;
 use primary/struct_literals.omg as constructors;
@@ -736,4 +737,35 @@ public machine test_wired_all_expressions_entrypoints()
     // patterns/row_publication.omg through facade (valid move + fail-closed invalid)
     check(|ep|::row_publication_placement(8u64, 1u64, 3u64, 0u64, 0u64) in |row_pub|::Placement::Move);
     check(|ep|::row_publication_placement(4u64, 0u64, 5u64, 0u64, 0u64) in |row_pub|::Placement::Invalid);
+}
+
+machine test_operator_lookahead_keeps_delimiters_and_only_joins_adjacent_angles()
+    satisfies ExpressionListTests::run
+    crashes? Trap {
+    // ", > >>% >"
+    mutable stream: |tokens|::CompactTokenStream;
+    let greater: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
+    |tokens|::stream_init(@mutable stream, 9);
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COMMA, 0));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 1));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 2));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 3));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 4));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 5));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PERCENT, 6));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 7));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 8));
+    |tokens|::stream_finish(@mutable stream);
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 7);
+    let separator: |operators|::Operator = |operators|::next_operator(@stream, start);
+    check(separator.infix.precedence == 0 && separator.rest.pos == start.pos);
+    let comparison: |operators|::Operator = |operators|::next_operator(@stream, |input|::cursor_advance(@stream, start));
+    check(comparison.infix.operator in |values|::BinaryOperator::Greater && comparison.rest.pos == 4);
+    let shift: |operators|::Operator = |operators|::next_operator(@stream, comparison.rest);
+    check(shift.infix.operator in |values|::BinaryOperator::ShiftRight && shift.rest.pos == 8);
+    check(shift.span.source_id == 7 && shift.span.span.start == 4 && shift.span.span.end == 6 && shift.spelling_end == 7);
+    mutable bounded: |input|::ParserCursor = comparison.rest;
+    bounded.end = 5;
+    let closing: |operators|::Operator = |operators|::next_operator(@stream, bounded);
+    check(closing.infix.operator in |values|::BinaryOperator::Greater && closing.rest.pos == 5);
 }

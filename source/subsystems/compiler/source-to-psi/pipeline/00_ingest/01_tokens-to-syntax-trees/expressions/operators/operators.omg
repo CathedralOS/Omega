@@ -42,9 +42,17 @@ public machine is_arithmetic(
 public machine is_arithmetic_punctuation(
     code: u8
 ) -> bool {
-    match |tokens|::compact_decode(code) {
-        |tokens|::TokenKind::Punctuation { punctuation } -> is_arithmetic(lookup(punctuation)),
-        _ -> false
+    is_arithmetic(infix_for_code(code))
+}
+
+machine infix_for_code(
+    code: u8
+) -> Infix {
+    // The punctuation suffix starting at comma contains only delimiters,
+    // brackets and non-infix markers. Skip the operator dispatch for it.
+    match code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA {
+        true -> lookup(code - |tokens|::PUNCT_BASE),
+        false -> Infix { .. }
     }
 }
 
@@ -150,52 +158,68 @@ public machine next_operator(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> Operator {
-    transition |tokens|::compact_decode(|input|::cursor_code(stream, cursor)) {
-        |tokens|::TokenKind::Punctuation { punctuation } -> {
+    // Delimiters end the chain. Leave their spans and trailing trivia to
+    // the parser that consumes them.
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let candidate: Infix = infix_for_code(code);
+    transition candidate.precedence == 0 {
+        true -> Operator { rest: cursor, .. },
+        false -> {
             let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            let second: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
             let span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u64,
                 span: |rel|::SyntaxSpan { start: first.start as u64, end: first.end as u64 }
             };
-            transition punctuation == |punct|::PUNCT_GREATER && |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER
-                    && first.end == second.start {
-                false -> Operator {
-                        infix: lookup(punctuation),
-                        span: span,
-                        spelling_end: first.end as u64,
-                        rest: after
-                    },
+            let single: Operator = Operator {
+                infix: candidate,
+                span: span,
+                spelling_end: first.end as u64,
+                rest: after
+            };
+            let greater: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
+            transition code == greater && |input|::cursor_code(stream, after) == greater {
+                false -> single,
                 true -> {
-                    let tail: |input|::ParserCursor = |input|::cursor_advance(stream, after);
-                    let suffix: |tokens|::TokenSpan = |tokens|::stream_span(stream, tail.pos);
-                    let code: u8 = |input|::cursor_code(stream, tail);
-                    let policy: u8 = match {
-                        suffix.start != second.end -> |domain|::ARITH_EXACT,
-                        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> |domain|::ARITH_WRAPPING,
-                        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE -> |domain|::ARITH_SATURATING,
-                        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION -> |domain|::ARITH_TRAPPING,
-                        _ -> |domain|::ARITH_EXACT
-                    };
-                    let rest: |input|::ParserCursor = match policy == |domain|::ARITH_EXACT {
-                        true -> tail,
-                        false -> |input|::cursor_advance(stream, tail)
-                    };
-                    mutable location: |rel|::SyntaxSourceSpan = span;
-                    location.span.end = second.end as u64;
-                    Operator {
-                        infix: infix(|values|::BinaryOperator::ShiftRight, SHIFT, policy),
-                        span: location,
-                        spelling_end: match policy == |domain|::ARITH_EXACT {
-                            true -> second.end as u64,
-                            false -> suffix.end as u64
-                        },
-                        rest: rest
+                    let second: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
+                    transition first.end == second.start {
+                        false -> single,
+                        true -> right_shift(stream, span, second.end, |input|::cursor_advance(stream, after))
                     }
                 }
             }
+        }
+    }
+}
+
+machine right_shift(
+    stream: @|tokens|::CompactTokenStream,
+    first: |rel|::SyntaxSourceSpan,
+    end: u32,
+    tail: |input|::ParserCursor
+) -> Operator {
+    let suffix: |tokens|::TokenSpan = |tokens|::stream_span(stream, tail.pos);
+    let code: u8 = |input|::cursor_code(stream, tail);
+    let policy: u8 = match {
+        suffix.start != end -> |domain|::ARITH_EXACT,
+        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> |domain|::ARITH_WRAPPING,
+        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE -> |domain|::ARITH_SATURATING,
+        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION -> |domain|::ARITH_TRAPPING,
+        _ -> |domain|::ARITH_EXACT
+    };
+    let rest: |input|::ParserCursor = match policy == |domain|::ARITH_EXACT {
+        true -> tail,
+        false -> |input|::cursor_advance(stream, tail)
+    };
+    mutable location: |rel|::SyntaxSourceSpan = first;
+    location.span.end = end as u64;
+    Operator {
+        infix: infix(|values|::BinaryOperator::ShiftRight, SHIFT, policy),
+        span: location,
+        spelling_end: match policy == |domain|::ARITH_EXACT {
+            true -> end as u64,
+            false -> suffix.end as u64
         },
-        _ -> Operator { rest: cursor, .. }
+        rest: rest
     }
 }
