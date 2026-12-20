@@ -94,7 +94,9 @@ machine set_slot(
 
 machine nonzero_len(
     cur_len: u64
-) -> u64 {
+) -> u64
+    requires cur_len <= MAX_FRAMES
+    ensures result <= MAX_FRAMES {
     transition (cur_len == 0u64) {
         true -> 1u64,
         false -> cur_len
@@ -113,25 +115,36 @@ public machine push_frame(
         true -> st,
         false -> {
             let init_len: u64 = nonzero_len(cur_len);
-            transition (cur >= init_len) {
+            transition (cur >= init_len || st.slots[cur].has_saved) {
                 true -> st,
                 false -> {
-                    let saved_cur: FrameSlot = FrameSlot {
-                        caller: st.slots[cur].caller,
-                        has_saved: true,
-                        saved_tag: caller_tag
-                    };
-                    let slots1: [FrameSlot; 8] = set_slot(st.slots, cur, saved_cur);
-                    let next_slot: FrameSlot = FrameSlot { caller: cur, has_saved: false, saved_tag: 0u64 };
                     let vac: u64 = st.vacant;
-                    transition (vac < MAX_FRAMES) {
+                    transition (vac != NO_SLOT) {
                         true -> {
-                            transition (vac >= init_len || vac == cur) {
+                            transition (vac >= MAX_FRAMES || vac >= init_len || st.slots[vac].has_saved || chain_contains_loop(
+                                    st.slots,
+                                    init_len,
+                                    cur,
+                                    vac,
+                                    MAX_FRAMES
+                                )) {
                                 true -> st,
                                 false -> {
-                                    let next_vac: u64 = slots1[vac].caller;
-                                    let slots2: [FrameSlot; 8] = set_slot(slots1, vac, next_slot);
-                                    FrameStore { len: init_len, current: vac, vacant: next_vac, slots: slots2 }
+                                    let next_vac: u64 = st.slots[vac].caller;
+                                    transition (next_vac != NO_SLOT && (next_vac >= init_len || next_vac == vac || next_vac == cur)) {
+                                        true -> st,
+                                        false -> {
+                                            let saved_cur: FrameSlot = FrameSlot {
+                                                caller: st.slots[cur].caller,
+                                                has_saved: true,
+                                                saved_tag: caller_tag
+                                            };
+                                            let slots1: [FrameSlot; 8] = set_slot(st.slots, cur, saved_cur);
+                                            let next_slot: FrameSlot = FrameSlot { caller: cur, has_saved: false, saved_tag: 0u64 };
+                                            let slots2: [FrameSlot; 8] = set_slot(slots1, vac, next_slot);
+                                            FrameStore { len: init_len, current: vac, vacant: next_vac, slots: slots2 }
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -139,6 +152,13 @@ public machine push_frame(
                             transition (init_len >= MAX_FRAMES) {
                                 true -> st,
                                 false -> {
+                                    let saved_cur: FrameSlot = FrameSlot {
+                                        caller: st.slots[cur].caller,
+                                        has_saved: true,
+                                        saved_tag: caller_tag
+                                    };
+                                    let slots1: [FrameSlot; 8] = set_slot(st.slots, cur, saved_cur);
+                                    let next_slot: FrameSlot = FrameSlot { caller: cur, has_saved: false, saved_tag: 0u64 };
                                     let slots2: [FrameSlot; 8] = set_slot(slots1, init_len, next_slot);
                                     FrameStore {
                                         len: init_len + 1u64,
@@ -166,7 +186,8 @@ public machine pop_frame(
         true -> PopResult { ok: false, saved_tag: 0u64, store: st },
         false -> {
             let caller: u64 = st.slots[cur].caller;
-            transition (caller >= len) {
+            let vacant_bad: bool = st.vacant != NO_SLOT && (st.vacant >= len || st.vacant == cur || st.vacant == caller);
+            transition (caller >= len || caller == cur || st.slots[cur].has_saved || vacant_bad) {
                 true -> PopResult { ok: false, saved_tag: 0u64, store: st },
                 false -> {
                     let cslot: FrameSlot = st.slots[caller];
@@ -210,6 +231,32 @@ machine chain_contains_loop(
     }
 }
 
+machine chain_prefix_contains_loop(
+    slots: [FrameSlot; 8],
+    len: u64,
+    cursor: u64,
+    stop_at: u64,
+    target: u64,
+    fuel: u64
+) -> bool
+    requires len <= MAX_FRAMES
+    terminates by fuel {
+    transition (fuel == 0u64 || cursor >= len) {
+        true -> false,
+        false -> {
+            transition (cursor == target) {
+                true -> true,
+                false -> {
+                    transition (cursor == stop_at) {
+                        true -> false,
+                        false -> chain_prefix_contains_loop(slots, len, slots[cursor].caller, stop_at, target, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `Frames::park`: detaches active chain `[root..=current]` without relocating slots.
 public machine park_frames(
     st: FrameStore,
@@ -227,7 +274,8 @@ public machine park_frames(
             },
         false -> {
             let caller: u64 = st.slots[root].caller;
-            transition (caller >= len || !chain_contains_loop(st.slots, len, cur, root, MAX_FRAMES)) {
+            transition (st.slots[cur].has_saved || caller >= len || caller == root || !chain_contains_loop(st.slots, len, cur, root, MAX_FRAMES)
+                    || chain_prefix_contains_loop(st.slots, len, cur, root, caller, MAX_FRAMES)) {
                 true -> ParkResult {
                         ok: false,
                         outer_tag: 0u64,
@@ -286,8 +334,15 @@ public machine enter_parked_frames(
         false -> {
             let rslot: FrameSlot = st.slots[root];
             let lslot: FrameSlot = st.slots[leaf];
-            let chain_ok: bool = chain_contains_loop(st.slots, len, leaf, root, MAX_FRAMES) && !chain_contains_loop(st.slots, len, leaf, cur, MAX_FRAMES)
-                && !chain_contains_loop(st.slots, len, cur, root, MAX_FRAMES) && !chain_contains_loop(st.slots, len, cur, leaf, MAX_FRAMES);
+            let vacant_ok: bool = st.vacant == NO_SLOT || (st.vacant < len && !chain_contains_loop(st.slots, len, st.vacant, root, MAX_FRAMES)
+                && !chain_contains_loop(st.slots, len, st.vacant, leaf, MAX_FRAMES));
+            let chain_ok: bool = !st.slots[cur].has_saved && vacant_ok && chain_contains_loop(st.slots, len, leaf, root, MAX_FRAMES) && !chain_contains_loop(
+                st.slots,
+                len,
+                leaf,
+                cur,
+                MAX_FRAMES
+            ) && !chain_contains_loop(st.slots, len, cur, root, MAX_FRAMES) && !chain_contains_loop(st.slots, len, cur, leaf, MAX_FRAMES);
             transition (rslot.caller != NO_SLOT || !lslot.has_saved || !chain_ok) {
                 true -> PopResult { ok: false, saved_tag: 0u64, store: st },
                 false -> {
@@ -393,26 +448,37 @@ public machine push_frame_slice(
                 true -> 1u64,
                 false -> current_len
             };
-            transition (current_slot >= init_len) {
+            transition (current_slot >= init_len || slots[current_slot].has_saved) {
                 true -> PushSliceResult { ok: false, state: state },
                 false -> {
                     let vacant_slot: u64 = state.vacant;
-                    transition (vacant_slot < slots.length) {
+                    transition (vacant_slot != NO_FRAME_SLOT) {
                         true -> {
-                            transition (vacant_slot >= init_len || vacant_slot == current_slot) {
+                            transition (vacant_slot >= init_len || slots[vacant_slot].has_saved || chain_contains_slice_loop(
+                                    @slots[..],
+                                    init_len,
+                                    current_slot,
+                                    vacant_slot,
+                                    init_len
+                                )) {
                                 true -> PushSliceResult { ok: false, state: state },
                                 false -> {
-                                    let saved_current: FrameSlot = FrameSlot {
-                                        caller: slots[current_slot].caller,
-                                        has_saved: true,
-                                        saved_tag: caller_tag
-                                    };
                                     let next_vacant: u64 = slots[vacant_slot].caller;
-                                    slots[current_slot] = saved_current;
-                                    slots[vacant_slot] = FrameSlot { caller: current_slot, has_saved: false, saved_tag: 0u64 };
-                                    PushSliceResult {
-                                        ok: true,
-                                        state: FrameStoreState { len: init_len, current: vacant_slot, vacant: next_vacant }
+                                    transition (next_vacant != NO_FRAME_SLOT && (next_vacant >= init_len || next_vacant == vacant_slot || next_vacant == current_slot)) {
+                                        true -> PushSliceResult { ok: false, state: state },
+                                        false -> {
+                                            let saved_current: FrameSlot = FrameSlot {
+                                                caller: slots[current_slot].caller,
+                                                has_saved: true,
+                                                saved_tag: caller_tag
+                                            };
+                                            slots[current_slot] = saved_current;
+                                            slots[vacant_slot] = FrameSlot { caller: current_slot, has_saved: false, saved_tag: 0u64 };
+                                            PushSliceResult {
+                                                ok: true,
+                                                state: FrameStoreState { len: init_len, current: vacant_slot, vacant: next_vacant }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -456,7 +522,8 @@ public machine pop_frame_slice(
         true -> PopSliceResult { ok: false, saved_tag: 0u64, state: state },
         false -> {
             let caller_slot: u64 = slots[current_slot].caller;
-            transition (caller_slot >= active_len) {
+            let vacant_bad: bool = state.vacant != NO_FRAME_SLOT && (state.vacant >= active_len || state.vacant == current_slot || state.vacant == caller_slot);
+            transition (caller_slot >= active_len || caller_slot == current_slot || slots[current_slot].has_saved || vacant_bad) {
                 true -> PopSliceResult { ok: false, saved_tag: 0u64, state: state },
                 false -> {
                     let caller_entry: FrameSlot = slots[caller_slot];
@@ -502,6 +569,32 @@ machine chain_contains_slice_loop(
     }
 }
 
+machine chain_prefix_contains_slice_loop(
+    slots: @[FrameSlot],
+    active_len: u64,
+    cursor: u64,
+    stop_at: u64,
+    target: u64,
+    remaining_steps: u64
+) -> bool
+    requires active_len <= slots.length
+    terminates by remaining_steps {
+    transition (remaining_steps == 0u64 || cursor >= active_len) {
+        true -> false,
+        false -> {
+            transition (cursor == target) {
+                true -> true,
+                false -> {
+                    transition (cursor == stop_at) {
+                        true -> false,
+                        false -> chain_prefix_contains_slice_loop(slots, active_len, slots[cursor].caller, stop_at, target, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine park_frames_slice(
     state: FrameStoreState,
     slots: @mutable [FrameSlot],
@@ -519,7 +612,13 @@ public machine park_frames_slice(
             },
         false -> {
             let caller_slot: u64 = slots[root].caller;
-            transition (caller_slot >= active_len || !chain_contains_slice_loop(@slots[..], active_len, current_slot, root, active_len)) {
+            transition (slots[current_slot].has_saved || caller_slot >= active_len || caller_slot == root || !chain_contains_slice_loop(
+                    @slots[..],
+                    active_len,
+                    current_slot,
+                    root,
+                    active_len
+                ) || chain_prefix_contains_slice_loop(@slots[..], active_len, current_slot, root, caller_slot, active_len)) {
                 true -> ParkSliceResult {
                         ok: false,
                         outer_tag: 0u64,
@@ -582,19 +681,21 @@ public machine enter_parked_frames_slice(
         false -> {
             let root_entry: FrameSlot = slots[root];
             let leaf_entry: FrameSlot = slots[leaf];
-            let chain_valid: bool = chain_contains_slice_loop(@slots[..], active_len, leaf, root, active_len) && !chain_contains_slice_loop(
+            let vacant_valid: bool = state.vacant == NO_FRAME_SLOT || (state.vacant < active_len && !chain_contains_slice_loop(
                 @slots[..],
                 active_len,
-                leaf,
-                current_slot,
+                state.vacant,
+                root,
                 active_len
-            ) && !chain_contains_slice_loop(@slots[..], active_len, current_slot, root, active_len) && !chain_contains_slice_loop(
+            ) && !chain_contains_slice_loop(@slots[..], active_len, state.vacant, leaf, active_len));
+            let chain_valid: bool = !slots[current_slot].has_saved && vacant_valid && chain_contains_slice_loop(@slots[..], active_len, leaf, root, active_len)
+                && !chain_contains_slice_loop(@slots[..], active_len, leaf, current_slot, active_len) && !chain_contains_slice_loop(
                 @slots[..],
                 active_len,
                 current_slot,
-                leaf,
+                root,
                 active_len
-            );
+            ) && !chain_contains_slice_loop(@slots[..], active_len, current_slot, leaf, active_len);
             transition (root_entry.caller != NO_FRAME_SLOT || !leaf_entry.has_saved || !chain_valid) {
                 true -> PopSliceResult { ok: false, saved_tag: 0u64, state: state },
                 false -> {
