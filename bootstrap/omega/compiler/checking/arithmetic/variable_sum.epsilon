@@ -1217,3 +1217,144 @@ machine OmegaScalarCompiler::field_variable_sum_upper_fits(
         transition ok { 1 -> 1 _ -> scan(lp, rp, cursor + 1) }
     }
 }
+
+// Prove left_expr + right_expr <= maximum (cap_high == 0) from a preserved
+// FieldVariableSum entry bound a + b <=/< limit when limit <= maximum (no
+// slack needed) or limit <= maximum + 1 (strict slack = 1 from order or
+// other_expr < other_addend).
+machine OmegaScalarCompiler::field_variable_sum_upper_ceiling(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    left_expr: i32, right_expr: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
+    let lp: i32 = self.unsigned_place_read(left_expr);
+    let rp: i32 = self.unsigned_place_read(right_expr);
+    transition (cap_high == 0) && (maximum >= 0) && ((lp >= 0) || (rp >= 0)) {
+        true -> scan(lp, rp, 0)
+        _ -> 0
+    }
+    machine scan(lp: i32, rp: i32, cursor: i32) {
+        transition cursor < self.bound_count[state] {
+            true -> inspect(lp, rp, cursor, self.entry_bounds[self.bound_first[state] + cursor])
+            _ -> 0
+        }
+    }
+    machine inspect(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::FieldVariableSum{order} -> check_limit(lp, rp, cursor, row, order)
+            _ -> scan(lp, rp, cursor + 1)
+        }
+    }
+    machine check_limit(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, order: OmegaSumRelation) {
+        transition (row.minimum >= 0) && (row.minimum < 65536) && (row.maximum >= 0) &&
+            (self.preserve_entry_place(state, before, row.minimum, row.maximum) == 1) {
+            true -> check_limit_bound(lp, rp, cursor, row, order)
+            _ -> scan(lp, rp, cursor + 1)
+        }
+    }
+    machine check_limit_bound(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, order: OmegaSumRelation) {
+        transition row.ceiling_high >= 0 {
+            true -> check_limit_bound_kind(lp, rp, cursor, row, order, self.field_types[row.ceiling_high])
+            _ -> check_limit_bound_kind(lp, rp, cursor, row, order, self.parameter_types[row.minimum])
+        }
+    }
+    machine check_limit_bound_kind(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, order: OmegaSumRelation, lkind: i32) {
+        transition self.prove_place_bound(source, state, before, row.minimum, row.maximum,
+            row.ceiling_high, lkind, 0, maximum, guard, truth) == 1 {
+            true -> try_left_a(lp, rp, cursor, row, 0)
+            _ -> check_limit_slack(lp, rp, cursor, row, order, lkind)
+        }
+    }
+    machine check_limit_slack(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, order: OmegaSumRelation, lkind: i32) {
+        let need_strict: i32 = omega_sum_entails(order, OmegaSumRelation::Strict) == 0;
+        transition (maximum < 2147483647) &&
+            (self.prove_place_bound(source, state, before, row.minimum, row.maximum,
+                row.ceiling_high, lkind, 0, maximum + 1, guard, truth) == 1) {
+            true -> try_left_a(lp, rp, cursor, row, need_strict)
+            _ -> scan(lp, rp, cursor + 1)
+        }
+    }
+    machine try_left_a(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
+        transition (lp >= 0) && (self.place_roots[lp] == row.root) && (self.place_offsets[lp] == row.offset) &&
+            (self.place_fields[lp] == row.field) && (row.root >= 0) && (row.root < 65536) &&
+            (self.preserve_entry_place(state, before, row.root, row.offset) == 1) &&
+            (row.right >= 0) && (row.right < 65536) &&
+            (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) {
+            true -> check_left_a(lp, rp, cursor, row, need_strict)
+            _ -> try_left_b(lp, rp, cursor, row, need_strict)
+        }
+    }
+    machine check_left_a(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
+        transition row.right_field >= 0 {
+            true -> check_left_a_res(lp, rp, cursor, row, need_strict,
+                self.scalar_field_order(source, state, before, right_expr, row.right, row.right_offset, row.right_field, guard, truth, need_strict))
+            _ -> check_left_a_res(lp, rp, cursor, row, need_strict,
+                self.expr_below_entry_slot(source, state, before, right_expr, row.right, guard, truth, need_strict))
+        }
+    }
+    machine check_left_a_res(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32, ok: i32) {
+        transition ok { 1 -> 1 _ -> try_left_b(lp, rp, cursor, row, need_strict) }
+    }
+    machine try_left_b(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
+        transition (lp >= 0) && (self.place_roots[lp] == row.right) && (self.place_offsets[lp] == row.right_offset) &&
+            (self.place_fields[lp] == row.right_field) && (row.right >= 0) && (row.right < 65536) &&
+            (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) &&
+            (row.root >= 0) && (row.root < 65536) &&
+            (self.preserve_entry_place(state, before, row.root, row.offset) == 1) {
+            true -> check_left_b(lp, rp, cursor, row, need_strict)
+            _ -> try_right_a(lp, rp, cursor, row, need_strict)
+        }
+    }
+    machine check_left_b(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
+        transition row.field >= 0 {
+            true -> check_left_b_res(lp, rp, cursor, row, need_strict,
+                self.scalar_field_order(source, state, before, right_expr, row.root, row.offset, row.field, guard, truth, need_strict))
+            _ -> check_left_b_res(lp, rp, cursor, row, need_strict,
+                self.expr_below_entry_slot(source, state, before, right_expr, row.root, guard, truth, need_strict))
+        }
+    }
+    machine check_left_b_res(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32, ok: i32) {
+        transition ok { 1 -> 1 _ -> try_right_a(lp, rp, cursor, row, need_strict) }
+    }
+    machine try_right_a(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
+        transition (rp >= 0) && (self.place_roots[rp] == row.root) && (self.place_offsets[rp] == row.offset) &&
+            (self.place_fields[rp] == row.field) && (row.root >= 0) && (row.root < 65536) &&
+            (self.preserve_entry_place(state, before, row.root, row.offset) == 1) &&
+            (row.right >= 0) && (row.right < 65536) &&
+            (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) {
+            true -> check_right_a(lp, rp, cursor, row, need_strict)
+            _ -> try_right_b(lp, rp, cursor, row, need_strict)
+        }
+    }
+    machine check_right_a(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
+        transition row.right_field >= 0 {
+            true -> check_right_a_res(lp, rp, cursor, row, need_strict,
+                self.scalar_field_order(source, state, before, left_expr, row.right, row.right_offset, row.right_field, guard, truth, need_strict))
+            _ -> check_right_a_res(lp, rp, cursor, row, need_strict,
+                self.expr_below_entry_slot(source, state, before, left_expr, row.right, guard, truth, need_strict))
+        }
+    }
+    machine check_right_a_res(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32, ok: i32) {
+        transition ok { 1 -> 1 _ -> try_right_b(lp, rp, cursor, row, need_strict) }
+    }
+    machine try_right_b(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
+        transition (rp >= 0) && (self.place_roots[rp] == row.right) && (self.place_offsets[rp] == row.right_offset) &&
+            (self.place_fields[rp] == row.right_field) && (row.right >= 0) && (row.right < 65536) &&
+            (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) &&
+            (row.root >= 0) && (row.root < 65536) &&
+            (self.preserve_entry_place(state, before, row.root, row.offset) == 1) {
+            true -> check_right_b(lp, rp, cursor, row, need_strict)
+            _ -> scan(lp, rp, cursor + 1)
+        }
+    }
+    machine check_right_b(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32) {
+        transition row.field >= 0 {
+            true -> check_right_b_res(lp, rp, cursor, row, need_strict,
+                self.scalar_field_order(source, state, before, left_expr, row.root, row.offset, row.field, guard, truth, need_strict))
+            _ -> check_right_b_res(lp, rp, cursor, row, need_strict,
+                self.expr_below_entry_slot(source, state, before, left_expr, row.root, guard, truth, need_strict))
+        }
+    }
+    machine check_right_b_res(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32, ok: i32) {
+        transition ok { 1 -> 1 _ -> scan(lp, rp, cursor + 1) }
+    }
+}

@@ -1,0 +1,8 @@
+const LIMIT: i64 = 9223372036854775807i64;
+machine bad_large(a: i64) -> i64
+    requires a >= -LIMIT && a <= LIMIT {
+    a - 2i64
+}
+public machine main() -> u8 {
+    42u8
+}

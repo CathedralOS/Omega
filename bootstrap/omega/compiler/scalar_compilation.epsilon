@@ -15912,7 +15912,26 @@ machine OmegaScalarCompiler::eval_const_input(
     machine signed_magnitude(u: OmegaUnaryExpressionSyntax, operand: OmegaExpressionSyntax) {
         transition operand.kind {
             OmegaExpressionKind::Integer -> signed_spelling(u.operator_start, operand, self.literal_carrier(source, operand))
+            OmegaExpressionKind::Path -> signed_const_neg(u)
             _ -> unsupported(u.operator_start)
+        }
+    }
+    machine signed_const_neg(u: OmegaUnaryExpressionSyntax) {
+        transition self.eval_const_expr(source, u.operand, 65) {
+            1 -> signed_const_neg_value(u.operator_start, self.const_eval_low, self.const_eval_high)
+            _ -> 0
+        }
+    }
+    machine signed_const_neg_value(start: i32, low: i32, high: i32) {
+        transition (high == -2147483648) && (low == 0) {
+            true -> rejected(12, start)
+            _ -> signed_const_neg_apply(low, high)
+        }
+    }
+    machine signed_const_neg_apply(low: i32, high: i32) {
+        transition low == 0 {
+            true -> done(0, 0 - high)
+            _ -> low_limb(low, high ^ -1)
         }
     }
     machine signed_spelling(start: i32, operand: OmegaExpressionSyntax, carrier: i32) {

@@ -391,6 +391,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
                 OmegaGuardGoal::SumCeiling(row.left, row.right, maximum, cap_high)) == 1) ||
             (self.preserved_sum_ceiling_wide(source, state_index, before, row.left, row.right, maximum, cap_high, guard, truth) == 1) ||
             (self.prove_sum_split_conservation(source, state_index, before, row.left, row.right, maximum, cap_high, guard, truth) == 1) ||
+            (self.field_variable_sum_upper_ceiling(source, state_index, before, row.left, row.right, maximum, cap_high, guard, truth) == 1) ||
             (self.checked_term_below_wide(state_index, before, expression, maximum, cap_high) == 1) {
             true -> 1
             _ -> sum_preserved_place(row,

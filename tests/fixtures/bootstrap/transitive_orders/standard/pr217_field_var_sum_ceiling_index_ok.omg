@@ -1,0 +1,30 @@
+data Table [copy] {
+    row_len: u64;
+    rows: [u64; 8];
+}
+machine sum_rows(tbl: @Table, base: u64, len: u64, i: u64, acc: u64) -> u64
+    requires tbl.row_len <= 8u64
+    requires base <= tbl.row_len
+    requires len <= tbl.row_len - base
+    requires i <= len
+    terminates by len - i {
+    transition i < len {
+        true -> {
+            let row: u64 = tbl.rows[base + i];
+            match acc <= 18446744073709551615u64 - row {
+                true -> sum_rows(tbl, base, len, i + 1u64, acc + row),
+                false -> acc
+            }
+        },
+        false -> acc
+    }
+}
+public machine main() -> u8 {
+    let t: Table = Table { row_len: 4u64, rows: [5u64, 12u64, 30u64, 99u64, 0u64, 0u64, 0u64, 0u64] };
+    let base: u64 = 1u64;
+    let len: u64 = 2u64;
+    match t.row_len <= 8u64 && base <= t.row_len && len <= t.row_len - base {
+        true -> match sum_rows(@t, base, len, 0u64, 0u64) == 42u64 { true -> 42u8, false -> 1u8 },
+        false -> 1u8
+    }
+}

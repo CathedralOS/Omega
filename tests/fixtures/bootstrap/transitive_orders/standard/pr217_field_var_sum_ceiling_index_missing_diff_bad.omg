@@ -1,0 +1,13 @@
+data Table [copy] {
+    row_len: u64;
+    rows: [u64; 8];
+}
+machine bad_diff(tbl: @Table, base: u64, len: u64, i: u64) -> u64
+    requires tbl.row_len <= 8u64
+    requires base <= tbl.row_len
+    requires i < len {
+    tbl.rows[base + i]
+}
+public machine main() -> u8 {
+    42u8
+}
