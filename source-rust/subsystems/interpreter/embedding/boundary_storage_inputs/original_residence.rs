@@ -412,14 +412,12 @@ impl BoundaryStorageInputs {
                 root: request.root,
                 structural_type: request.structural_type,
             };
-            if execution
-                .original_storage_roots
-                .get(&owner)
-                .is_some_and(|previous| *previous != allocation)
-            {
-                return Err(malformed());
-            }
-            original_roots.insert(owner, allocation)?;
+            stage_original_storage_root(
+                &execution.original_storage_roots,
+                &mut original_roots,
+                owner,
+                allocation,
+            )?;
         }
         // Validate all storage-accounting appends before mutating any table so
         // an out-of-budget failure leaves execution state untouched.
@@ -1117,4 +1115,82 @@ fn capture_graph(
             .collect(),
     });
     Ok(loan)
+}
+
+fn stage_original_storage_root(
+    committed: &crate::storage::runtime_rows::RuntimeRows<
+        StructuralRuntimePlace,
+        OriginalStorageAllocation,
+    >,
+    staged: &mut crate::storage::runtime_rows::RuntimeRows<
+        StructuralRuntimePlace,
+        OriginalStorageAllocation,
+    >,
+    owner: StructuralRuntimePlace,
+    allocation: OriginalStorageAllocation,
+) -> Result<(), TerminalInterpretError> {
+    if committed
+        .get(&owner)
+        .or_else(|| staged.get(&owner))
+        .is_some_and(|previous| *previous != allocation)
+    {
+        return Err(malformed());
+    }
+    staged.insert(owner, allocation)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::effects::original_storage::TerminalOriginalStorageRoot;
+    use crate::storage::runtime_rows::RuntimeRows;
+    use semantic_vocabulary::StructuralTypeId;
+    use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
+
+    #[test]
+    fn original_storage_root_staging_rejects_intra_call_and_committed_conflicts() {
+        let artifact = TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([1; 32]),
+        };
+        let owner = StructuralRuntimePlace {
+            opaque_identity: 11,
+            path: Vec::new(),
+        };
+        let first = OriginalStorageAllocation {
+            root: TerminalOriginalStorageRoot {
+                artifact,
+                namespace: 1,
+                allocation: 11,
+            },
+            structural_type: StructuralTypeId::new(1).expect("non-zero type id"),
+        };
+        let conflicting = OriginalStorageAllocation {
+            root: TerminalOriginalStorageRoot {
+                artifact,
+                namespace: 2,
+                allocation: 11,
+            },
+            structural_type: StructuralTypeId::new(1).expect("non-zero type id"),
+        };
+        let mut committed = RuntimeRows::new(None);
+        let mut staged = RuntimeRows::new(None);
+
+        assert!(stage_original_storage_root(&committed, &mut staged, owner.clone(), first).is_ok());
+        assert!(stage_original_storage_root(&committed, &mut staged, owner.clone(), first).is_ok());
+        assert!(matches!(
+            stage_original_storage_root(&committed, &mut staged, owner.clone(), conflicting),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert_eq!(staged.get(&owner), Some(&first));
+
+        committed.insert(owner.clone(), first).expect("commit root");
+        let mut next_staged = RuntimeRows::new(None);
+        assert!(matches!(
+            stage_original_storage_root(&committed, &mut next_staged, owner.clone(), conflicting),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(next_staged.get(&owner).is_none());
+    }
 }

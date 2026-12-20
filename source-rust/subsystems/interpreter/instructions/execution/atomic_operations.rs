@@ -79,6 +79,7 @@ impl TerminalExecution<'_> {
                 .filter(|operand: &&TerminalScalarValue| operand.scalar_type() == scalar_type)
                 .ok_or(TerminalInterpretError::VerifiedValueMissing(value))
         };
+        validate_atomic_event_operands(event, &operand_ref)?;
         let mut storage = Some(storage);
         let prior = if event.observes_resident() {
             let read_storage = if matches!(event, AtomicAccessEvent::Load { .. }) {
@@ -113,13 +114,8 @@ impl TerminalExecution<'_> {
                 expected,
                 replacement,
                 ..
-            } => {
-                let matched = prior.as_ref().ok_or(malformed())? == operand_ref(expected)?;
-                matched
-                    .then(|| operand_ref(replacement).cloned())
-                    .transpose()?
             }
-            AtomicAccessEvent::CompareExchangeOnce {
+            | AtomicAccessEvent::CompareExchangeOnce {
                 expected,
                 replacement,
                 ..
@@ -130,11 +126,7 @@ impl TerminalExecution<'_> {
             }
         };
         let proposed_id = match event {
-            AtomicAccessEvent::CompareExchangeOnce { replacement, .. } => {
-                // Validate replacement operand presence/type even when unmatched.
-                let _ = operand_ref(replacement)?;
-                Some(replacement)
-            }
+            AtomicAccessEvent::CompareExchangeOnce { replacement, .. } => Some(replacement),
             AtomicAccessEvent::Load { .. }
             | AtomicAccessEvent::Store { .. }
             | AtomicAccessEvent::ReadModifyWrite { .. }
@@ -192,7 +184,7 @@ impl TerminalExecution<'_> {
                         };
                         vec![(
                             vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-                                cases[index].fields[0].id,
+                                cases[index].fields.first().ok_or(malformed())?.id,
                             )],
                             value,
                         )]
@@ -222,5 +214,99 @@ impl TerminalExecution<'_> {
             writes.commit(self)?;
         }
         Ok(())
+    }
+}
+
+fn validate_atomic_event_operands<'a>(
+    event: AtomicAccessEvent,
+    operand_ref: &impl Fn(
+        semantic_vocabulary::ValueId,
+    ) -> Result<&'a TerminalScalarValue, TerminalInterpretError>,
+) -> Result<(), TerminalInterpretError> {
+    match event {
+        AtomicAccessEvent::Load { .. } => Ok(()),
+        AtomicAccessEvent::Store { value, .. }
+        | AtomicAccessEvent::Swap { value, .. }
+        | AtomicAccessEvent::ReadModifyWrite { operand: value, .. } => {
+            let _ = operand_ref(value)?;
+            Ok(())
+        }
+        AtomicAccessEvent::CompareExchange {
+            expected,
+            replacement,
+            ..
+        }
+        | AtomicAccessEvent::CompareExchangeOnce {
+            expected,
+            replacement,
+            ..
+        } => {
+            let _ = operand_ref(expected)?;
+            let _ = operand_ref(replacement)?;
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use language_core::atomic::MemoryOrdering;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId};
+
+    #[test]
+    fn compare_exchange_validates_replacement_operand_unconditionally() {
+        let expected_id = ValueId::new(1).expect("non-zero value id");
+        let missing_replacement = ValueId::new(2).expect("non-zero value id");
+        let wrong_type_replacement = ValueId::new(3).expect("non-zero value id");
+        let valid_replacement = ValueId::new(4).expect("non-zero value id");
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).expect("u32");
+        let u32_value = TerminalScalarValue::Integer {
+            scalar_type: u32_type,
+            value: IntegerValue::Unsigned(7),
+        };
+        let bool_value = TerminalScalarValue::Boolean(true);
+        let lookup = |id: ValueId| match id {
+            id if id == expected_id => Ok(&u32_value),
+            id if id == valid_replacement => Ok(&u32_value),
+            id if id == wrong_type_replacement => {
+                if bool_value.scalar_type() == ScalarType::Integer(u32_type) {
+                    Ok(&bool_value)
+                } else {
+                    Err(TerminalInterpretError::VerifiedValueMissing(id))
+                }
+            }
+            other => Err(TerminalInterpretError::VerifiedValueMissing(other)),
+        };
+
+        let missing = AtomicAccessEvent::CompareExchange {
+            expected: expected_id,
+            replacement: missing_replacement,
+            success: MemoryOrdering::ReceivePublish,
+            failure: MemoryOrdering::Receive,
+        };
+        assert!(matches!(
+            validate_atomic_event_operands(missing, &lookup),
+            Err(TerminalInterpretError::VerifiedValueMissing(id)) if id == missing_replacement
+        ));
+
+        let wrong_type = AtomicAccessEvent::CompareExchange {
+            expected: expected_id,
+            replacement: wrong_type_replacement,
+            success: MemoryOrdering::ReceivePublish,
+            failure: MemoryOrdering::Receive,
+        };
+        assert!(matches!(
+            validate_atomic_event_operands(wrong_type, &lookup),
+            Err(TerminalInterpretError::VerifiedValueMissing(id)) if id == wrong_type_replacement
+        ));
+
+        let valid = AtomicAccessEvent::CompareExchange {
+            expected: expected_id,
+            replacement: valid_replacement,
+            success: MemoryOrdering::ReceivePublish,
+            failure: MemoryOrdering::Receive,
+        };
+        assert!(validate_atomic_event_operands(valid, &lookup).is_ok());
     }
 }
