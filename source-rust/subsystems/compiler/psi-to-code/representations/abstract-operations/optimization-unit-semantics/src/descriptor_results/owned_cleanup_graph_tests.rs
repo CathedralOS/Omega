@@ -274,3 +274,319 @@ fn native_cleanup_calls_keep_edge_action_owners_and_normal_return_calls() {
     );
     assert!(returning.flow[&(block(1), 0)].definitions.is_empty());
 }
+
+#[test]
+fn run_slice_returned_view_preserves_caller_argument_origin() {
+    use abstract_operations::{
+        AbstractBoundaryResult, AbstractCallTarget, AbstractStructuralCallResult,
+    };
+    use semantic_vocabulary::{
+        BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, IntegerSign, IntegerType,
+        ScalarType,
+    };
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryLifetimeDependency, BoundaryMachineDeclaration,
+        BoundaryMachineResult, BoundaryParameterKind, BoundaryReferenceDestination,
+        BoundaryReferenceOutput, BoundaryStructuralResultDeclaration, ByteSequenceCarrier,
+        CheckedBoundaryCallable, CheckedBoundaryExecution, CheckedMachineDeclaration,
+        StructuralOperationResult, StructuralPathSegment, StructuralResultDeclaration,
+    };
+    use terminal_semantics::descriptor_results::{DescriptorAnalysis, DescriptorCallOrigin};
+
+    let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let addr64_type = ScalarType::Integer(IntegerType::address(64).unwrap());
+    let make_type = |id: u64, multiplicity, shape| StructuralTypeDeclaration {
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: ty(id),
+        identity: TerminalIdentityIndex(id as u32),
+        declaration_identity: TerminalIdentityIndex(id as u32),
+        owns_linear_claim: false,
+        multiplicity,
+        no_code_affine_cleanup: multiplicity == StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+    };
+    let field = |id: u64, field_type| StructuralFieldDeclaration {
+        id: StructuralFieldId::new(id).unwrap(),
+        identity: TerminalIdentityIndex(100 + id as u32),
+        declaration_identity: TerminalIdentityIndex(100 + id as u32),
+        relevance: BindingRelevance::Relevant,
+        storage: None,
+        field_type,
+        inline_carrier: None,
+    };
+    let extent_type = make_type(
+        1,
+        StructuralMultiplicity::Linear,
+        StructuralTypeShape::Record {
+            fields: vec![
+                field(1, StructuralFieldType::Scalar(addr64_type)),
+                field(2, StructuralFieldType::Scalar(u64_type)),
+            ],
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    let run_type = make_type(
+        2,
+        StructuralMultiplicity::Linear,
+        StructuralTypeShape::Record {
+            fields: vec![
+                field(1, StructuralFieldType::Structural(ty(1))),
+                field(2, StructuralFieldType::Scalar(u64_type)),
+            ],
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    let holder_type = make_type(
+        3,
+        StructuralMultiplicity::Linear,
+        StructuralTypeShape::Record {
+            fields: vec![field(1, StructuralFieldType::Structural(ty(2)))],
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    let byte_view_type = make_type(
+        4,
+        StructuralMultiplicity::Unrestricted,
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
+    );
+    let catalog = vec![extent_type, run_type, holder_type, byte_view_type];
+
+    let boundary_id = BoundaryMachineId::new(1).unwrap();
+    let make_boundary = |execution: CheckedBoundaryExecution| BoundaryMachineDeclaration {
+        id: boundary_id,
+        declaration: Some(CheckedBoundaryCallable {
+            service_declaration: [0u8; 32],
+            source: CheckedMachineDeclaration {
+                crypto_round: None,
+                machine: NominalDeclarationIdentity::new(TerminalIdentityIndex(201)),
+                state: NominalDeclarationIdentity::new(TerminalIdentityIndex::ABSENT),
+                semantic_declaration: TerminalIdentityIndex(202),
+                parameter_types: Vec::new(),
+                callable: TerminalIdentityIndex(203),
+                result_type: TerminalIdentityIndex(204),
+                contract: [1u8; 32],
+                published_may_suspend: false,
+                published_may_block: false,
+                specialization: None,
+            },
+            execution,
+            method_arguments: Vec::new(),
+        }),
+        numeric_intrinsic: None,
+        role: BoundaryDeclarationRole::Callable,
+        kind: BoundaryRequirementKind::Machine,
+        completion: BoundaryCompletion::NormalReturn,
+        unconditional_termination: true,
+        identity: TerminalIdentityIndex(200),
+        owner: NominalDeclarationIdentity::new(TerminalIdentityIndex::ABSENT),
+        attachment: None,
+        parameter_order: vec![BoundaryParameterKind::Structural],
+        scalar_parameters: Vec::new(),
+        crash_routes: Vec::new(),
+        structural_parameters: vec![StructuralParameterDeclaration {
+            place: place(1),
+            position: 0,
+            structural_type: ty(2),
+            multiplicity: StructuralMultiplicity::Linear,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }],
+        result: BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
+            structural_type: ty(4),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+        }),
+        result_reference_regions: Vec::new(),
+        result_lifetimes: None,
+        requires: Vec::new(),
+        normal_qualifications: Vec::new(),
+        scalar_domain_requirements: Vec::new(),
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        scalar_requires: Vec::new(),
+        scalar_ensures: Vec::new(),
+        reference_outputs: vec![BoundaryReferenceOutput {
+            destination: BoundaryReferenceDestination::Parameter(0),
+            path: Vec::new(),
+            access: StructuralAccess::SharedBorrow,
+            dependencies: vec![BoundaryLifetimeDependency::Referent {
+                argument_index: 0,
+                access: StructuralAccess::SharedBorrow,
+            }],
+        }],
+        program_local_root_introductions: Vec::new(),
+        content_guarantees: Vec::new(),
+        fixed_service_reach: Vec::new(),
+        service_reach_is_installation_bound: false,
+        owning_service: None,
+        published_service_ceiling: Vec::new(),
+        published_synchronous_entries: Vec::new(),
+    };
+    let op_result = |place_id: u64, type_id: u64| StructuralOperationResult {
+        place: place(place_id),
+        structural_type: ty(type_id),
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+        qualification_establishments: Vec::new(),
+        claims: Vec::new(),
+    };
+
+    let callee = AbstractFunction {
+        machine: machine(2),
+        attachment: None,
+        entry: block(1),
+        parameters: Vec::new(),
+        structural_parameters: vec![StructuralParameterDeclaration {
+            place: place(1),
+            position: 0,
+            structural_type: ty(3),
+            multiplicity: StructuralMultiplicity::Linear,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }],
+        result: AbstractFunctionResult::Structural(StructuralResultDeclaration {
+            place: place(3),
+            structural_type: ty(4),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            reference_sources: Vec::new(),
+        }),
+        entry_claims: Vec::new(),
+        block_entry_claims: Vec::new(),
+        published_service_ceiling: Vec::new(),
+        blocks: vec![body(
+            1,
+            vec![
+                O::BoundaryCall {
+                    psi_operation: op(1),
+                    suspension_crossing: None,
+                    boundary: boundary_id,
+                    arguments: Vec::new(),
+                    structural_arguments: vec![StructuralArgument {
+                        place: place(1),
+                        path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(101))],
+                        access: StructuralAccess::SharedBorrow,
+                    }],
+                    result: AbstractBoundaryResult::Structural(op_result(2, 4)),
+                    completion_claim_sources: Vec::new(),
+                    completion_receipts: Vec::new(),
+                },
+                O::ReturnStructural {
+                    psi_edge: edge(1),
+                    source: place(2),
+                    returned_claims: Vec::new(),
+                    trivial_affine_locals: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    };
+
+    let caller = AbstractFunction {
+        machine: machine(1),
+        attachment: None,
+        entry: block(1),
+        parameters: Vec::new(),
+        structural_parameters: vec![StructuralParameterDeclaration {
+            place: place(1),
+            position: 0,
+            structural_type: ty(3),
+            multiplicity: StructuralMultiplicity::Linear,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }],
+        result: AbstractFunctionResult::Unit,
+        entry_claims: Vec::new(),
+        block_entry_claims: Vec::new(),
+        published_service_ceiling: Vec::new(),
+        blocks: vec![body(
+            1,
+            vec![
+                O::CallStructural {
+                    psi_operation: op(2),
+                    suspension_crossing: None,
+                    callee: AbstractCallTarget::Machine(machine(2)),
+                    opening: None,
+                    arguments: Vec::new(),
+                    structural_arguments: vec![StructuralArgument::whole(
+                        place(1),
+                        StructuralAccess::SharedBorrow,
+                    )],
+                    claim_transfers: Vec::new(),
+                    result: AbstractStructuralCallResult::Structural {
+                        result: op_result(2, 4),
+                        selected_evidence: Vec::new(),
+                    },
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+                O::ReturnUnit {
+                    psi_edge: edge(2),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    };
+
+    let opt_functions: Vec<_> = [&caller, &callee]
+        .into_iter()
+        .map(|function| reconstruct_psi_optimization_function_seed(function).unwrap())
+        .collect();
+    let run_slice_boundary = make_boundary(CheckedBoundaryExecution::RunSlice(
+        language_core::sealed_intrinsics::RunSliceOperation::Shared,
+    ));
+    let graphs = optimized_catalog_graph(
+        opt_functions.iter(),
+        std::iter::once(&run_slice_boundary),
+        &catalog,
+        &Default::default(),
+        |_, node| Some(Cow::Borrowed(&node.operation)),
+    )
+    .expect("run-slice catalog graph");
+    let mut analysis = DescriptorAnalysis::for_native_returned_views(&catalog, &graphs);
+    let origins = analysis
+        .try_call_origins(machine(1), place(2))
+        .expect("Run::as_slice returned view should resolve to caller argument origin");
+    assert_eq!(origins.len(), 1);
+    let DescriptorCallOrigin::Argument { source, projection } = &origins[0] else {
+        panic!("expected caller argument origin, got {:?}", origins[0]);
+    };
+    assert_eq!(*source, place(1));
+    assert!(!projection.exact);
+
+    // Negative twin: an ordinary provider boundary returning a view still fails closed.
+    let provider_boundary = make_boundary(CheckedBoundaryExecution::Provider);
+    let provider_resolved = optimized_catalog_graph(
+        opt_functions.iter(),
+        std::iter::once(&provider_boundary),
+        &catalog,
+        &Default::default(),
+        |_, node| Some(Cow::Borrowed(&node.operation)),
+    )
+    .and_then(|provider_graphs| {
+        let mut provider_analysis =
+            DescriptorAnalysis::for_native_returned_views(&catalog, &provider_graphs);
+        provider_analysis
+            .try_call_origins(machine(1), place(2))
+            .ok()
+    });
+    assert!(
+        provider_resolved.is_none(),
+        "ordinary provider boundary must remain fail-closed"
+    );
+}

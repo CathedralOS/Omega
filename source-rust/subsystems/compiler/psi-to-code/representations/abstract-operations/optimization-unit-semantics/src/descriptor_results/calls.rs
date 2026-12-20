@@ -226,12 +226,75 @@ where
         completion_receipts: &[terminal_psi::CompletionReceipt],
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        let declaration = find_boundary_machine_ref(self.boundaries, boundary);
+        let is_run_slice = declaration
+            .and_then(|row| row.declaration.as_ref())
+            .is_some_and(|head| {
+                matches!(
+                    head.execution,
+                    terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                )
+            });
+        // Sealed `Run::as_slice` / `Run::as_mut_slice` views borrow the backing
+        // allocation owned by their `Run` argument. Model them as address-erased
+        // derivations from the `Run` argument so returned views retain concrete
+        // caller-argument origins across machine boundaries.
+        if is_run_slice
+            && self.slot_kind != kernel::DescriptorSlotKind::AccessOrigins
+            && let abstract_operations::AbstractBoundaryResult::Structural(result) = result
+            && let [source] = structural_arguments
+            && self.slot_kind.is_slot(self.types, result.structural_type)
+        {
+            let destination = DescriptorLocation::whole(result.place);
+            let mut projection = Projection::new(&[]);
+            projection.forget_address();
+            let root_type = *self.graph.place_types.get(&source.place)?;
+            let alternatives =
+                terminal_semantics::descriptor_lifetimes::fixed_runtime_index_alternatives(
+                    self.types,
+                    source.place,
+                    root_type,
+                    &source.path,
+                );
+            if let Some(alternatives) = alternatives {
+                for alternative in alternatives {
+                    step.derivations
+                        .push((alternative.clone(), destination.clone()));
+                    self.graph.projections.insert(
+                        (position, alternative, destination.clone()),
+                        projection.clone(),
+                    );
+                }
+            } else if let Some(source_location) = self.location(source.place, &source.path, None) {
+                step.derivations
+                    .push((source_location.clone(), destination.clone()));
+                self.graph
+                    .projections
+                    .insert((position, source_location, destination), projection);
+            } else if let Some(prefix_length) = source
+                .path
+                .iter()
+                .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
+                && let Some(source_location) =
+                    self.location(source.place, &source.path[..prefix_length], None)
+            {
+                let mut combined = Projection::new(&source.path[prefix_length..]).at(position);
+                combined.forget_address();
+                step.derivations
+                    .push((source_location.clone(), destination.clone()));
+                self.graph
+                    .projections
+                    .insert((position, source_location, destination), combined);
+            } else {
+                return None;
+            }
+        }
         // View placements and activation lease gets originate fresh access-formed
         // references directly from the boundary call rather than forwarding an
         // existing descriptor slot.
         if self.slot_kind == kernel::DescriptorSlotKind::References
             && let abstract_operations::AbstractBoundaryResult::Structural(result) = result
-            && let Some(declaration) = find_boundary_machine_ref(self.boundaries, boundary)
+            && let Some(declaration) = declaration
         {
             if declaration.declaration.as_ref().is_some_and(|head| {
                 head.execution.placement_operation()
@@ -325,6 +388,7 @@ where
             });
         let preserved = preserved
             || is_lease_get
+            || is_run_slice
             || (self.slot_kind.tracks_references()
                 && (self.preserves_boundary)(self.function, node));
         if !preserved {
@@ -353,6 +417,7 @@ where
             } else if (!declaration.reference_outputs.is_empty()
                 || !declaration.result_reference_regions.is_empty())
                 && self.slot_kind != kernel::DescriptorSlotKind::AccessOrigins
+                && !is_run_slice
                 && !(self.slot_kind == kernel::DescriptorSlotKind::References
                     && declaration.declaration.as_ref().is_some_and(|head| {
                         head.execution.placement_operation()
