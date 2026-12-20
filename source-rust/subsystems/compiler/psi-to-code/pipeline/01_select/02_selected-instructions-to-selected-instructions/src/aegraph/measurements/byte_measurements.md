@@ -475,17 +475,21 @@ Every trace requires a `DAGBYTES5` roster. The default pair also checks
 proof lineage, visit rosters, retained calls, sealed Psi and final operands.
 The test limits decompressed inputs to 16 MiB per fixture.
 
-To refresh the pair, build with `mbx build -p omega -p native-compiler --features dag-bytes`
+To refresh the pair, build with `mbx build --release -p omega -p native-compiler --features dag-bytes`
 and set `OMEGA_DAG_COVERAGE=1 OMEGA_DAG_PSI=1 OMEGA_DAG_CALLS=1 OMEGA_DAG_INVOCATIONS=1 OMEGA_DAG_FINAL_OPERANDS=1`
-in the environment for both builds above. Check the two raw traces together
+in the environment for both builds above. Use the release binary and pass
+`--disable-optimization SelectedAcyclicCallInlining --disable-optimization SelectedPackedVectorPromotion`
+to both builds. Both passes can inline calls. This fixture checks that every
+sealed call remains independently identifiable in the final plan.
+Check the two raw traces together
 with `OMEGA_DAG_REQUIRE_LINEAGE=1 OMEGA_DAG_REQUIRE_CALLS=1 OMEGA_DAG_REQUIRE_MINIMA=1`.
 Use `gzip -n -9 -c` on each complete trace to produce `linux_arm64.trace.gz`
 and `linux_x86_64.trace.gz`. Review changes to the measured populations
 before updating the test and qualification expectations.
 
-Each capture contains 93 regions and four exact arithmetic inputs.
+Each capture contains 92 regions and four exact arithmetic inputs.
 The x86-64 capture exercises two indexed proof transports. The Arm64
-capture has none. Each has 32 function visits and 35 bound calls.
+capture has none. Each has 30 function visits and 33 bound calls.
 The sealed invocation inventory also records three opaque boundary
 targets per architecture. Their external behavior is outside this check.
 

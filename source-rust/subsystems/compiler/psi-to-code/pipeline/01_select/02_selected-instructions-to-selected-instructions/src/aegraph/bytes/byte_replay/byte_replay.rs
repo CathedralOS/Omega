@@ -915,7 +915,7 @@ fn compare_production_traces() {
             count += 1;
         }
         if fixture {
-            assert_eq!(count, 93, "incomplete dot product region inventory");
+            assert_eq!(count, 92, "incomplete dot product region inventory");
             assert_eq!(
                 coverage.exact_inputs, 4,
                 "changed dot product exact population"
@@ -966,9 +966,7 @@ fn compare_production_traces() {
         "DAG proof_coverage observed={exact_inputs} checked={input} unchecked={unchecked} retained={retained} discharged={discharged} unresolved_checked={unresolved}"
     );
     let regions = checked + unsupported + missing + rejected;
-    eprintln!(
-        "DAG lineage regions={regions} indexed_regions={regions} legacy_regions=0 checked_transports={indexed_transports}"
-    );
+    eprintln!("DAG lineage regions={regions} checked_transports={indexed_transports}");
     eprintln!("DAG exact_disposition discharged={discharged} unresolved={unresolved}");
     eprintln!(
         "DAG checked_exact_facts input={input} retained={retained} commuted={commuted} absent={}",
