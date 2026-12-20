@@ -545,7 +545,25 @@ pub(crate) mod access_fields_validation {
                     field
                 )));
             }
+            if width == 0 {
+                return Err(AccessPlanDiagnostic(format!(
+                    "access field `{field}` has a zero-width bit fragment"
+                )));
+            }
+            if source_lsb.checked_add(width).is_none() {
+                return Err(AccessPlanDiagnostic(format!(
+                    "access field `{field}` source bit range overflows"
+                )));
+            }
             let next_fragment = fragment(candidate, destination_lsb, source_lsb, width)?;
+            if destination_lsb
+                .checked_add(width)
+                .is_none_or(|end| end > container_width)
+            {
+                return Err(AccessPlanDiagnostic(format!(
+                    "access field `{field}` bit fragment extends past its {container_width}-bit container"
+                )));
+            }
             if fragments_sorted
                 && let Some(prior_fragment) = fragments.last()
                 && (
@@ -572,6 +590,31 @@ pub(crate) mod access_fields_validation {
                     fragment.width_bits,
                 )
             });
+        }
+        if fragments.len() > 1 {
+            for pair in fragments.windows(2) {
+                if u128::from(pair[0].source_bit_offset) + u128::from(pair[0].width_bits)
+                    > u128::from(pair[1].source_bit_offset)
+                {
+                    return Err(AccessPlanDiagnostic(format!(
+                        "access field `{field}` fragments overlap in source bit positions"
+                    )));
+                }
+            }
+            let mut by_layout: Vec<(u64, u64)> = fragments
+                .iter()
+                .map(|entry| (entry.layout_bit_offset, entry.width_bits))
+                .collect();
+            if !by_layout.is_sorted_by_key(|&(start, _)| start) {
+                by_layout.sort_unstable_by_key(|&(start, _)| start);
+            }
+            for pair in by_layout.windows(2) {
+                if u128::from(pair[0].0) + u128::from(pair[0].1) > u128::from(pair[1].0) {
+                    return Err(AccessPlanDiagnostic(format!(
+                        "access field `{field}` fragments overlap in destination bit positions"
+                    )));
+                }
+            }
         }
         Ok((
             container,

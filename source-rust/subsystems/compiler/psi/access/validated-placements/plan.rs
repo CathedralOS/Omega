@@ -210,8 +210,27 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
     Ok(plan)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PlacementId(pub(crate) u64);
+
+impl record_storage::Record for PlacementId {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.0, output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let value = u64::read(input)?;
+        if value == 0 {
+            return Err(input.error("placement compatibility fingerprint cannot be zero"));
+        }
+        Ok(Self(value))
+    }
+}
 
 impl PlacementId {
     pub const fn compatibility_fingerprint(self) -> u64 {
@@ -219,7 +238,7 @@ impl PlacementId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedPlacement {
     pub(crate) identity: PlacementId,
     pub(crate) content_interpretation:
@@ -227,6 +246,45 @@ pub struct ValidatedPlacement {
     pub(crate) layout: LayoutPlanReport,
     pub(crate) access: ValidatedAccessFields,
     pub(crate) reach: BoundaryReach,
+}
+
+// Re-validate restored `ValidatedPlacement` bytes through `validate_placement` so deserializing
+// untrusted records cannot forge sealed identities, SHA-256 commitments, or access descriptors.
+impl record_storage::Record for ValidatedPlacement {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.identity, output)?;
+        record_storage::Record::write(&self.content_interpretation, output)?;
+        record_storage::Record::write(&self.layout, output)?;
+        record_storage::Record::write(&self.access, output)?;
+        record_storage::Record::write(&self.reach, output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let decoded = Self {
+            identity: record_storage::Record::read(input)?,
+            content_interpretation: record_storage::Record::read(input)?,
+            layout: record_storage::Record::read(input)?,
+            access: record_storage::Record::read(input)?,
+            reach: record_storage::Record::read(input)?,
+        };
+        let revalidated = validate_placement(
+            decoded.layout.clone(),
+            decoded.access.plan.clone(),
+            decoded.reach.clone(),
+        )
+        .map_err(|reason| input.error(reason.to_string()))?;
+        if revalidated != decoded {
+            return Err(
+                input.error("deserialized validated placement differs from canonical revalidation")
+            );
+        }
+        Ok(revalidated)
+    }
 }
 
 impl ValidatedPlacement {
