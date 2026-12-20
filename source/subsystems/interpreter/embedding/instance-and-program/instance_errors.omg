@@ -93,7 +93,7 @@ public machine instance_close_check(
 public machine instance_error_allows_resume(
     summary: InstanceErrorSummary
 ) -> bool {
-    summary.kind != INST_ERR_CLOSED && summary.kind != INST_ERR_DISCARDED
+    summary.kind >= INST_ERR_UNBOUND_IMPORTS && summary.kind <= INST_ERR_EXECUTION
 }
 
 // Mirrors `TerminalInstanceError::sponsor_exhaustion`:

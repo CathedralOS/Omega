@@ -281,7 +281,7 @@ public machine program_has_provider(
 public machine interpreter_owns_boundary_execution(
     info: BoundaryCallableInfo
 ) -> bool {
-    info.has_callable_declaration && info.execution_kind != CALLABLE_EXEC_PROVIDER && info.execution_kind != CALLABLE_EXEC_NUMERIC_PRIMITIVE
+    info.has_callable_declaration && info.execution_kind == CALLABLE_EXEC_INTERPRETER
 }
 
 public machine program_is_host_import(
@@ -422,10 +422,15 @@ public machine evaluate_entry_precondition(
                             false ->
                                 match clause.closed_verdict == PRECOND_FALSE {
                                     true -> PRECOND_FALSE,
-                                    false -> {
-                                        let next_undecided: bool = undecided || clause.closed_verdict != PRECOND_TRUE;
-                                        scan_clauses(clause_table, established, next_undecided, clause_index + 1u64)
-                                    }
+                                    false ->
+                                        match clause.closed_verdict == PRECOND_TRUE {
+                                            true -> scan_clauses(clause_table, established, undecided, clause_index + 1u64),
+                                            false ->
+                                                match clause.closed_verdict == PRECOND_UNDECIDED {
+                                                    true -> scan_clauses(clause_table, established, true, clause_index + 1u64),
+                                                    false -> PRECOND_ERROR
+                                                }
+                                        }
                                 }
                         }
                 }

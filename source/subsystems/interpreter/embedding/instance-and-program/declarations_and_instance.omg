@@ -258,8 +258,8 @@ public machine observe_discard_outcome(
                 has_provider_refusal: state.has_provider_refusal
             },
         false ->
-            match outcome_kind == ABANDONED_OUTCOME_PROVIDER_REFUSED {
-                true ->
+            match outcome_kind == ABANDONED_OUTCOME_OUTSTANDING {
+                false ->
                     DiscardCustodyState {
                         has_abandoned_call: state.has_abandoned_call,
                         retained_bytes: state.retained_bytes,
@@ -267,7 +267,7 @@ public machine observe_discard_outcome(
                         has_charge_refusal: state.has_charge_refusal,
                         has_provider_refusal: true
                     },
-                false ->
+                true ->
                     match reported_retained_bytes == state.retained_bytes && (state.has_charge_lease || reported_retained_bytes == 0u64) {
                         true -> state,
                         false ->
@@ -714,7 +714,7 @@ public machine resolve_scalar_array_leaf_shape(
     replacement_count: u64,
     root_type_id: u64
 ) -> ScalarArrayLeafShapeResult {
-    match base_count == 0u64 || base_count > base_entries.length || replacement_count > replacement_entries.length {
+    match (base_count == 0u64 && replacement_count == 0u64) || base_count > base_entries.length || replacement_count > replacement_entries.length {
         true -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 },
         false -> {
             let root_lookup: StructuralArrayTypeLookup = lookup_structural_array_type(
@@ -735,7 +735,7 @@ public machine resolve_scalar_array_leaf_shape(
                         root_lookup.entry.element_type_id,
                         root_lookup.entry.literal_length,
                         root_lookup.entry.literal_length == 0u64,
-                        base_count - 1u64
+                        saturating_add_u64(base_count, replacement_count)
                     )
             }
         }

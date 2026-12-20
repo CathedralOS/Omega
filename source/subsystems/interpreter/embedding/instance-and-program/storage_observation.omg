@@ -123,8 +123,10 @@ public machine admit_observation_root(
 ) -> ObservationRootAdmitResult {
     transition {
         instance_closed -> rejected(OBS_ERR_CLOSED),
+        root_kind > OBS_ROOT_ARGUMENT_AT_HOST_CALL -> rejected(OBS_ERR_MALFORMED),
         root_kind == OBS_ROOT_ARGUMENT_AT_HOST_CALL && !has_unparked_host_call -> rejected(OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED),
         root_kind != OBS_ROOT_ARGUMENT_AT_HOST_CALL && execution_result_kind == EXECUTION_RESULT_NONE -> rejected(OBS_ERR_NORMAL_RETURN_REQUIRED),
+        root_kind != OBS_ROOT_ARGUMENT_AT_HOST_CALL && execution_result_kind > EXECUTION_RESULT_SCALAR_ARRAY -> rejected(OBS_ERR_MALFORMED),
         root_kind == OBS_ROOT_RETURNED_ARGUMENT || root_kind == OBS_ROOT_ARGUMENT_AT_HOST_CALL -> {
             let handle: u64 = borrowed_entry_handle(borrowed_indices, argument_index);
             match handle == 0u64 {
@@ -634,6 +636,11 @@ public machine resolve_walker_primitive_scalar_endpoint(
     has_byte_storage_prefix: bool
 ) -> PrimitiveScalarEndpointResult {
     transition {
+        last_segment_kind > PATH_SEG_FIXED_INDEX -> PrimitiveScalarEndpointResult {
+                outcome: OBS_PRIMITIVE_ERR,
+                status: OBS_ERR_MALFORMED,
+                element_index: 0u64
+            },
         last_segment_kind == PATH_SEG_FIELD -> PrimitiveScalarEndpointResult {
                 outcome: OBS_PRIMITIVE_FALLBACK,
                 status: OBS_OK,

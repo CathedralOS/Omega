@@ -1685,3 +1685,84 @@ public machine test_entry_scalar_and_boolean_field_merge_and_error_attribution()
     let tiny_res: |pexec|::MergeEntryFieldsResult = |iap_ep|::iap_merge_entry_scalar_fields(@scalars[..], @booleans[..], @mutable merged[0u64..1u64]);
     require_true(!tiny_res.ok && tiny_res.written == 0u64);
 }
+
+public machine test_instance_and_program_enum_overlay_and_observation_hardening()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap {
+    // 1. component_binding: unknown execution_status_kind rejects instead of returning SUSPENDED/OK.
+    let bad_invoke: |cbind|::ComponentInvokeOutcome = |cbind|::classify_component_invoke(|cbind|::ComponentInvokeSpec {
+        has_pending: true,
+        caller_matches: true,
+        operation_matches: true,
+        arguments_match: true,
+        structural_operands_match: true,
+        structural_operand_count: 0u64,
+        input_values_count: 0u64,
+        has_input_source: false,
+        input_source_values_count: 0u64,
+        already_completed: false,
+        has_live_instance: true,
+        execution_status_kind: 99u32,
+        into_component_return_ok: true
+    });
+    require_true(bad_invoke.outcome_kind == |cbind|::CBIND_INVOKE_REJECTED && bad_invoke.status == |cbind|::CBIND_ERR_LOST_EXECUTION);
+
+    // 2. declarations_and_instance: unknown discard outcome preserves retained bytes & sets provider_refusal;
+    //    overlay-only scalar array element resolves when base_count == 1 and replacement defines element.
+    let prev_discard: |dai|::DiscardCustodyState = |dai|::DiscardCustodyState {
+        has_abandoned_call: true,
+        retained_bytes: 512u64,
+        has_charge_lease: true,
+        has_charge_refusal: false,
+        has_provider_refusal: false
+    };
+    let bad_discard: |dai|::DiscardCustodyState = |dai|::observe_discard_outcome(prev_discard, 99u8, 0u64, true);
+    require_true(bad_discard.has_abandoned_call && bad_discard.retained_bytes == 512u64 && bad_discard.has_charge_lease && bad_discard.has_provider_refusal);
+
+    let base_arr: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 1u64, shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL, element_type_id: 2u64, literal_length: 4u64, scalar_type_id: 0u32 }];
+    let repl_elem: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 2u64, shape_kind: |dai|::TYPE_SHAPE_PRIMITIVE_SCALAR, element_type_id: 0u64, literal_length: 0u64, scalar_type_id: 7u32 }];
+    let resolved_overlay: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(@base_arr[..], 1u64, @repl_elem[..], 1u64, 1u64);
+    require_true(resolved_overlay.found && resolved_overlay.scalar_type_id == 7u32 && resolved_overlay.total_leaf_count == 4u64);
+
+    // 3. instance_errors: unknown error kinds (0 and 99) do not allow resume.
+    require_true(!|ierr|::instance_error_allows_resume(|ierr|::InstanceErrorSummary { kind: 0u8, missing_count: 0u64, cause_code: 0u32 }));
+    require_true(!|ierr|::instance_error_allows_resume(|ierr|::InstanceErrorSummary { kind: 99u8, missing_count: 0u64, cause_code: 0u32 }));
+
+    // 4. program_execution: unknown boundary_execution_kind and requested_supply_kind fail closed.
+    require_true(|pexec|::validate_external_supply_selection(|pexec|::ExternalSupplySelectionCheck {
+        declaration_exists: true,
+        role_is_callable: true,
+        boundary_execution_kind: 99u32,
+        completion_is_external: false,
+        completion_is_normal_return: true,
+        requested_supply_kind: |pexec|::SUPPLY_KIND_HOST_IMPORT,
+        slot_already_supplied: false
+    }) == |pexec|::EXEC_ERR_SUPPLY_REJECTED);
+    require_true(|pexec|::validate_external_supply_selection(|pexec|::ExternalSupplySelectionCheck {
+        declaration_exists: true,
+        role_is_callable: true,
+        boundary_execution_kind: |pexec|::BOUNDARY_EXEC_OTHER,
+        completion_is_external: false,
+        completion_is_normal_return: true,
+        requested_supply_kind: 99u32,
+        slot_already_supplied: false
+    }) == |pexec|::EXEC_ERR_SUPPLY_REJECTED);
+
+    // 5. program_facade: unknown execution_kind does not grant interpreter ownership; unknown clause verdict returns PRECOND_ERROR.
+    require_true(!|pfac|::interpreter_owns_boundary_execution(|pfac|::BoundaryCallableInfo {
+        boundary_id: 1u64,
+        role_is_callable: true,
+        has_callable_declaration: true,
+        execution_kind: 99u8
+    }));
+    let bad_clause: [|pfac|::EntryClause; 1] = [|pfac|::EntryClause { clause_id: 1u64, closed_verdict: 99u8 }];
+    let no_est: [u64; 0] = [];
+    require_true(|pfac|::evaluate_entry_precondition(@bad_clause[..], @no_est[..], false) == |pfac|::PRECOND_ERROR);
+
+    // 6. storage_observation: unknown root_kind, unknown execution_result_kind, and unknown last_segment_kind fail closed.
+    let borrowed: [u32; 1] = [0u32];
+    require_true(|sobs|::admit_observation_root(false, 99u32, |sobs|::EXECUTION_RESULT_STRUCTURAL, false, @borrowed[..], 0u32).status == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RETURNED_ARGUMENT, 99u32, false, @borrowed[..], 0u32).status == |sobs|::OBS_ERR_MALFORMED);
+    let bad_seg: |sobs|::PrimitiveScalarEndpointResult = |sobs|::resolve_walker_primitive_scalar_endpoint(99u32, false, false, false, 0u64, 0u64, false, false);
+    require_true(bad_seg.outcome == |sobs|::OBS_PRIMITIVE_ERR && bad_seg.status == |sobs|::OBS_ERR_MALFORMED);
+}
