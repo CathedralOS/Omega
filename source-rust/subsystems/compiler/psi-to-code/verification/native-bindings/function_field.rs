@@ -677,11 +677,13 @@ fn check_domain_routes<S>(
     if !direct.is_empty() {
         return direct.iter().all(|route| on_route(state, route));
     }
-    let Some(plan_routes) = domain
-        .access_policy
-        .as_ref()
-        .and_then(|plan| plan.issuance.as_ref())
-    else {
+    // A fully lowered Only([]) has a direct empty route set and
+    // no remaining plan. Only the admitted external supplier may
+    // establish it. An existing plan with no issuance is unrestricted.
+    let Some(policy) = &domain.access_policy else {
+        return on_empty(state);
+    };
+    let Some(plan_routes) = policy.issuance.as_ref() else {
         return false;
     };
     if plan_routes.is_empty() {

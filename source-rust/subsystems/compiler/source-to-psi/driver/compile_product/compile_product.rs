@@ -2729,6 +2729,30 @@ fn compile_product_for_extent_target(
                     let new_id = identities.intern(&canonical_app);
                     boundary.identity = new_id;
                     if let Some(decl) = boundary.declaration.as_mut() {
+                        // Provider checks may have already published this
+                        // declaration in the proof scope. Rename only its
+                        // exact association, never another matching signature.
+                        let scope = &mut elaboration.module.scalars.scalar_applications.proof_scope;
+                        if let Some(id) = scope.callable_declaration(
+                            terminal_psi::TargetMachineCallable::Boundary(boundary_id),
+                        ) {
+                            if let Some(handle) = scope
+                                .declaration(id)
+                                .and_then(|row| scope.declarations.handle_of(row))
+                                && let terminal_psi::ProofScopeDeclaration::Callable(retained) =
+                                    scope.declarations.get_mut(handle)
+                                && *retained == decl.source
+                            {
+                                retained.callable = new_id;
+                                scope.callable_headers.for_each_mut(|_, header| {
+                                    if header.declaration == id
+                                        && header.callable == Ok(decl.source.callable)
+                                    {
+                                        header.callable = Ok(new_id);
+                                    }
+                                });
+                            }
+                        }
                         decl.source.callable = new_id;
                     }
                     if let Some(sig_row) = elaboration
