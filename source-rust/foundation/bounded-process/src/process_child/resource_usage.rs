@@ -37,11 +37,13 @@ pub(super) fn try_wait_with_usage(
     pid: u32,
 ) -> std::io::Result<Option<(std::process::ExitStatus, ProcessResourceUsage)>> {
     use std::os::unix::process::ExitStatusExt;
-    let pid = i32::try_from(pid).map_err(std::io::Error::other)?;
+    let pid = super::validate_process_group_id(pid)?;
     let mut status = 0;
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
-    // SAFETY: this owner alone reaps this exact child. Both output pointers
-    // are valid; rusage is read only when wait4 reports that child as reaped.
+    // SAFETY: `pid` is validated positive (`> 0`) so `wait4` targets this exact
+    // child rather than the caller's process group or an arbitrary child. Both
+    // output pointers are valid; rusage is read only when wait4 reports
+    // `waited == pid`.
     let waited = unsafe { libc::wait4(pid, &mut status, libc::WNOHANG, usage.as_mut_ptr()) };
     if waited == 0 {
         return Ok(None);
@@ -52,6 +54,12 @@ pub(super) fn try_wait_with_usage(
             return Ok(None);
         }
         return Err(error);
+    }
+    if waited != pid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "wait4 reported a different child process id",
+        ));
     }
     // SAFETY: successful wait4 initialized the complete resource structure.
     let usage = unsafe { usage.assume_init() };
@@ -162,4 +170,19 @@ pub(super) fn windows_usage(
         ));
     }
     result
+}
+
+#[cfg(all(test, unix, not(target_os = "linux")))]
+mod tests {
+    use super::try_wait_with_usage;
+    use std::io;
+
+    #[test]
+    fn try_wait_with_usage_rejects_zero_and_out_of_range_pids() {
+        for invalid_pid in [0u32, u32::MAX] {
+            let error = try_wait_with_usage(invalid_pid)
+                .expect_err("non-positive or overflowing pid must be rejected before wait4");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        }
+    }
 }

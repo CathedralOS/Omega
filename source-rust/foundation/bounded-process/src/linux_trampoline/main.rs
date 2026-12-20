@@ -510,7 +510,7 @@ fn read_request() -> io::Result<LaunchRequest> {
     let mut target_fds = Vec::with_capacity(retained_count);
     for _ in 0..retained_count {
         let target_fd = read_i32(&mut r)?;
-        if target_fd < 0 || target_fd >= c_int::MAX - 1 || target_fds.contains(&target_fd) {
+        if target_fd < 3 || target_fd >= c_int::MAX - 1 || target_fds.contains(&target_fd) {
             return Err(io::Error::from_raw_os_error(22));
         }
         target_fds.push(target_fd);

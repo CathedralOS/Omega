@@ -77,6 +77,12 @@ impl LinuxLaunchSpec {
         let mut envp = Vec::with_capacity(env_vars.len());
         for (name, value) in env_vars {
             let name_bytes = name.as_bytes();
+            if name_bytes.is_empty() || name_bytes.contains(&b'=') {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "environment variable name must be non-empty and exclude '='",
+                ));
+            }
             let value_bytes = value.as_bytes();
             let mut entry = Vec::with_capacity(name_bytes.len() + 1 + value_bytes.len());
             entry.extend_from_slice(name_bytes);
@@ -876,5 +882,50 @@ mod tests {
             vec![set("B", "2"), set("A", "1"), unset("B"), set("C", "3")],
         );
         assert_eq!(env_vars, vec![pair("A", "1"), pair("C", "3")]);
+    }
+
+    #[test]
+    fn launch_spec_build_rejects_empty_or_equals_in_environment_name() {
+        use super::{LinuxLaunchSpec, LinuxStreamDisposition};
+        use std::{ffi::OsStr, io};
+
+        let limits = [(libc::RLIMIT_CPU as libc::c_int, 1, 1); 5];
+        let valid = LinuxLaunchSpec::build(
+            OsStr::new("/bin/true"),
+            Vec::new(),
+            vec![set("OK_KEY", "a=b")],
+            true,
+            None,
+            LinuxStreamDisposition::Null,
+            LinuxStreamDisposition::Null,
+            LinuxStreamDisposition::Null,
+            false,
+            limits,
+            Vec::new(),
+            None,
+        )
+        .expect("valid environment entry should build");
+        assert_eq!(valid.envp.len(), 1);
+        assert_eq!(valid.envp[0].as_bytes(), b"OK_KEY=a=b");
+
+        for invalid_name in ["", "FORGED=KEY"] {
+            assert!(matches!(
+                LinuxLaunchSpec::build(
+                    OsStr::new("/bin/true"),
+                    Vec::new(),
+                    vec![set(invalid_name, "value")],
+                    true,
+                    None,
+                    LinuxStreamDisposition::Null,
+                    LinuxStreamDisposition::Null,
+                    LinuxStreamDisposition::Null,
+                    false,
+                    limits,
+                    Vec::new(),
+                    None,
+                ),
+                Err(error) if error.kind() == io::ErrorKind::InvalidInput
+            ));
+        }
     }
 }
