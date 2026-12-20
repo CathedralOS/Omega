@@ -1726,7 +1726,7 @@ data OmegaParser {
     implementation_first_parameter: i32;
     implementation_is_public: i32;
     pending_boundary_keyword: OmegaRelativeSpan;
-    members: [OmegaRelativeSpan; 32768];
+    members: [OmegaRelativeSpan; 131072];
     uses: [OmegaUseSyntax; 16384];
     data_items: [OmegaDataSyntax; 8192];
     type_alias_count: i32;
@@ -1734,8 +1734,8 @@ data OmegaParser {
     requirements: [OmegaRequirementSyntax; 16384];
     // Build lookup retains signatures from earlier files. Each free
     // machine has at least one state, even with its body deferred.
-    machine_items: [OmegaMachineSyntax; 16384];
-    machine_states: [OmegaMachineStateSyntax; 32768];
+    machine_items: [OmegaMachineSyntax; 65536];
+    machine_states: [OmegaMachineStateSyntax; 65536];
     machine_parameters: [OmegaMachineParameterSyntax; 262144];
     reach_operands: [OmegaReachOperand; 16384];
     reach_operand_count: i32;

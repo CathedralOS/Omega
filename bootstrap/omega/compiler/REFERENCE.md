@@ -380,12 +380,15 @@ members. The [data storage controls](../../../tests/bootstrap/independent/hosted
 check both limits and the source spans of declarations across file boundaries.
 Run them like the type-row control below, substituting `build_data_rows.epsilon`.
 
-Build lookup can keep up to 32,768 machine states across its demanded files
+Build lookup can keep up to 65,536 machine states across its demanded files
 and the appended Build. A deferred body still owns a state for its signature.
 Boundary declarations and inline implementations also contribute states,
 so the state count can exceed the number of free machines. Each append
 retains its 4,096-state limit. Free machines and the Build call stack share
-the same 16,384 indices. Owned machines retain their separate 4,096-row limit.
+the same 65,536 indices. Build helpers follow the imported machines, so
+the recursion guard must cover even the last signature. An ordinary Product
+directory still holds 16,384 machines. Owned machines retain their separate
+4,096-row limit.
 [State storage controls](../../../tests/bootstrap/independent/hosted/build_rows/build_state_rows.epsilon)
 
 Build lookup retains up to 16,384 imports across demanded Product files
@@ -474,7 +477,8 @@ PYTHON
 printf '\000\052\000\000\000' | cmp - "$work/observation"
 ```
 
-Build lookup also retains up to 32,768 path members. The ordinary parser
+Build lookup retains up to 131,072 path members. Every retained machine
+needs a name alongside the imports and paths used in its signature. The ordinary parser
 keeps its 16,384-row limit. When appending a Product file, the Build file
 or a deferred helper, the parser checks both the remaining shared capacity
 and the 16,384 rows available to that append. Earlier paths keep their

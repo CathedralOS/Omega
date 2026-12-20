@@ -42,12 +42,20 @@ machine Main::main(@mutable self) {
     assert self.parser.members[16384].start == 82;
     assert self.parser.members[16384].end == 97;
 
-    self.begin(32767);
+    self.begin(131071);
     assert self.parser.path_rows_fit(2) == 0;
     self.parser.append_unit("machine f() {}", 0);
     self.complete();
-    assert self.parser.member_count == 32768;
+    assert self.parser.member_count == 131072;
     self.parser.append_unit("use helper.omg;", 0);
+    self.full(131072);
+    assert self.parser.member_count == 131072;
+
+    // A retained Product file has its own 32,768-row budget.
+    self.parser.parse_view("");
+    self.parser.body_row_limit = 32768;
+    self.parser.member_count = 32767;
+    self.parser.append_unit(pair, 0);
     self.full(32768);
     assert self.parser.member_count == 32768;
 
