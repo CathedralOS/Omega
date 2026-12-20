@@ -3617,6 +3617,31 @@ public machine main() { signal(); }
 }
 
 #[test]
+fn closed_service_reach_compares_argument_values_across_calls() {
+    let source = "
+boundary trait Notice<const Tag: u64> { machine send() reaches none; }
+machine signal() reaches Notice<17u64> {}
+public machine main() reaches Notice<17u64> { signal(); }
+";
+    let artifact = publish_additive_portable_for_entry(source, "main", false)
+        .expect("separate references to the same service application agree");
+    let module = artifact.semantic_module();
+    assert_eq!(module.interfaces.root_service_reach.concrete.len(), 1);
+    let invalid = source.replace(
+        "main() reaches Notice<17u64>",
+        "main() reaches Notice<29u64>",
+    );
+    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+        .expect_err("a different application cannot authorize the call");
+    assert!(
+        errors
+            .iter()
+            .any(|error| { error.message.contains("reaches") && error.message.contains("signal") }),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn public_forwarding_infers_invocations_without_adding_service_reach() {
     let source = "
 boundary trait Notice { machine send() reaches Notice; }

@@ -1500,6 +1500,12 @@ impl<'a> SideTableContext<'a> {
         if depth > 16 {
             return ServiceArgKey::Type(ty_raw);
         }
+        if let Some(value) = self.resolve_raw_const_arg_bool(ty_raw) {
+            return ServiceArgKey::Boolean(value);
+        }
+        if let Some(value) = self.resolve_raw_const_arg_u64(ty_raw) {
+            return ServiceArgKey::Integer(value);
+        }
         let Some(ty) = TypeId::new(ty_raw) else {
             return ServiceArgKey::Type(ty_raw);
         };
@@ -1573,6 +1579,17 @@ impl<'a> SideTableContext<'a> {
             {
                 return bound.clone();
             }
+        }
+        // The same closed argument has a different syntax handle at each
+        // reach clause. Use the same value key as the selected requirement.
+        if let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) =
+            self.syntax.type_references.type_reference(arg_ref)
+        {
+            return match self.evaluate_const_arg_expression(*expression, false, 0, None) {
+                Some(EvaluatedConstArg::U64(value)) => ServiceArgKey::Integer(value),
+                Some(EvaluatedConstArg::Bool(value)) => ServiceArgKey::Boolean(value),
+                Some(EvaluatedConstArg::Machine(_)) | None => ServiceArgKey::Unresolved(arg_ref),
+            };
         }
         if let Some(sym) = self.resolved.type_symbol(self.dense_index, arg_ref) {
             let nested = self.type_reference_arg_handles(arg_ref);
