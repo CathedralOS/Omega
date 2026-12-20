@@ -340,10 +340,8 @@ pub(super) fn byte_change_judgment(
     change: &StructuralQualificationChange,
     source: &StructuralArgument,
     destination: &Memberships,
-    mut incoming: Option<(
-        &mut crate::descriptor_results::DescriptorAnalysis<'_>,
-        crate::descriptor_results::DescriptorPosition,
-    )>,
+    transfer_position: crate::descriptor_results::DescriptorPosition,
+    mut incoming: Option<&mut crate::descriptor_results::DescriptorAnalysis<'_>>,
 ) -> Judged<Option<bool>> {
     let machine = places.machine();
     if !source.path.is_empty() || change.source != source.place {
@@ -408,12 +406,23 @@ pub(super) fn byte_change_judgment(
                     detail: "a byte qualification change has no reconstructed source predicates",
                 },
             )?;
-        if let Some((analysis, position)) = incoming.as_mut()
+        if let Some(facts) = crate::scalars::bytes::fixed_arrays::immediate_argument_predicates(
+            module,
+            places.machine,
+            transfer_position.0,
+            transfer_position.1,
+            &argument,
+        ) {
+            for predicate in facts.predicates() {
+                supplied.insert(predicate);
+            }
+        }
+        if let Some(analysis) = incoming.as_mut()
             && let Some(facts) = crate::incoming_byte_sequence_argument_predicates(
                 module,
                 places.machine,
                 analysis,
-                *position,
+                transfer_position,
                 &argument,
             )
         {
@@ -584,9 +593,8 @@ pub(super) fn validate_machine(
                             changes[index],
                             argument,
                             &expected,
-                            incoming
-                                .as_deref_mut()
-                                .map(|analysis| (analysis, (block.id, position))),
+                            (block.id, position),
+                            incoming.as_deref_mut(),
                         )? {
                             byte_establishments.push((edge, established));
                         }

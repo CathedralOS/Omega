@@ -2,11 +2,12 @@
 // complete fixed-array default bounds without allocating from unchecked extents.
 
 use semantic_vocabulary::{
-    ByteSequencePredicate, CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign,
-    IntegerValue, PlaceId, Proposition, ScalarTerm, StructuralPlaceKind,
+    BlockId, ByteSequencePredicate, CanonicalStructuralPathSegment, ContentPlaceVersion,
+    IntegerSign, IntegerType, IntegerValue, PlaceId, Proposition, ScalarTerm, ScalarType,
+    StructuralPlaceKind, ValueId,
 };
 use terminal_psi::{
-    ArrayExtent, ByteSequencePredicateSet, StructuralAccess, StructuralArgument,
+    ArrayExtent, ByteSequencePredicateSet, OperationKind, StructuralAccess, StructuralArgument,
     StructuralPathSegment, StructuralTypeShape, TerminalMachine, TerminalModule,
 };
 
@@ -79,6 +80,157 @@ pub(super) fn argument_predicates(
         }
     }
     Some(predicates)
+}
+
+/// Recover byte-sequence predicates for an unmutated fixed byte array at an exact
+/// transfer point `(block_id, op_index)`:
+/// - An immediately preceding `EstablishScalarArray` whose elements are constant `u8`
+///   values establishes every primitive byte predicate holding on those exact bytes.
+/// - An immediately preceding `EstablishZeroedStructural` establishes the zero-byte
+///   predicates for its literal length.
+/// - An `Owned` `BlockParameter` transferred at `op_index == 0` (with zero intervening
+///   operations in its block) preserves every predicate established on all incoming edges.
+pub(crate) fn immediate_argument_predicates(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    block_id: BlockId,
+    op_index: u32,
+    argument: &StructuralArgument,
+) -> Option<ByteSequencePredicateSet> {
+    immediate_argument_predicates_bounded(module, machine, block_id, op_index, argument, 16)
+}
+
+fn immediate_argument_predicates_bounded(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    block_id: BlockId,
+    op_index: u32,
+    argument: &StructuralArgument,
+    remaining_depth: usize,
+) -> Option<ByteSequencePredicateSet> {
+    if remaining_depth == 0
+        || !argument.path.is_empty()
+        || !matches!(
+            argument.access,
+            StructuralAccess::Owned | StructuralAccess::SharedBorrow
+        )
+    {
+        return None;
+    }
+    let root = machine.structural_place_type(argument.place)?;
+    let carrier = crate::runtime_structural_path_tip(
+        module.types.structural_types.iter(),
+        root,
+        &argument.path,
+    )?;
+    let length = byte_array_length(module.types.structural_types.iter(), carrier)?;
+    let place = machine.structural_place(argument.place)?;
+    match place.kind {
+        StructuralPlaceKind::OperationResult { producer, .. } => {
+            let block = machine.block(&block_id)?;
+            let last_index = usize::try_from(op_index).ok()?.checked_sub(1)?;
+            let operation = block.operations.get(last_index)?;
+            if operation.id != producer {
+                return None;
+            }
+            match &operation.kind {
+                OperationKind::EstablishScalarArray { elements }
+                    if u64::try_from(elements.len()).ok() == Some(length) =>
+                {
+                    let bytes = constant_byte_elements(machine, elements)?;
+                    Some(ByteSequencePredicateSet::holding(&bytes))
+                }
+                OperationKind::EstablishZeroedStructural {} => {
+                    let mut predicates = ByteSequencePredicateSet::EMPTY;
+                    predicates.insert(ByteSequencePredicate::AsciiOnly);
+                    predicates.insert(ByteSequencePredicate::ValidUtf8);
+                    if length == 0 {
+                        predicates.insert(ByteSequencePredicate::NoNul);
+                    } else {
+                        predicates.insert(ByteSequencePredicate::NonEmpty);
+                    }
+                    Some(predicates)
+                }
+                _ => None,
+            }
+        }
+        StructuralPlaceKind::BlockParameter {
+            block: parameter_block,
+            position,
+        } if parameter_block == block_id && op_index == 0 => {
+            let parameter = crate::arrival_parameter(machine, argument.place)?;
+            if parameter.access != StructuralAccess::Owned {
+                return None;
+            }
+            let mut common: Option<ByteSequencePredicateSet> = None;
+            for predecessor in &machine.blocks {
+                let predecessor_end = u32::try_from(predecessor.operations.len()).ok()?;
+                for (_, target, arguments) in predecessor.terminator.successor_edge_transfers() {
+                    if target != parameter_block {
+                        continue;
+                    }
+                    let incoming = arguments.get(position as usize)?;
+                    let mut supplied = argument_predicates(module, machine, incoming)
+                        .unwrap_or(ByteSequencePredicateSet::EMPTY);
+                    if let Some(immediate) = immediate_argument_predicates_bounded(
+                        module,
+                        machine,
+                        predecessor.id,
+                        predecessor_end,
+                        incoming,
+                        remaining_depth - 1,
+                    ) {
+                        for fact in immediate.predicates() {
+                            supplied.insert(fact);
+                        }
+                    }
+                    common = Some(match common {
+                        None => supplied,
+                        Some(previous) => {
+                            let mut shared = ByteSequencePredicateSet::EMPTY;
+                            for fact in ByteSequencePredicate::ALL {
+                                let mut single = ByteSequencePredicateSet::EMPTY;
+                                single.insert(fact);
+                                if previous.implies(single) && supplied.implies(single) {
+                                    shared.insert(fact);
+                                }
+                            }
+                            shared
+                        }
+                    });
+                }
+            }
+            common
+        }
+        _ => None,
+    }
+}
+
+fn constant_byte_elements(machine: &TerminalMachine, elements: &[ValueId]) -> Option<Vec<u8>> {
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).ok()?);
+    let mut constants: Vec<(ValueId, u8)> = Vec::new();
+    for operation in machine.operations() {
+        if let OperationKind::IntegerConstant {
+            value: IntegerValue::Unsigned(value),
+        } = operation.kind
+            && let Some(result) = operation.result.scalar_ref()
+            && result.scalar_type == u8_scalar
+            && let Ok(byte) = u8::try_from(value)
+        {
+            constants.push((result.id, byte));
+        }
+    }
+    if constants.len() > 1 && !constants.is_sorted_by_key(|(id, _)| *id) {
+        constants.sort_unstable_by_key(|(id, _)| *id);
+    }
+    let mut bytes = Vec::with_capacity(elements.len());
+    for element in elements {
+        let index = constants
+            .binary_search_by_key(element, |(id, _)| *id)
+            .ok()?;
+        bytes.push(constants[index].1);
+    }
+    Some(bytes)
 }
 
 fn byte_array_length<'a>(

@@ -214,3 +214,151 @@ fn the_reader_reopens_a_saved_copy_whose_source_slice_borrows_the_destination() 
     });
     assert!(reopened.is_ok(), "{:?}", reopened.map(|_| ()));
 }
+
+/// Establishing a fixed byte array field in `Ascii` from a literal cast and
+/// updating individual bytes with guarded ASCII values in a loop checks cleanly
+/// and reopens as a saved Psi artifact.
+#[test]
+fn fixed_byte_array_ascii_literal_and_loop_write_emit_and_reopen_saved_psi() {
+    let scratch = TemporaryDirectory::create("fixed-byte-array-ascii-loop", false).unwrap();
+    std::fs::write(
+        scratch.path().join("main.omg"),
+        r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+domain[u8; 4]::Ascii requires |bytes|::ascii_only(@self [..]);
+
+data Holder {
+    storage: [u8; 4] in Ascii;
+}
+
+machine fill(
+    holder: @mutable Holder,
+    index: u64,
+    byte: u8
+)
+    requires index <= 4 && byte < 128
+    terminates? {
+    transition index < 4 {
+        true -> {
+            (@mutable holder.storage as - Ascii)[index] = byte;
+            fill(holder, index + 1, byte)
+        },
+        false -> {}
+    }
+}
+
+machine main()
+    terminates? {
+    mutable holder: Holder = Holder {
+        storage: [65u8, 66u8, 67u8, 68u8] as + Ascii
+    };
+    fill(@mutable holder, 0, 90u8);
+    let _first: u8 = (holder.storage as - Ascii)[0];
+}
+"#,
+    )
+    .unwrap();
+    let artifact = scratch.path().join("fixed_ascii.psi");
+    let output = project::omega(
+        scratch.path(),
+        &["--emit-psi", artifact.to_str().unwrap(), "main.omg"],
+    );
+    assert!(output.status.success(), "{}", report(&output));
+    let reopened = reopen_with(&artifact, |_| {});
+    assert!(reopened.is_ok(), "{:?}", reopened.map(|_| ()));
+}
+
+/// A valid single-byte ASCII write (`Discharged::Preserved`) must never close
+/// an already-open default-domain invariant window left by an earlier invalid write.
+#[test]
+fn fixed_byte_array_valid_ascii_write_does_not_close_open_window() {
+    let scratch = TemporaryDirectory::create("fixed-byte-array-open-window", false).unwrap();
+    std::fs::write(
+        scratch.path().join("main.omg"),
+        r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+domain[u8; 4]::Ascii requires |bytes|::ascii_only(@self [..]);
+
+data Holder {
+    storage: [u8; 4] in Ascii;
+}
+
+machine corrupt_then_write_valid(
+    holder: @mutable Holder
+) -> u8 {
+    (@mutable holder.storage as - Ascii)[0] = 255u8;
+    (@mutable holder.storage as - Ascii)[1] = 65u8;
+    (holder.storage as - Ascii)[0]
+}
+"#,
+    )
+    .unwrap();
+    let output = project::omega(scratch.path(), &["--check", "main.omg"]);
+    let text = report(&output);
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("inside an open default-domain invariant window"),
+        "{text}"
+    );
+}
+
+/// Replacing one byte of a plain `Utf8` array (without a sibling `Ascii` domain)
+/// with an ASCII byte can break a multi-byte UTF-8 sequence and must be refused.
+#[test]
+fn fixed_byte_array_utf8_only_refuses_single_byte_ascii_overwrite() {
+    let scratch = TemporaryDirectory::create("fixed-byte-array-utf8-only", false).unwrap();
+    std::fs::write(
+        scratch.path().join("main.omg"),
+        r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+domain[u8; 4]::Utf8 requires |bytes|::valid_utf8(@self [..]);
+
+data Holder {
+    storage: [u8; 4] in Utf8;
+}
+
+machine overwrite_utf8_only(
+    holder: @mutable Holder
+) -> u8 {
+    (@mutable holder.storage as - Utf8)[0] = 65u8;
+    (holder.storage as - Utf8)[0]
+}
+"#,
+    )
+    .unwrap();
+    let output = project::omega(scratch.path(), &["--check", "main.omg"]);
+    let text = report(&output);
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("inside an open default-domain invariant window"),
+        "{text}"
+    );
+}
+
+/// A fixed-array literal containing a non-ASCII byte cannot establish `Ascii`.
+#[test]
+fn fixed_byte_array_non_ascii_literal_cast_is_refused() {
+    let scratch = TemporaryDirectory::create("fixed-byte-array-non-ascii-lit", false).unwrap();
+    std::fs::write(
+        scratch.path().join("main.omg"),
+        r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+domain[u8; 4]::Ascii requires |bytes|::ascii_only(@self [..]);
+
+data Holder {
+    storage: [u8; 4] in Ascii;
+}
+
+machine bad_literal() -> u8 {
+    let holder: Holder = Holder {
+        storage: [255u8, 0u8, 0u8, 0u8] as + Ascii
+    };
+    (holder.storage as - Ascii)[0]
+}
+"#,
+    )
+    .unwrap();
+    let output = project::omega(scratch.path(), &["--check", "main.omg"]);
+    let text = report(&output);
+    assert!(!output.status.success(), "{text}");
+}

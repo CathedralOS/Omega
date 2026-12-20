@@ -534,8 +534,9 @@ impl<'a> Storage<'a> {
                     path,
                 ));
             }
-            // A shared byte view stored in a field keeps the predicate of the
-            // immutable shared input view that supplies it on every path.
+            // A shared byte view or fixed byte array stored in a field keeps the
+            // predicate of the unmodified input or cast parameter supplying it on
+            // every path.
             trace.reset_dirty(self.graph.block_count(), self.boundaries.reaching_budget);
             trace.observations = Observations::WholeInput;
             if let Reached::Input(origin) = self
@@ -548,12 +549,29 @@ impl<'a> Storage<'a> {
                     concerns,
                 )
                 .map_err(crate::Unbound::Refused)?
-                && self
+            {
+                if self
                     .lowered
                     .structural_parameter(origin)
                     .is_some_and(|formal| formal.access == StructuralAccess::SharedBorrow)
-            {
-                return self.byte_source(predicate, origin, concerns);
+                {
+                    return self.byte_source(predicate, origin, concerns);
+                }
+                if matches!(
+                    self.root_kind(origin, concerns)
+                        .map_err(crate::Unbound::Refused)?,
+                    StructuralPlaceKind::BlockParameter { .. }
+                ) && terminal_semantics::arrival_parameter(self.lowered, origin).is_some_and(
+                    |parameter| {
+                        parameter.access == StructuralAccess::Owned
+                            && terminal_semantics::byte_parameter_predicates(self.module, parameter)
+                                .is_some_and(|facts| {
+                                    facts.predicates().any(|fact| fact.implies(predicate))
+                                })
+                    },
+                ) {
+                    return Ok(ScalarTerm::Boolean(true));
+                }
             }
             return Err(crate::Unbound::Unproved(
                 "the stored byte view has no established predicate on every path",

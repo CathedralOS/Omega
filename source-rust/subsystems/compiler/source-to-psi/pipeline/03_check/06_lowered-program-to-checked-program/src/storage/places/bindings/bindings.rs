@@ -724,6 +724,345 @@ impl<'a> Storage<'a> {
         Ok(true)
     }
 
+    /// Pointwise single-byte element replacement in a fixed byte array preserves:
+    /// - `AsciiOnly` when every written byte is proved `<= 127u8`;
+    /// - `NoNul` when every written byte is proved `>= 1u8`;
+    /// - `NonEmpty` unconditionally (element replacement preserves array length);
+    /// - `ValidUtf8` ONLY when `allow_utf8_via_ascii` is true, the same operation
+    ///   owes a sibling `AsciiOnly` default requirement on the same place, and every
+    ///   written byte is proved `<= 127u8` (the caller guarantees no `AsciiOnly`
+    ///   window is open anywhere in the machine on overlapping storage).
+    ///
+    /// Returned as `Discharged::Preserved`, so it neither opens a new invariant window
+    /// nor closes any already-open window on the array (`dependent_values.md`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn preserves_fixed_byte_array_domain(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        operation: OperationId,
+        owner: &Owner,
+        allow_utf8_via_ascii: bool,
+        concerns: Construct,
+        prove: &mut impl FnMut(ProgramPoint, &Proposition) -> Checked<bool>,
+    ) -> Checked<bool> {
+        use semantic_vocabulary::{ByteSequencePredicate, IntegerSign, IntegerType, IntegerValue};
+
+        fn collect_positive_byte_goals<'c>(
+            proposition: &'c Proposition,
+            out: &mut Vec<(
+                ByteSequencePredicate,
+                PlaceId,
+                &'c [CanonicalStructuralPathSegment],
+            )>,
+        ) -> bool {
+            match proposition {
+                Proposition::Equal(
+                    ScalarTerm::ByteSequencePredicate {
+                        predicate,
+                        root,
+                        path,
+                    },
+                    ScalarTerm::Boolean(true),
+                )
+                | Proposition::Equal(
+                    ScalarTerm::Boolean(true),
+                    ScalarTerm::ByteSequencePredicate {
+                        predicate,
+                        root,
+                        path,
+                    },
+                ) => {
+                    let entry = (*predicate, *root, path.as_slice());
+                    if !out.contains(&entry) {
+                        out.push(entry);
+                    }
+                    true
+                }
+                Proposition::Conjunction(parts) if !parts.is_empty() => parts
+                    .iter()
+                    .all(|part| collect_positive_byte_goals(part, out)),
+                Proposition::Conjunction(_)
+                | Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => false,
+            }
+        }
+
+        let stored = self.operation_writes(operation)?;
+        if stored.is_empty() {
+            return Ok(false);
+        }
+        if !matches!(
+            self.operation(operation, concerns)?.kind,
+            OperationKind::WriteOnlyPrimitiveStore { .. }
+                | OperationKind::ByteSequenceWrite { .. }
+                | OperationKind::ElementViewWrite { .. }
+        ) {
+            return Ok(false);
+        }
+        let clause = self.clause(owner, concerns)?;
+        let mut required_predicates = Vec::new();
+        if !collect_positive_byte_goals(&clause, &mut required_predicates)
+            || required_predicates.is_empty()
+        {
+            return Ok(false);
+        }
+        let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
+        let before = after
+            .checked_sub(1)
+            .ok_or_else(|| self.foreign(concerns, "a preserving write has no prestate"))?;
+        let point = self.block_point(block, before)?;
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
+        let u8_scalar = ScalarType::Integer(u8_type);
+        for (predicate, subject_root, subject_path) in required_predicates {
+            if Some(subject_root) != terminal_check_tables::program::self_place() {
+                return Ok(false);
+            }
+            let byte_bound = match predicate {
+                ByteSequencePredicate::AsciiOnly => Some((127u8, false)),
+                ByteSequencePredicate::NoNul => Some((1u8, true)),
+                ByteSequencePredicate::NonEmpty => None,
+                ByteSequencePredicate::ValidUtf8 => {
+                    if !allow_utf8_via_ascii
+                        || !self.operation_owes_sibling_ascii_only(
+                            operation,
+                            owner,
+                            subject_path,
+                            concerns,
+                        )?
+                    {
+                        return Ok(false);
+                    }
+                    Some((127u8, false))
+                }
+            };
+            let Ok(actual) = extended(owner.place.clone(), subject_path) else {
+                return Ok(false);
+            };
+            let Shape::Typed(carrier) = self.shape(&actual, concerns)? else {
+                return Ok(false);
+            };
+            if !terminal_semantics::byte_predicate_carrier(self.type_index, carrier)
+                || !matches!(
+                    self.declaration(carrier, concerns)?.shape,
+                    terminal_psi::StructuralTypeShape::FixedArray { .. }
+                )
+            {
+                return Ok(false);
+            }
+            let access = self.backing_access(references, &actual, block, before, concerns)?;
+            for row in stored {
+                if access.pointers.iter().any(|pointer| {
+                    crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
+                }) {
+                    return Ok(false);
+                }
+                if !crate::places::overlap(&self.field_overlaps, &row.backing, &access.storage) {
+                    continue;
+                }
+                let Stored::Value(value_id) = row.stored else {
+                    return Ok(false);
+                };
+                if !tables
+                    .values
+                    .get(value_id)
+                    .is_some_and(|value| value.scalar_type == u8_scalar)
+                {
+                    return Ok(false);
+                }
+                if let Some((bound, is_lower)) = byte_bound {
+                    let limit =
+                        ScalarTerm::integer(u8_type, IntegerValue::Unsigned(u128::from(bound)))
+                            .expect("u8 bound is representable");
+                    let written = ScalarTerm::value(value_id, u8_scalar);
+                    let obligation = if is_lower {
+                        Proposition::LessOrEqual(limit, written)
+                    } else {
+                        Proposition::LessOrEqual(written, limit)
+                    };
+                    if !prove(point, &obligation)? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether `operation` owes a sibling `DefaultRequirement` on the exact same
+    /// `(root, path)` whose clause establishes `AsciiOnly` at `subject_path`.
+    fn operation_owes_sibling_ascii_only(
+        &self,
+        operation: OperationId,
+        owner: &Owner,
+        subject_path: &[CanonicalStructuralPathSegment],
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let Some(requirements) = self.default_operations.get(operation) else {
+            return Ok(false);
+        };
+        for requirement in requirements {
+            if requirement.root != owner.requirement.root
+                || requirement.path != owner.requirement.path
+            {
+                continue;
+            }
+            let sibling_clause = requirement
+                .clause(self.types, &self.module.types.structural_domains)
+                .map_err(|detail| self.foreign(concerns, detail))?;
+            if Self::clause_implies_ascii_only(&sibling_clause, subject_path) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn clause_implies_ascii_only(
+        proposition: &Proposition,
+        subject_path: &[CanonicalStructuralPathSegment],
+    ) -> bool {
+        match proposition {
+            Proposition::Equal(
+                ScalarTerm::ByteSequencePredicate {
+                    predicate: semantic_vocabulary::ByteSequencePredicate::AsciiOnly,
+                    root,
+                    path,
+                },
+                ScalarTerm::Boolean(true),
+            )
+            | Proposition::Equal(
+                ScalarTerm::Boolean(true),
+                ScalarTerm::ByteSequencePredicate {
+                    predicate: semantic_vocabulary::ByteSequencePredicate::AsciiOnly,
+                    root,
+                    path,
+                },
+            ) => {
+                Some(*root) == terminal_check_tables::program::self_place() && path == subject_path
+            }
+            Proposition::Conjunction(parts) => parts
+                .iter()
+                .any(|part| Self::clause_implies_ascii_only(part, subject_path)),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => false,
+        }
+    }
+
+    /// Whether any open window in `windows` has an `AsciiOnly` requirement on storage
+    /// overlapping `target`. Used before discharging a `ValidUtf8` write via a sibling
+    /// `AsciiOnly` invariant.
+    pub(crate) fn has_open_ascii_window_for(
+        &self,
+        windows: &[crate::places::Window],
+        target: &crate::places::Backing,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        for window in windows {
+            if !crate::places::overlap(&self.field_overlaps, &window.backing, target) {
+                continue;
+            }
+            let clause = self.clause(&window.owner, concerns)?;
+            if Self::clause_mentions_ascii_only(&clause) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn clause_mentions_ascii_only(proposition: &Proposition) -> bool {
+        match proposition {
+            Proposition::Equal(
+                ScalarTerm::ByteSequencePredicate {
+                    predicate: semantic_vocabulary::ByteSequencePredicate::AsciiOnly,
+                    ..
+                },
+                ScalarTerm::Boolean(true),
+            )
+            | Proposition::Equal(
+                ScalarTerm::Boolean(true),
+                ScalarTerm::ByteSequencePredicate {
+                    predicate: semantic_vocabulary::ByteSequencePredicate::AsciiOnly,
+                    ..
+                },
+            ) => true,
+            Proposition::Conjunction(parts) => parts.iter().any(Self::clause_mentions_ascii_only),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => false,
+        }
+    }
+
     /// A relation on an entry borrow describes the contents held at entry.
     /// Writes to an overlapping element retire it before a later use.
     pub(crate) fn entry_borrow_is_current(

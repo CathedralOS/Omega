@@ -1386,7 +1386,7 @@ fn check_prepared_machine(
             {
                 let owner = storage.owner(operation, clause, concerns)?;
                 if stores
-                    && storage.untouched(
+                    && (storage.untouched(
                         references,
                         operation,
                         &owner,
@@ -1400,7 +1400,30 @@ fn check_prepared_machine(
                             concerns,
                             activity,
                         ),
-                    )?
+                    )? || storage.preserves_fixed_byte_array_domain(
+                        references,
+                        tables,
+                        operation,
+                        &owner,
+                        false,
+                        concerns,
+                        &mut |point, proposition| {
+                            let mut decision_context = super::goals::DecisionContext {
+                                context,
+                                graph,
+                                tables,
+                                knowledge: &mut knowledge,
+                                id,
+                                activity,
+                            };
+                            super::goals::decide_storage_predicate(
+                                &mut decision_context,
+                                concerns,
+                                point,
+                                proposition,
+                            )
+                        },
+                    )?)
                 {
                     Ok(Discharged::Preserved)
                 } else {
@@ -1419,6 +1442,70 @@ fn check_prepared_machine(
             verdict => verdict,
         });
     }
+    // A single-byte ASCII write into a fixed array declared `in Utf8 & Ascii`
+    // preserves `ValidUtf8` when no `AsciiOnly` window is open on overlapping
+    // storage anywhere in the machine.
+    let mut keep_window = Vec::with_capacity(windows.len());
+    for window in &windows {
+        let mut preserved_utf8 = false;
+        if window.origin == places::WindowOrigin::Mutation
+            && storage.store(window.opened_by)?
+            && let ObligationKind::DataDomain { operation, clause } = tables
+                .obligations
+                .get(window.obligation)
+                .map(|row| row.kind)
+                .ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        Construct::Obligation(window.obligation),
+                        "window names an absent obligation",
+                    )
+                })?
+            && !storage.has_open_ascii_window_for(
+                &windows,
+                &window.backing,
+                Construct::Obligation(window.obligation),
+            )?
+        {
+            let concerns = Construct::Obligation(window.obligation);
+            let owner = storage.owner(operation, clause, concerns)?;
+            preserved_utf8 = storage.preserves_fixed_byte_array_domain(
+                references,
+                tables,
+                operation,
+                &owner,
+                true,
+                concerns,
+                &mut |point, proposition| {
+                    let mut decision_context = super::goals::DecisionContext {
+                        context,
+                        graph,
+                        tables,
+                        knowledge: &mut knowledge,
+                        id,
+                        activity,
+                    };
+                    super::goals::decide_storage_predicate(
+                        &mut decision_context,
+                        concerns,
+                        point,
+                        proposition,
+                    )
+                },
+            )?;
+        }
+        if preserved_utf8 {
+            if let Some(slot) = settled.get_mut(window.obligation) {
+                *slot = Ok(Discharged::Preserved);
+            }
+            keep_window.push(false);
+        } else {
+            keep_window.push(true);
+        }
+    }
+    let mut keep_iter = keep_window.into_iter();
+    windows.retain(|_| keep_iter.next().unwrap_or(true));
     for window in &mut windows {
         window.restored = restoring
             .iter()

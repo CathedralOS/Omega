@@ -880,7 +880,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     expr.result = Some(target_ty);
                 }
             }
-            (ExpressionNode::String(bytes), ValueType::Record(record_id, _, _)) => {
+            (ExpressionNode::String(bytes), ValueType::Record(record_id, _, regions)) => {
                 if self
                     .context
                     .records
@@ -900,10 +900,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         })
                         .collect();
                     expr.kind = ExpressionKind::Array { elements };
-                    expr.result = Some(target_ty);
+                    // An array literal lowers to `EstablishScalarArray`, which never
+                    // declares whole-array domains; any domain addition belongs on an
+                    // enclosing `Establish` / `Requalify` cast edge.
+                    expr.result = Some(ValueType::Record(
+                        record_id,
+                        crate::body::Qualification::NONE,
+                        regions,
+                    ));
                 }
             }
-            (ExpressionNode::ArrayLiteral(elements_span), ValueType::Record(record_id, _, _)) => {
+            (
+                ExpressionNode::ArrayLiteral(elements_span),
+                ValueType::Record(record_id, _, regions),
+            ) => {
                 let elem_target_ty =
                     self.context
                         .records
@@ -941,7 +951,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         }
                     }
-                    expr.result = Some(target_ty);
+                    expr.result = Some(ValueType::Record(
+                        record_id,
+                        crate::body::Qualification::NONE,
+                        regions,
+                    ));
                 }
             }
             (ExpressionNode::Cast(cast), _) => {
@@ -974,10 +988,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ..
                     } => {
                         let old_scalar = inner.result.and_then(ValueType::scalar);
-                        if inner.result != Some(target_ty) {
-                            self.coerce_literal_expression(value_handle, inner, target_ty);
+                        let existing_qualified = matches!(
+                            expr.result,
+                            Some(ValueType::Scalar(_, qual)) if !qual.is_none()
+                        );
+                        // Keep the cast operand unqualified so `requalify` sees the
+                        // domain transition and emits its `StructuralQualificationChange`.
+                        let inner_target = match target_ty {
+                            ValueType::Scalar(scalar, _) => ValueType::plain(scalar),
+                            ValueType::Record(record, _, regions) => {
+                                ValueType::Record(record, crate::body::Qualification::NONE, regions)
+                            }
+                            other => other,
+                        };
+                        if inner.result != Some(inner_target) {
+                            self.coerce_literal_expression(value_handle, inner, inner_target);
                         }
-                        if inner.result == Some(target_ty) {
+                        let scalar_matches = match target_ty {
+                            ValueType::Scalar(..) => {
+                                !existing_qualified
+                                    || expr.result.map(ValueType::qualification)
+                                        == Some(target_ty.qualification())
+                            }
+                            _ => true,
+                        };
+                        if inner.result == Some(inner_target) && scalar_matches {
                             expr.result = Some(target_ty);
                             if let Some(new_scalar) = target_ty.scalar()
                                 && old_scalar != Some(new_scalar)
