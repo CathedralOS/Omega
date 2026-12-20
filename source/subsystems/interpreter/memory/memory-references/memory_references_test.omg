@@ -1021,3 +1021,113 @@ public machine test_reference_backing_rows_csr_builder_lookup_and_retention_swee
         }
     }
 }
+
+public machine test_fragment_coverage_rejects_overlaps_and_trailing_fragments()
+    satisfies InterpreterMemoryReferencesTests::run
+    crashes? Trap {
+    let empty: |av|::ScalarFragment = |av|::empty_fragment();
+    let wide_initial: |av|::ScalarFragment = |av|::ScalarFragment {
+        path_tag: 1u64,
+        bit_offset: 88u64,
+        source_bit_offset: 0u64,
+        bit_length: 24u64,
+        addressable_cell: false,
+        stored_byte_width: 3u64
+    };
+    let lower_half: |av|::ScalarFragment = |av|::ScalarFragment {
+        path_tag: 2u64,
+        bit_offset: 96u64,
+        source_bit_offset: 0u64,
+        bit_length: 16u64,
+        addressable_cell: false,
+        stored_byte_width: 2u64
+    };
+    let upper_half: |av|::ScalarFragment = |av|::ScalarFragment {
+        path_tag: 3u64,
+        bit_offset: 112u64,
+        source_bit_offset: 0u64,
+        bit_length: 16u64,
+        addressable_cell: false,
+        stored_byte_width: 2u64
+    };
+    let overlapping_first: |av|::ScalarFragment = |av|::ScalarFragment {
+        path_tag: 4u64,
+        bit_offset: 96u64,
+        source_bit_offset: 0u64,
+        bit_length: 20u64,
+        addressable_cell: false,
+        stored_byte_width: 3u64
+    };
+    let full_window: |av|::ScalarFragment = |av|::ScalarFragment {
+        path_tag: 5u64,
+        bit_offset: 96u64,
+        source_bit_offset: 0u64,
+        bit_length: 32u64,
+        addressable_cell: true,
+        stored_byte_width: 4u64
+    };
+    let trailing_extra: |av|::ScalarFragment = |av|::ScalarFragment {
+        path_tag: 6u64,
+        bit_offset: 128u64,
+        source_bit_offset: 0u64,
+        bit_length: 16u64,
+        addressable_cell: false,
+        stored_byte_width: 2u64
+    };
+
+    // Valid sub-slice starting inside a wider initial backing scalar ([88..112] + [112..128] for [96..128]).
+    let wide_prefix_fragments: [|av|::ScalarFragment; 8] = [
+        wide_initial,
+        upper_half,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    assert_true(|av|::verify_fragment_coverage(wide_prefix_fragments, 2u64, 12u64, 4u64));
+    assert_true(|av|::verify_fragment_coverage_slice(@wide_prefix_fragments[..], 2u64, 12u64, 4u64));
+
+    // Valid disjoint two-fragment coverage ([96..112] + [112..128]).
+    let disjoint_fragments: [|av|::ScalarFragment; 8] = [
+        lower_half,
+        upper_half,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    assert_true(|av|::verify_fragment_coverage(disjoint_fragments, 2u64, 12u64, 4u64));
+    assert_true(|av|::verify_fragment_coverage_slice(@disjoint_fragments[..], 2u64, 12u64, 4u64));
+
+    // Overlapping subsequent fragment ([96..116] + [112..128]) must fail closed.
+    let overlapping_fragments: [|av|::ScalarFragment; 8] = [
+        overlapping_first,
+        upper_half,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    assert_true(!|av|::verify_fragment_coverage(overlapping_fragments, 2u64, 12u64, 4u64));
+    assert_true(!|av|::verify_fragment_coverage_slice(@overlapping_fragments[..], 2u64, 12u64, 4u64));
+
+    // Trailing fragment after full coverage ([96..128] + [128..144]) must fail closed.
+    let trailing_fragments: [|av|::ScalarFragment; 8] = [
+        full_window,
+        trailing_extra,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    assert_true(!|av|::verify_fragment_coverage(trailing_fragments, 2u64, 12u64, 4u64));
+    assert_true(!|av|::verify_fragment_coverage_slice(@trailing_fragments[..], 2u64, 12u64, 4u64));
+}
