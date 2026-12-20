@@ -246,6 +246,30 @@ public machine test_absent_static_callback_downgrades_its_binder()
     expect_true(downgraded[0] == 1u8 && downgraded[1] == 1u8);
 }
 
+data OptionalStep = machine(value: u32) -> u32 reaches none suspends? terminates?;
+
+machine apply_step<const Selected: OptionalStep>(
+    value: u32
+) -> u32
+    suspends?
+    terminates? {
+    suspends? Selected(value)
+}
+
+machine keep_value(
+    value: u32
+) -> u32
+    reaches none {
+    value
+}
+
+public machine test_synchronous_terminating_selection()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap {
+    let observed: u32 = apply_step::<keep_value>(42u32);
+    expect_true(observed == 42u32);
+}
+
 public machine test_callback_termination_downgrade_propagation()
     satisfies Stage05SupplyServicesTests::run
     crashes? Trap {
