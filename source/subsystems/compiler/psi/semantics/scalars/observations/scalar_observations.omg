@@ -36,6 +36,7 @@ public const SHAPE_FIXED_ARRAY: u8 = 4u8;
 public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
 public const SHAPE_BYTE_SEQUENCE: u8 = 6u8;
 public const SHAPE_REFERENCE: u8 = 7u8;
+public const SHAPE_TARGET_SUM: u8 = 8u8;
 
 public const PROJ_STATIC_FIELD: u8 = 0u8;
 public const PROJ_STATIC_CASE: u8 = 1u8;
@@ -1025,7 +1026,7 @@ machine step_case(
                 },
                 false -> {
                     let decl: TypeDecl = types[idx];
-                    let is_sum: bool = decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED;
+                    let is_sum: bool = decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
                     transition (!is_sum || !has_case_slice_loop(fields, 0u64, st.decl_id, case_id)) {
                         true -> {
                             fail_walk(st)
@@ -1198,7 +1199,7 @@ machine step_field(
                         },
                         false -> {
                             let decl: TypeDecl = types[idx];
-                            let is_rec: bool = decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED;
+                            let is_rec: bool = decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
                             transition (!is_rec) {
                                 true -> {
                                     fail_walk(st)

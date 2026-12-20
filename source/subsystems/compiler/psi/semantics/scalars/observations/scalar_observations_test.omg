@@ -680,3 +680,80 @@ public machine test_scalar_observations_slice_unbounded()
     let ep_dup_field: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @dup_fields[..], 1u64, @path[..]);
     assert_true(!ep_dup_field.found);
 }
+
+public machine test_target_sum_scalar_read_endpoints()
+    satisfies PsiSemanticsScalarObservationsTests::run
+    crashes? Trap {
+    let types: [|so|::TypeDecl; 1] = [|so|::TypeDecl { type_id: 1u64, shape: |so|::SHAPE_TARGET_SUM, scalar: |so|::u64_scalar(), element_type_id: 0u64, has_literal_length: false, array_length: 0u64, access: |so|::ACCESS_OWNED, byte_carrier: |so|::CARRIER_OWNED, byte_capacity: 0u64, inline_alignment: 8u64, has_alignment_cap: false, alignment_cap: 0u64 }];
+    let fields: [|so|::FieldDecl; 2] = [
+        // Direct common field 10 -> u64
+        |so|::FieldDecl {
+            owner_type_id: 1u64,
+            case_id: 0u64,
+            field_id: 10u64,
+            is_erased: false,
+            kind: |so|::FIELD_SCALAR,
+            scalar: |so|::u64_scalar(),
+            child_type_id: 0u64,
+            byte_carrier: |so|::CARRIER_OWNED,
+            byte_access: |so|::ACCESS_OWNED,
+            byte_capacity: 0u64
+        },
+        // Case 5 payload field 20 -> u8
+        |so|::FieldDecl {
+            owner_type_id: 1u64,
+            case_id: 5u64,
+            field_id: 20u64,
+            is_erased: false,
+            kind: |so|::FIELD_SCALAR,
+            scalar: |so|::u8_scalar(),
+            child_type_id: 0u64,
+            byte_carrier: |so|::CARRIER_OWNED,
+            byte_access: |so|::ACCESS_OWNED,
+            byte_capacity: 0u64
+        }
+    ];
+    let direct_path: [|so|::ReadProjection; 1] = [|so|::ReadProjection { kind: |so|::PROJ_STATIC_FIELD, target_id: 10u64, index_is_valid_integer: false, index_is_address: false }];
+    let case_path: [|so|::ReadProjection; 2] = [
+        |so|::ReadProjection {
+            kind: |so|::PROJ_STATIC_CASE,
+            target_id: 5u64,
+            index_is_valid_integer: false,
+            index_is_address: false
+        },
+        |so|::ReadProjection {
+            kind: |so|::PROJ_STATIC_FIELD,
+            target_id: 20u64,
+            index_is_valid_integer: false,
+            index_is_address: false
+        }
+    ];
+    let missing_case_path: [|so|::ReadProjection; 2] = [
+        |so|::ReadProjection {
+            kind: |so|::PROJ_STATIC_CASE,
+            target_id: 99u64,
+            index_is_valid_integer: false,
+            index_is_address: false
+        },
+        |so|::ReadProjection {
+            kind: |so|::PROJ_STATIC_FIELD,
+            target_id: 20u64,
+            index_is_valid_integer: false,
+            index_is_address: false
+        }
+    ];
+    let missing_field_path: [|so|::ReadProjection; 1] = [|so|::ReadProjection { kind: |so|::PROJ_STATIC_FIELD, target_id: 20u64, index_is_valid_integer: false, index_is_address: false }];
+
+    let ep_direct: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @direct_path[..]);
+    assert_true(ep_direct.found && |so|::scalar_type_eq(ep_direct.scalar, |so|::u64_scalar()));
+
+    let ep_case: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @case_path[..]);
+    assert_true(ep_case.found && |so|::scalar_type_eq(ep_case.scalar, |so|::u8_scalar()));
+
+    // Negative: unknown case fails closed; case payload field accessed as direct field fails closed.
+    let ep_bad_case: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @missing_case_path[..]);
+    assert_true(!ep_bad_case.found);
+
+    let ep_bad_field: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @missing_field_path[..]);
+    assert_true(!ep_bad_field.found);
+}
