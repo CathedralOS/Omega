@@ -42,6 +42,51 @@ impl HostFixture {
             Self::Memset | Self::RetainedNativeImage => return None,
         })
     }
+
+    fn prepare_spec(self) -> Option<(&'static str, &'static str, bool, bool)> {
+        Some(match self {
+            Self::ArrayDivision => (
+                "omega_arraydiv_fixture",
+                "ARRAY_DIVISION_FIXTURE_TEST",
+                false,
+                false,
+            ),
+            Self::NestedDivision => (
+                "omega_nesteddiv_fixture",
+                "NESTED_DIVISION_FIXTURE_TEST",
+                false,
+                false,
+            ),
+            Self::NestedRecordBacking => (
+                "omega_nestlease_fixture",
+                "RETENTION_FIXTURE_TEST",
+                true,
+                false,
+            ),
+            Self::RetainedMutableBorrow => (
+                "omega_mutretain_fixture",
+                "RETENTION_FIXTURE_TEST",
+                true,
+                false,
+            ),
+            Self::RetainedSharedBorrow => (
+                "omega_retention_fixture",
+                "RETENTION_FIXTURE_TEST",
+                true,
+                false,
+            ),
+            Self::DarwinStat => (
+                "omega_darwin_stat_fixture",
+                "DARWIN_STAT_FIXTURE_TEST",
+                false,
+                true,
+            ),
+            Self::HostAudioPlayback
+            | Self::ZeroLeafArrayStorage
+            | Self::Memset
+            | Self::RetainedNativeImage => return None,
+        })
+    }
 }
 
 pub(super) struct Fixture {
@@ -63,6 +108,8 @@ pub(super) struct Library {
 pub(super) fn prepare(
     root: &Path,
     evidence: &Path,
+    cli: &Path,
+    library: &Path,
     projects: &[SampleProject],
     target: &str,
     mode: GateMode,
@@ -94,6 +141,7 @@ pub(super) fn prepare(
     let directory = evidence.canonicalize().map_err(|e| e.to_string())?;
     let host = producer::fixture_host(root, &directory)?;
     let host_digest = execution::digest(&host)?;
+    let mut prepare_tool: Option<PathBuf> = None;
     let mut libraries = BTreeMap::new();
     for kinds in selected {
         let mut group = Vec::with_capacity(kinds.len());
@@ -119,7 +167,31 @@ pub(super) fn prepare(
                         HostFixture::ZeroLeafArrayStorage => {
                             Library::compile_c(&fixture, &output, "omega_zeroleaf_fixture")?
                         }
-                        _ => Library::prepare(&fixture, &output)?,
+                        _ => {
+                            let (stem, define, controls, darwin_stat) = kind
+                                .prepare_spec()
+                                .ok_or_else(|| format!("missing prepare spec for {kind:?}"))?;
+                            let tool = match &prepare_tool {
+                                Some(path) => path.clone(),
+                                None => {
+                                    let built = Library::build_prepare_tool(
+                                        root, &directory, cli, library,
+                                    )?;
+                                    prepare_tool = Some(built.clone());
+                                    built
+                                }
+                            };
+                            Library::prepare(
+                                &tool,
+                                &fixture,
+                                &output,
+                                stem,
+                                define,
+                                target,
+                                controls,
+                                darwin_stat,
+                            )?
+                        }
                     })
                 }
             };
@@ -232,17 +304,79 @@ impl Library {
         Ok(Self { path, digest })
     }
 
-    fn prepare(fixture: &Path, directory: &Path) -> Result<Self, String> {
+    fn build_prepare_tool(
+        root: &Path,
+        directory: &Path,
+        cli: &Path,
+        library: &Path,
+    ) -> Result<PathBuf, String> {
+        let build_dir = directory.join("spec_fixture_prepare");
         let output = execution::output(
-            Command::new(if cfg!(windows) { "python" } else { "python3" })
-                .arg(fixture.join("prepare.py"))
-                .arg("--output")
-                .arg(directory)
-                .current_dir(directory)
+            Command::new(cli)
+                .arg("build")
+                .arg("--no-opt")
+                .arg("--build-dir")
+                .arg(&build_dir)
+                .arg(root.join("tools/spec_fixture_prepare/build.omg"))
+                .env("OMEGA_LIBRARY_ROOT", library)
+                .current_dir(root)
                 .stdin(Stdio::null()),
             directory,
-            "prepare-library",
+            "build-spec-fixture-prepare",
         )?;
+        if !output.status.success() {
+            return Err(format!(
+                "build spec_fixture_prepare {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        let binary = build_dir.join(if cfg!(windows) {
+            "omega-program.exe"
+        } else {
+            "omega-program"
+        });
+        if !binary.is_file() {
+            return Err(format!(
+                "spec_fixture_prepare binary missing at {}",
+                binary.display()
+            ));
+        }
+        Ok(binary)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare(
+        tool: &Path,
+        fixture: &Path,
+        directory: &Path,
+        stem: &str,
+        define: &str,
+        target: &str,
+        controls: bool,
+        darwin_stat: bool,
+    ) -> Result<Self, String> {
+        let mut command = Command::new(tool);
+        command
+            .arg("--fixture")
+            .arg(fixture)
+            .arg("--output")
+            .arg(directory)
+            .arg("--stem")
+            .arg(stem)
+            .arg("--define")
+            .arg(define)
+            .arg("--target")
+            .arg(target)
+            .current_dir(directory)
+            .stdin(Stdio::null());
+        if controls {
+            command.arg("--controls");
+        }
+        if darwin_stat {
+            command.arg("--darwin-stat");
+        }
+        let output = execution::output(&mut command, directory, "prepare-library")?;
         if !output.status.success() {
             return Err(format!(
                 "prepare C fixture {}: {}",
