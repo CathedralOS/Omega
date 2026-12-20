@@ -289,6 +289,18 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                         )
                         .map_err(|_| LoweringError::BoundaryRealizationMismatch(boundary))?
                     }
+                } else if argument.path.is_empty()
+                    && source_structural_type == parameter.structural_type
+                    && structural_types.get(source_structural_type).is_some_and(|row| {
+                        calling_conventions::terminal_layout::borrowed_slice_element(
+                            &row.shape,
+                            source_access,
+                        ).is_some()
+                    })
+                {
+                    // The incoming formal already transports a descriptor. Its
+                    // element type has no inline storage geometry to project.
+                    (source_structural_type, source_shape, 0)
                 } else {
                     let (selected, shape, offset, indices) = reference_referent_projection(
                         source_structural_type,
