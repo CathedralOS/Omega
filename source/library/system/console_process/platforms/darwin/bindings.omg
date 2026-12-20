@@ -121,6 +121,13 @@ machine configure(
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup2" }
         }
     );
+    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::execv>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_execv" }
+        }
+    );
     Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::execve>(
         builder,
         macos_arm64,
@@ -259,6 +266,13 @@ machine configure(
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup2" }
+        }
+    );
+    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::execv>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_execv" }
         }
     );
     Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::execve>(

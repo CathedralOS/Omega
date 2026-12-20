@@ -69,6 +69,12 @@ boundary trait PosixConsoleProcessDarwinX86: |abi|::Calling<|byte_views|::System
     ) -> i32
         reaches none;
 
+    machine execv(
+        path: @[u8; 4096],
+        argv: @[u64; 129]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
     machine execve(
         path: @[u8; 4096],
         argv: @[u64; 129],
@@ -180,6 +186,14 @@ public MacosX8664PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsole
     ) -> i32
         reaches none {
         PosixConsoleProcessDarwinX86::dup2(oldfd, newfd)
+    }
+
+    machine execv(
+        path: @[u8; 4096],
+        argv: @[u64; 129]
+    ) -> i32
+        reaches |authority|::ProgramLaunch {
+        PosixConsoleProcessDarwinX86::execv(path, argv)
     }
 
     machine execve(

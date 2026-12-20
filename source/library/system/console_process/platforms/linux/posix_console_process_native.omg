@@ -25,7 +25,10 @@ public LinuxPosixConsoleProcessTarget satisfies |raw_cp|::PosixConsoleProcessTar
 const PATH_BUF_CAP: u64 = 4096;
 const SLAB_CAP: u64 = 32768;
 const MAX_ARGV: u64 = 128; // argv[0] + up to 127 args; slot 128 is NULL
-const MAX_ENVP: u64 = 64; // up to 64 env entries; slot 64 is NULL
+const MAX_ENVP: u64 = 64; // up to 64 explicit env entries
+const INHERITED_ENV_SLAB_CAP: u64 = 65536;
+const INHERITED_ENV_READ_LIMIT: u64 = 65535;
+const MAX_INHERITED_ENVP: u64 = 512; // up to 512 inherited env entries; slot 512 is NULL
 public const O_CLOEXEC: i32 = 524288;
 const AT_FDCWD: i32 = -100;
 const F_SETFD: i32 = 2;
@@ -34,6 +37,7 @@ public const FIONREAD: u32 = 21531;
 const WNOHANG: i32 = 1;
 const SIGCHLD_FLAG: u64 = 17;
 const MAX_SLAB_BASE: u64 = 18446744073709518847; // u64::MAX - SLAB_CAP
+const MAX_INHERITED_SLAB_BASE: u64 = 18446744073709486079; // u64::MAX - INHERITED_ENV_SLAB_CAP
 
 public trait LinuxPosixConsoleProcessIo {
     machine pipe2(
@@ -94,7 +98,7 @@ public trait LinuxPosixConsoleProcessIo {
     machine execve(
         path: @[u8; 4096],
         argv: @[u64; 129],
-        envp: @[u64; 65]
+        envp: @[u64; 513]
     ) -> i32
         reaches |authority|::ProgramLaunch;
 
@@ -287,7 +291,7 @@ machine pack_argv_entries(
 machine pack_envp_entries(
     environment: @[@[u8]],
     slab: @mutable [u8; 32768],
-    envp_ptrs: @mutable [u64; 65],
+    envp_ptrs: @mutable [u64; 513],
     st: @mutable PackState,
     slab_base: u64
 )
@@ -298,7 +302,7 @@ machine pack_envp_entries(
     machine walk(
         environment: @[@[u8]],
         slab: @mutable [u8; 32768],
-        envp_ptrs: @mutable [u64; 65],
+        envp_ptrs: @mutable [u64; 513],
         st: @mutable PackState,
         slab_base: u64,
         i: u64,
@@ -312,6 +316,91 @@ machine pack_envp_entries(
                 walk(environment, slab, envp_ptrs, st, slab_base, i + 1, fuel - 1)
             },
             false -> {}
+        }
+    }
+}
+
+machine read_inherited_environ_block<const Io: LinuxPosixConsoleProcessIo>(
+    inherited_slab: @mutable [u8; 65536],
+    envp_ptrs: @mutable [u64; 513],
+    inherited_base: u64
+)
+    requires inherited_base <= MAX_INHERITED_SLAB_BASE
+    reaches |authority|::ProgramLaunch {
+    mutable proc_env_path: [u8; 4096];
+    _ = copy_nul_path("/proc/self/environ", @mutable proc_env_path);
+    let descriptor: i32 = Io::openat(AT_FDCWD, @proc_env_path, O_CLOEXEC, 0);
+    transition descriptor >= 0 {
+        true -> {
+            let total_bytes: u64 = read_all(descriptor, inherited_slab, 0, 1024);
+            _ = Io::close(descriptor);
+            inherited_slab[total_bytes] = 0;
+            index_entries(inherited_slab, inherited_base, total_bytes, envp_ptrs, 0, 0, false, total_bytes)
+        },
+        false -> {
+            envp_ptrs[0] = 0;
+        }
+    }
+
+    machine read_all(
+        descriptor: i32,
+        slab: @mutable [u8; 65536],
+        filled: u64,
+        remaining_reads: u64
+    ) -> u64
+        requires filled <= INHERITED_ENV_READ_LIMIT
+        ensures result <= INHERITED_ENV_READ_LIMIT
+        terminates by remaining_reads {
+        transition filled < INHERITED_ENV_READ_LIMIT && remaining_reads > 0 {
+            true -> {
+                let received: i64 = Io::read(descriptor, @mutable slab[filled..INHERITED_ENV_READ_LIMIT]);
+                let space: u64 = INHERITED_ENV_READ_LIMIT - filled;
+                transition {
+                    received == -4 -> read_all(descriptor, slab, filled, remaining_reads - 1),
+                    received > 0 -> {
+                        let chunk_bytes: u64 = received as u64;
+                        transition chunk_bytes <= space {
+                            true -> read_all(descriptor, slab, filled + chunk_bytes, remaining_reads - 1),
+                            false -> filled
+                        }
+                    },
+                    _ -> filled
+                }
+            },
+            false -> filled
+        }
+    }
+
+    machine index_entries(
+        slab: @[u8; 65536],
+        slab_base: u64,
+        total_bytes: u64,
+        envp_ptrs: @mutable [u64; 513],
+        byte_offset: u64,
+        entry_count: u64,
+        in_entry: bool,
+        remaining_bytes: u64
+    )
+        requires total_bytes <= INHERITED_ENV_READ_LIMIT
+            && byte_offset <= total_bytes
+            && entry_count <= MAX_INHERITED_ENVP
+            && slab_base <= MAX_INHERITED_SLAB_BASE
+        terminates by remaining_bytes {
+        transition byte_offset < total_bytes && remaining_bytes > 0 {
+            true -> {
+                let byte: u8 = slab[byte_offset];
+                transition {
+                    byte == 0 -> index_entries(slab, slab_base, total_bytes, envp_ptrs, byte_offset + 1, entry_count, false, remaining_bytes - 1),
+                    !in_entry && entry_count < MAX_INHERITED_ENVP -> {
+                        envp_ptrs[entry_count] = slab_base + byte_offset;
+                        index_entries(slab, slab_base, total_bytes, envp_ptrs, byte_offset + 1, entry_count + 1, true, remaining_bytes - 1)
+                    },
+                    _ -> index_entries(slab, slab_base, total_bytes, envp_ptrs, byte_offset + 1, entry_count, true, remaining_bytes - 1)
+                }
+            },
+            false -> {
+                envp_ptrs[entry_count] = 0;
+            }
         }
     }
 }
@@ -495,14 +584,47 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         requires arguments.length <= 127 && environment.length <= MAX_ENVP && slab_base <= MAX_SLAB_BASE
         reaches |authority|::ProgramLaunch {
         mutable argv_ptrs: [u64; 129];
-        mutable envp_ptrs: [u64; 65];
+        mutable envp_ptrs: [u64; 513];
         mutable st: PackState = PackState { ok: true, pos: 0 };
         argv_ptrs[0] = append_cstr_to_slab(executable, slab, @mutable st, slab_base);
         pack_argv_entries(arguments, slab, @mutable argv_ptrs, @mutable st, slab_base);
-        pack_envp_entries(environment, slab, @mutable envp_ptrs, @mutable st, slab_base);
-        transition st.ok {
-            true -> open_pipes_and_fork(exec_path, cwd_path, has_cwd, @argv_ptrs, @envp_ptrs, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
-            false -> fail_spawn(-7) // -E2BIG
+        transition environment.length > 0 {
+            true -> {
+                pack_envp_entries(environment, slab, @mutable envp_ptrs, @mutable st, slab_base);
+                match st.ok {
+                    true -> open_pipes_and_fork(exec_path, cwd_path, has_cwd, @argv_ptrs, @envp_ptrs, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
+                    false -> fail_spawn(-7) // -E2BIG
+                }
+            },
+            false ->
+                match st.ok {
+                    true ->
+                        pack_inherited_and_fork(exec_path, cwd_path, has_cwd, @argv_ptrs, @mutable envp_ptrs, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
+                    false -> fail_spawn(-7) // -E2BIG
+                }
+        }
+    }
+
+    machine pack_inherited_and_fork(
+        exec_path: @[u8; 4096],
+        cwd_path: @[u8; 4096],
+        has_cwd: bool,
+        argv_ptrs: @[u64; 129],
+        envp_ptrs: @mutable [u64; 513],
+        stdin_mode: i32,
+        stdout_mode: i32,
+        stderr_mode: i32,
+        cpu_seconds: u32
+    ) -> |raw_cp|::PosixSpawnRaw
+        reaches |authority|::ProgramLaunch {
+        mutable inherited_slab: [u8; 65536];
+        let inherited_base: u64 = address_of(@inherited_slab[0]) as u64;
+        transition inherited_base > 0 && inherited_base <= MAX_INHERITED_SLAB_BASE {
+            true -> {
+                read_inherited_environ_block::<Io>(@mutable inherited_slab, envp_ptrs, inherited_base);
+                open_pipes_and_fork(exec_path, cwd_path, has_cwd, argv_ptrs, envp_ptrs, stdin_mode, stdout_mode, stderr_mode, cpu_seconds)
+            },
+            false -> fail_spawn(-22)
         }
     }
 
@@ -511,7 +633,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         cwd_path: @[u8; 4096],
         has_cwd: bool,
         argv_ptrs: @[u64; 129],
-        envp_ptrs: @[u64; 65],
+        envp_ptrs: @[u64; 513],
         stdin_mode: i32,
         stdout_mode: i32,
         stderr_mode: i32,
@@ -576,7 +698,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         cwd_path: @[u8; 4096],
         has_cwd: bool,
         argv_ptrs: @[u64; 129],
-        envp_ptrs: @[u64; 65],
+        envp_ptrs: @[u64; 513],
         stdin_mode: i32,
         stdout_mode: i32,
         stderr_mode: i32,
@@ -621,7 +743,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         cwd_path: @[u8; 4096],
         has_cwd: bool,
         argv_ptrs: @[u64; 129],
-        envp_ptrs: @[u64; 65],
+        envp_ptrs: @[u64; 513],
         stdin_mode: i32,
         stdout_mode: i32,
         stderr_mode: i32,
