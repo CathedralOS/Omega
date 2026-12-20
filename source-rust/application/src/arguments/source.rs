@@ -56,48 +56,50 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
     let mut helper = None;
     let mut analysis_limit = None;
     let mut compare = None;
+    fn path_value(
+        arguments: &mut Arguments,
+        flag: &str,
+        slot: &mut Option<PathBuf>,
+    ) -> Result<(), String> {
+        super::set_once(slot, flag, || {
+            super::take_value(arguments, flag).map(PathBuf::from)
+        })
+    }
+
+    fn text_value(
+        arguments: &mut Arguments,
+        flag: &str,
+        slot: &mut Option<String>,
+    ) -> Result<(), String> {
+        super::set_once(slot, flag, || super::take_text(arguments, flag))
+    }
+
+    fn number_value(
+        arguments: &mut Arguments,
+        flag: &str,
+        slot: &mut Option<u64>,
+    ) -> Result<(), String> {
+        super::set_once(slot, flag, || {
+            super::take_text(arguments, flag)?
+                .parse()
+                .map_err(|_| format!("{flag} expects a nonnegative integer"))
+        })
+    }
+
     while let Some(argument) = arguments.next_argument() {
-        match argument.to_str() {
-            Some("--help") => return Ok(None),
-            Some("--measurements") => super::set_once(&mut measurements, "--measurements", || {
-                super::take_value(arguments, "--measurements").map(PathBuf::from)
-            })?,
-            Some(flag @ ("--baseline-binary" | "--candidate-binary")) => {
-                let slot = if flag == "--baseline-binary" {
-                    &mut baseline_binary
-                } else {
-                    &mut candidate_binary
-                };
-                super::set_once(slot, flag, || {
-                    super::take_value(arguments, flag).map(PathBuf::from)
-                })?;
-            }
-            Some("--helper") => super::set_once(&mut helper, "--helper", || {
-                super::take_text(arguments, "--helper")
-            })?,
-            Some("--compare") => super::set_once(&mut compare, "--compare", || {
-                super::take_value(arguments, "--compare").map(PathBuf::from)
-            })?,
-            Some(flag @ ("--machine" | "--target")) => {
-                let slot = if flag == "--machine" {
-                    &mut machine
-                } else {
-                    &mut target
-                };
-                super::set_once(slot, flag, || super::take_text(arguments, flag))?;
-            }
-            Some(flag @ ("--budget" | "--analysis-limit")) => {
-                let slot = if flag == "--budget" {
-                    &mut budget
-                } else {
-                    &mut analysis_limit
-                };
-                super::set_once(slot, flag, || {
-                    super::take_text(arguments, flag)?
-                        .parse::<u64>()
-                        .map_err(|_| format!("{flag} expects a nonnegative integer"))
-                })?;
-            }
+        // Only flags need a UTF-8 spelling. The positional path keeps its original bytes.
+        let flag = argument.to_str().unwrap_or_default();
+        match flag {
+            "--help" => return Ok(None),
+            "--measurements" => path_value(arguments, flag, &mut measurements)?,
+            "--baseline-binary" => path_value(arguments, flag, &mut baseline_binary)?,
+            "--candidate-binary" => path_value(arguments, flag, &mut candidate_binary)?,
+            "--compare" => path_value(arguments, flag, &mut compare)?,
+            "--helper" => text_value(arguments, flag, &mut helper)?,
+            "--machine" => text_value(arguments, flag, &mut machine)?,
+            "--target" => text_value(arguments, flag, &mut target)?,
+            "--budget" => number_value(arguments, flag, &mut budget)?,
+            "--analysis-limit" => number_value(arguments, flag, &mut analysis_limit)?,
             _ => super::positional(argument, &mut root, |path| Ok(PathBuf::from(path)))?,
         }
     }

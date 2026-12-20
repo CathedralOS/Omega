@@ -77,6 +77,51 @@ public machine analyze(
     write_usage(text, error)
 }
 
+public machine complexity_error(
+    reason: |request|::ComplexityUsageReason,
+    argument: @[u8],
+    length: u64
+)
+    reaches |process|::StandardOutput + |process|::StandardError {
+    match length <= argument.length {
+        false -> |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument"),
+        true -> {
+            let token: @[u8] = @argument[..length];
+            match reason {
+                |request|::ComplexityUsageReason::DuplicateFlag -> {
+                    |err|::ErrorConsole::write("duplicate ");
+                    |err|::ErrorConsole::write_line(token);
+                },
+                |request|::ComplexityUsageReason::UnexpectedPositional -> {
+                    |err|::ErrorConsole::write("unexpected extra argument `");
+                    |err|::ErrorConsole::write(token);
+                    |err|::ErrorConsole::write_line("`");
+                },
+                |request|::ComplexityUsageReason::MissingValue -> value_error(token, " requires a value"),
+                |request|::ComplexityUsageReason::InvalidValue -> value_error(token, " requires a nonempty value, not an option"),
+                |request|::ComplexityUsageReason::InvalidEncoding -> value_error(token, " requires a UTF-8 value"),
+                |request|::ComplexityUsageReason::InvalidNumber -> value_error(token, " expects a nonnegative integer"),
+                |request|::ComplexityUsageReason::BinariesMustPair ->
+                    |err|::ErrorConsole::write_line("--baseline-binary and --candidate-binary must be supplied together"),
+                |request|::ComplexityUsageReason::BinariesRequireMeasurements ->
+                    |err|::ErrorConsole::write_line("--baseline-binary and --candidate-binary require --measurements"),
+                |request|::ComplexityUsageReason::MeasurementsRequireCompare -> |err|::ErrorConsole::write_line("--measurements requires --compare"),
+                |request|::ComplexityUsageReason::MissingRoot -> |err|::ErrorConsole::write_line("missing <root.omg>")
+            };
+        }
+    };
+    complexity(true);
+}
+
+machine value_error(
+    flag: @[u8],
+    reason: @[u8]
+)
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write(flag);
+    |err|::ErrorConsole::write_line(reason);
+}
+
 public machine complexity(
     error: bool
 )
