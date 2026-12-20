@@ -252,16 +252,18 @@ mod tests {
             ),
             Some(SelectedInstructionKind::SignExtendI8)
         );
-        assert_eq!(
-            normalization(
-                &LegalizedScalarInstructionKind::ScalarRepresentationView {
-                    operand,
-                    source_type: ClosedScalarType::Integer(i8_ty),
-                },
-                ClosedScalarType::Boolean,
-            ),
-            Some(SelectedInstructionKind::ZeroExtendU8)
-        );
+        for byte in [u8_ty, i8_ty] {
+            assert_eq!(
+                normalization(
+                    &LegalizedScalarInstructionKind::ScalarRepresentationView {
+                        operand,
+                        source_type: ClosedScalarType::Integer(byte),
+                    },
+                    ClosedScalarType::Boolean,
+                ),
+                Some(SelectedInstructionKind::MaterializeBooleanNotEqual)
+            );
+        }
         assert_eq!(
             normalization(
                 &LegalizedScalarInstructionKind::ScalarRepresentationView {
