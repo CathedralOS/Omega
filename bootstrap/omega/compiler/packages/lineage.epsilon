@@ -93,29 +93,6 @@ machine OmegaBlake3::quarter_round(@mutable self, a: i32, b: i32, c: i32, d: i32
     return;
 }
 
-machine OmegaBlake3::permute_message(@mutable self) {
-    // Apply the fixed BLAKE3 message permutation in place, one cycle at a time.
-    let saved0: i32 = self.message[0];
-    self.message[0] = self.message[2];
-    self.message[2] = self.message[3];
-    self.message[3] = self.message[10];
-    self.message[10] = self.message[12];
-    self.message[12] = self.message[9];
-    self.message[9] = self.message[11];
-    self.message[11] = self.message[5];
-    self.message[5] = saved0;
-    let saved1: i32 = self.message[1];
-    self.message[1] = self.message[6];
-    self.message[6] = self.message[4];
-    self.message[4] = self.message[7];
-    self.message[7] = self.message[13];
-    self.message[13] = self.message[14];
-    self.message[14] = self.message[15];
-    self.message[15] = self.message[8];
-    self.message[8] = saved1;
-    return;
-}
-
 machine OmegaBlake3::compress(@mutable self, use_iv: i32, counter_lo: i32, block_len: i32, flags: i32) {
     transition true { true -> init_cv(0) }
 
@@ -152,27 +129,42 @@ machine OmegaBlake3::compress(@mutable self, use_iv: i32, counter_lo: i32, block
         self.state[13] = 0;
         self.state[14] = block_len;
         self.state[15] = flags;
-        transition true { true -> round(0) }
-    }
-
-    machine round(index: i32) {
-        self.quarter_round(0, 4, 8, 12, self.message[0], self.message[1]);
-        self.quarter_round(1, 5, 9, 13, self.message[2], self.message[3]);
-        self.quarter_round(2, 6, 10, 14, self.message[4], self.message[5]);
-        self.quarter_round(3, 7, 11, 15, self.message[6], self.message[7]);
-        self.quarter_round(0, 5, 10, 15, self.message[8], self.message[9]);
-        self.quarter_round(1, 6, 11, 12, self.message[10], self.message[11]);
-        self.quarter_round(2, 7, 8, 13, self.message[12], self.message[13]);
-        self.quarter_round(3, 4, 9, 14, self.message[14], self.message[15]);
-        transition index < 6 {
-            true -> next_round(index)
-            _ -> finish(0)
+        transition true {
+            true -> round(
+                0,
+                self.message[0], self.message[1], self.message[2], self.message[3],
+                self.message[4], self.message[5], self.message[6], self.message[7],
+                self.message[8], self.message[9], self.message[10], self.message[11],
+                self.message[12], self.message[13], self.message[14], self.message[15]
+            )
         }
     }
 
-    machine next_round(index: i32) {
-        self.permute_message();
-        transition true { true -> round(index + 1) }
+    // Read the block once. Pass the words to the next round in the
+    // BLAKE3 message permutation order, leaving the input block intact.
+    machine round(
+        index: i32,
+        m0: i32, m1: i32, m2: i32, m3: i32,
+        m4: i32, m5: i32, m6: i32, m7: i32,
+        m8: i32, m9: i32, m10: i32, m11: i32,
+        m12: i32, m13: i32, m14: i32, m15: i32
+    ) {
+        self.quarter_round(0, 4, 8, 12, m0, m1);
+        self.quarter_round(1, 5, 9, 13, m2, m3);
+        self.quarter_round(2, 6, 10, 14, m4, m5);
+        self.quarter_round(3, 7, 11, 15, m6, m7);
+        self.quarter_round(0, 5, 10, 15, m8, m9);
+        self.quarter_round(1, 6, 11, 12, m10, m11);
+        self.quarter_round(2, 7, 8, 13, m12, m13);
+        self.quarter_round(3, 4, 9, 14, m14, m15);
+        transition index < 6 {
+            true -> round(
+                index + 1,
+                m2, m6, m3, m10, m7, m0, m4, m13,
+                m1, m11, m12, m5, m9, m14, m15, m8
+            )
+            _ -> finish(0)
+        }
     }
 
     machine finish(index: i32) {
