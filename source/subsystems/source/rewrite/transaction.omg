@@ -78,7 +78,7 @@ public machine validate_manifest_target_path(
     target_path: @[u8]
 ) -> u8
     reaches none {
-    transition target_path.length == 0u64 {
+    transition target_path.length == 0u64 || !|st|::is_valid_utf8_range(target_path, 0u64, target_path.length) {
         true -> TXN_ERR_INVALID_TARGET_PATH,
         _ -> scan_target_byte(target_path, 0u64)
     }
@@ -106,7 +106,7 @@ public machine validate_backup_name(
     backup_name: @[u8]
 ) -> bool
     reaches none {
-    transition backup_name.length == 0u64 {
+    transition backup_name.length == 0u64 || !|st|::is_valid_utf8_range(backup_name, 0u64, backup_name.length) {
         true -> false,
         _ -> {
             let is_single_dot: bool = match backup_name.length == 1u64 {
@@ -478,7 +478,7 @@ public machine transaction_finish_staging(
     transition state.phase != PHASE_STAGING_BACKUPS {
         true -> TXN_ERR_INVALID_PHASE,
         _ -> {
-            transition manifest_synced && staged_count == state.total_files {
+            transition manifest_synced && state.total_files > 0u64 && staged_count == state.total_files {
                 false -> {
                     state.phase = PHASE_IDLE;
                     state.journal_exists = false;
