@@ -501,10 +501,10 @@ fn service_surface_for_declaration(
             ],
         )
     });
-    let mut surface = ServiceSurface::default();
-    if let Some((package, _)) = canonical_owner_atom {
-        surface.trait_package_identity = package;
-    }
+    let mut surface = ServiceSurface {
+        trait_package_identity: source_file.and_then(|file| file.package_identity),
+        ..Default::default()
+    };
     let service_name = canonical_trait_name.or_else(|| {
         let path = module_path?;
         Some(match source_file?.package_identity {
@@ -584,6 +584,7 @@ fn service_surface_for_declaration(
         surface.methods.push(ServiceMethod {
             name,
             requirement_owner: surface_owner_text.to_owned(),
+            requirement_owner_package_identity: surface.trait_package_identity,
             requirement_identity,
             parameter_count: parameters.len(),
             parameter_type_identities: parameters
