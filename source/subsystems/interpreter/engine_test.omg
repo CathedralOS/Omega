@@ -750,6 +750,26 @@ public machine test_launch_indexes_every_published_structural_type(
             @mutable bufs.vm
         );
         require_ok(event in |eng|::RunEvent::CompleteUnit);
+        // Capturing must retain the first event even when it is already
+        // terminal. A second step would see an empty stack.
+        mutable stdout: [u8; 1];
+        mutable stderr: [u8; 1];
+        let captured: |eng|::CapturedExecution = |eng|::execute_compilation_capturing(
+            @artifact[..result.written],
+            result.fingerprint,
+            1,
+            "linux_x86_64",
+            10000,
+            @mutable identities[..],
+            @mutable declarations[..],
+            @mutable metadata,
+            @mutable bufs.tables,
+            @mutable bufs.vm,
+            @mutable stdout[..],
+            @mutable stderr[..]
+        );
+        require_ok(captured.event in |eng|::RunEvent::CompleteUnit);
+        require_ok(captured.stdout_length == 0 && captured.stderr_length == 0 && !captured.stdout_overflow && !captured.stderr_overflow);
         require_ok(bufs.tables.structural_types[count - 1].header.type_id == count);
         require_ok(bufs.vm.field_map_count == count && bufs.vm.zero_shapes[count - 1].fields_end == count);
     }

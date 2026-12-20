@@ -712,6 +712,7 @@ machine compare_single_entry(
                 @emission.artifact[..published.written],
                 published.fingerprint,
                 published.entry_machine_id,
+                |targets|::profile_target_name(target),
                 work_budget,
                 identities,
                 declarations,

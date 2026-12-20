@@ -7122,7 +7122,7 @@ public machine execute_compilation(
     mutable input: EntryInput = EntryInput { .. };
     mutable empty: [|views|::FieldSpan; 1];
     let calls: [|requests|::Site; 0] = [];
-    execute_bound(
+    first_event(execute_bound(
         artifact,
         fingerprint,
         bound_entry,
@@ -7137,7 +7137,7 @@ public machine execute_compilation(
         "",
         @calls[..],
         vm
-    )
+    ))
 }
 
 // Execute a freshly published product while capturing stdout/stderr bytes
@@ -7147,6 +7147,7 @@ public machine execute_compilation_capturing(
     artifact: @[u8],
     fingerprint: [u8; 32],
     bound_entry: u64,
+    target: @[u8],
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
@@ -7158,74 +7159,51 @@ public machine execute_compilation_capturing(
 ) -> CapturedExecution
     terminates?
 {
-    vm.waiting.call.available = false;
-    match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
-        |mi|::ModuleInspection::Module { summary } -> {
-            let semantic_start: u64 = summary.sections.semantic_start;
-            let semantic_length: u64 = summary.sections.semantic_len;
+    mutable input: EntryInput = EntryInput { .. };
+    mutable empty: [|views|::FieldSpan; 1];
+    let calls: [|requests|::Site; 0] = [];
+    let launch: BoundStart = execute_bound(
+        artifact,
+        fingerprint,
+        bound_entry,
+        target,
+        work_budget,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        @mutable input,
+        @empty[..0],
+        "",
+        @calls[..],
+        vm
+    );
+    transition launch {
+        BoundStart::Refused { event } -> CapturedExecution { event: event, .. },
+        BoundStart::Started { summary, first } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let length: u64 = summary.sections.semantic_len;
+            let count: u64 = summary.counts.boundary_machine_count;
             transition {
-                semantic_start > artifact.length || semantic_length > artifact.length - semantic_start || summary.matched_seal_count != summary.seal_count ->
+                start > artifact.length || length > artifact.length - start || count > tables.boundary_machines.length ->
                     CapturedExecution { event: RunEvent::InvalidArtifact, .. },
-                summary.counts.program_entry_contract_count != 0 || bound_entry == 0 -> CapturedExecution { event: RunEvent::NoTargetEntry, .. },
-                !same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> CapturedExecution { event: RunEvent::ManifestMismatch, .. },
-                _ ->
-                    match summary.entry {
-                        |prefix|::CallableEntry::Machine { id } -> {
-                            transition {
-                                id != bound_entry -> CapturedExecution { event: RunEvent::NoTargetEntry, .. },
-                                _ -> {
-                                    let semantic: @[u8] = @artifact[semantic_start..semantic_start + semantic_length];
-                                    let boundary_count: u64 = summary.counts.boundary_machine_count;
-                                    let can_exit: bool = match boundary_count <= tables.boundary_machines.length {
-                                        true ->
-                                            has_process_exit_boundary(
-                                                semantic,
-                                                identities,
-                                                summary.identity_count,
-                                                @tables.boundary_machines[..boundary_count],
-                                                0u64
-                                            ),
-                                        false -> false
-                                    };
-                                    mutable input: EntryInput = EntryInput { .. };
-                                    mutable empty_spans: [|views|::FieldSpan; 1];
-                                    let empty_calls: [|requests|::Site; 0] = [];
-                                    transition {
-                                        !|report|::matches_execution_calls(semantic, @summary, tables, empty_calls.length) ->
-                                            CapturedExecution {
-                                                event: RunEvent::SynchronizationRefused,
-                                                can_exit: can_exit,
-                                                ..
-                                            },
-                                        init_with_requests(semantic, @summary, tables, work_budget, @mutable input, @empty_spans[..0], "", @empty_calls[..], vm) != INIT_OK ->
-                                            CapturedExecution {
-                                                event: RunEvent::Malformed { code: 138u8 },
-                                                can_exit: can_exit,
-                                                ..
-                                            },
-                                        _ ->
-                                            capture_stream_loop(
-                                                semantic,
-                                                @summary,
-                                                tables,
-                                                vm,
-                                                @empty_calls[..],
-                                                @mutable input.pending,
-                                                stdout_buffer,
-                                                stderr_buffer,
-                                                0u64,
-                                                0u64,
-                                                can_exit
-                                            )
-                                    }
-                                }
-                            }
-                        },
-                        _ -> CapturedExecution { event: RunEvent::NoTargetEntry, .. }
-                    }
+                _ -> {
+                    let semantic: @[u8] = @artifact[start..start + length];
+                    let can_exit: bool = has_process_exit_boundary(semantic, identities, summary.identity_count, @tables.boundary_machines[..count], 0);
+                    capture_stream_loop(
+                        semantic,
+                        @summary,
+                        tables,
+                        vm,
+                        @calls[..],
+                        @mutable input.pending,
+                        stdout_buffer,
+                        stderr_buffer,
+                        CapturedExecution { event: first, can_exit: can_exit, .. }
+                    )
+                }
             }
-        },
-        _ -> CapturedExecution { event: RunEvent::InvalidArtifact, .. }
+        }
     }
 }
 
@@ -7280,99 +7258,49 @@ machine capture_stream_loop(
     pending: @mutable |requests|::Pending,
     stdout_buffer: @mutable [u8],
     stderr_buffer: @mutable [u8],
-    stdout_length: u64,
-    stderr_length: u64,
-    can_exit: bool
+    current: CapturedExecution
 ) -> CapturedExecution
     terminates?
 {
-    let event: RunEvent = step_until_event(semantic, summary, tables, vm, calls, pending);
-    transition event {
+    mutable next: CapturedExecution = current;
+    match current.event {
         RunEvent::WriteStdout { length } -> {
-            transition {
-                length > vm.out_buf.length ->
-                    CapturedExecution {
-                        event: RunEvent::Malformed { code: 96u8 },
-                        stdout_length: stdout_length,
-                        stderr_length: stderr_length,
-                        stdout_overflow: false,
-                        stderr_overflow: false,
-                        can_exit: can_exit
-                    },
-                stdout_length > stdout_buffer.length || length > stdout_buffer.length - stdout_length ->
-                    CapturedExecution {
-                        event: event,
-                        stdout_length: stdout_length,
-                        stderr_length: stderr_length,
-                        stdout_overflow: true,
-                        stderr_overflow: false,
-                        can_exit: can_exit
-                    },
+            match {
+                length > vm.out_buf.length -> {
+                    next.event = RunEvent::Malformed { code: 96u8 };
+                },
+                current.stdout_length > stdout_buffer.length || length > stdout_buffer.length - current.stdout_length -> {
+                    next.stdout_overflow = true;
+                },
                 _ -> {
-                    copy_captured_bytes(stdout_buffer, stdout_length, @vm.out_buf[..], length, 0u64);
-                    capture_stream_loop(
-                        semantic,
-                        summary,
-                        tables,
-                        vm,
-                        calls,
-                        pending,
-                        stdout_buffer,
-                        stderr_buffer,
-                        stdout_length + length,
-                        stderr_length,
-                        can_exit
-                    )
+                    copy_captured_bytes(stdout_buffer, current.stdout_length, @vm.out_buf[..], length, 0);
+                    next.stdout_length = current.stdout_length + length;
                 }
             }
         },
         RunEvent::WriteStderr { length } -> {
-            transition {
-                length > vm.out_buf.length ->
-                    CapturedExecution {
-                        event: RunEvent::Malformed { code: 99u8 },
-                        stdout_length: stdout_length,
-                        stderr_length: stderr_length,
-                        stdout_overflow: false,
-                        stderr_overflow: false,
-                        can_exit: can_exit
-                    },
-                stderr_length > stderr_buffer.length || length > stderr_buffer.length - stderr_length ->
-                    CapturedExecution {
-                        event: event,
-                        stdout_length: stdout_length,
-                        stderr_length: stderr_length,
-                        stdout_overflow: false,
-                        stderr_overflow: true,
-                        can_exit: can_exit
-                    },
+            match {
+                length > vm.out_buf.length -> {
+                    next.event = RunEvent::Malformed { code: 99u8 };
+                },
+                current.stderr_length > stderr_buffer.length || length > stderr_buffer.length - current.stderr_length -> {
+                    next.stderr_overflow = true;
+                },
                 _ -> {
-                    copy_captured_bytes(stderr_buffer, stderr_length, @vm.out_buf[..], length, 0u64);
-                    capture_stream_loop(
-                        semantic,
-                        summary,
-                        tables,
-                        vm,
-                        calls,
-                        pending,
-                        stdout_buffer,
-                        stderr_buffer,
-                        stdout_length,
-                        stderr_length + length,
-                        can_exit
-                    )
+                    copy_captured_bytes(stderr_buffer, current.stderr_length, @vm.out_buf[..], length, 0);
+                    next.stderr_length = current.stderr_length + length;
                 }
             }
         },
-        _ ->
-            CapturedExecution {
-                event: event,
-                stdout_length: stdout_length,
-                stderr_length: stderr_length,
-                stdout_overflow: false,
-                stderr_overflow: false,
-                can_exit: can_exit
-            }
+        _ -> {}
+    };
+    transition {
+        next.stdout_overflow || next.stderr_overflow -> next,
+        next.event in RunEvent::WriteStdout || next.event in RunEvent::WriteStderr -> {
+            next.event = step_until_event(semantic, summary, tables, vm, calls, pending);
+            capture_stream_loop(semantic, summary, tables, vm, calls, pending, stdout_buffer, stderr_buffer, next)
+        },
+        _ -> next
     }
 }
 
@@ -7402,7 +7330,7 @@ public machine execute_linux_cli_compilation(
         true -> {
             mutable input: EntryInput = EntryInput { linux_cli: true, .. };
             let calls: [|requests|::Site; 0] = [];
-            execute_bound(
+            first_event(execute_bound(
                 artifact,
                 fingerprint,
                 bound_entry,
@@ -7417,7 +7345,7 @@ public machine execute_linux_cli_compilation(
                 bytes,
                 @calls[..],
                 vm
-            )
+            ))
         }
     }
 }
@@ -7532,7 +7460,7 @@ public machine start_record_with_requests(
     let event: RunEvent = match receiver_type_id == 0 {
         true -> RunEvent::NoTargetEntry,
         false ->
-            execute_bound(
+            first_event(execute_bound(
                 artifact,
                 fingerprint,
                 bound_entry,
@@ -7547,7 +7475,7 @@ public machine start_record_with_requests(
                 bytes,
                 calls,
                 vm
-            )
+            ))
     };
     finish_record(artifact, calls, input.root_id, input.pending, event, vm)
 }
@@ -7792,6 +7720,22 @@ machine resume_reply(
     }
 }
 
+// Only an admitted bound entry can retain the inspected module for
+// continuation. All launchers share target selection and provider installation.
+data BoundStart [copy] {
+    case Refused(event: RunEvent);
+    case Started(summary: |mi|::ModuleSummary, first: RunEvent);
+}
+
+machine first_event(
+    start: BoundStart
+) -> RunEvent {
+    match start {
+        BoundStart::Refused { event } -> event,
+        BoundStart::Started { first,.. } -> first
+    }
+}
+
 machine execute_bound(
     artifact: @[u8],
     fingerprint: [u8; 32],
@@ -7807,7 +7751,7 @@ machine execute_bound(
     bytes: @[u8],
     calls: @[|requests|::Site],
     vm: @mutable |st|::InterpreterState
-) -> RunEvent
+) -> BoundStart
     terminates?
 {
     vm.waiting.call.available = false;
@@ -7816,26 +7760,44 @@ machine execute_bound(
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;
             transition {
-                start > artifact.length || length > artifact.length - start || summary.matched_seal_count != summary.seal_count -> RunEvent::InvalidArtifact,
-                summary.counts.program_entry_contract_count != 0 || bound_entry == 0 -> RunEvent::NoTargetEntry,
-                !same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> RunEvent::ManifestMismatch,
-                input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 -> RunEvent::NoTargetEntry,
-                calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) -> RunEvent::NoTargetEntry,
+                start > artifact.length || length > artifact.length - start || summary.matched_seal_count != summary.seal_count ->
+                    BoundStart::Refused { event: RunEvent::InvalidArtifact },
+                summary.counts.program_entry_contract_count != 0 || bound_entry == 0 -> BoundStart::Refused { event: RunEvent::NoTargetEntry },
+                !same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> BoundStart::Refused { event: RunEvent::ManifestMismatch },
+                input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 ->
+                    BoundStart::Refused { event: RunEvent::NoTargetEntry },
+                calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) ->
+                    BoundStart::Refused { event: RunEvent::NoTargetEntry },
                 _ ->
                     match summary.entry {
                         |prefix|::CallableEntry::Machine { id } -> {
                             transition {
-                                id != bound_entry -> RunEvent::NoTargetEntry,
-                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, target, work_budget, input, spans, bytes, calls, vm)
+                                id != bound_entry -> BoundStart::Refused { event: RunEvent::NoTargetEntry },
+                                _ -> {
+                                    let first: RunEvent = execute_selected(
+                                        @artifact[start..start + length],
+                                        @summary,
+                                        tables,
+                                        target,
+                                        work_budget,
+                                        input,
+                                        spans,
+                                        bytes,
+                                        calls,
+                                        vm
+                                    );
+                                    BoundStart::Started { summary: summary, first: first }
+                                }
                             }
                         },
-                        _ -> RunEvent::NoTargetEntry
+                        _ -> BoundStart::Refused { event: RunEvent::NoTargetEntry }
                     }
             }
         },
-        _ -> RunEvent::InvalidArtifact
+        _ -> BoundStart::Refused { event: RunEvent::InvalidArtifact }
     }
 }
+
 machine same_fingerprint(
     left: @[u8; 32],
     right: @[u8; 32],
