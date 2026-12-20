@@ -442,13 +442,120 @@ machine OmegaScalarCompiler::form_build_service(@mutable self, source: @[u8], st
     }
 }
 
-// The deployment matched this registration against the supplier's physical
-// root. Consume it once, keeping the packet edge ordinal even when registrations
-// and outgoing edges have different orders. Product resolution later checks
-// the declaration identities and the reachable calls against this ceiling.
-machine OmegaScalarCompiler::replay_build_edge(@mutable self, edge: i32, registration: i32) -> i32 {
-    return self.install_build_grants(edge, registration, self.build.ceilings[registration],
-        self.dependency_reach.service_count, self.parser.sources.dependencies[edge].requester);
+// A supplier is relative to one requester. Keep the unmatched suffix in
+// the adapter's validated root bytes. Installation does not confer trust.
+data GroundSupplier {
+    case Unavailable;
+    case Located(package: i32, bundled: i32, parents: i32, suffix: OmegaRelativeSpan);
+}
+
+machine OmegaScalarCompiler::root_component_end(@mutable self, roots: @[u8], start: i32, end: i32) -> i32 {
+    transition true { true -> next(start) }
+    machine next(cursor: i32) {
+        transition (cursor < end) && (roots[cursor] != '/') {
+            true -> next(cursor + 1)
+            _ -> cursor
+        }
+    }
+}
+
+machine OmegaScalarCompiler::locate_build_supplier(@mutable self, roots: @[u8],
+    from: OmegaRelativeSpan, to: OmegaRelativeSpan, package: i32, bundled: i32) -> GroundSupplier {
+    transition true { true -> common(from.start, to.start) }
+    machine common(a: i32, b: i32) {
+        transition (a < from.end) && (b < to.end) {
+            true -> compare(a, b, self.root_component_end(roots, a, from.end), self.root_component_end(roots, b, to.end))
+            _ -> ascend(a, b, 0)
+        }
+    }
+    machine compare(a: i32, b: i32, ae: i32, be: i32) {
+        transition self.span_equals(roots, a, ae, roots[b..be]) {
+            1 -> common(ae + 1, be + 1)
+            _ -> ascend(a, b, 0)
+        }
+    }
+    machine ascend(a: i32, b: i32, parents: i32) {
+        transition a < from.end {
+            true -> ascend(self.root_component_end(roots, a, from.end) + 1, b, parents + 1)
+            _ -> suffix(b, parents)
+        }
+    }
+    machine suffix(b: i32, parents: i32) {
+        transition b < to.end {
+            true -> located(b, parents)
+            _ -> ancestor(parents)
+        }
+    }
+    machine ancestor(parents: i32) {
+        transition parents > 0 { true -> located(to.end, parents) _ -> GroundSupplier::Unavailable }
+    }
+    machine located(start: i32, parents: i32) {
+        to.start = start;
+        return GroundSupplier::Located(package, bundled, parents, to);
+    }
+}
+
+// Only the canonical relative spelling is supported. Each parent consumes
+// exactly ".." and a separator iff another component follows.
+machine OmegaScalarCompiler::matches_build_source(@mutable self, source: @[u8], roots: @[u8],
+    supplier: GroundSupplier, selection: GroundSource) -> i32 {
+    transition supplier {
+        GroundSupplier::Located{package, bundled, parents, suffix} -> check(package, bundled, parents, suffix)
+        GroundSupplier::Unavailable -> 0
+    }
+    machine check(package: i32, bundled: i32, parents: i32, suffix: OmegaRelativeSpan) {
+        transition selection {
+            GroundSource::Path{location} -> path(location, parents, suffix)
+            GroundSource::Bundled{name} -> (bundled == 1) &&
+                (self.parser.sources.equal_name(source, name, self.parser.sources.packages[package].name) == 1)
+        }
+    }
+    machine path(location: OmegaRelativeSpan, parents: i32, suffix: OmegaRelativeSpan) {
+        transition parents > 0 {
+            true -> parent(location, parents - 1, suffix)
+            _ -> self.span_equals(source, location.start, location.end, roots[suffix.start..suffix.end])
+        }
+    }
+    machine parent(location: OmegaRelativeSpan, remaining: i32, suffix: OmegaRelativeSpan) {
+        transition (location.end - location.start >= 2) && (source[location.start] == '.') &&
+            (source[location.start + 1] == '.') {
+            true -> separator(location, remaining, suffix)
+            _ -> 0
+        }
+    }
+    machine separator(location: OmegaRelativeSpan, remaining: i32, suffix: OmegaRelativeSpan) {
+        transition (remaining == 0) && (suffix.start == suffix.end) {
+            true -> location.end - location.start == 2
+            _ -> slash(location, remaining, suffix)
+        }
+    }
+    machine slash(location: OmegaRelativeSpan, remaining: i32, suffix: OmegaRelativeSpan) {
+        transition (location.end - location.start > 2) && (source[location.start + 2] == '/') {
+            true -> next(location, remaining, suffix)
+            _ -> 0
+        }
+    }
+    machine next(location: OmegaRelativeSpan, remaining: i32, suffix: OmegaRelativeSpan) {
+        location.start = location.start + 3;
+        transition true { true -> path(location, remaining, suffix) }
+    }
+}
+
+// Registration order may differ from edge order. Consume the matching
+// registration once and keep its grants on the original Product edge.
+machine OmegaScalarCompiler::replay_build_edge(@mutable self, source: @[u8], roots: @[u8],
+    edge: i32, supplier: GroundSupplier) -> i32 {
+    transition true { true -> find(0) }
+    machine find(index: i32) {
+        transition index < self.build.registration_count { true -> candidate(index) _ -> 0 }
+    }
+    machine candidate(index: i32) {
+        transition self.matches_build_source(source, roots, supplier, self.build.registrations[index]) {
+            1 -> self.install_build_grants(edge, index, self.build.ceilings[index],
+                self.dependency_reach.service_count, self.parser.sources.dependencies[edge].requester)
+            _ -> find(index + 1)
+        }
+    }
 }
 
 machine OmegaScalarCompiler::install_build_grants(@mutable self, edge: i32, registration: i32,
