@@ -24,6 +24,7 @@ machine OmegaScalarCompiler::decode_term_ceiling(@mutable self, source: @[u8], s
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::TermCeiling(term);
         self.entry_bounds[self.bound_total].root = -1;
         self.entry_bounds[self.bound_total].maximum = maximum;
+        self.entry_bounds[self.bound_total].ceiling_high = 0;
         self.bound_total = self.bound_total + 1;
         return 1;
     }
@@ -94,13 +95,43 @@ machine OmegaScalarCompiler::prove_term_ceiling(@mutable self, state: i32, befor
     }
     machine fact(index: i32, bound: OmegaEntryBound) {
         transition bound.kind {
-            OmegaEntryBoundKind::TermCeiling{prior} -> compare(index, prior, bound.maximum)
+            OmegaEntryBoundKind::TermCeiling{prior} -> compare(index, prior, bound.maximum, bound.ceiling_high)
             _ -> next(index + 1)
         }
     }
-    machine compare(index: i32, prior: i32, ceiling: i32) {
+    machine compare(index: i32, prior: i32, ceiling: i32, ceiling_high: i32) {
         let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
-        transition (ceiling <= maximum) &&
+        transition (ceiling_high == 0) && (ceiling >= 0) && (ceiling <= maximum) &&
+            (self.equation_term_preserved(state, before, prior, 0) == 1) &&
+            (self.match_equation_term(state, term, OmegaEquationValue::Captured(prior), bindings) == 1) {
+            true -> 1
+            _ -> next(index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_term_ceiling_wide(@mutable self, state: i32, before: i32, term: i32,
+    maximum: i32, cap_high: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32) -> i32 {
+    transition (cap_high == 0) && (maximum >= 0) {
+        true -> self.prove_term_ceiling(state, before, term, maximum, first, count, target, guard, truth)
+        _ -> next(0)
+    }
+    machine next(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> 0
+        }
+    }
+    machine fact(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::TermCeiling{prior} -> compare(index, prior, bound.maximum, bound.ceiling_high)
+            _ -> next(index + 1)
+        }
+    }
+    machine compare(index: i32, prior: i32, ceiling: i32, ceiling_high: i32) {
+        let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
+        transition (omega_word_at_most(ceiling, ceiling_high, maximum, cap_high) == 1) &&
+            (self.equation_term_preserved(state, before, prior, 0) == 1) &&
             (self.match_equation_term(state, term, OmegaEquationValue::Captured(prior), bindings) == 1) {
             true -> 1
             _ -> next(index + 1)
@@ -121,13 +152,42 @@ machine OmegaScalarCompiler::checked_term_below(@mutable self, state: i32, befor
     }
     machine fact(index: i32, bound: OmegaEntryBound) {
         transition bound.kind {
-            OmegaEntryBoundKind::TermCeiling{term} -> matches(index, term, bound.maximum)
+            OmegaEntryBoundKind::TermCeiling{term} -> matches(index, term, bound.maximum, bound.ceiling_high)
             _ -> next(index + 1)
         }
     }
-    machine matches(index: i32, term: i32, upper: i32) {
-        transition (upper <= maximum) && (self.match_equation_term(state, term,
-            OmegaEquationValue::Checked(expression), OmegaEquationBindings::Current) == 1) {
+    machine matches(index: i32, term: i32, upper: i32, upper_high: i32) {
+        transition (upper_high == 0) && (upper >= 0) && (upper <= maximum) &&
+            (self.equation_term_preserved(state, before, term, 0) == 1) &&
+            (self.match_equation_term(state, term,
+                OmegaEquationValue::Checked(expression), OmegaEquationBindings::Current) == 1) {
+            true -> 1
+            _ -> next(index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::checked_term_below_wide(
+    @mutable self, state: i32, before: i32, expression: i32, maximum: i32, cap_high: i32
+) -> i32 {
+    transition true { true -> next(0) }
+    machine next(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> 0
+        }
+    }
+    machine fact(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::TermCeiling{term} -> matches(index, term, bound.maximum, bound.ceiling_high)
+            _ -> next(index + 1)
+        }
+    }
+    machine matches(index: i32, term: i32, upper: i32, upper_high: i32) {
+        transition (omega_word_at_most(upper, upper_high, maximum, cap_high) == 1) &&
+            (self.equation_term_preserved(state, before, term, 0) == 1) &&
+            (self.match_equation_term(state, term,
+                OmegaEquationValue::Checked(expression), OmegaEquationBindings::Current) == 1) {
             true -> 1
             _ -> next(index + 1)
         }

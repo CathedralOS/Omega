@@ -3898,6 +3898,26 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     machine left_forwarded_right_sub(left_slot: i32, rsub: OmegaSliceSubrange) {
         transition (rsub.end < 0) && ((rsub.start < 0) || (self.interval_literal(rsub.start) == 0)) {
             true -> left_forwarded_right_backing(left_slot, rsub.backing)
+            _ -> left_forwarded_right_tail(left_slot, rsub)
+        }
+    }
+    machine left_forwarded_right_tail(left_slot: i32, rsub: OmegaSliceSubrange) {
+        transition (rsub.end < 0) && (rsub.start >= 0) {
+            true -> left_forwarded_right_tail_backing(left_slot, rsub, rsub.backing)
+            _ -> left_forwarded_right_exact(left_slot, self.subrange_exact_length_expr(state_index, rsub))
+        }
+    }
+    machine left_forwarded_right_tail_backing(left_slot: i32, rsub: OmegaSliceSubrange, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> left_forwarded_right_tail_sum(left_slot, rsub, slot)
+            _ -> left_forwarded_right_exact(left_slot, self.subrange_exact_length_expr(state_index, rsub))
+        }
+    }
+    machine left_forwarded_right_tail_sum(left_slot: i32, rsub: OmegaSliceSubrange, slot: i32) {
+        transition self.slice_sum_order(source, state_index, before, slot,
+            left_slot, 8, self.sum_order_slot(state_index, rsub.start),
+            self.sum_order_offset(state_index, rsub.start), 64, strict) {
+            1 -> 1
             _ -> left_forwarded_right_exact(left_slot, self.subrange_exact_length_expr(state_index, rsub))
         }
     }
@@ -4203,7 +4223,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine direct_record_field_check(origin: i32) {
-        transition (((self.place_fields[origin] >= 0) && (self.place_types[origin] == 64)) ||
+        transition (((self.place_fields[origin] >= 0) && (omega_unsigned_width(self.place_types[origin]) > 0)) ||
                 ((origin != index) && (self.place_offsets[origin] == 0) &&
                  (omega_unsigned_width(self.place_types[origin]) > 0))) &&
             ((self.place_indirect[origin] == 0) ||

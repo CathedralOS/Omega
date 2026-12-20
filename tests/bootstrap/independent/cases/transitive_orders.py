@@ -43576,6 +43576,354 @@ public machine main() -> u8 { 42u8 }
     )
 
 
+
+
+def nested_signed_cond_floor_tail_subslice_and_diff_term_pr192_cases():
+    pos_nested_signed = rb"""
+const I64_HALF_MAX: i64 = 4611686018427387903i64;
+const I64_HALF_MIN: i64 = -4611686018427387904i64;
+
+data OptI64 [copy] {
+    present: bool;
+    value: i64;
+}
+
+machine some_i64(v: i64) -> OptI64
+    ensures result.value == v
+{
+    OptI64 { present: true, value: v }
+}
+
+machine none_i64() -> OptI64
+    ensures result.value == 0i64
+{
+    OptI64 { present: false, value: 0i64 }
+}
+
+machine mul_pos_step(cur_l: i64, cur_r: i64, acc: i64, rem: u64) -> OptI64
+    requires cur_l >= 1i64
+    requires cur_r >= 1i64
+    requires acc >= 0i64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> none_i64(),
+        false -> {
+            let upd: OptI64 = match (cur_r % 2i64) != 0i64 {
+                true -> match acc <= 9223372036854775807i64 - cur_l {
+                    true -> some_i64(acc + cur_l),
+                    false -> none_i64()
+                },
+                false -> some_i64(acc)
+            };
+            match upd.present && upd.value >= 0i64 {
+                false -> none_i64(),
+                true -> {
+                    let next_r: i64 = cur_r / 2i64;
+                    match next_r <= 0i64 {
+                        true -> some_i64(upd.value),
+                        false ->
+                            match cur_l <= I64_HALF_MAX {
+                                false -> none_i64(),
+                                true -> mul_pos_step(cur_l + cur_l, next_r, upd.value, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine double_neg(x: i64) -> i64
+    requires x <= -1i64
+    ensures result <= -1i64
+{
+    match x >= I64_HALF_MIN {
+        true -> x + x,
+        false -> -1i64
+    }
+}
+
+public machine main() -> u8 {
+    let r: OptI64 = mul_pos_step(6i64, 7i64, 0i64, 8u64);
+    let n: i64 = double_neg(-3i64);
+    transition r.present && r.value == 42i64 && n == -6i64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_nested_signed = rb"""
+const I64_HALF_MAX: i64 = 4611686018427387903i64;
+
+data OptI64 [copy] {
+    present: bool;
+    value: i64;
+}
+
+machine some_i64(v: i64) -> OptI64 { OptI64 { present: true, value: v } }
+machine none_i64() -> OptI64 { OptI64 { present: false, value: 0i64 } }
+
+machine bad_mul_step(cur_l: i64, cur_r: i64, acc: i64, rem: u64) -> OptI64
+    requires cur_l >= 1i64
+    requires cur_r >= 1i64
+    requires acc >= 0i64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> none_i64(),
+        false -> {
+            let upd: OptI64 = some_i64(acc);
+            match upd.present {
+                false -> none_i64(),
+                true -> {
+                    let next_r: i64 = cur_r / 2i64;
+                    match next_r <= 0i64 {
+                        true -> some_i64(upd.value),
+                        false ->
+                            match cur_l <= I64_HALF_MAX {
+                                false -> none_i64(),
+                                true -> bad_mul_step(cur_l + cur_l, next_r, upd.value, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_cond_floor = rb"""
+const POLICY_ALPHA: u8 = 2u8;
+const ALPHA_REGS: u64 = 10u64;
+
+machine write_alpha(regs: @mutable [u64])
+    requires regs.length >= ALPHA_REGS
+{
+    regs[9u64] = 42u64;
+}
+
+machine policy_clobbers(policy: u8, out: @mutable [u64]) -> u64
+    requires out.length >= 4u64 && (policy != POLICY_ALPHA || out.length >= ALPHA_REGS)
+    ensures result <= out.length
+{
+    transition policy == POLICY_ALPHA {
+        true -> {
+            write_alpha(out);
+            ALPHA_REGS
+        },
+        false -> 4u64
+    }
+}
+
+machine forward_clobbers(policy: u8, out: @mutable [u64]) -> u64
+    requires out.length >= 4u64 && (policy != POLICY_ALPHA || out.length >= 12u64)
+{
+    policy_clobbers(policy, out)
+}
+
+public machine main() -> u8 {
+    mutable big: [u64; 12];
+    mutable small: [u64; 4];
+    let n1: u64 = policy_clobbers(POLICY_ALPHA, @mutable big[..]);
+    let n2: u64 = policy_clobbers(1u8, @mutable small[..]);
+    let n3: u64 = forward_clobbers(POLICY_ALPHA, @mutable big[..]);
+    transition n1 == 10u64 && n2 == 4u64 && n3 == 10u64 && big[9u64] == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_cond_floor_call = rb"""
+const POLICY_ALPHA: u8 = 2u8;
+const ALPHA_REGS: u64 = 10u64;
+
+machine policy_clobbers(policy: u8, out: @mutable [u64]) -> u64
+    requires out.length >= 4u64 && (policy != POLICY_ALPHA || out.length >= ALPHA_REGS)
+{
+    4u64
+}
+
+public machine main() -> u8 {
+    mutable small: [u64; 4];
+    let _: u64 = policy_clobbers(POLICY_ALPHA, @mutable small[..]);
+    42u8
+}
+"""
+    neg_cond_floor_branch = rb"""
+const POLICY_ALPHA: u8 = 2u8;
+const ALPHA_REGS: u64 = 10u64;
+
+machine write_alpha(regs: @mutable [u64])
+    requires regs.length >= ALPHA_REGS
+{
+    regs[9u64] = 1u64;
+}
+
+machine bad_clobbers(policy: u8, out: @mutable [u64]) -> u64
+    requires out.length >= 4u64 && (policy != POLICY_ALPHA || out.length >= ALPHA_REGS)
+{
+    transition policy == POLICY_ALPHA {
+        true -> 10u64,
+        false -> {
+            write_alpha(out);
+            4u64
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_tail_subslice_and_diff_term = rb"""
+data Lists {
+    pending_count: u64;
+    page_used: u32;
+}
+
+machine insert_handles(page: @mutable [u64], used: u32, expressions: @[u64]) -> u64
+    requires (used as u64) <= page.length, expressions.length <= page.length - (used as u64)
+    requires expressions.length <= 4294967295u64 - (used as u64)
+{
+    append(@mutable page[(used as u64)..], expressions, 0u64);
+    expressions.length
+
+    machine append(output: @mutable [u64], exprs: @[u64], index: u64)
+        requires index <= exprs.length, exprs.length <= output.length
+        terminates by exprs.length - index
+    {
+        transition index < exprs.length {
+            true -> {
+                output[index] = exprs[index];
+                append(output, exprs, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine finish_values(lists: @mutable Lists, pending: @[u64], value_base: u64, page: @mutable [u64]) -> u32
+    requires value_base <= lists.pending_count, lists.pending_count <= pending.length
+    requires (lists.page_used as u64) <= page.length
+    requires lists.pending_count - value_base <= page.length - (lists.page_used as u64)
+    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64)
+{
+    let end: u64 = lists.pending_count;
+    let used: u32 = lists.page_used;
+    let _: u64 = insert_handles(page, used, @pending[value_base..end]);
+    lists.page_used = ((used as u64) + (end - value_base)) as u32;
+    lists.pending_count = value_base;
+    lists.page_used
+}
+
+public machine main() -> u8 {
+    let pending: [u64; 4] = [0u64, 10u64, 32u64, 99u64];
+    mutable page: [u64; 8];
+    let n: u64 = insert_handles(@mutable page[..], 2u32, @pending[1u64..3u64]);
+    transition n == 2u64 && page[2u64] == 10u64 && page[3u64] == 32u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_tail_subslice_missing = rb"""
+machine append(output: @mutable [u64], exprs: @[u64])
+    requires exprs.length <= output.length
+{
+    let _: u64 = output.length;
+}
+
+machine bad_insert(page: @mutable [u64], used: u32, exprs: @[u64])
+    requires (used as u64) <= page.length
+{
+    append(@mutable page[(used as u64)..], exprs);
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_diff_term_mutated = rb"""
+data Lists {
+    pending_count: u64;
+    page_used: u32;
+}
+
+machine bad_mutated(lists: @mutable Lists, value_base: u64) -> u32
+    requires value_base <= lists.pending_count
+    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64)
+{
+    lists.page_used = 100u32;
+    let end: u64 = lists.pending_count;
+    let used: u32 = lists.page_used;
+    ((used as u64) + (end - value_base)) as u32
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_diff_term_u32_overflow = rb"""
+data Lists {
+    pending_count: u64;
+    page_used: u32;
+}
+
+machine bad_cast(lists: @mutable Lists, pending: @[u64], value_base: u64, page: @mutable [u64]) -> u32
+    requires value_base <= lists.pending_count, lists.pending_count <= pending.length
+    requires (lists.page_used as u64) <= page.length
+    requires lists.pending_count - value_base <= 4294967296u64 - (lists.page_used as u64)
+{
+    let end: u64 = lists.pending_count;
+    let used: u32 = lists.page_used;
+    ((used as u64) + (end - value_base)) as u32
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_i64_half_min_below = rb"""
+const I64_BELOW_HALF_MIN: i64 = -4611686018427387905i64;
+
+machine bad_double_neg(x: i64) -> i64
+    requires x <= -1i64
+{
+    match x >= I64_BELOW_HALF_MIN {
+        true -> x + x,
+        false -> -1i64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_nested_signed)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_cond_floor)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_tail_subslice_and_diff_term)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_nested_signed)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_cond_floor_call)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_cond_floor_branch)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_tail_subslice_missing)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_diff_term_mutated)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_diff_term_u32_overflow)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_i64_half_min_below)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("nested-match-signed-and-add-split-pr192", p1, 42),
+            ("conditional-slice-const-floor-pr192", p2, 42),
+            ("tail-subslice-widened-and-diff-term-pr192", p3, 42),
+        ],
+        [
+            ("nested-match-signed-missing-guard-refused-pr192", n1, (2, n1r[0][1] + neg_nested_signed.index(b"bad_mul_step(cur_l + cur_l"))),
+            ("conditional-slice-const-floor-short-call-refused-pr192", n2, (2, n2r[0][1] + neg_cond_floor_call.index(b"policy_clobbers(POLICY_ALPHA"))),
+            ("conditional-slice-const-floor-wrong-branch-refused-pr192", n3, (2, n3r[0][1] + neg_cond_floor_branch.index(b"write_alpha(out)"))),
+            ("tail-subslice-missing-extent-refused-pr192", n4, (2, n4r[0][1] + neg_tail_subslice_missing.index(b"append(@mutable page"))),
+            ("diff-term-mutated-before-use-refused-pr192", n5, (2, n5r[0][1] + neg_diff_term_mutated.index(b"+ (end - value_base)"))),
+            ("diff-term-u32-overflow-refused-pr192", n6, (2, n6r[0][1] + neg_diff_term_u32_overflow.index(b"((used as u64) + (end - value_base)) as u32"))),
+            ("i64-below-half-min-add-refused-pr192", n7, (2, n7r[0][1] + neg_i64_half_min_below.index(b"+ x"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -44161,6 +44509,9 @@ if __name__ == "__main__":
     mf_pr191_pos, mf_pr191_neg = mixed_field_eq_cond_const_result_pfield_lower_and_rec_diff_rank_pr191_cases()
     programs.extend(mf_pr191_pos)
     refusals.extend(mf_pr191_neg)
+    b2_pr192_pos, b2_pr192_neg = nested_signed_cond_floor_tail_subslice_and_diff_term_pr192_cases()
+    programs.extend(b2_pr192_pos)
+    refusals.extend(b2_pr192_neg)
     run_cases(__doc__, programs, refusals)
 
 

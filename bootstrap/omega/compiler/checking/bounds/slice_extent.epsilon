@@ -990,6 +990,7 @@ machine OmegaScalarCompiler::extent_fact(@mutable self, state: i32, before: i32,
     }
     machine compare(index: i32, descriptor: i32, desc_offset: i32, other: i32, order: OmegaSumRelation, fact_width: i32) {
         transition (fact_width <= width) && (slot == descriptor) && (slot_offset == desc_offset) && (omega_sum_entails(order, relation) == 1) &&
+            (self.equation_term_preserved(state, before, other, 0) == 1) &&
             (self.match_equation_term(state, term, OmegaEquationValue::Captured(other), bindings) == 1) {
             true -> 1
             _ -> slack(index, descriptor, desc_offset, other, order, fact_width)
@@ -997,6 +998,7 @@ machine OmegaScalarCompiler::extent_fact(@mutable self, state: i32, before: i32,
     }
     machine slack(index: i32, descriptor: i32, desc_offset: i32, other: i32, order: OmegaSumRelation, fact_width: i32) {
         transition (fact_width <= width) && (slot == descriptor) && (slot_offset == desc_offset) &&
+            (self.equation_term_preserved(state, before, other, 0) == 1) &&
             (self.extent_const_slack(state, term, other, order, relation, bindings) == 1) {
             true -> 1
             _ -> next(index + 1)
@@ -2062,6 +2064,7 @@ machine OmegaScalarCompiler::slice_sum_order(@mutable self, source: @[u8], state
     }
     machine endpoint(index: i32, slot: i32, slot_offset: i32, term: i32, order: OmegaSumRelation, fact_width: i32) {
         transition (fact_width <= width) &&
+            (self.equation_term_preserved(state, before, term, 0) == 1) &&
             ((descriptor < 0) ||
              ((slot_offset == 8) && (slot == descriptor)) ||
              ((self.preserve_entry_place(state, before, slot, slot_offset) == 1) &&

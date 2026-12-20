@@ -13486,7 +13486,8 @@ machine OmegaScalarCompiler::prove_place_bound(
         let goff: i32 = (gfield >= 0) * bound.ceiling_high;
         transition ((((bound_strict == 3) && (minimum == 1) && (maximum < 0)) ||
                 ((bound_strict == 4) && (minimum <= 0) && (maximum >= 0) &&
-                 (bound.right < 0) && (bound.right_offset >= 0) && (bound.right_offset <= maximum))) &&
+                 (bound.right < 0) && (bound.right_offset >= 0) && (bound.right_offset <= maximum)) ||
+                ((bound_strict == 5) && (minimum >= 0) && (maximum < 0) && (bound.right >= minimum))) &&
             (omega_unsigned_width(kind) > 0) &&
             (bound.root == root) && (bound.offset == offset) && (bound.field == field) &&
             (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&

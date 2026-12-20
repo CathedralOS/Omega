@@ -653,7 +653,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         transition operation.operator {
             OmegaBinaryOperatorKind::Add -> add(low, high, strict, operation)
             OmegaBinaryOperatorKind::Multiply -> tree(low, high, strict)
-            OmegaBinaryOperatorKind::Subtract -> diff_bound(high, strict, operation)
+            OmegaBinaryOperatorKind::Subtract -> diff_bound(low, high, strict, operation)
             _ -> upper(low, high, strict, reversible)
         }
     }
@@ -1098,47 +1098,129 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         self.bound_total = self.bound_total + 1;
         return 1;
     }
-    machine diff_bound(high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax) {
+    machine diff_bound(low: i32, high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax) {
         let a: i32 = self.unsigned_formal(source, state, 0, operation.left, 1);
         let b: i32 = self.unsigned_formal(source, state, 0, operation.right, 1);
         transition (strict < 2) && (self.bound_total < 16384) &&
             (a >= 0) && (b >= 0) && (self.parameter_types[a] == 64) && (self.parameter_types[b] == 64) {
-            true -> diff_limit(high, strict, a, b, self.slice_length_cell(source, state, 0, high))
-            _ -> diff_const_one(high, strict, a, operation.right)
+            true -> diff_limit(low, high, strict, a, b, self.slice_length_cell(source, state, 0, high))
+            _ -> diff_const_one(low, high, strict, a, operation.right)
         }
     }
-    machine diff_const_one(high: i32, strict: i32, a: i32, rhs: i32) {
+    machine diff_const_one(low: i32, high: i32, strict: i32, a: i32, rhs: i32) {
         transition ((strict == 0) || (strict == 1)) && (self.bound_total + 1 < 16384) &&
             (a >= 0) && (self.parameter_types[a] == 64) {
-            true -> diff_const_one_lit(high, strict, a, self.parser.expressions[rhs])
-            _ -> unsupported()
+            true -> diff_const_one_lit(low, high, strict, a, self.parser.expressions[rhs])
+            _ -> diff_term_general(low, high, strict)
         }
     }
-    machine diff_const_one_lit(high: i32, strict: i32, a: i32, lit: OmegaExpressionSyntax) {
+    machine diff_const_one_lit(low: i32, high: i32, strict: i32, a: i32, lit: OmegaExpressionSyntax) {
         transition lit.kind {
-            OmegaExpressionKind::Integer -> diff_const_one_scan(high, strict, a, lit)
-            _ -> unsupported()
+            OmegaExpressionKind::Integer -> diff_const_one_scan(low, high, strict, a, lit)
+            _ -> diff_term_general(low, high, strict)
         }
     }
-    machine diff_const_one_scan(high: i32, strict: i32, a: i32, lit: OmegaExpressionSyntax) {
+    machine diff_const_one_scan(low: i32, high: i32, strict: i32, a: i32, lit: OmegaExpressionSyntax) {
         self.scan_integer(source, lit, 64);
         transition (self.literal_status == 1) && (self.literal_value == 1) {
-            true -> diff_const_one_limit(high, strict, a, self.slice_length_cell(source, state, 0, high))
-            _ -> unsupported()
+            true -> diff_const_one_limit(low, high, strict, a, self.slice_length_cell(source, state, 0, high))
+            _ -> diff_term_general(low, high, strict)
         }
     }
-    machine diff_const_one_limit(high: i32, strict: i32, a: i32, slice: i32) {
+    machine diff_const_one_limit(low: i32, high: i32, strict: i32, a: i32, slice: i32) {
         let first: i32 = self.state_first_parameter(state);
         transition (slice >= first) && (slice - first < self.state_parameter_count(state)) {
             true -> retain_diff_one(strict, a, slice, 8)
-            _ -> diff_const_one_scalar(strict, a, self.unsigned_formal(source, state, 0, high, 1))
+            _ -> diff_const_one_scalar(low, high, strict, a, self.unsigned_formal(source, state, 0, high, 1))
         }
     }
-    machine diff_const_one_scalar(strict: i32, a: i32, scalar: i32) {
+    machine diff_const_one_scalar(low: i32, high: i32, strict: i32, a: i32, scalar: i32) {
         transition (scalar >= 0) && (self.parameter_types[scalar] == 64) {
             true -> retain_diff_one(strict, a, scalar, 0)
+            _ -> diff_term_general(low, high, strict)
+        }
+    }
+    // General difference normalization:
+    //   (a - b) <=/< slice.length          -> SliceExtent(slice, a - b)
+    //   (a - b) <=/< slice.length - c      -> SliceExtent(slice, (a - b) + c)
+    //   (a - b) <=/< CONST - c             -> TermCeiling((a - b) + c, CONST)
+    machine diff_term_general(low: i32, high: i32, strict: i32) {
+        transition (strict < 2) && (self.bound_total < 16384) && (self.equation_term_count <= 16380) {
+            true -> diff_term_capture_low(high, strict, self.capture_equation_term(source, state, low, 64, 0))
             _ -> unsupported()
         }
+    }
+    machine diff_term_capture_low(high: i32, strict: i32, low_term: i32) {
+        transition low_term >= 0 {
+            true -> diff_term_high(high, strict, low_term, self.slice_length_cell(source, state, 0, high))
+            _ -> unsupported()
+        }
+    }
+    machine diff_term_high(high: i32, strict: i32, low_term: i32, slice: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (slice >= first) && (slice - first < self.state_parameter_count(state)) {
+            true -> diff_term_save_slice(strict, slice, low_term)
+            _ -> diff_term_high_bin(high, strict, low_term)
+        }
+    }
+    machine diff_term_save_slice(strict: i32, slice: i32, term: i32) {
+        self.entry_bounds[self.bound_total].root = slice;
+        self.entry_bounds[self.bound_total].offset = 8;
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(term, omega_sum_relation(strict), 64);
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine diff_term_high_bin(high: i32, strict: i32, low_term: i32) {
+        transition self.parser.expressions[high].kind {
+            OmegaExpressionKind::Binary -> diff_term_high_sub(strict, low_term,
+                self.parser.binary_expressions[self.parser.expressions[high].payload0])
+            _ -> unsupported()
+        }
+    }
+    machine diff_term_high_sub(strict: i32, low_term: i32, hrow: OmegaBinaryExpressionSyntax) {
+        transition hrow.operator {
+            OmegaBinaryOperatorKind::Subtract -> diff_term_high_rhs(strict, low_term, hrow.left,
+                self.capture_equation_term(source, state, hrow.right, 64, 0))
+            _ -> unsupported()
+        }
+    }
+    machine diff_term_high_rhs(strict: i32, low_term: i32, limit_expr: i32, rhs_term: i32) {
+        transition (rhs_term >= 0) && (self.equation_term_count <= 16382) {
+            true -> diff_term_high_limit(strict, low_term, limit_expr, rhs_term,
+                self.slice_length_cell(source, state, 0, limit_expr))
+            _ -> unsupported()
+        }
+    }
+    machine diff_term_high_limit(strict: i32, low_term: i32, limit_expr: i32, rhs_term: i32, slice: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (slice >= first) && (slice - first < self.state_parameter_count(state)) {
+            true -> diff_term_save_slice_sum(strict, slice, low_term, rhs_term)
+            _ -> diff_term_high_const(strict, low_term, limit_expr, rhs_term)
+        }
+    }
+    machine diff_term_save_slice_sum(strict: i32, slice: i32, low_term: i32, rhs_term: i32) {
+        let sum_term: i32 = self.equation_term_count;
+        self.equation_terms[sum_term] = OmegaEquationTerm::Addition(low_term, rhs_term);
+        self.equation_term_count = sum_term + 1;
+        transition true { true -> diff_term_save_slice(strict, slice, sum_term) }
+    }
+    machine diff_term_high_const(strict: i32, low_term: i32, limit_expr: i32, rhs_term: i32) {
+        transition (self.resolve_exit_const_word(source, state, limit_expr, 64) == 1) &&
+            ((strict == 0) || (self.literal_value != 0) || (self.literal_high != 0)) {
+            true -> diff_term_save_const_sum(strict, low_term, rhs_term, self.literal_value, self.literal_high)
+            _ -> unsupported()
+        }
+    }
+    machine diff_term_save_const_sum(strict: i32, low_term: i32, rhs_term: i32, low_c: i32, high_c: i32) {
+        let sum_term: i32 = self.equation_term_count;
+        self.equation_terms[sum_term] = OmegaEquationTerm::Addition(low_term, rhs_term);
+        self.equation_term_count = sum_term + 1;
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::TermCeiling(sum_term);
+        self.entry_bounds[self.bound_total].root = -1;
+        self.entry_bounds[self.bound_total].maximum = omega_word_sub_lit_low(low_c, strict);
+        self.entry_bounds[self.bound_total].ceiling_high = omega_word_sub_lit_high(low_c, high_c, strict);
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine retain_diff_one(strict: i32, a: i32, rhs: i32, rhs_off: i32) {
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::Interval;
@@ -1164,24 +1246,24 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         self.bound_total = self.bound_total + 1;
         return 1;
     }
-    machine diff_limit(high: i32, strict: i32, a: i32, b: i32, slice: i32) {
+    machine diff_limit(low: i32, high: i32, strict: i32, a: i32, b: i32, slice: i32) {
         let first: i32 = self.state_first_parameter(state);
         transition (slice >= first) && (slice - first < self.state_parameter_count(state)) {
             true -> retain_difference(strict, a, b, slice, 8)
-            _ -> diff_scalar_limit(high, strict, a, b, self.unsigned_formal(source, state, 0, high, 1))
+            _ -> diff_scalar_limit(low, high, strict, a, b, self.unsigned_formal(source, state, 0, high, 1))
         }
     }
-    machine diff_scalar_limit(high: i32, strict: i32, a: i32, b: i32, scalar: i32) {
+    machine diff_scalar_limit(low: i32, high: i32, strict: i32, a: i32, b: i32, scalar: i32) {
         transition (scalar >= 0) && (self.parameter_types[scalar] == 64) {
             true -> retain_difference(strict, a, b, scalar, 0)
-            _ -> diff_const_limit(high, strict, a, b)
+            _ -> diff_const_limit(low, high, strict, a, b)
         }
     }
-    machine diff_const_limit(high: i32, strict: i32, a: i32, b: i32) {
+    machine diff_const_limit(low: i32, high: i32, strict: i32, a: i32, b: i32) {
         transition self.parser.expressions[high].kind {
             OmegaExpressionKind::Integer -> diff_scan_const(strict, a, b, self.parser.expressions[high])
             OmegaExpressionKind::Path -> diff_const_path(strict, a, b, self.parser.expressions[high])
-            _ -> unsupported()
+            _ -> diff_term_general(low, high, strict)
         }
     }
     machine diff_scan_const(strict: i32, a: i32, b: i32, value: OmegaExpressionSyntax) {
@@ -1982,7 +2064,9 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
         (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::SumCeilingAt(left, left_off, left_field, right, right_off, right_field, maximum, cap_high)) == 1) ||
         (self.preserved_sum_ceiling_at(source, state, before, left, left_off, left_field, right, right_off, right_field, maximum, cap_high, guard, truth) == 1) ||
         ((left_off <= 0) && (left_field < 0) && (right_off <= 0) && (right_field < 0) &&
-            (self.prove_sum_split_conservation(source, state, before, left, right, maximum, cap_high, guard, truth) == 1)) {
+            (self.prove_sum_split_conservation(source, state, before, left, right, maximum, cap_high, guard, truth) == 1)) ||
+        ((left_field < 0) && (right_field < 0) &&
+            (self.prove_sum_pair_from_term_ceiling(state, before, left, left_off, right, right_off, maximum, cap_high) == 1)) {
         true -> 1
         _ -> preserved_local_guard()
     }
@@ -2723,3 +2807,81 @@ machine OmegaScalarCompiler::sum_pair_proved(
          (self.prove_sum_guard_monotone(source, state, before, a, b, maximum, cap_high, guard, truth) == 1));
 }
 
+
+machine OmegaScalarCompiler::sum_term_side_matches(
+    @mutable self, state: i32, term: i32, arg: i32, off: i32
+) -> i32 {
+    transition off == 8 {
+        true -> matches_slice()
+        _ -> self.match_equation_term(state, term, OmegaEquationValue::Checked(arg), OmegaEquationBindings::Current)
+    }
+    machine matches_slice() {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> matches_slice_ref(self.value_payloads[arg])
+            OmegaCheckedValueKind::SliceSubrange -> matches_subrange(self.slice_subranges[arg])
+            _ -> 0
+        }
+    }
+    machine matches_slice_ref(sslot: i32) {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::SliceLength{tslot} -> tslot == sslot
+            _ -> 0
+        }
+    }
+    machine matches_subrange(sub: OmegaSliceSubrange) {
+        transition (sub.start >= 0) && (sub.end >= 0) {
+            true -> matches_subrange_diff(self.equation_terms[term], sub)
+            _ -> 0
+        }
+    }
+    machine matches_subrange_diff(node: OmegaEquationTerm, sub: OmegaSliceSubrange) {
+        transition node {
+            OmegaEquationTerm::Difference{hi, lo} ->
+                (self.same_equation_base(state, OmegaEquationValue::Checked(sub.end), OmegaEquationValue::Captured(hi)) == 1) &&
+                (self.same_equation_base(state, OmegaEquationValue::Checked(sub.start), OmegaEquationValue::Captured(lo)) == 1)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_sum_pair_from_term_ceiling(
+    @mutable self, state: i32, before: i32,
+    left: i32, left_off: i32, right: i32, right_off: i32,
+    maximum: i32, cap_high: i32
+) -> i32 {
+    transition true { true -> next(0) }
+    machine next(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> check(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> 0
+        }
+    }
+    machine check(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::TermCeiling{term} -> check_cap(index, term, bound.maximum, bound.ceiling_high)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_cap(index: i32, term: i32, low: i32, high: i32) {
+        transition (omega_word_at_most(low, high, maximum, cap_high) == 1) &&
+            (self.equation_term_preserved(state, before, term, 0) == 1) {
+            true -> check_add(index, self.equation_terms[term])
+            _ -> next(index + 1)
+        }
+    }
+    machine check_add(index: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{ta, tb} -> check_order(index, ta, tb)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_order(index: i32, ta: i32, tb: i32) {
+        transition ((self.sum_term_side_matches(state, ta, left, left_off) == 1) &&
+                (self.sum_term_side_matches(state, tb, right, right_off) == 1)) ||
+            ((self.sum_term_side_matches(state, ta, right, right_off) == 1) &&
+                (self.sum_term_side_matches(state, tb, left, left_off) == 1)) {
+            true -> 1
+            _ -> next(index + 1)
+        }
+    }
+}
