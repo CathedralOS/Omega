@@ -132,19 +132,49 @@ pub(super) fn plan_specialized_provider_conformance_members(
             if boundary_spec.requirement.owner != owner {
                 continue;
             }
-            let matching_member = machine_sources.iter().copied().find(|&(_, candidate)| {
-                matches!(
-                    candidate,
-                    MachineSource::ConformanceMember {
-                        conformance_item: item,
-                        ..
-                    } if item == conformance_item
-                ) && context.machine_decl(candidate).is_some_and(|decl| {
-                    context.boundary_requirement(conformance_item, decl.name.as_str(context.syntax))
-                        == Some(boundary_spec.requirement)
-                        && (!decl.type_parameters.is_empty() || !conformance_type_params.is_empty())
+            let matching_member = machine_sources
+                .iter()
+                .copied()
+                .find(|&(_, candidate)| {
+                    matches!(
+                        candidate,
+                        MachineSource::ConformanceMember {
+                            conformance_item: item,
+                            ..
+                        } if item == conformance_item
+                    ) && context.machine_decl(candidate).is_some_and(|decl| {
+                        context.boundary_requirement(
+                            conformance_item,
+                            decl.name.as_str(context.syntax),
+                        ) == Some(boundary_spec.requirement)
+                            && (!decl.type_parameters.is_empty()
+                                || !conformance_type_params.is_empty())
+                    })
                 })
-            });
+                .or_else(|| {
+                    context
+                        .selected_provider_methods
+                        .iter()
+                        .find(|method| {
+                            method.conformance.raw() == conformance_symbol
+                                && (method.requirement == boundary_spec.requirement
+                                    || method.requirement.signature
+                                        == boundary_spec.requirement.signature)
+                        })
+                        .and_then(|method| {
+                            let candidate = MachineSource::Item(method.implementation);
+                            let sym = context
+                                .resolved
+                                .item_symbol(context.dense_index, method.implementation)?;
+                            context
+                                .machine_decl(candidate)
+                                .is_some_and(|decl| {
+                                    !decl.type_parameters.is_empty()
+                                        || !conformance_type_params.is_empty()
+                                })
+                                .then_some((sym.raw(), candidate))
+                        })
+                });
             let Some((member_symbol, member_source)) = matching_member else {
                 continue;
             };
@@ -168,7 +198,14 @@ pub(super) fn plan_specialized_provider_conformance_members(
                         && (sel.subject_type_args.is_empty()
                             || (boundary_spec.type_args.len() >= sel.subject_type_args.len()
                                 && boundary_spec.type_args[..sel.subject_type_args.len()]
-                                    == sel.subject_type_args[..]))
+                                    == sel.subject_type_args[..]
+                                && (sel.subject_type_arg_domains.len()
+                                    != sel.subject_type_args.len()
+                                    || boundary_spec.type_arg_domains.len()
+                                        >= sel.subject_type_arg_domains.len()
+                                        && boundary_spec.type_arg_domains
+                                            [..sel.subject_type_arg_domains.len()]
+                                            == sel.subject_type_arg_domains[..])))
                 });
             let has_applied_selection_for_conformance =
                 context.prepared_provider_selections.iter().any(|sel| {
@@ -296,6 +333,99 @@ pub(super) fn plan_specialized_provider_conformance_members(
             });
             let has_valid_arg_refs = mapped_type_arg_refs.iter().any(|handle| handle.is_valid());
             let synth_idx = context.synthetic_conformance_specs.len();
+            let mut symbolic_const_ordinals: Vec<usize> = Vec::new();
+            let symbolic_const_params: Vec<(String, semantic_vocabulary::IntegerType)> =
+                conformance_type_params
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(conf_idx, param)| {
+                        let syntax_trees::item::TypeParameterKind::Const { type_reference } =
+                            param.kind
+                        else {
+                            return None;
+                        };
+                        let pinned_in_override = mapped_const_overrides
+                            .iter()
+                            .any(|&(idx, _)| idx == conf_idx);
+                        let pinned_in_type_arg = mapped_type_args
+                            .get(conf_idx)
+                            .copied()
+                            .and_then(typed_trees::side_table::TypeId::new)
+                            .and_then(|ty| context.typed.type_pool.row(ty))
+                            .is_some_and(|row| {
+                                row.kind == typed_trees::side_table::TypeKind::ConstInteger
+                            });
+                        if !pinned_in_override && !pinned_in_type_arg {
+                            return None;
+                        }
+                        let int_ty = match context
+                            .syntax
+                            .type_references
+                            .type_reference(type_reference)
+                        {
+                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                                match ident.as_str(context.syntax) {
+                                    "u8" | "byte" => semantic_vocabulary::IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Unsigned,
+                                        8,
+                                    )
+                                    .ok()?,
+                                    "u16" => semantic_vocabulary::IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Unsigned,
+                                        16,
+                                    )
+                                    .ok()?,
+                                    "u32" => semantic_vocabulary::IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Unsigned,
+                                        32,
+                                    )
+                                    .ok()?,
+                                    "u64" => semantic_vocabulary::IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Unsigned,
+                                        64,
+                                    )
+                                    .ok()?,
+                                    "i8" => semantic_vocabulary::IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Signed,
+                                        8,
+                                    )
+                                    .ok()?,
+                                    "i16" => semantic_vocabulary::IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Signed,
+                                        16,
+                                    )
+                                    .ok()?,
+                                    "i32" => semantic_vocabulary::IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Signed,
+                                        32,
+                                    )
+                                    .ok()?,
+                                    "i64" => semantic_vocabulary::IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Signed,
+                                        64,
+                                    )
+                                    .ok()?,
+                                    _ => return None,
+                                }
+                            }
+                            _ => return None,
+                        };
+                        symbolic_const_ordinals.push(conf_idx);
+                        Some((param.name.as_str(context.syntax).to_owned(), int_ty))
+                    })
+                    .collect();
+            let mut symbolic_type_args = mapped_type_args.clone();
+            for ord in symbolic_const_ordinals {
+                if let Some(slot) = symbolic_type_args.get_mut(ord) {
+                    *slot = 0;
+                }
+            }
+            let symbolic_type_arg_refs = mapped_type_arg_refs.clone();
+            let symbolic_method_consts: Vec<(usize, u64)> = mapped_const_overrides
+                .iter()
+                .copied()
+                .filter(|&(idx, _)| idx >= conformance_type_params.len())
+                .collect();
             context.synthetic_conformance_specs.push(
                 super::super::context::SyntheticConformanceSpec {
                     type_args: mapped_type_args,
@@ -303,6 +433,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                     const_overrides: mapped_const_overrides.clone(),
                     boundary_id: Some(boundary_spec.boundary_id),
                     calling_policy_owner_trait: None,
+                    symbolic_const_params: Vec::new(),
                 },
             );
             if !has_valid_arg_refs
@@ -331,6 +462,44 @@ pub(super) fn plan_specialized_provider_conformance_members(
                 );
                 context.active_const_overrides = prev_overrides;
                 plan_result?;
+            }
+            if !symbolic_const_params.is_empty() {
+                let already_symbolic = context.machine_plans.iter().any(|plan| {
+                    plan.source == member_source
+                        && plan.synthetic_spec.is_some_and(|idx| {
+                            !context.synthetic_conformance_specs[idx]
+                                .symbolic_const_params
+                                .is_empty()
+                        })
+                });
+                if !already_symbolic {
+                    let sym_idx = context.synthetic_conformance_specs.len();
+                    context.synthetic_conformance_specs.push(
+                        super::super::context::SyntheticConformanceSpec {
+                            type_args: symbolic_type_args,
+                            type_arg_refs: symbolic_type_arg_refs,
+                            const_overrides: symbolic_method_consts.clone(),
+                            boundary_id: None,
+                            calling_policy_owner_trait: None,
+                            symbolic_const_params,
+                        },
+                    );
+                    let prev_overrides = std::mem::replace(
+                        &mut context.active_const_overrides,
+                        symbolic_method_consts,
+                    );
+                    let sym_result = plan_machine_states(
+                        context,
+                        signatures,
+                        member_source,
+                        None,
+                        Some(sym_idx),
+                        member_symbol,
+                        false,
+                    );
+                    context.active_const_overrides = prev_overrides;
+                    sym_result?;
+                }
             }
         }
     }
@@ -495,6 +664,7 @@ pub(super) fn plan_specialized_calling_policy_members(
                 const_overrides: mapped_consts.clone(),
                 boundary_id: None,
                 calling_policy_owner_trait: Some(spec.owner_trait_symbol),
+                symbolic_const_params: Vec::new(),
             });
         let prev_overrides = std::mem::replace(&mut context.active_const_overrides, mapped_consts);
         let plan_result = plan_machine_states(

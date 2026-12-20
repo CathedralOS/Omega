@@ -216,6 +216,49 @@ impl SourceFrontends {
 
 impl crate::StageSource<'_> {
     pub fn declaration_source_key(self) -> Option<[u8; 32]> {
-        None
+        let mut hasher = wire::crypto::blake3::Hasher::new();
+        hasher.update(b"omega.stage_source.declaration_source_key.v1\0");
+        let mut files: Vec<_> = self.parsed.files.files().collect();
+        files.sort_by_key(|file| file.source_id.0);
+        hasher.update(&(files.len() as u64).to_le_bytes());
+        for file in files {
+            hasher.update(&file.source_id.0.to_le_bytes());
+            let selected = self.parsed.files.source_is_selected(file.source_id);
+            hasher.update(&[u8::from(selected)]);
+            let path = file.path.to_string_lossy();
+            hasher.update(&(path.len() as u64).to_le_bytes());
+            hasher.update(path.as_bytes());
+            let origin_tag: u8 = match file.origin {
+                source_admission::SourceOrigin::User => 1,
+                source_admission::SourceOrigin::Toolchain => 2,
+                source_admission::SourceOrigin::ToolchainLibrary => 3,
+                source_admission::SourceOrigin::ToolchainContract => 4,
+            };
+            hasher.update(&[origin_tag]);
+            let scope_tag: u8 = match file.dependency_scope {
+                source_provenance::DependencyScope::Build => 1,
+                source_provenance::DependencyScope::Product => 2,
+            };
+            hasher.update(&[scope_tag]);
+            if let Some(pkg) = file.package_identity {
+                hasher.update(&[1]);
+                hasher.update(&pkg.digest());
+            } else {
+                hasher.update(&[0]);
+            }
+            let text = file.source.as_bytes();
+            hasher.update(&(text.len() as u64).to_le_bytes());
+            hasher.update(text);
+        }
+        hasher.update(&(self.parsed.roots.len() as u64).to_le_bytes());
+        for root in &self.parsed.roots {
+            hasher.update(&root.0.to_le_bytes());
+        }
+        let mut writer = record_storage::RecordWriter::new(record_storage::RecordLimits::default());
+        record_storage::Record::write(&self.parsed.imports, &mut writer).ok()?;
+        let imports_bytes = writer.finish();
+        hasher.update(&(imports_bytes.len() as u64).to_le_bytes());
+        hasher.update(&imports_bytes);
+        Some(*hasher.finalize().as_bytes())
     }
 }

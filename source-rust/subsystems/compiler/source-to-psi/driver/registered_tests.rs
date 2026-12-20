@@ -877,6 +877,7 @@ pub fn compile_adapted_cohort(
                     provider_application: selection.provider.application.clone(),
                     conformance_symbol_id: conf_sym,
                     subject_type_args: Vec::new(),
+                    subject_type_arg_domains: Vec::new(),
                     provider_type_args: Vec::new(),
                     provider_type_arg_refs: Vec::new(),
                     package,

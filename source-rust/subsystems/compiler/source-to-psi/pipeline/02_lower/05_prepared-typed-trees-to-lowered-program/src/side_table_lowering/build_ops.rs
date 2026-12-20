@@ -1086,11 +1086,15 @@ fn declaration_operand(
     }
     if let Some(const_literal) = &argument.const_literal {
         let value = const_literal.value_u64()?;
+        let const_unsigned_type = const_literal
+            .landing()
+            .map(|landing| landing.landed_type.name().to_owned());
         return Some(LoweredBuildOperand {
             path: Box::new([]),
             application: None,
             structural_type: None,
             const_unsigned: Some((value, source_text::SourceSpan::default())),
+            const_unsigned_type,
         });
     }
     let name_pair = |identifier: &syntax_trees::identifier::Identifier| {
@@ -1111,12 +1115,14 @@ fn declaration_operand(
                     application: None,
                     structural_type: None,
                     const_unsigned: Some((value, argument.path[0].source_span())),
+                    const_unsigned_type: None,
                 },
                 other => LoweredBuildOperand {
                     path: Box::new([]),
                     application: None,
                     structural_type: Some(Box::new(other)),
                     const_unsigned: None,
+                    const_unsigned_type: None,
                 },
             });
         }
@@ -1137,12 +1143,14 @@ fn declaration_operand(
                             application: None,
                             structural_type: None,
                             const_unsigned: Some((value, identifier.source_span())),
+                            const_unsigned_type: None,
                         },
                         other => LoweredBuildOperand {
                             path: Box::new([]),
                             application: None,
                             structural_type: Some(Box::new(other)),
                             const_unsigned: None,
+                            const_unsigned_type: None,
                         },
                     });
                 }
@@ -1155,6 +1163,7 @@ fn declaration_operand(
                     application: None,
                     structural_type: Some(Box::new(lowered_type)),
                     const_unsigned: None,
+                    const_unsigned_type: None,
                 });
             }
         }
@@ -1234,6 +1243,7 @@ fn declaration_operand(
         application,
         structural_type,
         const_unsigned: None,
+        const_unsigned_type: None,
     })
 }
 fn native_locator(
@@ -1361,6 +1371,7 @@ fn specialized_protocol(
             boundary_id,
             type_args,
             type_arg_refs: Vec::new(),
+            type_arg_domains: Vec::new(),
             const_overrides: Vec::new(),
         });
     Some(boundary_id)

@@ -119,7 +119,14 @@ impl PrivateArtifactStoreRoot {
     fn open_omega_lane_at(base: PathBuf, segments: &[&str]) -> Result<Self, SourceResolveError> {
         super::storage::create_missing_private_directories(&base)
             .map_err(|error| io_error(&base, error))?;
-        let mut current = base;
+        let base_meta = std::fs::symlink_metadata(&base).map_err(|error| io_error(&base, error))?;
+        if base_meta.file_type().is_symlink() || !base_meta.is_dir() {
+            return Err(io_error(
+                &base,
+                std::io::Error::other("cache base path must be a real directory"),
+            ));
+        }
+        let mut current = std::fs::canonicalize(&base).map_err(|error| io_error(&base, error))?;
         let extra_len: usize = segments.iter().map(|segment| segment.len() + 1).sum();
         current.reserve(extra_len);
         let mut parent_dir = open_absolute_directory_nofollow(&current)

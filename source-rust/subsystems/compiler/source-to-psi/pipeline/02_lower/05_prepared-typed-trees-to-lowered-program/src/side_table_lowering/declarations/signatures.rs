@@ -766,6 +766,16 @@ pub(super) fn lower_machine_signature_with_args(
                 parameters.push(value_type);
             }
         }
+        if let Some(idx) = plan.and_then(|plan| plan.synthetic_spec)
+            && let Some(spec) = context.synthetic_conformance_specs.get(idx)
+            && !spec.symbolic_const_params.is_empty()
+        {
+            for &(_, int_ty) in &spec.symbolic_const_params {
+                parameters.push(crate::body::ValueType::plain(
+                    semantic_vocabulary::ScalarType::Integer(int_ty),
+                ));
+            }
+        }
     } else if declaration_symbol_id != 0
         && let Some(machine_type_id) = context.typed.symbol_type(declaration_symbol_id - 1)
         && let Some(row) = context.typed.type_pool.row(machine_type_id)

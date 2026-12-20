@@ -167,6 +167,7 @@ pub(super) enum ServiceArgKey {
     Symbol(SymbolId),
     Type(u32),
     Applied(SymbolId, Vec<ServiceArgKey>),
+    Qualified(Box<ServiceArgKey>, Vec<u32>),
     Unresolved(TypeReferenceHandle),
 }
 
@@ -182,6 +183,14 @@ impl ServiceArgKey {
                     .collect::<Vec<_>>()
                     .join(",");
                 format!("s{}<{inner}>", sym.raw())
+            }
+            Self::Qualified(base, domains) => {
+                let doms = domains
+                    .iter()
+                    .map(|d| format!("d{d}"))
+                    .collect::<Vec<_>>()
+                    .join("&");
+                format!("{}[{doms}]", base.identity_fragment())
             }
             Self::Unresolved(handle) => format!("u{handle:?}"),
         }
@@ -250,6 +259,7 @@ pub(crate) struct SpecializedBoundaryMethod {
     pub boundary_id: BoundaryMachineId,
     pub type_args: Vec<u32>,
     pub type_arg_refs: Vec<TypeReferenceHandle>,
+    pub type_arg_domains: Vec<Vec<u32>>,
     pub const_overrides: Vec<(usize, u64)>,
 }
 
@@ -286,6 +296,7 @@ pub(crate) struct SyntheticConformanceSpec {
     pub const_overrides: Vec<(usize, u64)>,
     pub boundary_id: Option<BoundaryMachineId>,
     pub calling_policy_owner_trait: Option<u32>,
+    pub symbolic_const_params: Vec<(String, semantic_vocabulary::IntegerType)>,
 }
 
 impl MachineSource {

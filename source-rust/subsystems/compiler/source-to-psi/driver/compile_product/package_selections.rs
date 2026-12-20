@@ -769,6 +769,61 @@ fn capture_operand_type(
                             0,
                         )?;
                         graph.names.get_mut(name_handle).declaration = Some(decl_span);
+                        if let Some(base_decl_span) =
+                            graph.types.try_get(base).and_then(|node| match node {
+                                ProductOperandType::Named(h)
+                                | ProductOperandType::Generic { name: h, .. } => {
+                                    graph.names.try_get(*h).and_then(|e| e.declaration)
+                                }
+                                ProductOperandType::Invalid
+                                | ProductOperandType::Unit
+                                | ProductOperandType::Reference { .. }
+                                | ProductOperandType::Array { .. }
+                                | ProductOperandType::Slice(_)
+                                | ProductOperandType::Constrained { .. }
+                                | ProductOperandType::Dynamic { .. }
+                                | ProductOperandType::CanonicalConst(_)
+                                | ProductOperandType::ConstExpression(_) => None,
+                            })
+                            && let Some(domain_def) =
+                                syntax.root_item_handles().iter().find_map(|&handle| {
+                                    let Item::Domain(domain) = syntax.root_item(handle) else {
+                                        return None;
+                                    };
+                                    (domain.name.source_span() == decl_span).then_some(domain)
+                                })
+                            && domain_def.target_type.is_valid()
+                            && let Some(base_data) =
+                                syntax.root_item_handles().iter().find_map(|&handle| {
+                                    let Item::Data(data) = syntax.root_item(handle) else {
+                                        return None;
+                                    };
+                                    (data.name.source_span() == base_decl_span).then_some(data)
+                                })
+                        {
+                            let target_matches = match syntax
+                                .type_references
+                                .type_reference(domain_def.target_type)
+                            {
+                                syntax_trees::types::TypeReferenceNode::Named(ident)
+                                | syntax_trees::types::TypeReferenceNode::Generic {
+                                    base_name: ident,
+                                    ..
+                                } => {
+                                    let target_name = ident.as_str(syntax);
+                                    let base_name = base_data.name.as_str(syntax);
+                                    target_name == base_name
+                                        || target_name.rsplit("::").next() == Some(base_name)
+                                }
+                                _ => true,
+                            };
+                            if !target_matches {
+                                let base_name = base_data.name.as_str(syntax);
+                                return Err(invalid(format!(
+                                    "domain `{name_text}` does not qualify `{base_name}`"
+                                )));
+                            }
+                        }
                         formatted_constraints.push(identity);
                     }
                     ProductOperandConstraint::Arithmetic(domain) => {
@@ -1806,7 +1861,18 @@ fn capture_applied_provider_operand(
             .cloned()
             .ok_or_else(|| invalid("applied provider static argument is missing"))?;
         match &parameter.kind {
-            TypeParameterKind::Const { .. } => {
+            TypeParameterKind::Const { type_reference } => {
+                let expected_type_name = if type_reference.is_valid() {
+                    match syntax.type_references.type_reference(*type_reference) {
+                        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                            Some(ident.as_str(syntax))
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let param_name = parameter.name.as_str(syntax);
                 if arg_operand.structural_type.is_valid() {
                     let Some(ProductOperandType::CanonicalConst(value)) =
                         captured_graph.types.try_get(arg_operand.structural_type)
@@ -1815,8 +1881,36 @@ fn capture_applied_provider_operand(
                             "const parameter in `{authored_path}` requires an evaluated constant value"
                         )));
                     };
+                    if let Some(expected) = expected_type_name
+                        && value.type_name != expected
+                    {
+                        let literal_text = match value.decode_encoding() {
+                            Some(
+                                application_identity::const_value::DecodedCanonicalConstValue::Integer {
+                                    value: int_val,
+                                    ..
+                                },
+                            ) => int_val.to_string(),
+                            _ => value.encoding.clone(),
+                        };
+                        return Err(invalid(format!(
+                            "cannot supply the value parameter `{param_name}` of type `{expected}` the literal `{literal_text}` of type `{}`",
+                            value.type_name
+                        )));
+                    }
                     formatted_parts.push(format!("const({}:{})", value.type_name, value.encoding));
                 } else if let Some(integer) = &arg_operand.integer {
+                    if let Some(expected) = expected_type_name
+                        && let Some(landing) = integer.landing()
+                    {
+                        let actual_name = landing.landed_type.name();
+                        if actual_name != expected {
+                            return Err(invalid(format!(
+                                "cannot supply the value parameter `{param_name}` of type `{expected}` the literal `{}` of type `{actual_name}`",
+                                integer.canonical_spelling()
+                            )));
+                        }
+                    }
                     formatted_parts.push(format!("const(integer:{integer:?})"));
                 } else {
                     return Err(invalid(format!(
