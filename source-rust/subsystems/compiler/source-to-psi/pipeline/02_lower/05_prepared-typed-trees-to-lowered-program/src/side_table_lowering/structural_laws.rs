@@ -2961,7 +2961,13 @@ fn append_law(
                     false
                 }
             });
+    // Direct carrier returns can cite a boundary even when the goal names only
+    // inputs. Read their actual transfers before constructing the citation list.
+    let direct_return = !is_inductive_dispatch
+        && recursive_result(context, machine) == Some(symbol)
+        && !body_calls_machine(context, machine, owner);
     let use_law_proof = !machine.boundary
+        && !direct_return
         && machine.type_parameters.is_empty()
         && bindings.len() == reader.binders.len()
         && !state.statements.is_empty()
