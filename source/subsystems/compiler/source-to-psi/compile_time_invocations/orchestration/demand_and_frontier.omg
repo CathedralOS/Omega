@@ -65,15 +65,7 @@ machine settle_round_items_with_scratch(
         false -> true,
         true -> {
             let value_index: u64 = items[item_index] as u64;
-            let settled_ok: bool = |demand_order_pkg|::demand_order_settle_with_scratch(
-                header,
-                reader_starts,
-                readers,
-                waiting_for,
-                settled,
-                ready,
-                value_index
-            );
+            let settled_ok: bool = |demand_order_pkg|::demand_order_settle(header, reader_starts, readers, waiting_for, settled, ready, value_index);
             transition settled_ok {
                 false -> false,
                 true -> settle_round_items_with_scratch(header, reader_starts, readers, waiting_for, settled, ready, items, item_index + 1u64, item_count)
@@ -101,7 +93,7 @@ machine run_demand_order_rounds_with_scratch(
     terminates by max_rounds - round_count
     reaches none
 {
-    let round_summary: |demand_order_pkg|::RoundSummary = |demand_order_pkg|::demand_order_next_round_with_scratch(
+    let round_summary: |demand_order_pkg|::Round = |demand_order_pkg|::demand_order_next_round(
         header,
         need_starts,
         needs,
@@ -111,51 +103,50 @@ machine run_demand_order_rounds_with_scratch(
         walk_scratch,
         round_items
     );
-    transition round_summary.kind == |demand_order_pkg|::ROUND_FINISHED {
-        true -> |ref|::refusal_ok(),
-        false -> {
-            transition round_summary.kind == |demand_order_pkg|::ROUND_NO_FIRST_STEP {
-                true -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CYCLE_MULTI, round_summary.kind, round_count),
-                false -> {
-                    transition round_count >= max_rounds {
-                        true -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ROUND_LIMIT, round_summary.kind, round_count),
-                        false -> {
-                            transition round_summary.len <= round_items.length {
-                                false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, round_summary.kind, round_summary.len),
-                                true -> {
-                                    let settled_ok: bool = settle_round_items_with_scratch(
-                                        header,
-                                        reader_starts,
-                                        readers,
-                                        waiting_for,
-                                        settled,
-                                        ready,
-                                        @round_items[..],
-                                        0u64,
-                                        round_summary.len
-                                    );
-                                    transition settled_ok {
-                                        false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ORDER_BUILD, 1u8, round_count),
-                                        true ->
-                                            run_demand_order_rounds_with_scratch(
-                                                header,
-                                                need_starts,
-                                                needs,
-                                                reader_starts,
-                                                readers,
-                                                waiting_for,
-                                                settled,
-                                                ready,
-                                                step_scratch,
-                                                walk_scratch,
-                                                round_items,
-                                                round_count + 1u64,
-                                                max_rounds
-                                            )
-                                    }
-                                }
-                            }
-                        }
+    transition round_summary {
+        |demand_order_pkg|::Round::Finished -> |ref|::refusal_ok(),
+        |demand_order_pkg|::Round::InsufficientStorage -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, 0u8, round_count),
+        |demand_order_pkg|::Round::Cycle { count as count } -> {
+            let reason: u64 = match count == 1u64 {
+                true -> |ref|::CTI_ERR_DEMAND_CYCLE_SELF,
+                false -> |ref|::CTI_ERR_DEMAND_CYCLE_MULTI
+            };
+            |ref|::refusal_with_detail(reason, 0u8, count)
+        },
+        |demand_order_pkg|::Round::Evaluate { count as count } -> {
+            transition {
+                round_count >= max_rounds -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ROUND_LIMIT, 0u8, round_count),
+                count > round_items.length -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, 0u8, count),
+                _ -> {
+                    let settled_ok: bool = settle_round_items_with_scratch(
+                        header,
+                        reader_starts,
+                        readers,
+                        waiting_for,
+                        settled,
+                        ready,
+                        @round_items[..],
+                        0u64,
+                        count
+                    );
+                    transition settled_ok {
+                        false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ORDER_BUILD, 1u8, round_count),
+                        true ->
+                            run_demand_order_rounds_with_scratch(
+                                header,
+                                need_starts,
+                                needs,
+                                reader_starts,
+                                readers,
+                                waiting_for,
+                                settled,
+                                ready,
+                                step_scratch,
+                                walk_scratch,
+                                round_items,
+                                round_count + 1u64,
+                                max_rounds
+                            )
                     }
                 }
             }
@@ -189,7 +180,7 @@ public machine verify_explicit_demand_schedule(
     reaches none
 {
     mutable header: |demand_order_pkg|::DemandOrderHeader = zero_value::<|demand_order_pkg|::DemandOrderHeader>();
-    let built: bool = |demand_order_pkg|::demand_order_build_with_scratch(
+    let built: bool = |demand_order_pkg|::demand_order_build(
         holder_spans,
         holder_symbols,
         read_spans,
@@ -275,7 +266,6 @@ public machine orchestrate_demand_and_frontier(
     source_buffer: @mutable [|demand_order_pkg|::SymbolKey],
     round_summaries: @mutable [|demanded_values_pkg|::RoundSummary],
     settled_indices: @mutable [u32],
-    settle_cycle_positions: @mutable [u32],
     settle_holder_spans: @mutable [|demand_order_pkg|::SliceSpan],
     settle_exec_spans: @mutable [|demand_order_pkg|::SliceSpan],
     settle_exec_buffer: @mutable [|demand_order_pkg|::SymbolKey],
@@ -307,7 +297,7 @@ public machine orchestrate_demand_and_frontier(
         false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DOMAIN_SCOPE_INCOMPATIBLE, description_scope, domain_scope as u64)),
         true -> {
             // 2. Check transitive computation reach on the dependency graph.
-            let reach_summary: |demanded_values_pkg|::ReachSummary = |demanded_values_pkg|::computation_reach_with_scratch(
+            let reach_summary: |demanded_values_pkg|::ReachSummary = |demanded_values_pkg|::computation_reach(
                 dependency_rows,
                 dependency_edges,
                 only_described_edges,
@@ -322,7 +312,7 @@ public machine orchestrate_demand_and_frontier(
                 true -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, 1u8, reach_summary.source_len)),
                 false -> {
                     // 3. Settle demanded values in canonical demand order; fail closed on self or multi-node cycles.
-                    let settlement: |demanded_values_pkg|::SettlementOutcome = |demanded_values_pkg|::settle_in_demand_order_with_scratch(
+                    let settlement: |demanded_values_pkg|::SettlementOutcome = |demanded_values_pkg|::settle_in_demand_order(
                         dependency_rows,
                         dependency_edges,
                         only_described_edges,
@@ -335,7 +325,6 @@ public machine orchestrate_demand_and_frontier(
                         source_buffer,
                         round_summaries,
                         settled_indices,
-                        settle_cycle_positions,
                         reach_pending,
                         reach_described,
                         reach_visited,

@@ -136,7 +136,6 @@ machine check_frontier(
     mutable source_buffer: [|demand_order_pkg|::SymbolKey; 128] = zero_value::<[|demand_order_pkg|::SymbolKey; 128]>();
     mutable round_summaries: [|demanded_values_pkg|::RoundSummary; 32] = zero_value::<[|demanded_values_pkg|::RoundSummary; 32]>();
     mutable settled_indices: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable settle_cycle_positions: [u32; 32] = zero_value::<[u32; 32]>();
     mutable settle_holder_spans: [|demand_order_pkg|::SliceSpan; 32] = zero_value::<[|demand_order_pkg|::SliceSpan; 32]>();
     mutable settle_exec_spans: [|demand_order_pkg|::SliceSpan; 32] = zero_value::<[|demand_order_pkg|::SliceSpan; 32]>();
     mutable settle_exec_buffer: [|demand_order_pkg|::SymbolKey; 256] = zero_value::<[|demand_order_pkg|::SymbolKey; 256]>();
@@ -203,7 +202,6 @@ machine check_frontier(
         @mutable source_buffer[..],
         @mutable round_summaries[..],
         @mutable settled_indices[..],
-        @mutable settle_cycle_positions[..],
         @mutable settle_holder_spans[..],
         @mutable settle_exec_spans[..],
         @mutable settle_exec_buffer[..],
@@ -1966,11 +1964,21 @@ machine fill_initial_scope_ids(
     }
 }
 
-public machine test_demand_schedule_round_limit_and_cycle()
-    satisfies CompileTimeInvocationsTests::run
-    crashes? Trap
+data ChainEnd [copy] {
+    case Ready;
+    case SelfWait;
+    case BackEdge;
+}
+
+machine check_chain_schedule(
+    end: ChainEnd,
+    limit: u64,
+    waiting_count: u64,
+    item_count: u64
+) -> |ref|::CtiRefusal
+    requires waiting_count <= 40u64 && item_count <= 40u64
+    reaches none
 {
-    // Acyclic chain needing exactly 40 rounds.
     mutable holder_spans: [|demand_order_pkg|::SliceSpan; 40] = zero_value::<[|demand_order_pkg|::SliceSpan; 40]>();
     mutable holder_symbols: [|demand_order_pkg|::SymbolKey; 40] = zero_value::<[|demand_order_pkg|::SymbolKey; 40]>();
     mutable read_spans: [|demand_order_pkg|::SliceSpan; 40] = zero_value::<[|demand_order_pkg|::SliceSpan; 40]>();
@@ -2000,14 +2008,25 @@ public machine test_demand_schedule_round_limit_and_cycle()
     mutable walk_scratch: [u32; 40] = zero_value::<[u32; 40]>();
     mutable round_items: [u32; 40] = zero_value::<[u32; 40]>();
 
-    let ok_40: |ref|::CtiRefusal = |demand_stage|::verify_explicit_demand_schedule(
+    match end {
+        ChainEnd::Ready -> {},
+        ChainEnd::SelfWait -> {
+            waits_for_itself[39u64] = true;
+            read_symbols[39u64] = order_sym(39u32);
+            read_spans[39u64].len = 1u64;
+        },
+        ChainEnd::BackEdge -> {
+            read_spans[39u64].len = 1u64;
+        }
+    };
+    |demand_stage|::verify_explicit_demand_schedule(
         @holder_spans[..],
         @holder_symbols[..],
         @read_spans[..],
         @read_symbols[..],
         @waits_for_itself[..],
-        40u64,
-        @mutable waiting_for[..],
+        limit,
+        @mutable waiting_for[0u64..waiting_count],
         @mutable need_starts[..],
         @mutable needs[..],
         @mutable reader_starts[..],
@@ -2019,82 +2038,21 @@ public machine test_demand_schedule_round_limit_and_cycle()
         @mutable next_cursor_scratch[..],
         @mutable step_scratch[..],
         @mutable walk_scratch[..],
-        @mutable round_items[..]
-    );
-    require_ok(|ref|::refusal_is_ok(ok_40));
+        @mutable round_items[0u64..item_count]
+    )
+}
 
-    // Negative twin: 39-round budget fails closed on the 40-round chain.
-    let tight_39: |ref|::CtiRefusal = |demand_stage|::verify_explicit_demand_schedule(
-        @holder_spans[..],
-        @holder_symbols[..],
-        @read_spans[..],
-        @read_symbols[..],
-        @waits_for_itself[..],
-        39u64,
-        @mutable waiting_for[..],
-        @mutable need_starts[..],
-        @mutable needs[..],
-        @mutable reader_starts[..],
-        @mutable readers[..],
-        @mutable settled[..],
-        @mutable ready[..],
-        @mutable held_scratch[..],
-        @mutable reader_counts_scratch[..],
-        @mutable next_cursor_scratch[..],
-        @mutable step_scratch[..],
-        @mutable walk_scratch[..],
-        @mutable round_items[..]
-    );
-    require_ok(tight_39.code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
-
-    // Negative twin: undersized waiting_for scratch fails closed.
-    let small_buf: |ref|::CtiRefusal = |demand_stage|::verify_explicit_demand_schedule(
-        @holder_spans[..],
-        @holder_symbols[..],
-        @read_spans[..],
-        @read_symbols[..],
-        @waits_for_itself[..],
-        40u64,
-        @mutable waiting_for[0u64..39u64],
-        @mutable need_starts[..],
-        @mutable needs[..],
-        @mutable reader_starts[..],
-        @mutable readers[..],
-        @mutable settled[..],
-        @mutable ready[..],
-        @mutable held_scratch[..],
-        @mutable reader_counts_scratch[..],
-        @mutable next_cursor_scratch[..],
-        @mutable step_scratch[..],
-        @mutable walk_scratch[..],
-        @mutable round_items[..]
-    );
-    require_ok(small_buf.code == |ref|::CTI_ERR_DEMAND_ORDER_BUILD);
-
-    // Negative twin: closing the 40-node chain into a cycle fails closed with CTI_ERR_DEMAND_CYCLE_MULTI.
-    read_spans[39u64] = |demand_order_pkg|::SliceSpan { start: 39u64, len: 1u64 };
-    let cycle_40: |ref|::CtiRefusal = |demand_stage|::verify_explicit_demand_schedule(
-        @holder_spans[..],
-        @holder_symbols[..],
-        @read_spans[..],
-        @read_symbols[..],
-        @waits_for_itself[..],
-        40u64,
-        @mutable waiting_for[..],
-        @mutable need_starts[..],
-        @mutable needs[..],
-        @mutable reader_starts[..],
-        @mutable readers[..],
-        @mutable settled[..],
-        @mutable ready[..],
-        @mutable held_scratch[..],
-        @mutable reader_counts_scratch[..],
-        @mutable next_cursor_scratch[..],
-        @mutable step_scratch[..],
-        @mutable walk_scratch[..],
-        @mutable round_items[..]
-    );
-    require_ok(cycle_40.code == |ref|::CTI_ERR_DEMAND_CYCLE_MULTI);
+public machine test_demand_schedule_round_limit_and_cycle()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    require_ok(|ref|::refusal_is_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 40u64, 40u64)));
+    require_ok(check_chain_schedule(ChainEnd::Ready, 39u64, 40u64, 40u64).code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
+    require_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 39u64, 40u64).code == |ref|::CTI_ERR_DEMAND_ORDER_BUILD);
+    require_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 40u64, 0u64).code == |ref|::CTI_ERR_DEMAND_CAPACITY);
+    require_ok(check_chain_schedule(ChainEnd::SelfWait, 40u64, 40u64, 40u64).code == |ref|::CTI_ERR_DEMAND_CYCLE_SELF);
+    require_ok(check_chain_schedule(ChainEnd::BackEdge, 40u64, 40u64, 39u64).code == |ref|::CTI_ERR_DEMAND_CAPACITY);
+    require_ok(check_chain_schedule(ChainEnd::BackEdge, 40u64, 40u64, 40u64).code == |ref|::CTI_ERR_DEMAND_CYCLE_MULTI);
 }
 
 data ShortFrontierBuffer [copy] {
@@ -2182,7 +2140,6 @@ machine wide_frontier(
     mutable source_buffer: [|demand_order_pkg|::SymbolKey; 8] = zero_value::<[|demand_order_pkg|::SymbolKey; 8]>();
     mutable round_summaries: [|demanded_values_pkg|::RoundSummary; 4] = zero_value::<[|demanded_values_pkg|::RoundSummary; 4]>();
     mutable settled_indices: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable settle_cycle_positions: [u32; 4] = zero_value::<[u32; 4]>();
     mutable settle_holder_spans: [|demand_order_pkg|::SliceSpan; 4] = zero_value::<[|demand_order_pkg|::SliceSpan; 4]>();
     mutable settle_exec_spans: [|demand_order_pkg|::SliceSpan; 4] = zero_value::<[|demand_order_pkg|::SliceSpan; 4]>();
     mutable settle_exec_buffer: [|demand_order_pkg|::SymbolKey; 8] = zero_value::<[|demand_order_pkg|::SymbolKey; 8]>();
@@ -2258,7 +2215,6 @@ machine wide_frontier(
         @mutable source_buffer[..],
         @mutable round_summaries[..],
         @mutable settled_indices[..],
-        @mutable settle_cycle_positions[..],
         @mutable settle_holder_spans[..],
         @mutable settle_exec_spans[..],
         @mutable settle_exec_buffer[..],
