@@ -16,9 +16,23 @@ public data Difference [copy] {
     case At(offset: u64, expected: Byte, observed: Byte);
 }
 
+// Termination is an expectation too. Keep the host's actual exit or
+// signal alongside any stream differences, even when both engines agree.
+public data End [copy] {
+    case Absent;
+    case Returned;
+    case Unverified;
+    case Trapped;
+    case Aborted;
+    case ProcessExit(code: i32);
+    case Exited(code: i32);
+    case WasmTrap;
+    case Signaled(signal: i32);
+    case Terminated;
+}
+
 public data Report [copy] {
-    ran: bool;
-    unverified: bool;
+    termination: End;
     stdout: Difference;
     stderr: Difference;
 }
@@ -28,11 +42,10 @@ public machine observe(
     registration: u64,
     stdout: @[u8],
     stderr: @[u8],
-    unverified: bool
+    termination: End
 ) -> Report {
     Report {
-        ran: true,
-        unverified: unverified,
+        termination: termination,
         stdout: first(expected, registration, |streams|::STDOUT, stdout),
         stderr: first(expected, registration, |streams|::STDERR, stderr)
     }
@@ -41,7 +54,12 @@ public machine observe(
 public machine failed(
     report: Report
 ) -> bool {
-    report.ran && (!(report.stdout in Difference::Equal) || !(report.stderr in Difference::Equal))
+    transition {
+        report.termination in End::Absent -> false,
+        report.termination in End::Returned || report.termination in End::Unverified ->
+            !(report.stdout in Difference::Equal) || !(report.stderr in Difference::Equal),
+        _ -> true
+    }
 }
 
 machine first(
@@ -92,8 +110,8 @@ public machine write(
     let first: u64 = append_failure(output, 0, psi, "Psi interpreter");
     let next: u64 = append_failure(output, first, native, "native");
     transition {
-        psi.ran && !failed(psi) -> |text|::append_bytes(output, next, "; passed on Psi interpreter"),
-        native.ran && !failed(native) && !native.unverified -> |text|::append_bytes(output, next, "; passed on native"),
+        psi.termination in End::Returned && !failed(psi) -> |text|::append_bytes(output, next, "; passed on Psi interpreter"),
+        native.termination in End::Returned && !failed(native) -> |text|::append_bytes(output, next, "; passed on native"),
         _ -> next
     }
 }
@@ -107,7 +125,7 @@ machine append_failure(
     requires start <= output.length
     ensures result <= output.length {
     transition {
-        !report.ran || (!failed(report) && !report.unverified) -> start,
+        !failed(report) && !(report.termination in End::Unverified) -> start,
         _ -> {
             let cursor: u64 = separator(output, start);
             let prefix: u64 = |text|::append_bytes(output, cursor, "failed on the ");
@@ -119,12 +137,46 @@ machine append_failure(
                 false -> out
             };
             let end: u64 = append_stream(output, err, "stderr", report.stderr);
-            transition {
-                !report.unverified -> end,
-                end > begin -> |text|::append_bytes(output, end, "; termination unverified"),
-                _ -> |text|::append_bytes(output, end, "termination unverified")
+            let pos: u64 = match end > begin && !(report.termination in End::Returned) {
+                true -> separator(output, end),
+                false -> end
+            };
+            match report.termination {
+                End::Unverified -> |text|::append_bytes(output, pos, "exit 0 cannot distinguish a normal return from explicit process exit"),
+                End::Trapped -> |text|::append_bytes(output, pos, "crashed with Trap"),
+                End::Aborted -> |text|::append_bytes(output, pos, "crashed with Abort"),
+                End::ProcessExit { code } -> {
+                    let end_code: u64 = append_status(output, pos, "exited the process with status ", code);
+                    |text|::append_bytes(output, end_code, " instead of returning to the runner")
+                },
+                End::Exited { code } -> {
+                    let end_code: u64 = append_status(output, pos, "terminated with status ", code);
+                    |text|::append_bytes(output, end_code, " instead of returning normally")
+                },
+                End::WasmTrap -> |text|::append_bytes(output, pos, "terminated abnormally: wasm trap"),
+                End::Signaled { signal } -> append_status(output, pos, "terminated abnormally: signal ", signal),
+                End::Terminated -> |text|::append_bytes(output, pos, "terminated abnormally: terminated without an exit code"),
+                _ -> pos
             }
         }
+    }
+}
+
+machine append_status(
+    output: @mutable [u8],
+    start: u64,
+    label: @[u8],
+    code: i32
+) -> u64
+    requires start <= output.length
+    ensures result <= output.length {
+    let pos: u64 = |text|::append_bytes(output, start, label);
+    transition code < 0i32 {
+        true -> {
+            let digits: u64 = |text|::append_bytes(output, pos, "-");
+            |text|::append_u64_decimal(output, digits, (-(code as i64)) as u64)
+        },
+        false -> |text|::append_u64_decimal(output, pos, code as u64)
     }
 }
 

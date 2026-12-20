@@ -5,8 +5,8 @@ use {omega_interpreter}/engine.omg;
 use {build_registered_tests_observations}/file_observations.omg as file_obs;
 use {build_registered_tests_observations}/plan_and_wasm.omg as plan_wasm;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
+use {psi_declaration_encoding}/tags.omg;
 use comparison_diagnostic.omg as diagnostic;
-
 use stream_difference.omg as diff;
 
 machine independent(
@@ -22,8 +22,77 @@ machine independent(
                 verdict: 0u8,
                 offset: 0
             },
-        native.unverified -> |diagnostic|::Failure::NativeIncomplete,
+        native.termination in |diff|::End::Unverified -> |diagnostic|::Failure::NativeIncomplete,
         _ -> |diagnostic|::Failure::None
+    }
+}
+
+// The artifact tags and the planner's crash codes have different
+// numbering. Only completed observations may enter the comparator.
+data PsiOutcome [copy] {
+    case Missing(reason: |diagnostic|::Failure);
+    case Observed(term: |assess|::PsiTermination, termination: |diff|::End);
+}
+
+machine psi_outcome(
+    run: |engine|::CapturedExecution
+) -> PsiOutcome {
+    match run.event {
+        |engine|::RunEvent::CompleteUnit ->
+            PsiOutcome::Observed {
+                term: |assess|::PsiTermination { kind: |assess|::PSI_TERM_RETURNED, .. },
+                termination: |diff|::End::Returned
+            },
+        |engine|::RunEvent::Crashed { cause } ->
+            match cause {
+                |tags|::CRASH_CAUSE_TRAP ->
+                    PsiOutcome::Observed {
+                        term: |assess|::PsiTermination {
+                            kind: |assess|::PSI_TERM_CRASHED,
+                            crash_cause: |assess|::CRASH_CAUSE_TRAP,
+                            ..
+                        },
+                        termination: |diff|::End::Trapped
+                    },
+                |tags|::CRASH_CAUSE_ABORT ->
+                    PsiOutcome::Observed {
+                        term: |assess|::PsiTermination {
+                            kind: |assess|::PSI_TERM_CRASHED,
+                            crash_cause: |assess|::CRASH_CAUSE_ABORT,
+                            ..
+                        },
+                        termination: |diff|::End::Aborted
+                    },
+                _ -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid }
+            },
+        |engine|::RunEvent::ExternalExit { code } ->
+            match run.can_exit {
+                true ->
+                    PsiOutcome::Observed {
+                        term: |assess|::PsiTermination { kind: |assess|::PSI_TERM_EXITED, exit_code: code, .. },
+                        termination: |diff|::End::ProcessExit { code: code }
+                    },
+                false -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid }
+            },
+        |engine|::RunEvent::WorkExhausted { .. } -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiWorkExhausted },
+        |engine|::RunEvent::Malformed { .. } -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid },
+        |engine|::RunEvent::InvalidArtifact -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid },
+        |engine|::RunEvent::Unavailable -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiIncomplete },
+        _ -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiFailed }
+    }
+}
+
+machine native_outcome(
+    term: |assess|::NativeTermination,
+    status: u8
+) -> |diff|::End {
+    match {
+        status == |assess|::ENGINE_OK -> |diff|::End::Returned,
+        status == |assess|::ENGINE_INCOMPLETE -> |diff|::End::Unverified,
+        term.status.kind == |assess|::EXIT_OBS_EXITED -> |diff|::End::Exited { code: term.status.code_or_signal },
+        term.status.kind == |assess|::EXIT_OBS_SIGNALED -> |diff|::End::Signaled { signal: term.status.code_or_signal },
+        term.status.kind == |assess|::EXIT_OBS_WASM_TRAP -> |diff|::End::WasmTrap,
+        _ -> |diff|::End::Terminated
     }
 }
 
@@ -37,13 +106,15 @@ public machine psi(
     transition {
         captured.stdout_overflow || captured.stderr_overflow || captured.stdout_length > stdout.length || captured.stderr_length > stderr.length ->
             |diagnostic|::Failure::PsiIncomplete,
-        !(captured.event in |engine|::RunEvent::CompleteUnit) -> psi_failure_reason(captured.event),
-        _ -> {
-            independent(
-                |diff|::observe(expected, registration, @stdout[..captured.stdout_length], @stderr[..captured.stderr_length], false),
-                |diff|::Report { .. }
-            )
-        }
+        _ ->
+            match psi_outcome(captured) {
+                PsiOutcome::Missing { reason } -> reason,
+                PsiOutcome::Observed { termination,.. } ->
+                    independent(
+                        |diff|::observe(expected, registration, @stdout[..captured.stdout_length], @stderr[..captured.stderr_length], termination),
+                        |diff|::Report { termination: |diff|::End::Absent, .. }
+                    )
+            }
     }
 }
 
@@ -69,70 +140,80 @@ public machine pair(
         psi_run.stdout_overflow || psi_run.stderr_overflow || psi_out_len > psi_stdout.length || psi_err_len > psi_stderr.length ->
             |diagnostic|::Failure::PsiIncomplete,
         native_out_len > native_stdout.length || native_err_len > native_stderr.length -> |diagnostic|::Failure::NativeIncomplete,
-        !(psi_run.event in |engine|::RunEvent::CompleteUnit) -> psi_failure_reason(psi_run.event),
-        native_status != |assess|::ENGINE_OK && native_status != |assess|::ENGINE_INCOMPLETE -> |diagnostic|::Failure::NativeFailed,
-        _ -> {
-            let psi_wrong: |diff|::Report = |diff|::observe(expected, registration, @psi_stdout[..psi_out_len], @psi_stderr[..psi_err_len], false);
-            let native_wrong: |diff|::Report = |diff|::observe(
-                expected,
-                registration,
-                @native_stdout[..native_out_len],
-                @native_stderr[..native_err_len],
-                native_status == |assess|::ENGINE_INCOMPLETE
-            );
-            // A host that cannot distinguish return from exit can still
-            // establish a definite stream mismatch. Let the comparator decide.
-            transition compare {
-                false -> independent(psi_wrong, native_wrong),
-                true -> {
-                    let empty_files: [|file_obs|::ObservedFileEntry; 0] = [];
-                    let comparison: |assess|::CompareObservationsResult = |assess|::compare_observations(
-                        |assess|::PsiTermination { kind: |assess|::PSI_TERM_RETURNED, .. },
+        _ ->
+            match psi_outcome(psi_run) {
+                PsiOutcome::Missing { reason } -> reason,
+                PsiOutcome::Observed { term, termination } -> {
+                    let psi_report: |diff|::Report = |diff|::observe(
+                        expected,
+                        registration,
                         @psi_stdout[..psi_out_len],
                         @psi_stderr[..psi_err_len],
-                        "",
-                        @empty_files[..],
-                        native_term,
+                        termination
+                    );
+                    let native_report: |diff|::Report = |diff|::observe(
+                        expected,
+                        registration,
                         @native_stdout[..native_out_len],
                         @native_stderr[..native_err_len],
-                        "",
-                        @empty_files[..],
-                        host_profile,
-                        host_is_unix
+                        native_outcome(native_term, native_status)
                     );
-                    let assessed: |assess|::AssessmentOutcome = |assess|::assess_registered_test(
-                        |assess|::ENGINE_OK,
-                        true,
-                        native_status,
-                        |plan_wasm|::EXECUTION_MODE_COMPARE,
-                        true,
-                        comparison.verdict
-                    );
-                    transition {
-                        |diff|::failed(psi_wrong) || |diff|::failed(native_wrong) ->
-                            |diagnostic|::Failure::Expectations {
-                                psi: psi_wrong,
-                                native: native_wrong,
-                                compared: true,
-                                verdict: assessed.compare_verdict,
-                                offset: comparison.diff_offset
-                            },
-                        assessed.failed -> |diagnostic|::from_verdict(assessed, comparison),
-                        _ -> |diagnostic|::Failure::None
+                    // A host that cannot distinguish return from exit can still
+                    // establish a definite stream mismatch. Let the comparator decide.
+                    transition compare {
+                        false -> independent(psi_report, native_report),
+                        true -> {
+                            let empty_files: [|file_obs|::ObservedFileEntry; 0] = [];
+                            let comparison: |assess|::CompareObservationsResult = |assess|::compare_observations(
+                                term,
+                                @psi_stdout[..psi_out_len],
+                                @psi_stderr[..psi_err_len],
+                                "",
+                                @empty_files[..],
+                                native_term,
+                                @native_stdout[..native_out_len],
+                                @native_stderr[..native_err_len],
+                                "",
+                                @empty_files[..],
+                                host_profile,
+                                host_is_unix
+                            );
+                            compared(psi_report, native_report, |assess|::psi_expect_return(term), native_status, comparison)
+                        }
                     }
                 }
             }
-        }
     }
 }
 
-machine psi_failure_reason(
-    event: |engine|::RunEvent
+// Matching observations do not prove that either test returned normally
+// or met its authored expectations.
+machine compared(
+    psi_report: |diff|::Report,
+    native_report: |diff|::Report,
+    psi_status: u8,
+    native_status: u8,
+    comparison: |assess|::CompareObservationsResult
 ) -> |diagnostic|::Failure {
-    match event {
-        |engine|::RunEvent::Crashed { .. } -> |diagnostic|::Failure::PsiCrashed,
-        |engine|::RunEvent::WorkExhausted { .. } -> |diagnostic|::Failure::PsiWorkExhausted,
-        _ -> |diagnostic|::Failure::PsiFailed
+    let assessed: |assess|::AssessmentOutcome = |assess|::assess_registered_test(
+        psi_status,
+        true,
+        native_status,
+        |plan_wasm|::EXECUTION_MODE_COMPARE,
+        true,
+        comparison.verdict
+    );
+    transition {
+        |diff|::failed(psi_report) || |diff|::failed(native_report) ->
+            |diagnostic|::Failure::Expectations {
+                psi: psi_report,
+                native: native_report,
+                compared: true,
+                verdict: assessed.compare_verdict,
+                offset: comparison.diff_offset
+            },
+        assessed.failed -> |diagnostic|::from_verdict(assessed, comparison),
+        _ -> |diagnostic|::Failure::None
     }
 }
 
@@ -148,11 +229,10 @@ public machine native(
     let status: u8 = |assess|::native_expect_return(term);
     transition {
         out_len > stdout.length || err_len > stderr.length -> |diagnostic|::Failure::NativeIncomplete,
-        status != |assess|::ENGINE_OK && status != |assess|::ENGINE_INCOMPLETE -> |diagnostic|::Failure::NativeFailed,
         _ -> {
             independent(
-                |diff|::Report { .. },
-                |diff|::observe(expected, registration, @stdout[..out_len], @stderr[..err_len], status == |assess|::ENGINE_INCOMPLETE)
+                |diff|::Report { termination: |diff|::End::Absent, .. },
+                |diff|::observe(expected, registration, @stdout[..out_len], @stderr[..err_len], native_outcome(term, status))
             )
         }
     }
