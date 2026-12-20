@@ -513,3 +513,103 @@ public machine structural_store_unbounded_scratch_test()
         @mutable visit_marks[..]
     ));
 }
+
+public machine target_sum_disposable_store_test()
+    satisfies PsiSemanticsStructuralStoreTests::run
+    crashes? Trap {
+    // 1: Primitive scalar (disposable)
+    // 2: BorrowingOpaque (non-disposable)
+    // 3: TargetSum with relevant scalar (1) + erased BorrowingOpaque (2) -> disposable
+    // 4: TargetSum with relevant BorrowingOpaque (2) -> non-disposable
+    // 5: TargetSum with self-cycle -> non-disposable
+    // 6: Unknown shape beyond SHAPE_TARGET_SUM -> non-disposable
+    let types: [|ss|::StructuralTypeRow; 6] = [
+        |ss|::StructuralTypeRow {
+            type_id: 1u32,
+            shape: |ss|::SHAPE_PRIMITIVE_SCALAR,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            is_copyable: true,
+            element_type_id: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ss|::StructuralTypeRow {
+            type_id: 2u32,
+            shape: |ss|::SHAPE_BORROWING_OPAQUE,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            is_copyable: false,
+            element_type_id: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ss|::StructuralTypeRow {
+            type_id: 3u32,
+            shape: |ss|::SHAPE_TARGET_SUM,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            is_copyable: false,
+            element_type_id: 0u32,
+            fields_start: 0u64,
+            fields_len: 2u64
+        },
+        |ss|::StructuralTypeRow {
+            type_id: 4u32,
+            shape: |ss|::SHAPE_TARGET_SUM,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            is_copyable: false,
+            element_type_id: 0u32,
+            fields_start: 2u64,
+            fields_len: 1u64
+        },
+        |ss|::StructuralTypeRow {
+            type_id: 5u32,
+            shape: |ss|::SHAPE_TARGET_SUM,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            is_copyable: false,
+            element_type_id: 0u32,
+            fields_start: 3u64,
+            fields_len: 1u64
+        },
+        |ss|::StructuralTypeRow {
+            type_id: 6u32,
+            shape: |ss|::SHAPE_TARGET_SUM + 1u8,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            is_copyable: true,
+            element_type_id: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let fields: [|ss|::StructuralFieldRow; 4] = [
+        |ss|::StructuralFieldRow {
+            field_kind: |ss|::FIELD_STRUCTURAL,
+            is_erased: false,
+            structural_type_id: 1u32
+        },
+        |ss|::StructuralFieldRow {
+            field_kind: |ss|::FIELD_STRUCTURAL,
+            is_erased: true,
+            structural_type_id: 2u32
+        },
+        |ss|::StructuralFieldRow {
+            field_kind: |ss|::FIELD_STRUCTURAL,
+            is_erased: false,
+            structural_type_id: 2u32
+        },
+        |ss|::StructuralFieldRow {
+            field_kind: |ss|::FIELD_STRUCTURAL,
+            is_erased: false,
+            structural_type_id: 5u32
+        }
+    ];
+
+    expect(|sse|::st_discardable_store_value(@types[..], 6u64, @fields[..], 3u32, |ss|::MULT_UNRESTRICTED, false));
+    expect(!|sse|::st_discardable_store_value(@types[..], 6u64, @fields[..], 4u32, |ss|::MULT_UNRESTRICTED, false));
+    expect(!|sse|::st_discardable_store_value(@types[..], 6u64, @fields[..], 5u32, |ss|::MULT_UNRESTRICTED, false));
+    expect(!|sse|::st_discardable_store_value(@types[..], 6u64, @fields[..], 6u32, |ss|::MULT_UNRESTRICTED, false));
+}
