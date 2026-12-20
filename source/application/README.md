@@ -61,10 +61,13 @@ After the Build returns for a target, [plan](project_build/test_selection.omg)
 joins that request with the [registered names and tags](project_build/entry/activation/group_catalog.omg).
 [Selection](../subsystems/compiler/foundation/test-selection/selection.omg)
 validates every operand before writing one decision per registration.
-The [interpreter](project_build/test_groups/entries.omg) and
-[Build runner](project_build/build_tests.omg) skip unselected rows
-without renumbering the remaining registrations. The hosted runner currently
-supports direct requirements on one Product page.
+The [roster](project_build/test_groups/roster.omg) walks selected registrations
+in Build order and matching tests in Product source order. Its `next` machine
+returns a test and a cursor or the final totals. Both the
+[interpreter](project_build/test_groups/entries.omg) and the
+[Build runner](project_build/build_tests.omg) pass each verdict to `record`
+before requesting another test. Skipped groups keep their original ordinals.
+The hosted runner currently supports direct requirements on one Product page.
 
 For `build --tests`, [engine planning](project_build/test_groups/engine_plan.omg)
 translates Build policies to the scheduler and chooses engines for the target.

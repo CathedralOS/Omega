@@ -1,0 +1,106 @@
+use roster.omg;
+use comparison_diagnostic.omg as diagnostic;
+use {build_entry}/activation/returned_groups.omg as returned;
+use {compiler_driver_product_declarations}/product_declarations.omg as policy;
+use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as tests;
+
+public trait RosterTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine expect(
+    step: |roster|::Step,
+    registration: u64,
+    expected_requirement: u32,
+    wanted: u32,
+    failure: |diagnostic|::Failure
+) -> |roster|::Cursor
+    crashes? Trap {
+    transition step {
+        |roster|::Step::Test { requirement, symbol, after } -> {
+            check(after.registration == registration && requirement == expected_requirement && symbol == wanted);
+            |roster|::record(after, symbol, failure)
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_groups()
+    satisfies RosterTests::run
+    crashes? Trap {
+    mutable groups: [|returned|::Registration; 5];
+    mutable rows: [|policy|::AdmittedTestGroupRow; 5];
+    mutable entries: [|tests|::Entry; 7];
+    let selected: [bool; 5] = [true, false, true, true, true];
+    rows[0].requirement_symbol_id = 11;
+    rows[1].event_ordinal = 1;
+    rows[1].requirement_symbol_id = 13;
+    rows[2].event_ordinal = 2;
+    rows[2].requirement_symbol_id = 14;
+    groups[2].disabled = true;
+    rows[3].event_ordinal = 3;
+    rows[3].requirement_symbol_id = 12;
+    rows[4].event_ordinal = 4;
+    rows[4].requirement_symbol_id = 9;
+    entries[0].requirement = 9;
+    entries[1].requirement = 9;
+    entries[1].symbol = 31;
+    entries[2].requirement = 11;
+    entries[2].symbol = 42;
+    entries[3].requirement = 9;
+    entries[3].symbol = 33;
+    entries[4].requirement = 11;
+    entries[4].symbol = 44;
+    entries[5].requirement = 13;
+    entries[5].symbol = 51;
+    entries[6].requirement = 14;
+    entries[6].symbol = 53;
+    let passed: |diagnostic|::Failure = |diagnostic|::Failure::None;
+    let first: |roster|::Cursor = |roster|::Cursor { last_failure: passed, .. };
+    let a: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first), 0, 11, 42, passed);
+    let b: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], a), 0, 11, 44, |diagnostic|::Failure::PsiFailed);
+    let c: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], b), 4, 9, 31, |diagnostic|::Failure::NativeFailed);
+    let d: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], c), 4, 9, 33, passed);
+    transition |roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], d) {
+        |roster|::Step::Done { totals, last_failure } -> {
+            check(totals.executed == 4 && totals.failed == 2 && totals.skipped == 2);
+            check(!totals.unmatched[0] && !totals.unmatched[1] && !totals.unmatched[2] && totals.unmatched[3] && !totals.unmatched[4]);
+            check(totals.last_failed_group == 4 && totals.last_failed_symbol == 31 && last_failure in |diagnostic|::Failure::NativeFailed)
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_reject_inconsistent_roster_bounds_and_ordinals()
+    satisfies RosterTests::run
+    crashes? Trap {
+    mutable groups: [|returned|::Registration; 1];
+    mutable rows: [|policy|::AdmittedTestGroupRow; 1];
+    mutable entries: [|tests|::Entry; 1];
+    let selected: [bool; 1] = [true];
+    let first: |roster|::Cursor = |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. };
+    check(|roster|::next(@groups[..], @rows[..], @selected[..0], @entries[..], first) in |roster|::Step::Invalid);
+    rows[0].event_ordinal = 1;
+    check(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first) in |roster|::Step::Invalid);
+    rows[0].event_ordinal = 0;
+    rows[0].requirement_symbol_id = 4294967296;
+    check(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first) in |roster|::Step::Invalid);
+    check(|roster|::next(@groups[..], @rows[..0], @selected[..], @entries[..], first) in |roster|::Step::Done)
+}
