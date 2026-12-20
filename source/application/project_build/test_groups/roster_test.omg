@@ -1,3 +1,4 @@
+use preflight.omg;
 use roster.omg;
 use comparison_diagnostic.omg as diagnostic;
 use {build_entry}/activation/returned_groups.omg as returned;
@@ -30,7 +31,8 @@ machine expect(
 ) -> |roster|::Cursor
     crashes? Trap {
     transition step {
-        |roster|::Step::Test { requirement, symbol, after } -> {
+        |roster|::Step::Test { requirement, symbol, engines, after } -> {
+            check(engines.psi && !engines.native);
             check(after.registration == registration && requirement == expected_requirement && symbol == wanted);
             |roster|::record(after, symbol, failure)
         },
@@ -76,13 +78,25 @@ public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_g
     entries[6].requirement = 14;
     entries[6].symbol = 53;
     entries[6].direct = true;
+    mutable plan: |roster|::Plan;
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Ready);
+    check(plan.count == 4 && plan.group_count == 5);
+    // Execution cannot re-read reused discovery or registration buffers.
+    entries[2].symbol = 99;
+    groups[0].disabled = true;
     let passed: |diagnostic|::Failure = |diagnostic|::Failure::None;
     let first: |roster|::Cursor = |roster|::Cursor { last_failure: passed, .. };
-    let a: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first), 0, 11, 42, passed);
-    let b: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], a), 0, 11, 44, |diagnostic|::Failure::PsiFailed);
-    let c: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], b), 4, 9, 31, |diagnostic|::Failure::NativeIncomplete);
-    let d: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], c), 4, 9, 33, passed);
-    transition |roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], d) {
+    mutable misplaced: |roster|::Cursor = first;
+    misplaced.registration = 4;
+    check(|roster|::next(@plan, misplaced) in |roster|::Step::Invalid);
+    misplaced.registration = 0;
+    misplaced.position = 1;
+    check(|roster|::next(@plan, misplaced) in |roster|::Step::Invalid);
+    let a: |roster|::Cursor = expect(|roster|::next(@plan, first), 0, 11, 42, passed);
+    let b: |roster|::Cursor = expect(|roster|::next(@plan, a), 0, 11, 44, |diagnostic|::Failure::PsiFailed);
+    let c: |roster|::Cursor = expect(|roster|::next(@plan, b), 4, 9, 31, |diagnostic|::Failure::NativeIncomplete);
+    let d: |roster|::Cursor = expect(|roster|::next(@plan, c), 4, 9, 33, passed);
+    transition |roster|::next(@plan, d) {
         |roster|::Step::Done { totals, last_failure } -> {
             check(totals.executed == 4 && totals.failed == 2 && totals.skipped == 2);
             check(!totals.unmatched[0] && !totals.unmatched[1] && !totals.unmatched[2] && totals.unmatched[3] && !totals.unmatched[4]);
@@ -101,16 +115,21 @@ public machine test_reject_inconsistent_roster_bounds_and_ordinals()
     mutable rows: [|policy|::AdmittedTestGroupRow; 1];
     mutable entries: [|tests|::Entry; 1];
     let selected: [bool; 1] = [true];
-    let first: |roster|::Cursor = |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. };
-    check(|roster|::next(@groups[..], @rows[..], @selected[..0], @entries[..], first) in |roster|::Step::Invalid);
+    mutable plan: |roster|::Plan;
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..0], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Invalid);
     rows[0].event_ordinal = 1;
-    check(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first) in |roster|::Step::Invalid);
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Invalid);
     rows[0].event_ordinal = 0;
     rows[0].requirement_symbol_id = 7;
     entries[0].symbol = 1;
     entries[0].requirement = 7;
-    check(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first) in |roster|::Step::Invalid);
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Incomplete);
     rows[0].requirement_symbol_id = 4294967296;
-    check(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first) in |roster|::Step::Invalid);
-    check(|roster|::next(@groups[..], @rows[..0], @selected[..], @entries[..], first) in |roster|::Step::Done)
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Invalid);
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..0], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Invalid);
+    check(|preflight|::prepare(@mutable plan, @groups[..0], @rows[..0], @selected[..], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Ready);
+    let first: |roster|::Cursor = |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. };
+    check(|roster|::next(@plan, first) in |roster|::Step::Done);
+    plan.count = 1;
+    check(|roster|::next(@plan, first) in |roster|::Step::Invalid)
 }

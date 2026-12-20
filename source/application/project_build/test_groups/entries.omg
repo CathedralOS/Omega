@@ -37,7 +37,7 @@ public data DiscoveryOutcome [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
     case Incomplete(group: u64, reason: |preflight|::Reason);
-    case Ready(admitted_count: u64);
+    case Ready;
 }
 
 // Admit all executed registrations on a checked single-page Product and
@@ -57,10 +57,13 @@ public machine admit_and_discover(
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
-    rows: @mutable [|policy|::AdmittedTestGroupRow],
-    discovered: @mutable [|test_entry|::Entry]
+    roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     crashes? Trap {
+    mutable rows: [|policy|::AdmittedTestGroupRow; 512];
+    mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
+    roster.group_count = 0;
+    roster.count = 0;
     let accepted: |policy|::DeclarationAdmission = |admission|::admit_pools(
         session,
         build_pool,
@@ -73,7 +76,7 @@ public machine admit_and_discover(
         product,
         binding,
         page,
-        rows
+        @mutable rows[..]
     );
     let start: u64 = file.source.start;
     let len: u64 = file.source.len;
@@ -92,7 +95,7 @@ public machine admit_and_discover(
                     @product.prepared,
                     @product.lowered,
                     @product.verdict,
-                    discovered
+                    @mutable discovered[..]
                 ) {
                 false -> DiscoveryOutcome::DiscoveryFailed,
                 true -> {
@@ -100,7 +103,8 @@ public machine admit_and_discover(
                     transition {
                         roots_count > discovered.length || accepted.count != session.groups.count -> DiscoveryOutcome::DiscoveryFailed,
                         _ ->
-                            match |preflight|::check(
+                            match |preflight|::prepare(
+                                    roster,
                                     @session.groups.rows[..accepted.count],
                                     @rows[..accepted.count],
                                     selected,
@@ -110,7 +114,7 @@ public machine admit_and_discover(
                                 ) {
                                 |preflight|::Result::Invalid -> DiscoveryOutcome::DiscoveryFailed,
                                 |preflight|::Result::Incomplete { group, reason } -> DiscoveryOutcome::Incomplete { group: group, reason: reason },
-                                |preflight|::Result::Ready -> DiscoveryOutcome::Ready { admitted_count: accepted.count }
+                                |preflight|::Result::Ready -> DiscoveryOutcome::Ready
                             }
                     }
                 }
@@ -151,8 +155,7 @@ public machine execute_page_groups(
     terminates?
     crashes? Trap {
     report.count = 0;
-    mutable rows: [|policy|::AdmittedTestGroupRow; 512];
-    mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
+    mutable roster: |roster|::Plan;
     transition admit_and_discover(
             selected,
             target,
@@ -168,28 +171,24 @@ public machine execute_page_groups(
             product,
             binding,
             page,
-            @mutable rows[..],
-            @mutable discovered[..]
+            @mutable roster
         ) {
         DiscoveryOutcome::AdmissionRefused { status } -> GroupRunResult::AdmissionRefused { status: status },
         DiscoveryOutcome::DiscoveryFailed -> GroupRunResult::DiscoveryFailed,
         DiscoveryOutcome::Incomplete { group, reason } -> GroupRunResult::Incomplete { group: group, reason: reason },
-        DiscoveryOutcome::Ready { admitted_count } -> {
+        DiscoveryOutcome::Ready -> {
             let start: u64 = file.source.start;
             let len: u64 = file.source.len;
-            transition product.parsed.roots.count > discovered.length || admitted_count > rows.length || admitted_count > selected.length || start > product_pool.length
-                    || len > product_pool.length - start {
+            transition start > product_pool.length || len > product_pool.length - start {
                 true -> GroupRunResult::DiscoveryFailed,
                 false ->
                     run_roster(
                         report,
                         session,
-                        selected,
-                        @rows[..admitted_count],
+                        @roster,
                         @product_pool[start..start + len],
                         product,
                         binding,
-                        @discovered[..product.parsed.roots.count],
                         target,
                         publication,
                         output,
@@ -211,12 +210,10 @@ public machine execute_page_groups(
 machine run_roster(
     report: @mutable |outcomes|::Report,
     session: @|installed|::Session,
-    selected: @[bool],
-    rows: @[|policy|::AdmittedTestGroupRow],
+    roster: @|roster|::Plan,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
-    discovered: @[|test_entry|::Entry],
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8],
@@ -232,14 +229,15 @@ machine run_roster(
 ) -> GroupRunResult
     terminates?
     crashes? Trap {
-    transition |roster|::next(@session.groups.rows[..], rows, selected, discovered, cursor) {
+    transition |roster|::next(roster, cursor) {
         |roster|::Step::Invalid -> GroupRunResult::DiscoveryFailed,
-        |roster|::Step::Done { totals, last_failure } -> GroupRunResult::Completed {
-                admitted_groups: rows.length,
+        |roster|::Step::Done { totals, last_failure } ->
+            GroupRunResult::Completed {
+                admitted_groups: roster.group_count,
                 totals: totals,
                 last_failure: last_failure
             },
-        |roster|::Step::Test { requirement, symbol, after } -> {
+        |roster|::Step::Test { requirement, symbol, after,.. } -> {
             let artifact: |frontend|::ApplicationPublication = |frontend|::publish_checked_test(
                 source,
                 binding,
@@ -278,12 +276,10 @@ machine run_roster(
                     run_roster(
                         report,
                         session,
-                        selected,
-                        rows,
+                        roster,
                         source,
                         product,
                         binding,
-                        discovered,
                         target,
                         publication,
                         output,

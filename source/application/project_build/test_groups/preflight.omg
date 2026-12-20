@@ -47,7 +47,8 @@ public machine message(
     }
 }
 
-public machine check(
+public machine prepare(
+    plan: @mutable |roster|::Plan,
     registrations: @[|returned|::Registration],
     admitted: @[|policy|::AdmittedTestGroupRow],
     selected: @[bool],
@@ -55,13 +56,27 @@ public machine check(
     target: u8,
     route: Route
 ) -> Result {
-    transition {
-        admitted.length != registrations.length || admitted.length > selected.length -> Result::Invalid,
-        _ -> visit(registrations, admitted, selected, discovered, target, route, 0)
-    }
+    plan.count = 0;
+    plan.group_count = 0;
+    let result: Result = match {
+        admitted.length != registrations.length || admitted.length > selected.length || admitted.length > plan.groups.length -> Result::Invalid,
+        _ -> visit(plan, registrations, admitted, selected, discovered, target, route, 0)
+    };
+    // Publish only a complete plan. A refused later group must never
+    // leave a runnable prefix, even when reusing the same workspace.
+    match result in Result::Ready {
+        true -> {
+            plan.group_count = admitted.length;
+        },
+        false -> {
+            plan.count = 0;
+        }
+    };
+    result
 }
 
 machine visit(
+    plan: @mutable |roster|::Plan,
     registrations: @[|returned|::Registration],
     admitted: @[|policy|::AdmittedTestGroupRow],
     selected: @[bool],
@@ -76,9 +91,9 @@ machine visit(
     transition {
         index == admitted.length -> Result::Ready,
         _ -> {
-            let decision: Result = for_group(@registrations[index], @admitted[index], selected[index], discovered, target, route, index);
+            let decision: Result = for_group(plan, @registrations[index], @admitted[index], selected[index], discovered, target, route, index);
             transition {
-                decision in Result::Ready -> visit(registrations, admitted, selected, discovered, target, route, index + 1),
+                decision in Result::Ready -> visit(plan, registrations, admitted, selected, discovered, target, route, index + 1),
                 _ -> decision
             }
         }
@@ -86,6 +101,7 @@ machine visit(
 }
 
 machine for_group(
+    plan: @mutable |roster|::Plan,
     registration: @|returned|::Registration,
     row: @|policy|::AdmittedTestGroupRow,
     selected: bool,
@@ -95,37 +111,62 @@ machine for_group(
     index: u64
 ) -> Result {
     transition {
-        row.event_ordinal != index -> Result::Invalid,
-        !selected || registration.disabled -> Result::Ready,
+        row.event_ordinal != index || index >= plan.groups.length -> Result::Invalid,
+        !selected || registration.disabled -> {
+            plan.groups[index] = |roster|::Group { skipped: true, end: plan.count, .. };
+            Result::Ready
+        },
         _ -> {
             let input: Result = direct_input(registration, row, index);
-            let decision: Result = evaluate(registration, target, route, index);
+            let first: u64 = plan.count;
             transition {
                 !(input in Result::Ready) -> input,
-                _ -> check_entries(discovered, row.requirement_symbol_id, index, decision, 0)
+                _ -> {
+                    let collected: Result = collect(plan, discovered, row.requirement_symbol_id, index, 0);
+                    transition {
+                        !(collected in Result::Ready) -> collected,
+                        first == plan.count -> {
+                            plan.groups[index] = |roster|::Group { end: first, .. };
+                            Result::Ready
+                        },
+                        _ -> {
+                            mutable engines: |engine_plan|::Plan;
+                            let decision: Result = evaluate(registration, target, route, index, @mutable engines);
+                            plan.groups[index] = |roster|::Group { engines: engines, end: plan.count, .. };
+                            decision
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-// Check every match before starting either engine. An unsupported
-// satisfier is neither an empty group nor permission to run a partial set.
-machine check_entries(
+// A zero symbol is a non-test root. Keep only direct satisfiers of this
+// registration and reject a partial group before starting either engine.
+machine collect(
+    plan: @mutable |roster|::Plan,
     entries: @[|tests|::Entry],
     requirement: u64,
     group: u64,
-    engines: Result,
-    start: u64
+    index: u64
 ) -> Result
-    requires start <= entries.length
-    terminates by entries.length - start {
-    let index: u64 = |roster|::find(entries, requirement, start);
+    requires index <= entries.length
+    terminates by entries.length - index {
+    let position: u64 = plan.count;
     transition {
-        index < start -> Result::Invalid,
-        index >= entries.length && start == 0 -> Result::Ready,
-        index >= entries.length -> engines,
+        index == entries.length -> Result::Ready,
+        entries[index].symbol == 0 || (entries[index].requirement as u64) != requirement -> collect(plan, entries, requirement, group, index + 1),
         !entries[index].direct -> Result::Incomplete { group: group, reason: Reason::EntryContract },
-        _ -> check_entries(entries, requirement, group, engines, index + 1)
+        position >= plan.tests.length -> Result::Invalid,
+        _ -> {
+            plan.tests[position] = |roster|::Test {
+                requirement: entries[index].requirement,
+                symbol: entries[index].symbol
+            };
+            plan.count = position + 1;
+            collect(plan, entries, requirement, group, index + 1)
+        }
     }
 }
 
@@ -149,11 +190,13 @@ public machine evaluate(
     registration: @|returned|::Registration,
     target: u8,
     route: Route,
-    index: u64
+    index: u64,
+    scheduled: @mutable |engine_plan|::Plan
 ) -> Result {
     transition route {
         Route::Available { host } -> {
             let plan: |engine_plan|::Plan = |engine_plan|::available(registration, target, host);
+            $scheduled = plan;
             transition {
                 plan.native_required && !plan.native -> Result::Incomplete { group: index, reason: Reason::NativeUnavailable },
                 !plan.psi && !plan.native -> Result::Incomplete { group: index, reason: Reason::NoEngine },
@@ -161,6 +204,8 @@ public machine evaluate(
             }
         },
         _ -> {
+            let compare: bool = route in Route::Compare;
+            $scheduled = |engine_plan|::Plan { psi: true, native: compare, native_required: compare, .. };
             let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
             transition {
                 choice.psi == |settings|::ENGINE_POLICY_DISABLED -> Result::Incomplete { group: index, reason: Reason::PsiDisabled },

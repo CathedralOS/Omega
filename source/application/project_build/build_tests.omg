@@ -18,11 +18,8 @@ use {application_test_groups}/results.omg as outcomes;
 use {application_test_groups}/roster.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_planning}/observations.omg as limits;
-use {compiler_driver_product_declarations}/product_declarations.omg as policy;
-use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -54,8 +51,7 @@ public machine execute(
     crashes? Trap
     crashes? Abort {
     report.count = 0;
-    mutable rows: [|policy|::AdmittedTestGroupRow; 512];
-    mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
+    mutable roster: |roster|::Plan;
     let route: |preflight|::Route = match compare {
         true -> |preflight|::Route::Compare,
         false -> |preflight|::Route::Available { host: |hosted|::HostTarget::profile() }
@@ -78,30 +74,26 @@ public machine execute(
                 @product.checked,
                 @pages.entry_binding,
                 @typed_pages[0],
-                @mutable rows[..],
-                @mutable discovered[..]
+                @mutable roster
             )
     };
     transition discovery {
         |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> |test_entries|::GroupRunResult::AdmissionRefused { status: status },
         |test_entries|::DiscoveryOutcome::DiscoveryFailed -> |test_entries|::GroupRunResult::DiscoveryFailed,
         |test_entries|::DiscoveryOutcome::Incomplete { group, reason } -> |test_entries|::GroupRunResult::Incomplete { group: group, reason: reason },
-        |test_entries|::DiscoveryOutcome::Ready { admitted_count } -> {
+        |test_entries|::DiscoveryOutcome::Ready -> {
             let start: u64 = pages.files[0].source.start;
             let len: u64 = pages.files[0].source.len;
-            transition product.checked.parsed.roots.count > discovered.length || admitted_count > rows.length || admitted_count > selected.length
-                    || start > pages.pool.length || len > pages.pool.length - start {
+            transition start > pages.pool.length || len > pages.pool.length - start {
                 true -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 false ->
                     blocks? allocate_and_run(
                         report,
                         compare,
-                        selected,
-                        @rows[..admitted_count],
+                        @roster,
                         @pages.pool[start..start + len],
                         @product.checked,
                         @pages.entry_binding,
-                        @discovered[..product.checked.parsed.roots.count],
                         directory,
                         target,
                         emission,
@@ -125,12 +117,10 @@ data StreamBuffers {
 machine allocate_and_run(
     report: @mutable |outcomes|::Report,
     compare: bool,
-    selected: @[bool],
-    rows: @[|policy|::AdmittedTestGroupRow],
+    roster: @|roster|::Plan,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
-    discovered: @[|test_entry|::Entry],
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
@@ -139,7 +129,6 @@ machine allocate_and_run(
 ) -> |test_entries|::GroupRunResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
-    requires rows.length <= 512
     terminates?
     crashes? Trap
     crashes? Abort {
@@ -156,12 +145,10 @@ machine allocate_and_run(
                     let result: |test_entries|::GroupRunResult = blocks? run_roster(
                         report,
                         compare,
-                        selected,
-                        rows,
+                        roster,
                         source,
                         product,
                         binding,
-                        discovered,
                         directory,
                         target,
                         emission,
@@ -182,12 +169,10 @@ machine allocate_and_run(
 machine run_roster(
     report: @mutable |outcomes|::Report,
     compare: bool,
-    selected: @[bool],
-    rows: @[|policy|::AdmittedTestGroupRow],
+    roster: @|roster|::Plan,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
-    discovered: @[|test_entry|::Entry],
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
@@ -201,28 +186,19 @@ machine run_roster(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |roster|::next(@execution.dependencies.groups.rows[..], rows, selected, discovered, cursor) {
+    transition |roster|::next(roster, cursor) {
         |roster|::Step::Invalid -> |test_entries|::GroupRunResult::DiscoveryFailed,
         |roster|::Step::Done { totals, last_failure } ->
             |test_entries|::GroupRunResult::Completed {
-                admitted_groups: rows.length,
+                admitted_groups: roster.group_count,
                 totals: totals,
                 last_failure: last_failure
             },
-        |roster|::Step::Test { requirement, symbol, after } -> {
+        |roster|::Step::Test { requirement, symbol, engines as plan, after } -> {
             let group_index: u64 = after.registration;
             transition {
                 slots.length == 0 || group_index >= execution.dependencies.groups.rows.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 _ -> {
-                    let plan: |engine_plan|::Plan = match compare {
-                        true -> |engine_plan|::Plan {
-                                psi: true,
-                                native: true,
-                                native_required: true,
-                                native_disabled: false
-                            },
-                        false -> |engine_plan|::available(@execution.dependencies.groups.rows[group_index], target, |hosted|::HostTarget::profile())
-                    };
                     let verdict: |outcomes|::Verdict = blocks? run_single_entry(
                         compare,
                         plan,
@@ -248,12 +224,10 @@ machine run_roster(
                             blocks? run_roster(
                                 report,
                                 compare,
-                                selected,
-                                rows,
+                                roster,
                                 source,
                                 product,
                                 binding,
-                                discovered,
                                 directory,
                                 target,
                                 emission,
