@@ -13,6 +13,7 @@ use {syntax_trees_text}/types/types.omg as type_nodes;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {stage04_applied_conformances}/applied_conformances.omg as app_conf;
 use {stage04_call_sites}/call_sites.omg;
 use {stage04_callable_binder}/callable_binder.omg;
 use {stage04_const_value_substitution}/const_value_substitution.omg as const_sub;
@@ -4747,4 +4748,181 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
             }
         }
     }
+}
+
+// #23864, #23886, #24021: End-to-end Stage 04 live preparation verification for
+// const callable binder arity + polymorphic redirection and conformance inherited
+// default conflicts, requirement bindings, `requires` refinement, and record transport.
+public machine test_wired_const_callable_binder_and_conformance_refinement_end_to_end()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap {
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+
+    // 1. Positive twin (#24021): matching const callable arity redirects and preserves conformance_owner.
+    let valid_arity: |callable_binder|::ConstCallableArityInput = |callable_binder|::ConstCallableArityInput {
+        expected_static_param_count: 1u64,
+        supplied_static_arg_count: 1u64,
+        callback_static_param_count: 1u64,
+        expected_runtime_param_count: 2u64,
+        callback_runtime_param_count: 2u64
+    };
+    let redirect: |callable_binder|::PolymorphicCallableRedirect = |prep|::prepare_const_callable_binder_and_redirect(
+        11u32,
+        valid_arity,
+        true,
+        true,
+        42u64,
+        true,
+        true,
+        @mutable prepared
+    );
+    require_ok(|prep|::is_ok(@prepared) && redirect.redirected && redirect.target_machine_symbol == 42u64 && redirect.preserves_conformance_owner);
+    require_ok(prepared.metrics.binder_checks_count == 1u32);
+
+    // Negative twins (#24021): static arity mismatch and runtime arity mismatch record exact refusals.
+    let bad_static_arity: |callable_binder|::ConstCallableArityInput = |callable_binder|::ConstCallableArityInput {
+        expected_static_param_count: 1u64,
+        supplied_static_arg_count: 2u64,
+        callback_static_param_count: 1u64,
+        expected_runtime_param_count: 2u64,
+        callback_runtime_param_count: 2u64
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let bad_static_res: |callable_binder|::PolymorphicCallableRedirect = |prep|::prepare_const_callable_binder_and_redirect(
+        11u32,
+        bad_static_arity,
+        true,
+        true,
+        42u64,
+        false,
+        false,
+        @mutable prepared
+    );
+    require_ok(!bad_static_res.redirected && !|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
+    let bad_runtime_arity: |callable_binder|::ConstCallableArityInput = |callable_binder|::ConstCallableArityInput {
+        expected_static_param_count: 1u64,
+        supplied_static_arg_count: 1u64,
+        callback_static_param_count: 1u64,
+        expected_runtime_param_count: 2u64,
+        callback_runtime_param_count: 3u64
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    _ = |prep|::prepare_const_callable_binder_and_redirect(11u32, bad_runtime_arity, true, true, 42u64, false, false, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH);
+
+    // 2. Positive twin (#23864, #23886, #24021): diamond inherited default + valid binding + valid requires + valid transport.
+    let diamond_defaults: [|app_conf|::InheritedDefaultCandidate; 2] = [
+        |app_conf|::InheritedDefaultCandidate {
+            method_name_id: 7u64,
+            parent_trait_id: 1u64,
+            implementation_id: 100u64
+        },
+        |app_conf|::InheritedDefaultCandidate {
+            method_name_id: 7u64,
+            parent_trait_id: 2u64,
+            implementation_id: 100u64
+        }
+    ];
+    let valid_transport: |app_conf|::SameFamilyTransportSpec = |app_conf|::SameFamilyTransportSpec {
+        source_schema_id: 5u64,
+        target_schema_id: 5u64,
+        source_coeff: 2i64,
+        source_offset: 1i64,
+        target_coeff: 2i64,
+        target_offset: 1i64,
+        has_proved_index_equality: false
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    require_ok(|prep|::prepare_conformance_defaults_refinement_and_transport(
+        21u32,
+        @diamond_defaults[..],
+        2u64,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        valid_transport,
+        @mutable prepared
+    ));
+    require_ok(|prep|::is_ok(@prepared) && prepared.metrics.conformance_checks_count == 1u32);
+
+    // Negative twin A (#23864): conflicting inherited defaults from distinct parent traits fail closed.
+    let conflicting_defaults: [|app_conf|::InheritedDefaultCandidate; 2] = [
+        |app_conf|::InheritedDefaultCandidate {
+            method_name_id: 7u64,
+            parent_trait_id: 1u64,
+            implementation_id: 100u64
+        },
+        |app_conf|::InheritedDefaultCandidate {
+            method_name_id: 7u64,
+            parent_trait_id: 2u64,
+            implementation_id: 200u64
+        }
+    ];
+    |prep|::init_prepared_side_table(@mutable prepared);
+    require_ok(!|prep|::prepare_conformance_defaults_refinement_and_transport(
+        21u32,
+        @conflicting_defaults[..],
+        2u64,
+        false,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        valid_transport,
+        @mutable prepared
+    ));
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    // Negative twin B (#24021): conformance strengthening an omitted trait `requires` fails closed.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    require_ok(!|prep|::prepare_conformance_defaults_refinement_and_transport(
+        21u32,
+        @diamond_defaults[..],
+        2u64,
+        false,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false,
+        valid_transport,
+        @mutable prepared
+    ));
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    // Negative twin C (#23886): cross-family record transport without matching schema fails closed.
+    let bad_transport: |app_conf|::SameFamilyTransportSpec = |app_conf|::SameFamilyTransportSpec {
+        source_schema_id: 5u64,
+        target_schema_id: 6u64,
+        source_coeff: 2i64,
+        source_offset: 1i64,
+        target_coeff: 2i64,
+        target_offset: 1i64,
+        has_proved_index_equality: true
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    require_ok(!|prep|::prepare_conformance_defaults_refinement_and_transport(
+        21u32,
+        @diamond_defaults[..],
+        2u64,
+        false,
+        true,
+        true,
+        true,
+        false,
+        false,
+        true,
+        bad_transport,
+        @mutable prepared
+    ));
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
 }

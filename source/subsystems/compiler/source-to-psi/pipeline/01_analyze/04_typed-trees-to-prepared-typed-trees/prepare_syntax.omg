@@ -5232,6 +5232,101 @@ public machine prepare_callable_binder_contract(
     }
 }
 
+// Wires `{stage04_callable_binder}::validate_const_callable_binder_arity` and
+// `plan_polymorphic_callable_redirect` (`#24021`) directly into live Stage 04
+// preparation so arity mismatches refuse fail-closed in `PreparedSyntaxSideTable`
+// and valid polymorphic redirects thread `conformance_owner`.
+public machine prepare_const_callable_binder_and_redirect(
+    related_symbol: u32,
+    arity_input: |callable_binder|::ConstCallableArityInput,
+    callee_is_callable_param: bool,
+    bound_machine_valid: bool,
+    bound_machine_symbol: u64,
+    in_trait_default_helper: bool,
+    has_conformance_owner: bool,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |callable_binder|::PolymorphicCallableRedirect {
+    transition !|pside|::is_ok(prepared) {
+        true -> |callable_binder|::PolymorphicCallableRedirect {
+                redirected: false,
+                target_machine_symbol: 0u64,
+                preserves_conformance_owner: false
+            },
+        false -> {
+            let arity_verdict: u8 = |callable_binder|::validate_const_callable_binder_arity(arity_input);
+            match arity_verdict == |callable_binder|::VERDICT_OK {
+                false -> {
+                    let refusal_kind: u8 = match arity_verdict == |callable_binder|::VERDICT_REJECT_RUNTIME_ARITY {
+                        true -> |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH,
+                        false -> |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH
+                    };
+                    |pside|::record_refusal(prepared, refusal_kind, 0u64, 0u64, related_symbol);
+                    |callable_binder|::PolymorphicCallableRedirect {
+                        redirected: false,
+                        target_machine_symbol: 0u64,
+                        preserves_conformance_owner: false
+                    }
+                },
+                true -> {
+                    let redirect: |callable_binder|::PolymorphicCallableRedirect = |callable_binder|::plan_polymorphic_callable_redirect(
+                        callee_is_callable_param,
+                        bound_machine_valid,
+                        bound_machine_symbol,
+                        in_trait_default_helper,
+                        has_conformance_owner
+                    );
+                    prepared.metrics.binder_checks_count = increment_u32_saturating(prepared.metrics.binder_checks_count);
+                    redirect
+                }
+            }
+        }
+    }
+}
+
+// Wires `{stage04_applied_conformances}` (`#23864`, `#23886`, `#24021` inherited
+// default conflict detection, `RequirementBinding` target validation, conformance
+// `requires` refinement, and same-family record transport) directly into live
+// Stage 04 preparation.
+public machine prepare_conformance_defaults_refinement_and_transport(
+    conformance_sym: u32,
+    inherited_defaults: @[|app_conf|::InheritedDefaultCandidate],
+    inherited_default_count: u64,
+    target_is_declared_conformer: bool,
+    binding_is_plain_machine: bool,
+    trait_matches: bool,
+    trait_has_requires: bool,
+    conformance_adds_extra_requires: bool,
+    conformance_requires_proved_by_trait: bool,
+    check_transport: bool,
+    transport_spec: |app_conf|::SameFamilyTransportSpec,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool
+    requires inherited_default_count <= inherited_defaults.length {
+    transition !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
+        true -> false,
+        false -> {
+            let conflict_status: u8 = |app_conf|::detect_inherited_default_conflict(inherited_defaults, inherited_default_count);
+            let binding_ok: bool = |app_conf|::validate_requirement_binding_target(target_is_declared_conformer, binding_is_plain_machine, trait_matches);
+            let refinement_ok: bool = |app_conf|::validate_conformance_requires_refinement(
+                trait_has_requires,
+                conformance_adds_extra_requires,
+                conformance_requires_proved_by_trait
+            );
+            let transport_ok: bool = !check_transport || |app_conf|::validate_same_family_record_transport(transport_spec);
+            match conflict_status == |app_conf|::DEFAULT_CONFLICT_OK && binding_ok && refinement_ok && transport_ok {
+                true -> {
+                    prepared.metrics.conformance_checks_count = increment_u32_saturating(prepared.metrics.conformance_checks_count);
+                    true
+                },
+                false -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH, 0u64, 0u64, conformance_sym);
+                    false
+                }
+            }
+        }
+    }
+}
+
 // Registers a conformance declaration's generic & lifetime arities in
 // `PreparedSyntaxSideTable` and validates generic binder uniqueness.
 public machine prepare_conformance_declaration(

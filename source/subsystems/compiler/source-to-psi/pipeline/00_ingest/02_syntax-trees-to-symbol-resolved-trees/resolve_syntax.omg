@@ -37,6 +37,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
 use {stage02_declaration_lowering}/auxiliary_declarations.omg as auxiliary;
+use {stage02_declared_types}/declared_types.omg as decl_types;
 use {stage02_top_level_declarations}/machine_satisfaction_and_origins.omg as origins;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
@@ -6648,4 +6649,36 @@ public machine resolve_body_after_header(
             }
         }
     }
+}
+
+// Wires `{stage02_declared_types}::validate_alias_application` (`#23958` `SomeOpening`
+// witness-slot alignment, package witness arity, telescope completeness, and cycle
+// guards) directly into the live Stage 02 resolver side-table.
+public machine resolve_alias_package_opening_slots(
+    declared_lifetimes: u64,
+    supplied_lifetimes: u64,
+    parameter_roles: @[|decl_types|::GenericParamRole],
+    argument_kinds: @[|decl_types|::TypeArgKind],
+    declaration_id: u64,
+    active_declarations: @[u64],
+    span_start: u64,
+    span_end: u64,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> |decl_types|::AliasCheckOutcome {
+    let outcome: |decl_types|::AliasCheckOutcome = |decl_types|::validate_alias_application(
+        declared_lifetimes,
+        supplied_lifetimes,
+        parameter_roles,
+        argument_kinds,
+        declaration_id,
+        active_declarations
+    );
+    match outcome {
+        |decl_types|::AliasCheckOutcome::Valid -> {},
+        |decl_types|::AliasCheckOutcome::IncompleteTelescope -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span_start, span_end, 0u32, 0u32),
+        |decl_types|::AliasCheckOutcome::RecursiveCycle -> record_refusal(resolved, REFUSAL_DEPTH_LIMIT, span_start, span_end, 0u32, 0u32),
+        |decl_types|::AliasCheckOutcome::PackageArgCountMismatch -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span_start, span_end, 0u32, 0u32),
+        |decl_types|::AliasCheckOutcome::InvalidSomeOpeningSlot -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span_start, span_end, 0u32, 0u32)
+    };
+    outcome
 }
