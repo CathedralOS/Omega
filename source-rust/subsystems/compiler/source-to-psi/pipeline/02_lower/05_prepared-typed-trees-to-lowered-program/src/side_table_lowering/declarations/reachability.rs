@@ -211,7 +211,7 @@ pub(super) fn collect_reachable_machine_sources(
     // Seed monomorphic operator machines (`machine == ...`) and data cleanup machines
     // (`data T dropped by drop_t`) so they are not pruned as unreachable when lowering
     // from an explicit entry specialization.
-    let cleanup_symbols: Vec<_> = context
+    let mut cleanup_symbols: Vec<_> = context
         .syntax
         .root_items()
         .filter_map(|item| {
@@ -224,6 +224,13 @@ pub(super) fn collect_reachable_machine_sources(
                 .static_machine_argument(member.source_span())
         })
         .collect();
+    // Also seed zero-argument machines referenced in fixed-array length expressions
+    // on authored data declarations (e.g. `bytes: [u8; extent()]`).
+    for extent_sym in collect_array_extent_machine_symbols_in_root_items(context) {
+        if !cleanup_symbols.contains(&extent_sym) {
+            cleanup_symbols.push(extent_sym);
+        }
+    }
     for &(symbol, candidate) in all_sources {
         if let Some(cand_decl) = context.machine_decl(candidate)
             && cand_decl.type_parameters.is_empty()
@@ -1259,4 +1266,172 @@ pub(super) fn machine_has_uninstantiated_generic_param(
         }
     }
     false
+}
+
+pub(super) fn collect_array_extent_machine_symbols_in_data(
+    context: &SideTableContext<'_>,
+    definition: &syntax_trees::item::DataDefinition,
+) -> Vec<SymbolId> {
+    let mut out = Vec::new();
+    for member in context.syntax.items.data_members(definition.members) {
+        match member {
+            syntax_trees::item::DataMember::Field(field) => {
+                collect_array_extent_machine_symbols_in_ref(
+                    context,
+                    field.type_reference,
+                    &mut out,
+                );
+            }
+            syntax_trees::item::DataMember::Variant(variant) => {
+                for field in context.syntax.items.data_payload_fields(variant.payload) {
+                    collect_array_extent_machine_symbols_in_ref(
+                        context,
+                        field.type_reference,
+                        &mut out,
+                    );
+                }
+            }
+            syntax_trees::item::DataMember::Retired(_) => {}
+        }
+    }
+    out
+}
+
+fn collect_array_extent_machine_symbols_in_ref(
+    context: &SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    out: &mut Vec<SymbolId>,
+) {
+    if !type_ref.is_valid() {
+        return;
+    }
+    match context.syntax.type_references.type_reference(type_ref) {
+        syntax_trees::types::TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        } => {
+            collect_array_extent_machine_symbols_in_ref(context, *element_type, out);
+            match length {
+                syntax_trees::types::FixedArrayLength::Expression(len_ref) => {
+                    if let syntax_trees::types::TypeReferenceNode::ConstExpression(expr) =
+                        *context.syntax.type_references.type_reference(*len_ref)
+                        && let syntax_trees::expression::ExpressionNode::Call(call) =
+                            context.syntax.expressions.expression(expr)
+                        && call.arguments.is_empty()
+                        && let Some(sym) = context
+                            .resolved
+                            .expression_symbol(context.dense_index, expr)
+                            .or_else(|| {
+                                call.callee
+                                    .is_valid()
+                                    .then(|| {
+                                        context
+                                            .resolved
+                                            .expression_symbol(context.dense_index, call.callee)
+                                    })
+                                    .flatten()
+                            })
+                            .or_else(|| {
+                                let target_name = call.target.as_str(context.syntax);
+                                let target_src = call.target.source_span().source_id;
+                                context.syntax.root_item_handles().iter().copied().find_map(
+                                    |item_handle| {
+                                        let Item::Machine(machine) =
+                                            context.syntax.items.item(item_handle)
+                                        else {
+                                            return None;
+                                        };
+                                        (machine.name.as_str(context.syntax) == target_name
+                                            && machine.name.source_span().source_id == target_src)
+                                            .then(|| {
+                                                context
+                                                    .resolved
+                                                    .item_symbol(context.dense_index, item_handle)
+                                            })
+                                            .flatten()
+                                    },
+                                )
+                            })
+                        && !out.contains(&sym)
+                    {
+                        out.push(sym);
+                    }
+                }
+                syntax_trees::types::FixedArrayLength::ConstCall(ident) => {
+                    let name = ident.as_str(context.syntax);
+                    let src = ident.source_span().source_id;
+                    for &item_handle in context.syntax.root_item_handles() {
+                        if let Item::Machine(machine) = context.syntax.items.item(item_handle)
+                            && machine.name.as_str(context.syntax) == name
+                            && machine.name.source_span().source_id == src
+                            && let Some(sym) = context
+                                .resolved
+                                .item_symbol(context.dense_index, item_handle)
+                            && !out.contains(&sym)
+                        {
+                            out.push(sym);
+                        }
+                    }
+                }
+                syntax_trees::types::FixedArrayLength::Literal(_)
+                | syntax_trees::types::FixedArrayLength::ConstParameter(_) => {}
+            }
+        }
+        syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+            collect_array_extent_machine_symbols_in_ref(context, *referee, out);
+        }
+        syntax_trees::types::TypeReferenceNode::Slice { element_type } => {
+            collect_array_extent_machine_symbols_in_ref(context, *element_type, out);
+        }
+        syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => {
+            collect_array_extent_machine_symbols_in_ref(context, *base_type, out);
+        }
+        syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => {
+            for &arg in context
+                .syntax
+                .type_references
+                .type_reference_handles(*arguments)
+            {
+                collect_array_extent_machine_symbols_in_ref(context, arg, out);
+            }
+        }
+        syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+        | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+        | syntax_trees::types::TypeReferenceNode::Callable { .. }
+        | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+        | syntax_trees::types::TypeReferenceNode::Named(_)
+        | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+        | syntax_trees::types::TypeReferenceNode::Unit => {}
+    }
+}
+
+pub(super) fn collect_array_extent_machine_symbols_in_root_items(
+    context: &SideTableContext<'_>,
+) -> Vec<SymbolId> {
+    let mut out = Vec::new();
+    for item in context.syntax.root_items() {
+        match item {
+            Item::Data(definition) => {
+                for sym in collect_array_extent_machine_symbols_in_data(context, definition) {
+                    if !out.contains(&sym) {
+                        out.push(sym);
+                    }
+                }
+            }
+            Item::TypeAlias(alias) => {
+                collect_array_extent_machine_symbols_in_ref(context, alias.expansion, &mut out);
+            }
+            Item::Use(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Machine(_)
+            | Item::Const(_)
+            | Item::Trait(_)
+            | Item::Conformance(_)
+            | Item::Domain(_)
+            | Item::Capability(_) => {}
+        }
+    }
+    out
 }

@@ -630,6 +630,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source,
                         )?
                     {
+                        if !self.erased_context
+                            && let ExpressionKind::ScalarApplication { application } =
+                                layout_expr.kind
+                            && let Some(crate::side_table_lowering::context::ScalarAppEntry::LayoutObservation(subject, _)) =
+                                self.context
+                                    .layout_observations
+                                    .get(application.get().saturating_sub(1) as usize)
+                                    .copied()
+                            && self.context.layout_storage_records.iter().any(|row| {
+                                row.record_id == subject
+                                    && !self.context.prepared.fixed_layouts.iter().any(|entry| {
+                                        entry.value_symbol_id == row.value_symbol_id
+                                            && entry.policy_symbol_id == row.policy_symbol_id
+                                            && entry.policy_const_args == row.policy_const_args
+                                    })
+                            })
+                        {
+                            let eval_app = self.context.intern_deferred_const_scalar_application(
+                                self.machine_id,
+                                symbol_id.raw(),
+                                item_handle,
+                            )?;
+                            return Ok(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::ScalarApplication {
+                                    application: eval_app,
+                                },
+                                result: layout_expr.result,
+                                source,
+                            });
+                        }
                         return Ok(layout_expr);
                     }
                     // 2. Stage 04 folded declaration constant.

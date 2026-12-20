@@ -37,9 +37,14 @@ pub use super::constants::side_table::{
 pub use super::domain_access_plans::side_table::decode_returned_access_plan_from_side_tables as decode_access_plan_from_side_tables;
 pub use super::domain_access_plans::side_table::prepare_domain_access_plans_from_side_tables;
 pub use super::fixed_layouts::side_table::prepare_fixed_layouts_from_side_tables;
-pub use super::fixed_layouts::side_table::settle_demanded_layout_storage_plans_from_side_tables;
-pub use super::fixed_layouts::side_table::settle_layout_storage_plans_from_side_tables;
 pub use super::fixed_layouts::side_table::validate_returned_layout_from_side_tables as validate_layout_from_side_tables;
+pub use super::fixed_layouts::side_table::{
+    DemandedLayoutStorage, layout_storage_data_name,
+    settle_demanded_layout_storage_plans_for_target_from_side_tables,
+    settle_demanded_layout_storage_plans_from_side_tables,
+    settle_layout_storage_plans_from_side_tables,
+    validate_layout_storage_applications_from_side_tables,
+};
 
 /// Borrowed frozen frontend syntax and Stage 02–04 additive side-tables.
 #[derive(Clone, Copy)]

@@ -123,6 +123,15 @@ impl<'a> CompletedProviderDefaults<'a> {
         inputs: &PackageCompilationInputs,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
+        self.admit_with_cache_for_targets(inputs, verified_sources, &[])
+    }
+
+    pub(super) fn admit_with_cache_for_targets(
+        &self,
+        inputs: &PackageCompilationInputs,
+        verified_sources: &mut VerifiedSourceTable,
+        peer_handoff_targets: &[&str],
+    ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
         inputs.admit_provider_activation(self.supplier)?;
         let mut selections = Vec::with_capacity(self.selections().len());
         for selection in self.selections() {
@@ -170,7 +179,19 @@ impl<'a> CompletedProviderDefaults<'a> {
                     verified_sources,
                 )?;
             }
-            if self.applies_to_deployment(&selected) {
+            let covered_by_peer_handoff = selected.target.is_some_and(|target| {
+                let name = target.canonical_name();
+                name != self.supplier.target().target_name() && peer_handoff_targets.contains(&name)
+            });
+            let same_source_as_subject = selected
+                .subject
+                .declarations()
+                .any(|subject| subject.source().path == selected.provider.source().path);
+            if self.applies_to_deployment(&selected)
+                || (!peer_handoff_targets.is_empty()
+                    && !covered_by_peer_handoff
+                    && same_source_as_subject)
+            {
                 selections.push(selected);
             }
         }

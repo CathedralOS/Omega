@@ -369,10 +369,12 @@ impl PackageCompilationInputs {
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
         let mut selections = Vec::new();
         let mut verified_sources = VerifiedSourceTable::default();
-        for (scope, bundle) in self.dependency_build_handoff_instances() {
-            if scope != purpose {
-                continue;
-            }
+        let matching_bundles: Vec<_> = self
+            .dependency_build_handoff_instances()
+            .filter(|(scope, _)| *scope == purpose)
+            .map(|(_, bundle)| bundle)
+            .collect();
+        for bundle in &matching_bundles {
             if let Some(defaults) =
                 CompletedProviderDefaults::from_package(bundle).map_err(|reason| {
                     vec![Diagnostic::error(reason).with_refusal_kind(
@@ -380,7 +382,16 @@ impl PackageCompilationInputs {
                     )]
                 })?
             {
-                selections.extend(defaults.admit_with_cache(self, &mut verified_sources)?);
+                let peer_targets: Vec<&str> = matching_bundles
+                    .iter()
+                    .filter(|other| other.package() == bundle.package())
+                    .map(|other| other.target().target_name())
+                    .collect();
+                selections.extend(defaults.admit_with_cache_for_targets(
+                    self,
+                    &mut verified_sources,
+                    &peer_targets,
+                )?);
             }
         }
         Ok(selections)
