@@ -3359,7 +3359,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         &[sat_after.clone(), sat_before.clone(), ord_le.clone()],
         &[],
         &node(
-            le(l, s),
+            le(l, s.clone()),
             ProofRule::IntegerSubtractAntitone {
                 smaller: std::sync::Arc::new(assume(0, sat_after)),
                 larger: std::sync::Arc::new(assume(1, sat_before)),
@@ -3367,6 +3367,32 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
             },
         ),
     );
+
+    // 8. Negative twin: `(sat, exact)` with an unclamped expression as `larger`
+    // (`0 - 1 == -1`) cannot conclude `0 <= 0 - 1` by forging a carrier bound.
+    let zero = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(0)).unwrap();
+    let one = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(1)).unwrap();
+    let neg_one = exact_sub(&zero, &one);
+    let sat_zero = eq(zero.clone(), sat_sub(&zero, &one));
+    let exact_neg_one = eq(neg_one.clone(), neg_one.clone());
+    let ord_trivial =
+        Proposition::Conjunction(vec![le(zero.clone(), zero.clone()), le(one.clone(), one)]);
+    let unsound_goal = le(zero, neg_one);
+    expect_err(
+        &ctx,
+        &unsound_goal,
+        &[sat_zero.clone(), exact_neg_one.clone(), ord_trivial.clone()],
+        &[],
+        &node(
+            unsound_goal.clone(),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: std::sync::Arc::new(assume(0, sat_zero)),
+                larger: std::sync::Arc::new(assume(1, exact_neg_one)),
+                order: std::sync::Arc::new(assume(2, ord_trivial)),
+            },
+        ),
+    );
+    let _ = s;
 }
 
 #[test]

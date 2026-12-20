@@ -226,6 +226,14 @@ pub(super) fn check_node(
                     ProofRule::Assumption { index } if *index >= ambient_count => {
                         node_uses_local = true;
                     }
+                    ProofRule::IntegerCorrelatedForbiddenRoots { witness }
+                        if witness.lower_bound_axiom
+                            >= semantic_axioms.len().saturating_add(ambient_count)
+                            || witness.upper_bound_axiom
+                                >= semantic_axioms.len().saturating_add(ambient_count) =>
+                    {
+                        node_uses_local = true;
+                    }
                     ProofRule::ImplicationIntroduction { .. }
                     | ProofRule::DisjunctionElimination { .. } => {
                         node_uses_local = true;
@@ -506,5 +514,144 @@ mod flat_scope_ptr_set_tests {
         }
         assert!(set.contains((0, 0)));
         assert!(!set.contains((99, 9999)));
+    }
+
+    #[test]
+    fn correlated_forbidden_roots_citing_local_assumption_is_not_cached_globally() {
+        use super::{AcceptanceBuilder, check_node};
+        use semantic_vocabulary::{
+            IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
+            ScalarType, ValueId,
+        };
+        use std::sync::Arc;
+        use terminal_psi::{
+            CorrelatedAffineBranchWitness, CorrelatedAffineStepWitness,
+            IntegerCorrelatedForbiddenRootWitness, ProofNode, ProofRule,
+        };
+
+        let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+        let val =
+            |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(i8_ty));
+        let lit = |v: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(v)).unwrap();
+        let step = |definition_axiom: usize| CorrelatedAffineStepWitness {
+            definition_axiom,
+            literal_axiom: None,
+        };
+        let root = val(100);
+        let dividend = val(101);
+        let product = val(102);
+        let divisor = val(103);
+        let semantic_axioms = vec![
+            Proposition::Equal(
+                dividend.clone(),
+                ScalarTerm::exact_integer_multiply(i8_ty, root.clone(), lit(-2)).unwrap(),
+            ),
+            Proposition::Equal(
+                product.clone(),
+                ScalarTerm::exact_integer_multiply(i8_ty, root.clone(), lit(2)).unwrap(),
+            ),
+            Proposition::Equal(
+                divisor.clone(),
+                ScalarTerm::exact_integer_add(i8_ty, product, lit(1)).unwrap(),
+            ),
+        ];
+        // Ambient assumption 0 gives `root <= 0`; the lower bound `-1 <= root` is only
+        // introduced locally in the first implication branch, NOT in the second branch.
+        let ambient_upper = Proposition::LessOrEqual(root.clone(), lit(0));
+        let local_lower = Proposition::LessOrEqual(lit(-1), root.clone());
+        let unrelated_local = Proposition::LessOrEqual(lit(-100), root.clone());
+        let correlated_conclusion = Proposition::Disjunction(vec![
+            Proposition::LessOrEqual(divisor.clone(), lit(-2)),
+            Proposition::LessOrEqual(lit(1), divisor.clone()),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(divisor.clone(), lit(-1)),
+                Proposition::LessOrEqual(lit(-127), dividend.clone()),
+            ]),
+        ]);
+        // Ledger layout inside each implication:
+        //   0..3 = semantic_axioms, 3 = ambient_upper (ambient 0), 4 = local assumption (local 0)
+        let shared_correlated = Arc::new(ProofNode {
+            conclusion: correlated_conclusion.clone(),
+            rule: ProofRule::IntegerCorrelatedForbiddenRoots {
+                witness: Box::new(IntegerCorrelatedForbiddenRootWitness {
+                    dividend: CorrelatedAffineBranchWitness {
+                        root: root.clone(),
+                        target: dividend,
+                        steps: vec![step(0)],
+                    },
+                    divisor: CorrelatedAffineBranchWitness {
+                        root,
+                        target: divisor,
+                        steps: vec![step(1), step(2)],
+                    },
+                    definition_axiom_count: 3,
+                    lower_bound_axiom: 4,
+                    upper_bound_axiom: 3,
+                    conclusion: Proposition::Conjunction(vec![
+                        local_lower.clone(),
+                        ambient_upper.clone(),
+                    ]),
+                }),
+            },
+        });
+        let first_branch = Arc::new(ProofNode {
+            conclusion: Proposition::Implication {
+                premise: Box::new(local_lower),
+                conclusion: Box::new(correlated_conclusion.clone()),
+            },
+            rule: ProofRule::ImplicationIntroduction {
+                body: Arc::clone(&shared_correlated),
+            },
+        });
+        let second_branch = Arc::new(ProofNode {
+            conclusion: Proposition::Implication {
+                premise: Box::new(unrelated_local),
+                conclusion: Box::new(correlated_conclusion),
+            },
+            rule: ProofRule::ImplicationIntroduction {
+                body: shared_correlated,
+            },
+        });
+        let context = PropositionContext::from_value_types(
+            [100, 101, 102, 103].map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(i8_ty))),
+        )
+        .unwrap();
+        let parameters = [ValueId::new(100).unwrap()];
+
+        // Positive twin: first branch alone is locally valid.
+        let mut acceptance = AcceptanceBuilder::default();
+        check_node(
+            &context,
+            std::slice::from_ref(&ambient_upper),
+            &semantic_axioms,
+            &parameters,
+            &first_branch,
+            &mut acceptance,
+        )
+        .expect("correlated forbidden roots using local assumption verifies in its own scope");
+
+        // Negative twin: sharing the exact same `Arc<ProofNode>` into a sibling branch
+        // with a different local assumption must fail instead of hitting a global cache entry.
+        let combined_goal = Proposition::Conjunction(vec![
+            first_branch.conclusion.clone(),
+            second_branch.conclusion.clone(),
+        ]);
+        let combined_proof = ProofNode {
+            conclusion: combined_goal,
+            rule: ProofRule::ConjunctionIntroduction(vec![first_branch, second_branch]),
+        };
+        let mut combined_acceptance = AcceptanceBuilder::default();
+        assert!(
+            check_node(
+                &context,
+                std::slice::from_ref(&ambient_upper),
+                &semantic_axioms,
+                &parameters,
+                &combined_proof,
+                &mut combined_acceptance,
+            )
+            .is_err(),
+            "shared correlated forbidden-roots node citing a local assumption must not bypass checking in a sibling scope"
+        );
     }
 }

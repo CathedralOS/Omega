@@ -1211,8 +1211,15 @@ impl Denotation {
             if lower == upper {
                 return Ok(None);
             }
+            let root_carried = matches!(
+                chain.root(),
+                ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+            );
             let mut sel: Option<(usize, IntegerValue)> = None;
             for (i, c) in chain.carriers().iter().enumerate() {
+                if i == 0 && !root_carried {
+                    continue;
+                }
                 let endpoint = if lower {
                     c.minimum_value()
                 } else {
@@ -1307,9 +1314,13 @@ impl Denotation {
         };
         let all_values = carrier.width() - u64::from(carrier.is_signed()) <= precision
             && carrier.width() - 1 <= maximum_exponent;
-        if !all_values && !matches!(source, ScalarTerm::Integer { .. }) {
+        let carried_source = matches!(
+            source,
+            ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+        );
+        if !(all_values && carried_source) && !matches!(source, ScalarTerm::Integer { .. }) {
             return Err(BoundedDenotationError::Unsupported(
-                "integer-to-float exactness requires a representable carrier or literal",
+                "integer-to-float exactness requires a representable carrier value or literal",
             ));
         }
         let exact_pred_pos = self.integer_float_exact_predicate(target)?;
@@ -1386,7 +1397,7 @@ impl Denotation {
                     n_lt_two_k,
                     neg_two_k_lt_n,
                 )
-            } else if all_values {
+            } else if all_values && carried_source {
                 let ev_c1 = self.le_refl(zero)?;
                 let mul_one_right = self.constant(mul.int_mul_one_right);
                 let ev_c2 = self.app(mul_one_right, n_t);

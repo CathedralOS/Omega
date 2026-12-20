@@ -245,3 +245,74 @@ fn expensive_bitwise_tables_establish_nothing() {
         Err(ResourceLimitExceeded)
     );
 }
+
+#[test]
+fn bitwise_decision_rejects_unbounded_exact_and_unsigned_saturating_sub_atoms() {
+    let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let x = variable(u8_ty, 1);
+    let y = variable(u8_ty, 2);
+    let sx = variable(i8_ty, 3);
+    let sy = variable(i8_ty, 4);
+    let context = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty)),
+        (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
+        (ValueId::new(3).unwrap(), ScalarType::Integer(i8_ty)),
+        (ValueId::new(4).unwrap(), ScalarType::Integer(i8_ty)),
+    ])
+    .unwrap();
+    let zero_u8 = ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(0)).unwrap();
+    let one_u8 = ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(1)).unwrap();
+    let two_hundred_u8 = ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(200)).unwrap();
+    let max_u8 = ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(255)).unwrap();
+
+    // `ExactIntegerAdd(x, 200u8)` denotes `x + 200` (e.g., `300` at `x = 100`),
+    // which is outside `[0, 255]`, so `(t & 255) == t`, `(t | 255) == 255`,
+    // and `t <= 255` are all false in mathematical integers.
+    let exact_sum = ScalarTerm::exact_integer_add(u8_ty, x.clone(), two_hundred_u8).unwrap();
+    let exact_neg = ScalarTerm::exact_integer_subtract(u8_ty, zero_u8.clone(), one_u8).unwrap();
+    // Unsigned `SaturatingIntegerSubtract` only clamps below at 0, not above at 255.
+    let unsigned_sat_sub =
+        ScalarTerm::saturating_integer_subtract(u8_ty, exact_sum.clone(), zero_u8.clone()).unwrap();
+
+    for unsound in [
+        Proposition::Equal(
+            ScalarTerm::integer_bitwise_and(u8_ty, exact_sum.clone(), max_u8.clone()).unwrap(),
+            exact_sum.clone(),
+        ),
+        Proposition::Equal(
+            ScalarTerm::integer_bitwise_or(u8_ty, exact_sum.clone(), max_u8.clone()).unwrap(),
+            max_u8.clone(),
+        ),
+        Proposition::LessOrEqual(
+            ScalarTerm::integer_bitwise_and(u8_ty, exact_neg.clone(), zero_u8.clone()).unwrap(),
+            exact_neg,
+        ),
+        Proposition::Equal(
+            ScalarTerm::integer_bitwise_and(u8_ty, unsigned_sat_sub.clone(), max_u8.clone())
+                .unwrap(),
+            unsigned_sat_sub,
+        ),
+    ] {
+        assert_eq!(establishes(&unsound), Ok(false), "must refuse {unsound:?}");
+        assert!(
+            decide_primitive(&context, &unsound, PrimitiveJudgment::ClosedIntegerRelation).is_err(),
+            "primitive judgment must refuse {unsound:?}"
+        );
+    }
+
+    // Positive twins: range-preserving wrapping and clamped operations remain valid atoms.
+    let sat_sum = ScalarTerm::saturating_integer_add(u8_ty, x, y).unwrap();
+    let signed_sat_sub = ScalarTerm::saturating_integer_subtract(i8_ty, sx, sy).unwrap();
+    let valid_u8 = Proposition::Equal(
+        ScalarTerm::integer_bitwise_and(u8_ty, sat_sum.clone(), max_u8).unwrap(),
+        sat_sum,
+    );
+    let zero_i8 = ScalarTerm::integer(i8_ty, IntegerValue::Signed(0)).unwrap();
+    let valid_i8 = Proposition::Equal(
+        ScalarTerm::integer_bitwise_xor(i8_ty, signed_sat_sub.clone(), signed_sat_sub).unwrap(),
+        zero_i8,
+    );
+    assert_eq!(establishes(&valid_u8), Ok(true));
+    assert_eq!(establishes(&valid_i8), Ok(true));
+}

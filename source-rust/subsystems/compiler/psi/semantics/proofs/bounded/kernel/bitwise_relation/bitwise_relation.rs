@@ -22,7 +22,7 @@
 // Provenance: unit tests live in `tests.rs`.
 
 use crate::integer_rules::closed_integer::ClosedIntegerEvaluationError;
-use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm};
+use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm, ScalarType};
 
 use ClosedIntegerEvaluationError::ResourceLimitExceeded;
 
@@ -93,8 +93,12 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
     let mut atoms = Vec::new();
     let mut constants: Vec<u64> = Vec::new();
     let mut tape = Vec::new();
-    let left = compile(left, carrier, limbs, &mut atoms, &mut constants, &mut tape)?;
-    let right = compile(right, carrier, limbs, &mut atoms, &mut constants, &mut tape)?;
+    let Some(left) = compile(left, carrier, limbs, &mut atoms, &mut constants, &mut tape)? else {
+        return Ok(false);
+    };
+    let Some(right) = compile(right, carrier, limbs, &mut atoms, &mut constants, &mut tape)? else {
+        return Ok(false);
+    };
     let rows = 1usize
         .checked_shl(atoms.len().try_into().map_err(|_| ResourceLimitExceeded)?)
         .ok_or(ResourceLimitExceeded)?;
@@ -230,6 +234,88 @@ fn limit<'a>(
     Ok(())
 }
 
+fn word_in_carrier_range(term: &ScalarTerm, carrier: IntegerType) -> bool {
+    match term {
+        ScalarTerm::Value { scalar_type, .. } | ScalarTerm::StructuralRead { scalar_type, .. } => {
+            *scalar_type == ScalarType::Integer(carrier)
+        }
+        ScalarTerm::WrappingIntegerAdd { scalar_type, .. }
+        | ScalarTerm::WrappingIntegerSubtract { scalar_type, .. }
+        | ScalarTerm::WrappingIntegerMultiply { scalar_type, .. }
+        | ScalarTerm::SaturatingIntegerAdd { scalar_type, .. }
+        | ScalarTerm::SaturatingIntegerMultiply { scalar_type, .. } => *scalar_type == carrier,
+        ScalarTerm::SaturatingIntegerSubtract { scalar_type, .. } => {
+            *scalar_type == carrier && carrier.sign() == IntegerSign::Signed
+        }
+        ScalarTerm::WrappingIntegerShiftLeft { value_type, .. } => *value_type == carrier,
+        ScalarTerm::IntegerWiden {
+            source_type,
+            target_type,
+            operand,
+        } => {
+            *target_type == carrier
+                && source_type.can_widen_to(*target_type)
+                && word_in_carrier_range(operand, *source_type)
+        }
+        ScalarTerm::IntegerBitwiseNot {
+            scalar_type,
+            operand,
+        } => *scalar_type == carrier && word_in_carrier_range(operand, carrier),
+        ScalarTerm::IntegerBitwiseAnd {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::IntegerBitwiseOr {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::IntegerBitwiseXor {
+            scalar_type,
+            left,
+            right,
+        } => {
+            *scalar_type == carrier
+                && word_in_carrier_range(left, carrier)
+                && word_in_carrier_range(right, carrier)
+        }
+        ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
+            term.integer_big().is_some_and(|(literal_carrier, big)| {
+                literal_carrier == carrier && carrier.to_twos_complement_le_bytes(&big).is_some()
+            })
+        }
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => false,
+    }
+}
+
 fn compile<'a>(
     term: &'a ScalarTerm,
     carrier: IntegerType,
@@ -237,23 +323,60 @@ fn compile<'a>(
     atoms: &mut Vec<&'a ScalarTerm>,
     constants: &mut Vec<u64>,
     tape: &mut Vec<Word>,
-) -> Result<usize, ClosedIntegerEvaluationError> {
+) -> Result<Option<usize>, ClosedIntegerEvaluationError> {
     let word = match term {
-        ScalarTerm::IntegerBitwiseNot { operand, .. } => {
-            Word::Not(compile(operand, carrier, limbs, atoms, constants, tape)?)
+        ScalarTerm::IntegerBitwiseNot {
+            scalar_type,
+            operand,
+        } if *scalar_type == carrier => {
+            let Some(operand) = compile(operand, carrier, limbs, atoms, constants, tape)? else {
+                return Ok(None);
+            };
+            Word::Not(operand)
         }
-        ScalarTerm::IntegerBitwiseAnd { left, right, .. } => Word::And(
-            compile(left, carrier, limbs, atoms, constants, tape)?,
-            compile(right, carrier, limbs, atoms, constants, tape)?,
-        ),
-        ScalarTerm::IntegerBitwiseOr { left, right, .. } => Word::Or(
-            compile(left, carrier, limbs, atoms, constants, tape)?,
-            compile(right, carrier, limbs, atoms, constants, tape)?,
-        ),
-        ScalarTerm::IntegerBitwiseXor { left, right, .. } => Word::Xor(
-            compile(left, carrier, limbs, atoms, constants, tape)?,
-            compile(right, carrier, limbs, atoms, constants, tape)?,
-        ),
+        ScalarTerm::IntegerBitwiseAnd {
+            scalar_type,
+            left,
+            right,
+        } if *scalar_type == carrier => {
+            let Some(left) = compile(left, carrier, limbs, atoms, constants, tape)? else {
+                return Ok(None);
+            };
+            let Some(right) = compile(right, carrier, limbs, atoms, constants, tape)? else {
+                return Ok(None);
+            };
+            Word::And(left, right)
+        }
+        ScalarTerm::IntegerBitwiseOr {
+            scalar_type,
+            left,
+            right,
+        } if *scalar_type == carrier => {
+            let Some(left) = compile(left, carrier, limbs, atoms, constants, tape)? else {
+                return Ok(None);
+            };
+            let Some(right) = compile(right, carrier, limbs, atoms, constants, tape)? else {
+                return Ok(None);
+            };
+            Word::Or(left, right)
+        }
+        ScalarTerm::IntegerBitwiseXor {
+            scalar_type,
+            left,
+            right,
+        } if *scalar_type == carrier => {
+            let Some(left) = compile(left, carrier, limbs, atoms, constants, tape)? else {
+                return Ok(None);
+            };
+            let Some(right) = compile(right, carrier, limbs, atoms, constants, tape)? else {
+                return Ok(None);
+            };
+            Word::Xor(left, right)
+        }
+        ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. } => return Ok(None),
         other @ ScalarTerm::DeclarationApplication { .. }
         | other @ ScalarTerm::Application { .. }
         | other @ ScalarTerm::StructuralRead { .. }
@@ -294,10 +417,13 @@ fn compile<'a>(
         | other @ ScalarTerm::ByteSequencePredicate { .. }
         | other @ ScalarTerm::WideInteger { .. }
         | other @ ScalarTerm::IeeeFloatBits { .. } => match other.integer_big() {
-            Some((_, big)) => {
-                let bytes = carrier
-                    .to_twos_complement_le_bytes(&big)
-                    .ok_or(ResourceLimitExceeded)?;
+            Some((literal_carrier, big)) => {
+                if literal_carrier != carrier {
+                    return Ok(None);
+                }
+                let Some(bytes) = carrier.to_twos_complement_le_bytes(&big) else {
+                    return Ok(None);
+                };
                 let base = constants.len();
                 constants.resize(base + limbs, 0);
                 for (index, chunk) in bytes.chunks(8).enumerate() {
@@ -308,6 +434,9 @@ fn compile<'a>(
                 Word::Constant(base)
             }
             None => {
+                if !word_in_carrier_range(other, carrier) {
+                    return Ok(None);
+                }
                 let index = match atoms.iter().position(|&prior| prior == other) {
                     Some(index) => index,
                     None if atoms.len() < MAXIMUM_EVALUATIONS.ilog2() as usize => {
@@ -323,7 +452,7 @@ fn compile<'a>(
     };
     let index = tape.len();
     tape.push(word);
-    Ok(index)
+    Ok(Some(index))
 }
 
 #[cfg(test)]

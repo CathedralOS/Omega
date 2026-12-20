@@ -166,10 +166,19 @@ pub(crate) fn check(
         let subtrahends = ordered(subtrahends, larger_subtrahend, smaller_subtrahend)
             .ok_or_else(|| invalid.clone())?;
         // Increasing the minuend or decreasing the subtrahend cannot
-        // shrink a clamped difference. Strict operand order matters
-        // only when the larger difference is above the zero plateau.
+        // shrink a clamped difference. When the smaller side is clamped
+        // at zero while the larger side is an unclamped exact difference,
+        // `0 <= larger` holds only when `larger` is a carrier-bounded
+        // value or structural read. Strict operand order matters only
+        // when the larger difference is above the zero plateau.
         match strict_premises {
-            [] if matches!(conclusion, Proposition::LessOrEqual(a, b) if a == smaller && b == larger) =>
+            [] if (!after.saturated
+                || before.saturated
+                || matches!(
+                    larger,
+                    ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+                ))
+                && matches!(conclusion, Proposition::LessOrEqual(a, b) if a == smaller && b == larger) =>
             {
                 return Ok(());
             }

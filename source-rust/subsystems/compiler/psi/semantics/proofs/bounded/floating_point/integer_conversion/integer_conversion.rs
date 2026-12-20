@@ -244,16 +244,18 @@ pub fn check_integer_float_exact(
     };
     let all_values = carrier.width() - u64::from(carrier.is_signed()) <= precision
         && carrier.width() - 1 <= maximum_exponent;
-    let exact = if all_values {
-        true
-    } else if let ScalarTerm::Integer { value, .. } = source {
+    let exact = if let ScalarTerm::Integer { value, .. } = source {
         let magnitude = match value {
             IntegerValue::Signed(value) => value.unsigned_abs(),
             IntegerValue::Unsigned(value) => *value,
         };
         integer_magnitude_exact(magnitude, precision, maximum_exponent)
     } else {
-        false
+        all_values
+            && matches!(
+                source,
+                ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+            )
     };
     exact.then_some(()).ok_or(FloatIntegerError::NotEstablished)
 }
