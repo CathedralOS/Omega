@@ -507,6 +507,106 @@ public machine test_unreceived_call_carrier_classification()
 }
 
 // 9. Call overload selection chooses exact matches, defers anonymous numeric ambiguity, and reports concrete ambiguity.
+public machine test_call_overload_generic_candidates()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap {
+    let formals: [|call_selection|::FormalParamRow; 2] = [
+        |call_selection|::FormalParamRow { type_identity: 32, fixed_nominal_head: 32, .. },
+        |call_selection|::FormalParamRow { type_identity: 64, fixed_nominal_head: 64, .. }
+    ];
+    let arguments: [|call_selection|::CallArgumentRow; 1] = [|call_selection|::CallArgumentRow { inferred_type_identity: 32, fixed_nominal_head: 32,.. }];
+    mutable candidates: [|call_selection|::OverloadCandidateRow; 2] = [
+        |call_selection|::OverloadCandidateRow {
+            kind: |call_selection|::CANDIDATE_KIND_TRAIT_REQUIREMENT,
+            target_symbol: 101,
+            formal_count: 1,
+            type_parameter_count: 1,
+            ..
+        },
+        |call_selection|::OverloadCandidateRow {
+            kind: |call_selection|::CANDIDATE_KIND_ORDINARY_MACHINE,
+            target_symbol: 102,
+            formal_count: 1,
+            formal_start: 1,
+            ..
+        }
+    ];
+    // A fixed nominal head can exclude the sole non-generic alternative.
+    let requirement: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @candidates[..],
+        @formals[..],
+        @arguments[..],
+        0,
+        false,
+        0,
+        true
+    );
+    assert_equal_u32(requirement.status, |call_selection|::OVERLOAD_STATUS_SELECTED);
+    assert_equal_u32(requirement.selected_symbol, 101);
+    candidates[1].formal_start = 0;
+    let competing: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @candidates[..],
+        @formals[..],
+        @arguments[..],
+        0,
+        false,
+        0,
+        true
+    );
+    assert_equal_u32(competing.status, |call_selection|::OVERLOAD_STATUS_UNRESOLVED);
+    assert_equal_u32(competing.selected_symbol, |call_selection|::CALL_SEL_ABSENT);
+
+    candidates[0].kind = |call_selection|::CANDIDATE_KIND_ORDINARY_MACHINE;
+    candidates[1].type_parameter_count = 2;
+    let explicit: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @candidates[..],
+        @formals[..],
+        @arguments[..],
+        0,
+        true,
+        2,
+        false
+    );
+    assert_equal_u32(explicit.status, |call_selection|::OVERLOAD_STATUS_SELECTED);
+    assert_equal_u32(explicit.selected_symbol, 102);
+    candidates[0].type_parameter_count = 2;
+    let ambiguous: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @candidates[..],
+        @formals[..],
+        @arguments[..],
+        0,
+        true,
+        2,
+        false
+    );
+    assert_equal_u32(ambiguous.status, |call_selection|::OVERLOAD_STATUS_AMBIGUOUS_ERROR);
+    candidates[0].formals_depend_on_own_binders = true;
+    let dependent: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @candidates[..],
+        @formals[..],
+        @arguments[..],
+        0,
+        true,
+        2,
+        false
+    );
+    assert_equal_u32(dependent.status, |call_selection|::OVERLOAD_STATUS_UNRESOLVED);
+
+    candidates[0].formals_depend_on_own_binders = false;
+    candidates[0].target_symbol = |call_selection|::CALL_SEL_ABSENT;
+    let invalid: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @candidates[..],
+        @formals[..],
+        @arguments[..],
+        0,
+        true,
+        2,
+        false
+    );
+    assert_equal_u32(invalid.status, |call_selection|::OVERLOAD_STATUS_UNRESOLVED);
+    assert_equal_u32(invalid.selected_symbol, |call_selection|::CALL_SEL_ABSENT);
+}
+
 public machine test_call_overload_selection_and_ambiguity()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap {
