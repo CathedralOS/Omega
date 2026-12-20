@@ -1,0 +1,12 @@
+public data Table [copy] { subject_count: u32; other_count: u32; subjects: [u64; 16]; }
+public machine insert_subjects(captures: @mutable [u64], used: u32, subjects: @[u64]) -> u64
+    requires (used as u64) <= captures.length, subjects.length <= captures.length - (used as u64)
+    requires subjects.length <= 4294967295u64 - (used as u64) { subjects.length }
+public machine capture_bad(table: @mutable Table, subjects: @[u64]) -> u64 {
+    let used: u64 = table.other_count as u64;
+    transition used <= table.subjects.length && subjects.length <= table.subjects.length - used && subjects.length <= 4294967295u64 - used {
+        false -> 0u64,
+        true -> insert_subjects(@mutable table.subjects[..], table.subject_count, subjects)
+    }
+}
+public machine main() -> u8 { 42u8 }

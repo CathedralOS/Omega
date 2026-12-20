@@ -444,7 +444,9 @@ machine OmegaScalarCompiler::prove_slice_term_ceiling(
     }
     machine param_arg(arg: i32) {
         transition arg >= 0 {
-            true -> self.prove_bound(source, state, before, arg, 0, ceiling, guard, truth)
+            true -> (self.prove_bound(source, state, before, arg, 0, ceiling, guard, truth) == 1) ||
+                ((omega_unsigned_width(self.cell_types[98304 + arg]) > 0) &&
+                 (self.prove_word_ceiling(source, state, before, arg, ceiling, 0, guard, truth) == 1))
             _ -> 0
         }
     }

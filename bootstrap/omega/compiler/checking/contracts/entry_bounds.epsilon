@@ -7757,6 +7757,29 @@ machine OmegaScalarCompiler::prove_call_slice_index(
             (((guard >= 0) && (self.guard_proves_expr_le_slice(left, rslot, strict, guard, truth, 0) == 1)) ||
              (self.enclosing_proves_expr_le_slice(state_index, before, left, rslot, strict) == 1)) {
             true -> 1
+            _ -> check_field_snapshot_kind(self.known_slice_length(source, right))
+        }
+    }
+    machine check_field_snapshot_kind(known_len: i32) {
+        transition (known_len >= strict) && (left >= 0) && (left < 65536) {
+            true -> check_field_snapshot_place(known_len)
+            _ -> check_match()
+        }
+    }
+    machine check_field_snapshot_place(known_len: i32) {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::Place -> check_field_snapshot(known_len,
+                self.place_roots[left], self.place_offsets[left], self.place_fields[left])
+            _ -> check_match()
+        }
+    }
+    machine check_field_snapshot(known_len: i32, lroot: i32, loff: i32, lfld: i32) {
+        transition (lroot >= 0) && (loff >= 0) && (lfld >= 0) &&
+            (self.index_plans[left].schema == 0) &&
+            (omega_unsigned_width(self.place_types[left]) > 0) &&
+            (self.prove_local_field_snapshot_ceiling(source, state_index, before,
+                lroot, loff, lfld, known_len - strict, guard, truth) == 1) {
+            true -> 1
             _ -> check_match()
         }
     }
@@ -8826,6 +8849,16 @@ machine OmegaScalarCompiler::prove_call_scalar_bound(
         transition (self.place_offsets[argument] == 0) && (self.place_fields[argument] < 0) &&
             (self.place_indirect[argument] == 0) && (root >= 65536) && (root < 81920) {
             true -> check_decl(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> check_field_snapshot(root, self.place_offsets[argument], self.place_fields[argument])
+        }
+    }
+    machine check_field_snapshot(root: i32, off: i32, field: i32) {
+        transition (min_val <= 0) && (max_val >= 0) && (root >= 0) && (off >= 0) && (field >= 0) &&
+            (self.index_plans[argument].schema == 0) &&
+            (omega_unsigned_width(self.place_types[argument]) > 0) &&
+            (self.prove_local_field_snapshot_ceiling(source, state_index, before,
+                root, off, field, max_val, guard, truth) == 1) {
+            true -> 1
             _ -> 0
         }
     }

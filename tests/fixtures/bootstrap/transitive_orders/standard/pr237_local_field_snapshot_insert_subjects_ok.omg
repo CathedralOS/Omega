@@ -1,0 +1,38 @@
+public data Table [copy] {
+    subject_count: u32;
+    subjects: [u64; 16];
+}
+
+public machine insert_subjects(
+    captures: @mutable [u64],
+    used: u32,
+    subjects: @[u64]
+) -> u64
+    requires (used as u64) <= captures.length, subjects.length <= captures.length - (used as u64)
+    requires subjects.length <= 4294967295u64 - (used as u64) {
+    subjects.length
+}
+
+public machine capture_subjects(table: @mutable Table, subjects: @[u64]) -> u64 {
+    let used: u64 = table.subject_count as u64;
+    transition used <= table.subjects.length && subjects.length <= table.subjects.length - used && subjects.length <= 4294967295u64 - used {
+        false -> 0u64,
+        true -> {
+            let count: u64 = insert_subjects(@mutable table.subjects[..], table.subject_count, subjects);
+            table.subject_count = (used + subjects.length) as u32;
+            count
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable t: Table = Table {
+        subject_count: 2u32,
+        subjects: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let s: [u64; 3] = [10u64, 20u64, 30u64];
+    match capture_subjects(@mutable t, @s[..]) == 3u64 && t.subject_count == 5u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
