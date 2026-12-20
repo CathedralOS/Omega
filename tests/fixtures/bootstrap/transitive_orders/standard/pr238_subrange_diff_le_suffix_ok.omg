@@ -1,0 +1,57 @@
+public data Table [copy] {
+    match_field_count: u32;
+    match_fields: [u64; 16];
+}
+
+public data Pending [copy] {
+    used: u64;
+    items: [u64; 8];
+}
+
+public machine save_subject(table: @mutable Table) -> u32 {
+    1u32
+}
+
+public machine copy_fields(output: @mutable [u64], items: @[u64], index: u64) -> bool
+    requires index <= items.length, items.length <= output.length {
+    true
+}
+
+public machine publish(table: @mutable Table, pending: @mutable Pending, first: u64, tuple: bool) -> bool {
+    let end: u64 = pending.used;
+    let base: u32 = table.match_field_count;
+    let used: u64 = base as u64;
+    transition first <= end && end <= pending.items.length && used <= table.match_fields.length && end - first <= table.match_fields.length - used
+            && end - first <= 4294967295u64 - used {
+        false -> false,
+        true -> {
+            let saved: u32 = match tuple {
+                true -> 0u32,
+                false -> save_subject(table)
+            };
+            transition (tuple || saved != 0u32) && copy_fields(@mutable table.match_fields[used..], @pending.items[first..end], 0u64) {
+                false -> false,
+                true -> {
+                    table.match_field_count = (used + (end - first)) as u32;
+                    pending.used = first;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable t: Table = Table {
+        match_field_count: 3u32,
+        match_fields: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    mutable p: Pending = Pending {
+        used: 5u64,
+        items: [1u64, 2u64, 3u64, 4u64, 5u64, 0u64, 0u64, 0u64]
+    };
+    match publish(@mutable t, @mutable p, 2u64, false) && t.match_field_count == 6u32 && p.used == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

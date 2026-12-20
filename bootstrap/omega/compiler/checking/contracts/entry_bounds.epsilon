@@ -11452,6 +11452,197 @@ machine OmegaScalarCompiler::subrange_suffix_matches_len(
     }
 }
 
+// Prove `(l_end - l_start) <=/< (rsub_backing_len - rsub.start)` from the active
+// guard, operand facts, or dominating enclosing match edges while verifying every
+// operand and dynamic backing descriptor length is unchanged since the edge.
+machine OmegaScalarCompiler::prove_diff_le_suffix_subrange(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    l_end: i32, l_start: i32, rsub: OmegaSliceSubrange,
+    strict: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (guard >= 0) &&
+        (self.guard_diff_le_suffix(source, l_end, l_start, rsub, strict, guard, truth, 8) == 1) {
+        true -> 1
+        _ -> check_active()
+    }
+    machine check_active() {
+        transition (guard >= 0) && (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
+            true -> next_fact(self.operand_fact_count)
+            _ -> stmt_start()
+        }
+    }
+    machine next_fact(idx: i32) {
+        transition idx > self.first_operand_fact {
+            true -> check_fact(idx - 1, self.operand_facts[idx - 1])
+            _ -> stmt_start()
+        }
+    }
+    machine check_fact(idx: i32, frow: OmegaBranchFact) {
+        transition (frow.condition >= 0) &&
+            (self.guard_diff_le_suffix(source, l_end, l_start, rsub, strict, frow.condition, frow.truth, 8) == 1) {
+            true -> 1
+            _ -> next_fact(idx)
+        }
+    }
+    machine stmt_start() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> next_edge(body.first_statement, self.enclosing_match_edges[body.first_statement + before], 12)
+            _ -> 0
+        }
+    }
+    machine next_edge(base: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge > 0) {
+            true -> check_edge(base, edge - 1, 1, rem - 1)
+            _ -> neg_edge(base, edge, rem)
+        }
+    }
+    machine neg_edge(base: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge < 0) {
+            true -> check_edge(base, -1 - edge, 0, rem - 1)
+            _ -> 0
+        }
+    }
+    machine check_edge(base: i32, test: i32, ctruth: i32, rem: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.rhs_stable_since(state_index, test - base, before, l_end) == 1) &&
+            (self.rhs_stable_since(state_index, test - base, before, l_start) == 1) &&
+            (self.rhs_stable_since(state_index, test - base, before, rsub.start) == 1) &&
+            (self.subrange_backing_stable_since(state_index, test - base, before, rsub.backing) == 1) &&
+            (self.guard_diff_le_suffix(source, l_end, l_start, rsub, strict, cond, ctruth, 8) == 1) {
+            true -> 1
+            _ -> next_edge(base, self.enclosing_match_edges[test], rem)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::subrange_backing_stable_since(
+    @mutable self, state_index: i32, start_stmt: i32, before: i32, backing: OmegaSliceBacking
+) -> i32 {
+    transition backing {
+        OmegaSliceBacking::Descriptor{slot} ->
+            self.place_unchanged_between(state_index, start_stmt, before, slot, 8, 8)
+        OmegaSliceBacking::Array{place, extent} -> 1
+        OmegaSliceBacking::Constant{image, extent} -> 1
+    }
+}
+
+machine OmegaScalarCompiler::guard_diff_le_suffix(
+    @mutable self, source: @[u8],
+    l_end: i32, l_start: i32, rsub: OmegaSliceSubrange,
+    strict: i32, expr: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (expr >= 0) && (expr < 65536) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::LogicalNot ->
+                self.guard_diff_le_suffix(source, l_end, l_start, rsub, strict,
+                    self.value_payloads[expr], 1 - truth, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary ->
+                bop(self.parser.binary_expressions[self.value_payloads[expr]])
+            _ -> 0
+        }
+    }
+    machine bop(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conj(row)
+            OmegaBinaryOperatorKind::Or -> disj(row)
+            _ -> ucmp(row)
+        }
+    }
+    machine conj(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> either(row.left, row.right, 1)
+            _ -> 0
+        }
+    }
+    machine disj(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 0 {
+            true -> either(row.left, row.right, 0)
+            _ -> 0
+        }
+    }
+    machine either(a: i32, b: i32, want: i32) {
+        transition self.guard_diff_le_suffix(source, l_end, l_start, rsub, strict, a, want, depth - 1) {
+            1 -> 1
+            _ -> self.guard_diff_le_suffix(source, l_end, l_start, rsub, strict, b, want, depth - 1)
+        }
+    }
+    machine ucmp(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> ucmp_pos(row)
+            _ -> ucmp_neg(row)
+        }
+    }
+    machine ucmp_pos(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> check_pair(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> check_pair(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> check_pair(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::Greater -> check_pair(row.right, row.left, 1)
+            _ -> 0
+        }
+    }
+    machine ucmp_neg(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Greater -> check_pair(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> check_pair(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::Less -> check_pair(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::LessEqual -> check_pair(row.right, row.left, 1)
+            _ -> 0
+        }
+    }
+    machine check_pair(lhs: i32, rhs: i32, has_strict: i32) {
+        transition has_strict >= strict {
+            true -> match_lhs(self.immutable_value_source(lhs), self.immutable_value_source(rhs))
+            _ -> 0
+        }
+    }
+    machine match_lhs(lsrc: i32, rsrc: i32) {
+        transition (lsrc >= 0) && (lsrc < 65536) && (rsrc >= 0) && (rsrc < 65536) &&
+            (self.expr_is_scalar_diff(lsrc, l_end, l_start) == 1) {
+            true -> match_rhs_kind(rsrc)
+            _ -> 0
+        }
+    }
+    machine match_rhs_kind(rsrc: i32) {
+        transition self.value_kinds[rsrc] {
+            OmegaCheckedValueKind::ExactSubtraction ->
+                match_rhs_sub(self.parser.binary_expressions[self.value_payloads[rsrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic ->
+                match_rhs_word(self.parser.binary_expressions[self.parser.expressions[rsrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic ->
+                match_rhs_word(self.parser.binary_expressions[self.parser.expressions[rsrc].payload0])
+            _ -> 0
+        }
+    }
+    machine match_rhs_word(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Subtract -> match_rhs_sub(brow)
+            _ -> 0
+        }
+    }
+    machine match_rhs_sub(brow: OmegaBinaryExpressionSyntax) {
+        transition self.same_scalar_expr(brow.right, rsub.start) == 1 {
+            true -> match_backing(brow.left, rsub.backing)
+            _ -> 0
+        }
+    }
+    machine match_backing(limit_expr: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> self.slice_length_operand(limit_expr, slot)
+            OmegaSliceBacking::Array{place, extent} ->
+                (extent >= 0) && (self.slice_range_known_bound(source, limit_expr) == extent)
+            OmegaSliceBacking::Constant{image, extent} ->
+                (extent >= 0) && (self.slice_range_known_bound(source, limit_expr) == extent)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::prove_subrange_pair_length_order(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     lsub: OmegaSliceSubrange, r_expr: i32, raw_right: i32,
@@ -11496,6 +11687,15 @@ machine OmegaScalarCompiler::prove_subrange_pair_length_order(
     machine check_rsuffix_matches_llen(rsub: OmegaSliceSubrange, llen: i32) {
         transition (strict == 0) && (llen >= 0) && (rsub.start >= 0) && (rsub.end < 0) &&
             (self.subrange_suffix_matches_len(source, rsub, llen) == 1) {
+            true -> 1
+            _ -> check_diff_le_suffix(rsub)
+        }
+    }
+    machine check_diff_le_suffix(rsub: OmegaSliceSubrange) {
+        transition (strict <= 1) && (lsub.start >= 0) && (lsub.end >= 0) &&
+            (rsub.start >= 0) && (rsub.end < 0) &&
+            (self.prove_diff_le_suffix_subrange(source, state_index, before,
+                lsub.end, lsub.start, rsub, strict, guard, truth) == 1) {
             true -> 1
             _ -> check_known_right(self.known_slice_length(source, raw_right))
         }

@@ -1877,3 +1877,8 @@ pr237_local_field_snapshot_insert_subjects_ok	exit	42
 pr237_local_field_snapshot_clobbered_bad	refuse	2	0	insert_subjects(@mutable table.subjects[..], table.subject_count, subjects)
 pr237_local_field_snapshot_wrong_field_bad	refuse	2	0	insert_subjects(@mutable table.subjects[..], table.subject_count, subjects)
 pr237_local_field_snapshot_missing_cap_bad	refuse	2	0	insert_subjects(caps, table.subject_count, subjects)
+pr238_subrange_diff_le_suffix_ok	exit	42
+pr238_subrange_diff_le_suffix_missing_guard_bad	refuse	2	0	copy_fields(@mutable table.match_fields[used..], @pending.items[first..end], 0u64)
+pr238_subrange_diff_le_suffix_wrong_start_bad	refuse	2	0	copy_fields(@mutable table.match_fields[used..], @pending.items[first..end], 0u64)
+pr238_subrange_diff_le_suffix_wrong_used_bad	refuse	2	0	copy_fields(@mutable table.match_fields[used..], @pending.items[first..end], 0u64)
+pr238_subrange_diff_le_suffix_gt_bad	refuse	2	0	copy_fields(@mutable table.match_fields[used..], @pending.items[first..end], 0u64)
