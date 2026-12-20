@@ -45,6 +45,19 @@ machine symbol(
 public machine test_selected_layout_declaration()
     satisfies SelectedLayoutTests::run
     crashes? Trap {
+    declaration(false)
+}
+
+public machine test_packed_boolean_declaration()
+    satisfies SelectedLayoutTests::run
+    crashes? Trap {
+    declaration(true)
+}
+
+machine declaration(
+    packed: bool
+)
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
     mutable program: |ir|::LoweredProgram;
@@ -65,10 +78,14 @@ public machine test_selected_layout_declaration()
     check(record > 0 && (record as u64) <= map.ids.length);
     resolved.multiplicity[(owner - 1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
     typed.sym_types[(byte - 1) as u64] = |types|::TYPE_U8;
-    typed.sym_types[(flag - 1) as u64] = |types|::TYPE_BOOL;
+    let boolean: u32 = match packed {
+        true -> |types|::intern_boolean(@mutable typed.pool, 1),
+        false -> |types|::TYPE_BOOL
+    };
+    typed.sym_types[(flag - 1) as u64] = boolean;
     program.records[(owner - 1) as u64] = |ir|::SourceRecord::Fields { first: 0, count: 2 };
     program.fields[0] = |ir|::SourceField { symbol: byte, type_id: |types|::TYPE_U8, .. };
-    program.fields[1] = |ir|::SourceField { symbol: flag, type_id: |types|::TYPE_BOOL, .. };
+    program.fields[1] = |ir|::SourceField { symbol: flag, type_id: boolean, .. };
     program.field_count = 2;
     let app: |plans|::Application = |plans|::Application {
         record_type: record,
@@ -138,6 +155,41 @@ public machine test_selected_layout_declaration()
         width: 1
     };
     program.record_plans.placements[1] = |plans|::Placement::Direct { byte_offset: 0 };
+    // Only the second target is malformed. It must not borrow a
+    // successful placement from the first target or the semantic schema.
+    match packed {
+        false -> {},
+        true -> {
+            check(|storage|::declare(@resolved, @typed, @program, schema, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+            program.record_plans.entries[1].first_field = 2;
+            program.record_plans.field_count = 4;
+            program.record_plans.fields[2] = program.record_plans.fields[0];
+            program.record_plans.fields[3] = program.record_plans.fields[1];
+            program.record_plans.declaration_order[2] = 1;
+            program.record_plans.declaration_order[3] = 0;
+            program.record_plans.fields[2].first_placement = 2;
+            program.record_plans.placement_count = 3;
+            program.record_plans.placements[2] = |plans|::Placement::Direct { byte_offset: 1 };
+            check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+            program.record_plans.placements[2] = |plans|::Placement::Bits {
+                container: 1,
+                container_width: 8,
+                destination_lsb: 0,
+                source_lsb: 0,
+                width: 2
+            };
+            check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+            program.record_plans.placements[2] = |plans|::Placement::Bits {
+                container: 4,
+                container_width: 8,
+                destination_lsb: 7,
+                source_lsb: 0,
+                width: 1
+            };
+            check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+            program.record_plans.placements[2] = program.record_plans.placements[0];
+        }
+    };
     // A cold lookup has to declare the schema first. Even if the last
     // target runs out of fragment slots, the completed schema stays usable.
     let limit: u64 = input.layouts.fragments.length -| 1;
@@ -145,7 +197,28 @@ public machine test_selected_layout_declaration()
     check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Full);
     check(input.layouts.fragment_count == limit && input.structural_type_count == 1 && input.layouts.retired_count == 0);
     input.layouts.fragment_count = 0;
-    check(|storage|::declare(@resolved, @typed, @program, schema, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    let ordinary: |storage|::Declaration = |storage|::declare(@resolved, @typed, @program, schema, false, @mutable map, @mutable input);
+    check(
+        match packed {
+            true -> ordinary in |storage|::Declaration::Unsupported,
+            false -> ordinary in |storage|::Declaration::Ready
+        }
+    );
+    // Cached schema identity alone does not prove another placement.
+    match packed {
+        false -> {},
+        true -> {
+            program.record_plans.placements[2] = |plans|::Placement::Bits {
+                container: 1,
+                container_width: 8,
+                destination_lsb: 7,
+                source_lsb: 1,
+                width: 1
+            };
+            check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+            program.record_plans.placements[2] = program.record_plans.placements[0];
+        }
+    };
     let baseline: u64 = input.name_len;
     program.record_plans.entries[1].target.name = later;
     check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
@@ -165,6 +238,15 @@ public machine test_selected_layout_declaration()
     check(input.layouts.fragment_count == 2 && input.layouts.fragments[1].container_byte_offset == 1 && input.layouts.fragments[1].destination_lsb == 7);
     check(|storage|::declare(@resolved, @typed, @program, record, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
     check(input.structural_type_count == 2 && input.layouts.count == 1);
+    match packed {
+        false -> {},
+        true -> {
+            check(schema > 0 && (schema as u64) <= map.ids.length && map.ids[(schema - 1) as u64] == 0);
+            check(|storage|::declare(@resolved, @typed, @program, schema, true, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+            check(|storage|::declare(@resolved, @typed, @program, boolean, true, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+            check(input.structural_type_count == 2);
+        }
+    };
     round_trip(@mutable input);
 }
 
