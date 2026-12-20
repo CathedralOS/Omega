@@ -14,7 +14,7 @@ use target::Architecture;
 
 use crate::relocations::{
     architecture_name, kind_architecture, patch_aarch64_add_page_offset, patch_aarch64_adrp,
-    patch_aarch64_branch26,
+    patch_aarch64_branch26, relocation_field_geometry,
 };
 use crate::{
     FinalImage, FinalImageLayout, FinalImageSection, ImageBytes, final_image_imports_symbol,
@@ -207,14 +207,19 @@ impl OutputBuffer {
     #[inline]
     pub fn write_zeros(&mut self, count: usize) {
         if count > 0 {
-            self.bytes.resize(self.bytes.len() + count, 0);
+            let new_len = self
+                .bytes
+                .len()
+                .checked_add(count)
+                .expect("OutputBuffer::write_zeros length overflow");
+            self.bytes.resize(new_len, 0);
         }
     }
 
     /// Zero-pad the stream up to `target_offset` (no-op if already at `target_offset`).
     #[inline]
     pub fn pad_to(&mut self, target_offset: usize) {
-        debug_assert!(
+        assert!(
             target_offset >= self.bytes.len(),
             "OutputBuffer::pad_to target {target_offset} precedes current len {}",
             self.bytes.len()
@@ -365,7 +370,7 @@ impl OutputBuffer {
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
             }
 
-            let (section, section_file_offset) = match relocation.kind {
+            let (section, section_file_offset, section_len, section_name) = match relocation.kind {
                 RelocationKind::Aarch64Page21
                 | RelocationKind::Aarch64PageOffset12
                 | RelocationKind::Aarch64Branch26 => {
@@ -378,11 +383,26 @@ impl OutputBuffer {
                             diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                         ));
                     }
-                    (FixupSection::Text, text_file_offset)
+                    (
+                        FixupSection::Text,
+                        text_file_offset,
+                        image.memory.text.len(),
+                        ".text",
+                    )
                 }
                 RelocationKind::Absolute64 => match relocation.section {
-                    FinalImageSection::Text => (FixupSection::Text, text_file_offset),
-                    FinalImageSection::Data => (FixupSection::Data, data_file_offset),
+                    FinalImageSection::Text => (
+                        FixupSection::Text,
+                        text_file_offset,
+                        image.memory.text.len(),
+                        ".text",
+                    ),
+                    FinalImageSection::Data => (
+                        FixupSection::Data,
+                        data_file_offset,
+                        image.memory.data.len(),
+                        ".data",
+                    ),
                     section @ (FinalImageSection::Bss | FinalImageSection::None) => {
                         return Err(Diagnostic::error(format!(
                             "{output_name} {isa} absolute relocation targets non-materialized section {section:?}"
@@ -402,8 +422,18 @@ impl OutputBuffer {
                         ));
                     }
                     match relocation.section {
-                        FinalImageSection::Text => (FixupSection::Text, text_file_offset),
-                        FinalImageSection::Data => (FixupSection::Data, data_file_offset),
+                        FinalImageSection::Text => (
+                            FixupSection::Text,
+                            text_file_offset,
+                            image.memory.text.len(),
+                            ".text",
+                        ),
+                        FinalImageSection::Data => (
+                            FixupSection::Data,
+                            data_file_offset,
+                            image.memory.data.len(),
+                            ".data",
+                        ),
                         section @ (FinalImageSection::Bss | FinalImageSection::None) => {
                             return Err(Diagnostic::error(format!(
                                 "{output_name} {isa} relative relocation targets non-materialized section {section:?}"
@@ -415,6 +445,19 @@ impl OutputBuffer {
                     }
                 }
             };
+
+            let patch_width = relocation_field_geometry(relocation.kind).byte_width;
+            if relocation
+                .offset
+                .checked_add(patch_width)
+                .is_none_or(|end| end > section_len)
+            {
+                return Err(Diagnostic::error(format!(
+                    "{output_name} {isa} relocation at {section_name} offset {}+{patch_width} exceeds section length {section_len}",
+                    relocation.offset
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            }
 
             let patch_offset_usize = section_file_offset
                 .checked_add(relocation.offset)
@@ -912,6 +955,128 @@ mod tests {
         assert!(
             out_of_bounds
                 .apply_fixups(Architecture::X86_64, [0, 0, 0], [0, 0, 0], "test")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn record_final_image_relocations_rejects_cross_section_and_straddling_offsets() {
+        let layout = FinalImageLayout {
+            text_address: 0x40_1000,
+            data_address: 0x40_2000,
+            bss_address: 0x40_3000,
+        };
+        let make_image = |text_len: usize, data_len: usize, section, offset, kind, byte_width| {
+            let mut image = FinalImage::with_capacity(
+                NativeTarget::linux_x64(),
+                FinalImageMemory {
+                    text: vec![0x90; text_len],
+                    data: vec![0xaa; data_len],
+                    bss_size: 0,
+                    bss_alignment: 8,
+                },
+                Handle::invalid(),
+                1,
+                0,
+                1,
+            );
+            let target_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
+                name: "target".to_owned(),
+                section: FinalImageSection::Text,
+                offset: 0,
+                size: 4,
+                kind: SymbolKind::Function,
+            });
+            image
+                .relocation_table
+                .relocations
+                .insert(FinalImageRelocation {
+                    section,
+                    offset,
+                    byte_width,
+                    symbol_handle: target_symbol,
+                    addend: 0,
+                    kind,
+                });
+            image
+        };
+
+        // Positive: exact end-aligned relocations in .text (offset 4, width 4) and .data (offset 0, width 8) succeed.
+        let valid_text = make_image(
+            8,
+            8,
+            FinalImageSection::Text,
+            4,
+            RelocationKind::X86_64Relative32,
+            4,
+        );
+        let mut buffer = OutputBuffer::with_exact_capacity(16);
+        buffer.write_bytes(&valid_text.memory.text);
+        buffer.write_bytes(&valid_text.memory.data);
+        buffer
+            .record_final_image_relocations(&valid_text, &layout, 0, 8, "valid")
+            .expect("in-bounds end-aligned .text relocation must succeed");
+        buffer
+            .apply_fixups(
+                Architecture::X86_64,
+                [0, 0, 8],
+                [0, layout.text_address, layout.data_address],
+                "valid",
+            )
+            .expect("apply valid fixup");
+        assert_eq!(&buffer.as_bytes()[8..16], &[0xaa; 8]);
+
+        // Negative: .text relocation straddling into adjacent .data bytes must fail closed.
+        let straddling_text = make_image(
+            8,
+            8,
+            FinalImageSection::Text,
+            6,
+            RelocationKind::X86_64Relative32,
+            4,
+        );
+        let mut buffer = OutputBuffer::with_exact_capacity(16);
+        buffer.write_bytes(&straddling_text.memory.text);
+        buffer.write_bytes(&straddling_text.memory.data);
+        assert!(
+            buffer
+                .record_final_image_relocations(&straddling_text, &layout, 0, 8, "straddle")
+                .is_err()
+        );
+        assert_eq!(&buffer.as_bytes()[8..16], &[0xaa; 8]);
+
+        // Negative: .text relocation starting past .text inside .data must fail closed.
+        let spillover_text = make_image(
+            8,
+            8,
+            FinalImageSection::Text,
+            8,
+            RelocationKind::X86_64Relative32,
+            4,
+        );
+        let mut buffer = OutputBuffer::with_exact_capacity(16);
+        buffer.write_bytes(&spillover_text.memory.text);
+        buffer.write_bytes(&spillover_text.memory.data);
+        assert!(
+            buffer
+                .record_final_image_relocations(&spillover_text, &layout, 0, 8, "spillover")
+                .is_err()
+        );
+
+        // Negative: .data relocation when .data is empty must fail closed even if container bytes follow.
+        let empty_data = make_image(
+            8,
+            0,
+            FinalImageSection::Data,
+            0,
+            RelocationKind::Absolute64,
+            8,
+        );
+        let mut buffer = OutputBuffer::with_exact_capacity(16);
+        buffer.write_zeros(16);
+        assert!(
+            buffer
+                .record_final_image_relocations(&empty_data, &layout, 0, 8, "empty-data")
                 .is_err()
         );
     }
