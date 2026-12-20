@@ -2232,6 +2232,7 @@ pub(super) fn owned_analysis<'a>(
         lent_window_roots: Vec::new(),
         borrowed_headers: Vec::new(),
         roots: vec![Some(Root {
+            lexical_cleanup: false,
             structural_type: StructuralTypeId::new(1).unwrap(),
             owned: true,
             affine: true,
@@ -2397,7 +2398,7 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
         None,
         id(1),
         &mut analysis.dispositions,
-        &mut vec![false; declarations.len()],
+        &mut vec![permissions::DispositionState::default(); declarations.len()],
     )
     .unwrap();
     let mut partitioned = Region::new(true);
@@ -2432,7 +2433,7 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
         None,
         id(1),
         &mut analysis.dispositions,
-        &mut vec![false; declarations.len()],
+        &mut vec![permissions::DispositionState::default(); declarations.len()],
     )
     .unwrap();
     assert!(
@@ -4002,7 +4003,7 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
             None,
             id(1),
             &mut vec![None; types.len()],
-            &mut vec![false; types.len()],
+            &mut vec![permissions::DispositionState::default(); types.len()],
         )
         .unwrap(),
     )];
@@ -4021,7 +4022,7 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
             None,
             id(1),
             &mut vec![None; types.len()],
-            &mut vec![false; types.len()],
+            &mut vec![permissions::DispositionState::default(); types.len()],
         )
         .unwrap(),
     )];
@@ -4049,7 +4050,7 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
             None,
             id(1),
             &mut vec![None; types.len()],
-            &mut vec![false; types.len()],
+            &mut vec![permissions::DispositionState::default(); types.len()],
         )
         .unwrap(),
     )];
@@ -4083,7 +4084,7 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
             None,
             id(1),
             &mut vec![None; types.len()],
-            &mut vec![false; types.len()],
+            &mut vec![permissions::DispositionState::default(); types.len()],
         )
         .unwrap(),
     )];

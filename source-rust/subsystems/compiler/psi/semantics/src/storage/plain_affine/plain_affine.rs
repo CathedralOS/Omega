@@ -430,6 +430,7 @@ enum Decomposition {
 
 #[derive(Debug, Clone)]
 struct Root {
+    lexical_cleanup: bool,
     structural_type: StructuralTypeId,
     owned: bool,
     /// Tracked in availability walks (even for copyable reference-bearing types).

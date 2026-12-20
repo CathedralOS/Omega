@@ -408,6 +408,7 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
         super::attach_side_table_provider_selections(
             &mut elaboration,
             &[super::SideTableProviderSelectionInput {
+                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
                 target_name: "linux_x86_64",
                 schema_name: "Port",
                 schema_application: None,
@@ -521,6 +522,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
         &mut elaboration,
         &[
             super::SideTableProviderSelectionInput {
+                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
                 target_name: "windows_x86_64",
                 schema_name: "LocalEntry",
                 schema_application: None,
@@ -537,6 +539,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
                 methods: &methods,
             },
             super::SideTableProviderSelectionInput {
+                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
                 target_name: "",
                 schema_name: "LocalEntry",
                 schema_application: None,
@@ -7623,6 +7626,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
         super::attach_side_table_provider_selections(
             &mut elaboration,
             &[super::SideTableProviderSelectionInput {
+                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
                 target_name: "windows_x86_64",
                 schema_name: "SelectedObserveTarget",
                 schema_application: None,
@@ -9469,6 +9473,7 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
     super::attach_side_table_provider_selections(
         &mut elaboration,
         &[super::SideTableProviderSelectionInput {
+            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
             target_name: "macos_x86_64",
             schema_name: "WindowSurface",
             schema_application: None,

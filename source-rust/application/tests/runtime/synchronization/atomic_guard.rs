@@ -59,3 +59,11 @@ fn cleaning_up_another_lock_does_not_release_the_held_flag() {
     );
     assert_deadlock(&source);
 }
+
+#[test]
+fn unread_guards_hold_locks_until_reverse_order_scope_exit() {
+    let source =
+        include_str!("../../../../../tests/fixtures/synchronization/run/lexical_guard/main.omg");
+    program::assert_silent_return(source);
+    assert_deadlock(&source.replace("expect(first.held.load(Receive), 1);", "acquire(first);"));
+}

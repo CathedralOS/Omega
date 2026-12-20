@@ -866,6 +866,7 @@ pub fn compile_adapted_cohort(
                     continue;
                 }
                 prepared_provider_selections.push(PreparedProviderSelection {
+                    composition_mode: selection.composition_mode,
                     selected: true,
                     exported: false,
                     target_name: target_name.to_owned(),

@@ -902,6 +902,15 @@ impl Lowering<'_> {
                         }
                     }
                 };
+                if let Bound::Record(home) = bound
+                    && let Some(ValueType::Record(record, _, _)) = value.result
+                    && self
+                        .structural_types
+                        .get((record.get() - 1) as usize)
+                        .is_some_and(|declaration| !declaration.no_code_affine_cleanup)
+                {
+                    self.lexical_homes.push(home);
+                }
                 *self.slot_mut(*slot)? = Some(bound);
                 Ok(Reached::Value(()))
             }
@@ -1273,7 +1282,9 @@ impl Lowering<'_> {
                 arrivals
                     .temporaries
                     .extend(temporaries.iter().map(|&home| (home, value.source)));
+                let outer_homes = lowering.lexical_homes.len();
                 let result = lowering.arm(value, arrivals);
+                lowering.lexical_homes.truncate(outer_homes);
                 arrivals.temporaries.truncate(outer);
                 result
             },
@@ -1772,6 +1783,15 @@ impl Lowering<'_> {
         }
         match self.expression(value)? {
             Reached::Value(value) => {
+                // A join with only one returning arm has no second frontier to
+                // remove arm locals. Mark their exit after capturing the result.
+                let first_local = self
+                    .lexical_homes
+                    .partition_point(|home| home.get() <= arrivals.outer_roots as u64);
+                if first_local < self.lexical_homes.len() {
+                    let homes = self.lexical_homes[first_local..].to_vec();
+                    self.retire_homes(&homes, SourceOrigin::Unpositioned(Unpositioned::MatchJoin))?;
+                }
                 // Retire temporary match subjects from innermost to outermost
                 // before jumping to the join block.
                 for &(home, source) in arrivals.temporaries.iter().rev() {

@@ -564,6 +564,7 @@ impl SideTableBuildInterval {
                         && row.conformance_symbol_id == conf_sym
                 }) {
                     prepared_provider_selections.push(PreparedProviderSelection {
+                        composition_mode: selection.composition_mode,
                         target_name: interpreter_target.to_owned(),
                         schema_name,
                         schema_application: None,

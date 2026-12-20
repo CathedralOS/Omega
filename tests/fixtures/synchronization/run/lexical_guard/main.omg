@@ -1,0 +1,48 @@
+data Lock { held: AtomicU32; }
+data Trace { value: AtomicU32; }
+data Guard<'storage> dropped by release { lock: @'storage Lock; trace: @'storage Trace; digit: u32; }
+data Wrapper<'storage> { guard: Guard<'storage>; }
+
+machine acquire(lock: @Lock) terminates? {
+    let prior: u32 = lock.held.swap(1, ReceivePublish);
+    transition prior == 1 { true -> acquire(lock), _ -> acquired() }
+    machine acquired() {}
+}
+
+machine release<'storage>(guard: Guard<'storage>) {
+    let { lock, trace, digit } = move guard;
+    let prior: u32 = trace.value.load(Receive);
+    trace.value.store(prior *% 10 +% digit, Publish);
+    lock.held.store(0, Publish);
+}
+
+machine hold<'storage>(lock: @'storage Lock, trace: @'storage Trace, digit: u32) -> Guard<'storage> terminates? {
+    acquire(lock);
+    Guard { lock: lock, trace: trace, digit: digit }
+}
+
+machine expect(actual: u32, wanted: u32) crashes? Trap {
+    transition actual == wanted { true -> done(), _ -> failed() }
+    machine done() {}
+    machine failed() crashes Trap { crash Trap; }
+}
+
+machine critical(first: @Lock, second: @Lock, trace: @Trace) terminates? crashes? Trap {
+    match true { true -> {
+        let outer: Wrapper = Wrapper { guard: hold(first, trace, 1) };
+        let inner: Guard = hold(second, trace, 2);
+        expect(first.held.load(Receive), 1);
+        expect(second.held.load(Receive), 1);
+    }, _ -> { crash Trap; } };
+    expect(trace.value.load(Receive), 21);
+}
+
+machine main() terminates? crashes? Trap {
+    mutable first: Lock;
+    mutable second: Lock;
+    mutable trace: Trace;
+    critical(@first, @second, @trace);
+    expect(trace.value.load(Receive), 21);
+    acquire(@first);
+    acquire(@second);
+}

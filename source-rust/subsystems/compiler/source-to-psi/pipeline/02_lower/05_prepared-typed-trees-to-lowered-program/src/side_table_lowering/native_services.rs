@@ -1404,7 +1404,7 @@ pub fn attach_native_services(
         }
         let registrar_callbacks = roots.native_callbacks_for_registrar(boundary_id);
         for callback in &registrar_callbacks {
-            ensure_inbound_callback_calling_abi(
+            ensure_default_calling_abi(
                 module,
                 &mut identities,
                 callback.inbound_boundary,
@@ -1770,18 +1770,18 @@ pub fn attach_native_services(
     Ok(elaboration)
 }
 
-fn ensure_inbound_callback_calling_abi(
+pub(super) fn ensure_default_calling_abi(
     module: &mut terminal_psi::TerminalModule,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
-    inbound_boundary: semantic_vocabulary::BoundaryMachineId,
-    inbound_owner_name: &str,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    owner_name: &str,
     updated_calling: &mut bool,
 ) -> Result<(), &'static str> {
     if module
         .interfaces
         .calling_signatures
         .iter()
-        .any(|row| row.boundary == inbound_boundary)
+        .any(|row| row.boundary == boundary)
     {
         return Ok(());
     }
@@ -1789,17 +1789,17 @@ fn ensure_inbound_callback_calling_abi(
         .interfaces
         .boundary_machines
         .iter()
-        .find(|row| row.id == inbound_boundary)
-        .ok_or("native callback lost its inbound boundary")?;
+        .find(|row| row.id == boundary)
+        .ok_or("default calling convention lost its boundary")?;
     let requirement_text = identities
         .text(boundary_row.identity)
         .filter(|text| !text.is_empty())
-        .ok_or("native callback lost its requirement identity")?
+        .ok_or("default calling convention lost its requirement identity")?
         .to_owned();
     let boundary_snapshot = boundary_row.clone();
     let abi_id = semantic_vocabulary::CallingSignatureId::for_application(
         &requirement_text,
-        inbound_owner_name,
+        owner_name,
         std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
     );
     if !module
@@ -1811,7 +1811,7 @@ fn ensure_inbound_callback_calling_abi(
         let storage =
             build_calling_abi_storage_from_boundary(module, identities, &boundary_snapshot)?;
         let requirement_identity = identities.intern(&requirement_text);
-        let declaring_application = identities.intern(inbound_owner_name);
+        let declaring_application = identities.intern(owner_name);
         module
             .interfaces
             .calling_abi_signatures
@@ -1832,7 +1832,7 @@ fn ensure_inbound_callback_calling_abi(
         .interfaces
         .calling_signatures
         .push(terminal_psi::CallingSignatureDeclaration {
-            boundary: inbound_boundary,
+            boundary,
             application: Ok(abi_id),
         });
     *updated_calling = true;

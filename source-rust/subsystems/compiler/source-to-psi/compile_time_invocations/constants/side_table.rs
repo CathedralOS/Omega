@@ -652,6 +652,7 @@ fn collect_constant_provider_plan(
             provider_conformance_symbols.push((conf_symbol, true));
         }
         prepared_provider_selections.push(PreparedProviderSelection {
+            composition_mode: chosen.composition_mode,
             target_name: anchor_target.to_owned(),
             schema_name: lookup.trait_name.clone(),
             schema_application: None,

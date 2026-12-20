@@ -20,7 +20,14 @@ fn independent_guards_use_the_callers_resource_identity() {
         .replace("::ObservedWait>", "::GuardedPair>");
     let supplier = read("independent_guard_order/supplier/main.omg");
     let caller = read("independent_guard_order/application/main.omg");
-    let early = supplier.replace("let retained: Guard = move outer;", "");
+    let early = supplier.replace(
+        "    let inner: Guard",
+        "    unlock(move outer);\n    let inner: Guard",
+    );
+    let moved = supplier.replace(
+        "    let inner: Guard",
+        "    let retained: Guard = move outer;\n    let inner: Guard",
+    );
     let reacquire = early.replace("hold(second, second)", "hold(first, first)");
     let sibling = reacquire.replacen("hold(first, first)", "hold(first, second)", 1);
     let mark_before_acquiring = |value| {
@@ -49,6 +56,7 @@ fn independent_guards_use_the_callers_resource_identity() {
             true,
         ),
         ("same", &supplier, "@first", true),
+        ("moved guard still holds lock", &moved, "@first", true),
         ("released", &early, "@first", false),
         ("matching cleanup", &reacquire, "@second", false),
         ("other cleanup target", &sibling, "@second", true),
