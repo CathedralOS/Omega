@@ -847,6 +847,41 @@ def ocreq_multifile_cases():
         }])
         yield label, payload, expected
 
+    def prepare(path, extra=b""):
+        return (b"machine build(builder:@mutable BuildPlan){" + extra
+                + b' builder.product=BuildProduct::InterpretedBuild{entry:"' + path + b'"};}')
+
+    product = (b"use run.omg as app;"
+               b"machine build(builder:@mutable BuildPlan){"
+               b'builder.product=BuildProduct::Application{name:"app"};'
+               b"Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::start);}")
+    # A preparing registration must have an admitted supplier. A valid
+    # successor in the same snapshot cannot satisfy that obligation.
+    registration = (b'let dep: DependencyDescription = |dependency|::from_source('
+                    b'Source::Bundled { name:"system" }); _ = |dependency|::add(builder, dep);')
+    unbound = b"use {omega}/build/dependency.omg;" + prepare(b"product.omg", registration)
+    for label, next_stage, expected in (
+        ("staged-build", prepare(b"product.omg"), 47),
+        ("refuse-local-build-cycle", prepare(b"config/next.omg"), None),
+        ("refuse-local-build-root-cycle", prepare(b"build.omg"), None),
+        ("refuse-local-build-absent", prepare(b"absent.omg"), None),
+        ("refuse-local-build-traversal", prepare(b"config/../product.omg"), None),
+        ("refuse-local-build-invalid-stage", prepare(b"product.omg", b"Build::unknown(builder);"), None),
+        ("refuse-local-build-unbound-supplier", unbound, None),
+    ):
+        payload, _ = ocreq_multi_package_request([{
+            "name": b"app", "lineage_payload": ws_lineage(b"app"), "build": 1,
+            "snapshots": [
+                (2, b"build.omg", (0, prepare(b"config/next.omg"))),
+                (1, b"config", None),
+                (2, b"config/next.omg", (0, next_stage)),
+                (2, b"main.omg", (0, b"machine main() -> u8 { 99 }")),
+                (2, b"product.omg", (0, product)),
+                (2, b"run.omg", (0, b"public machine start() -> u8 { 47 }")),
+            ],
+        }])
+        yield label, payload, expected
+
     # Multi-file same-package: helper.omg sorts before main.omg in snapshot order.
     req_mf, _ = ocreq_multi_package_request(
         [

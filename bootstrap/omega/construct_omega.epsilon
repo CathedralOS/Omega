@@ -634,37 +634,6 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
     }
 }
 
-// This is a canonical package-relative file path, not a runtime module name.
-// Each component is nonempty and cannot be a traversal. NUL and backslash
-// cannot enter the captured path. Source acquisition supplies its exact bytes.
-machine Main::valid_build_path(@mutable self, path: @[u8]) -> i32 {
-    transition true { true -> scan(0, 0) }
-    machine scan(start: i32, cursor: i32) {
-        transition cursor < path.len {
-            true -> byte(start, cursor, path[cursor])
-            _ -> component(start, cursor, 0)
-        }
-    }
-    machine byte(start: i32, cursor: i32, value: i32) {
-        transition value {
-            0 -> 0
-            '\\' -> 0
-            '/' -> component(start, cursor, 1)
-            _ -> scan(start, cursor + 1)
-        }
-    }
-    machine component(start: i32, end: i32, more: i32) {
-        transition (start < end) && (self.compiler.span_equals(path, start, end, ".") == 0) &&
-            (self.compiler.span_equals(path, start, end, "..") == 0) {
-            true -> next(end, more)
-            _ -> 0
-        }
-    }
-    machine next(end: i32, more: i32) {
-        transition more { 1 -> scan(end + 1, end + 1) _ -> 1 }
-    }
-}
-
 machine Main::find_build_file(@mutable self, source: @[u8], limit: i32, supplier: i32, path: @[u8]) -> i32 {
     // During validation the count covers the prefix before limit.
     // Later lookups use the whole validated table.
@@ -703,7 +672,7 @@ machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
     }
     machine file(index: i32, row: ConstructionBuildSource) {
         let path: @[u8] = source[row.path.start..row.path.end];
-        transition (self.valid_build_path(path) == 1) && (self.find_build_file(source, index, row.supplier, path) < 0) {
+        transition (omega_request_relative(path) == 1) && (self.find_build_file(source, index, row.supplier, path) < 0) {
             true -> count(index, row.supplier)
             _ -> 0
         }
@@ -804,17 +773,15 @@ machine Main::run_build_sequence(@mutable self, source: @[u8], roots: @[u8], own
     machine final_stage(row: ConstructionBuildSource, prepared: i32, result: i32) {
         transition (result == 1) && (prepared == 1) { true -> self.check_stage_files(source, row) _ -> result }
     }
-    machine selected(remaining: i32, expression: i32) {
-        transition (expression >= 0) && (self.collect_stage_inputs(source, roots, owner) == 1) {
-            true -> literal(remaining, self.compiler.parser.expressions[expression])
+    machine selected(remaining: i32, ok: i32) {
+        transition (ok == 1) && (self.collect_stage_inputs(source, roots, owner) == 1) {
+            true -> successor(remaining, self.compiler.build.successor)
             _ -> 0
         }
     }
-    machine literal(remaining: i32, row: OmegaExpressionSyntax) {
-        let path: @[u8] = source[row.payload0 + 1..row.payload1 - 1];
-        transition self.valid_build_path(path) {
-            1 -> stage(self.find_build_file(source, self.build_count, owner, path), remaining - 1, 1)
-            _ -> 0
+    machine successor(remaining: i32, path: OmegaRelativeSpan) {
+        transition true {
+            true -> stage(self.find_build_file(source, self.build_count, owner, source[path.start..path.end]), remaining - 1, 1)
         }
     }
 }

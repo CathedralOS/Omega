@@ -76,7 +76,7 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
         self.compiler.build.checking_scope = 1;
         self.compiler.build.preparing_stage = 0;
         self.compiler.build.name.end = 0;
-        self.compiler.build.successor_expression = -1;
+        self.compiler.build.successor.end = 0;
         self.compiler.build.registration_count = 0;
         self.compiler.build.service_count = 0;
         self.compiler.build.test_group_count = 0;

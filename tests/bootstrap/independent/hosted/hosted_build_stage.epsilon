@@ -14,13 +14,9 @@ machine Main::observe_stage(@mutable self) {
 
 machine Main::observe_preparation(@mutable self, source: @[u8]) {
     self.compiler.parser.sources.single(source.len);
-    let expression: i32 = self.compiler.prepare_current_build(source, 0, source.len, 0);
-    transition expression >= 0 { true -> successor(self.compiler.parser.expressions[expression]) _ -> self.console.exit_process(2) }
-    machine successor(row: OmegaExpressionSyntax) {
-        transition self.valid_build_path(source[row.payload0 + 1..row.payload1 - 1]) {
-            1 -> publish_entry(row.payload0 + 1, row.payload1 - 1)
-            _ -> self.console.exit_process(2)
-        }
+    transition self.compiler.prepare_current_build(source, 0, source.len, 0) {
+        1 -> publish_entry(self.compiler.build.successor.start, self.compiler.build.successor.end)
+        _ -> self.console.exit_process(2)
     }
     machine publish_entry(start: i32, end: i32) {
         self.observe_word(start);
@@ -121,7 +117,7 @@ machine Main::observe_ground_body(@mutable self, source: @[u8], size: i32, group
     self.compiler.build.checking_scope = 1;
     self.compiler.build.is_application = 1;
     self.compiler.build.preparing_stage = 0;
-    self.compiler.build.successor_expression = -1;
+    self.compiler.build.successor.end = 0;
     self.compiler.build.first_machine = 0;
     self.compiler.build.machine_end = self.compiler.parser.machine_count;
     self.compiler.build.name.end = 0;
