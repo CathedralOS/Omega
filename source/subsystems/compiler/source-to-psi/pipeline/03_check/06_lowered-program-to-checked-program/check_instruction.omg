@@ -1390,7 +1390,18 @@ machine check_instruction(
                 true -> {
                     let ty: u32 = |tside|::reference_carrier(@typed.pool, program.insts[base - 1].type_id);
                     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-                    match (kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_SLICE) && |tside|::type_data_a(@typed.pool, ty) == inst.type_id {
+                    let is_collection: bool = kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_SLICE;
+                    let elem_ty: u32 = match is_collection {
+                        true -> |tside|::type_data_a(@typed.pool, ty),
+                        false -> |tside|::TYPE_NONE
+                    };
+                    // Stage 05 lowers policy-integer element reads to their unwrapped integer
+                    // carrier (see lower_syntax.omg:runtime_carrier).
+                    let elem_carrier: u32 = match |tside|::type_kind(@typed.pool, elem_ty) == |tside|::TY_KIND_POLICY_INTEGER {
+                        true -> |tside|::type_data_a(@typed.pool, elem_ty),
+                        false -> elem_ty
+                    };
+                    match is_collection && (elem_ty == inst.type_id || elem_carrier == inst.type_id) {
                         true -> {
                             |borrow_checks|::record_projection(program, typed, inst, inst_slot, base - 1, workspace);
                             match bit_width > 0u32 && bit_width <= 64u32 {

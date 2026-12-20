@@ -9286,6 +9286,61 @@ public machine test_scalar_guard_not_equal_twins()
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
+public trait PolicyIndexReadTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_policy_integer_index_read_twins()
+    satisfies PolicyIndexReadTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let wrap_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I32, 77u32, 0u32);
+    let sat_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I32, 88u32, 0u32);
+    let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, wrap_i32, |tside|::FixedArrayLength::Literal { value: 2u64 });
+    let arr_ref: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let p_arr: u32 = |lpir|::append_local(@mutable program, 10u32, arr_ref, true, false);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, block);
+    let recv: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, arr_ref, p_arr, 0u32, 0u64);
+    let idx: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
+    let elem: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_INDEX_READ, |tside|::TYPE_I32, recv, idx, 0u64);
+    require_ok(p_arr == 1u32 && recv == 1u32 && idx == 2u32 && elem == 3u32);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, elem, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: block,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    program.machine_count = 1u32;
+
+    // Positive twin: unwrapped TYPE_I32 matches element type `i32 in Wrapping`.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: wrong carrier width (i64 vs i32) fails closed.
+    program.insts[2].type_id = |tside|::TYPE_I64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Negative twin 2: mismatched policy tag (Saturating vs Wrapping) fails closed.
+    program.insts[2].type_id = sat_i32;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}
+
 public trait PolicyFieldProjectionTests {
     machine run()
         crashes? Trap;
