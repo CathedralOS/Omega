@@ -1,0 +1,33 @@
+machine uf_root(parent: @mutable [u16], cap: u64, x: u16, steps: u64) -> u16
+    requires cap >= 1u64 && cap <= 65535u64 && parent.length >= cap && steps <= cap
+    ensures (result as u64) < cap
+    terminates by cap - steps {
+    let xi: u64 = match (x as u64) < cap { true -> x as u64, _ -> 0u64 };
+    let p: u16 = parent[xi];
+    let pi: u64 = match (p as u64) < cap { true -> p as u64, _ -> xi };
+    transition pi != xi && steps < cap {
+        true -> {
+            let gp: u16 = parent[pi];
+            parent[xi] = gp;
+            uf_root(parent, cap, gp, steps + 1u64)
+        },
+        _ -> xi as u16
+    }
+}
+machine clamp_rev(val: u8, lim: u32) -> u8
+    requires lim >= 1u32 && lim <= 255u32
+    ensures lim > (result as u32) {
+    match (val as u32) < lim {
+        true -> val,
+        false -> 0u8
+    }
+}
+public machine main() -> u8 {
+    mutable parent: [u16; 4] = [0u16, 0u16, 1u16, 2u16];
+    let r: u16 = uf_root(@mutable parent[..], 4u64, 3u16, 0u64);
+    let c: u8 = clamp_rev(10u8, 5u32);
+    match r == 0u16 && c == 0u8 && clamp_rev(3u8, 5u32) == 3u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

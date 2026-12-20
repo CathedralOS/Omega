@@ -1,0 +1,9 @@
+machine bad_le(cap: u64, x: u16) -> u16
+    requires cap >= 1u64 && cap <= 65535u64
+    ensures (result as u64) < cap {
+    match (x as u64) <= cap {
+        true -> x,
+        false -> 0u16
+    }
+}
+public machine main() -> u8 { 42u8 }

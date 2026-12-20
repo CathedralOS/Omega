@@ -296,6 +296,12 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     machine scalar_leaf(kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition (kind != 2) && (self.is_result_binding(source, row.left) == 1) {
             true -> dispatch_kind(kind, row)
+            _ -> scalar_leaf_cast(kind, row, self.widened_result_cast_kind(source, state_index, row.left))
+        }
+    }
+    machine scalar_leaf_cast(kind: i32, row: OmegaBinaryExpressionSyntax, cast_kind: i32) {
+        transition cast_kind > 0 {
+            true -> dispatch_kind(cast_kind, row)
             _ -> scalar_leaf_rhs(kind, row)
         }
     }
@@ -303,6 +309,12 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         transition (kind != 2) && (self.is_result_binding(source, row.right) == 1) &&
             (self.is_reversible_comparison(row.operator) == 1) {
             true -> dispatch_kind(kind, self.flip_exit_comparison(row))
+            _ -> scalar_leaf_rhs_cast(kind, row, self.widened_result_cast_kind(source, state_index, row.right))
+        }
+    }
+    machine scalar_leaf_rhs_cast(kind: i32, row: OmegaBinaryExpressionSyntax, cast_kind: i32) {
+        transition (cast_kind > 0) && (self.is_reversible_comparison(row.operator) == 1) {
+            true -> dispatch_kind(cast_kind, self.flip_exit_comparison(row))
             _ -> record_slice_diff_result(kind, row)
         }
     }
@@ -2430,6 +2442,12 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         let kind: i32 = self.state_types[state_index];
         transition self.is_result_binding(source, row.left) {
             1 -> dispatch_kind(kind, row)
+            _ -> leaf_cast(kind, row, self.widened_result_cast_kind(source, state_index, row.left))
+        }
+    }
+    machine leaf_cast(kind: i32, row: OmegaBinaryExpressionSyntax, cast_kind: i32) {
+        transition cast_kind > 0 {
+            true -> dispatch_kind(cast_kind, row)
             _ -> leaf_rhs(kind, row)
         }
     }
@@ -2437,6 +2455,12 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         transition (self.is_result_binding(source, row.right) == 1) &&
             (self.is_reversible_comparison(row.operator) == 1) {
             true -> dispatch_kind(kind, self.flip_exit_comparison(row))
+            _ -> leaf_rhs_cast(row, self.widened_result_cast_kind(source, state_index, row.right))
+        }
+    }
+    machine leaf_rhs_cast(row: OmegaBinaryExpressionSyntax, cast_kind: i32) {
+        transition (cast_kind > 0) && (self.is_reversible_comparison(row.operator) == 1) {
+            true -> dispatch_kind(cast_kind, self.flip_exit_comparison(row))
             _ -> field_path(row, self.resolve_result_field_path(source, state_index, row.left))
         }
     }
@@ -3064,7 +3088,7 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         }
     }
     machine unsigned_rhs(kind: i32, row: OmegaBinaryExpressionSyntax) {
-        transition (kind == 8) || (kind == 32) || (kind == 64) {
+        transition (kind == 8) || (kind == 16) || (kind == 32) || (kind == 64) {
             true -> rhs(kind, row)
             _ -> 0
         }
@@ -3609,6 +3633,12 @@ machine OmegaScalarCompiler::prove_result_predicate(
     machine subject_kind(row: OmegaBinaryExpressionSyntax) {
         transition self.is_result_binding(source, row.left) {
             1 -> require_result(row)
+            _ -> subject_kind_cast(row, self.widened_result_cast_kind(source, state_index, row.left))
+        }
+    }
+    machine subject_kind_cast(row: OmegaBinaryExpressionSyntax, cast_kind: i32) {
+        transition cast_kind > 0 {
+            true -> require_result_kind(row, cast_kind)
             _ -> subject_kind_rhs(row)
         }
     }
@@ -3616,6 +3646,12 @@ machine OmegaScalarCompiler::prove_result_predicate(
         transition (self.is_result_binding(source, row.right) == 1) &&
             (self.is_reversible_comparison(row.operator) == 1) {
             true -> require_result(self.flip_exit_comparison(row))
+            _ -> subject_kind_rhs_cast(row, self.widened_result_cast_kind(source, state_index, row.right))
+        }
+    }
+    machine subject_kind_rhs_cast(row: OmegaBinaryExpressionSyntax, cast_kind: i32) {
+        transition (cast_kind > 0) && (self.is_reversible_comparison(row.operator) == 1) {
+            true -> require_result_kind(self.flip_exit_comparison(row), cast_kind)
             _ -> field_result_path(row, self.resolve_result_field_path(source, state_index, row.left))
         }
     }
@@ -4232,6 +4268,12 @@ machine OmegaScalarCompiler::prove_result_predicate(
     machine require_result(row: OmegaBinaryExpressionSyntax) {
         transition result_expression >= 0 {
             true -> bound(row, self.parser.expressions[row.right], self.state_types[state_index], 1, -1, 0, 0, -1)
+            _ -> unsupported()
+        }
+    }
+    machine require_result_kind(row: OmegaBinaryExpressionSyntax, target_kind: i32) {
+        transition result_expression >= 0 {
+            true -> bound(row, self.parser.expressions[row.right], target_kind, 1, -1, 0, 0, -1)
             _ -> unsupported()
         }
     }
@@ -5786,6 +5828,7 @@ machine OmegaScalarCompiler::prove_result_param_upper(
     machine kind() {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::WordOperation -> word_op(self.parser.binary_expressions[self.parser.expressions[value].payload0])
+            OmegaCheckedValueKind::RepresentationCast -> rep_cast(self.value_payloads[value])
             OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::ProjectedRead -> projected(self.parser.expressions[value].payload0, self.value_payloads[value])
             OmegaCheckedValueKind::Literal -> lit(self.value_payloads[value])
@@ -5799,6 +5842,14 @@ machine OmegaScalarCompiler::prove_result_param_upper(
             OmegaCheckedValueKind::CaseMatch -> case_match_expr(self.parser.expressions[value])
             OmegaCheckedValueKind::CaseArmBody -> case_arm_expr(self.parser.expressions[value])
             OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[value])
+            _ -> 0
+        }
+    }
+    machine rep_cast(inner: i32) {
+        transition (omega_unsigned_width(self.cell_types[98304 + value]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + inner]) > 0) {
+            true -> self.prove_result_param_upper(source, state_index, before, inner,
+                param, is_slice_len, strict, guard, truth, depth - 1)
             _ -> 0
         }
     }
@@ -9220,6 +9271,38 @@ machine OmegaScalarCompiler::is_result_binding(@mutable self, source: @[u8], exp
         }
     }
     machine name(span: OmegaRelativeSpan) { return self.span_equals(source, span.start, span.end, "result"); }
+}
+
+// Return the target carrier kind when expression is a widening unsigned cast
+// of the result binding (e.g. (result as u64) for a u16 machine), else 0.
+machine OmegaScalarCompiler::widened_result_cast_kind(
+    @mutable self, source: @[u8], state_index: i32, expression: i32
+) -> i32 {
+    let ret_w: i32 = omega_unsigned_width(self.state_types[state_index]);
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition (ret_w > 0) && (ret_w < 64) {
+        true -> cast_node(row, ret_w)
+        _ -> 0
+    }
+    machine cast_node(node: OmegaExpressionSyntax, rw: i32) {
+        transition node.kind {
+            OmegaExpressionKind::Cast -> cast_row(self.parser.cast_expressions[node.payload0], rw)
+            _ -> 0
+        }
+    }
+    machine cast_row(cast: OmegaCastExpressionSyntax, rw: i32) {
+        transition cast.kind {
+            OmegaCastKind::Carrier -> cast_target(cast, rw, self.scalar_type(source, cast.target_type))
+            _ -> 0
+        }
+    }
+    machine cast_target(cast: OmegaCastExpressionSyntax, rw: i32, target: i32) {
+        let tw: i32 = omega_unsigned_width(target);
+        transition (tw > rw) && (tw <= 64) && (self.is_result_binding(source, cast.value) == 1) {
+            true -> target
+            _ -> 0
+        }
+    }
 }
 
 machine OmegaScalarCompiler::resolve_exit_sum_operand(
