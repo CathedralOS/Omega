@@ -2,6 +2,16 @@
 // table helpers for `private_filesystem`.
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FinalSymlink {
+    /// Follow a final symbolic link unconditionally.
+    Follow,
+    /// Follow a final symbolic link only when the path has a trailing slash.
+    FollowTrailingSlash,
+    /// Never follow a final symbolic link, even with a trailing slash.
+    NoFollow,
+}
+
 // Check the first and last sorted entries before falling back to binary search
 // so boundary hits and sorted appends avoid binary-search overhead.
 fn search_directory_entry(entries: &[(Vec<u8>, NodeId)], name: &[u8]) -> Result<usize, usize> {
@@ -200,10 +210,14 @@ impl PrivateLinuxFilesystem {
     }
 
     // Resolve `path` relative to `at`. Every intermediate component must be a
-    // searchable directory, following symlinks; the final component follows a
-    // symlink only when `follow` is set. A trailing slash requires a directory
-    // and therefore always follows.
-    pub(super) fn lookup(&self, at: i32, path: &[u8], follow: bool) -> Result<Lookup, i64> {
+    // searchable directory, following symlinks; the final component's symlink
+    // handling is selected by `final_symlink`.
+    pub(super) fn lookup(
+        &self,
+        at: i32,
+        path: &[u8],
+        final_symlink: FinalSymlink,
+    ) -> Result<Lookup, i64> {
         if path.is_empty() {
             return Err(ENOENT);
         }
@@ -220,14 +234,14 @@ impl PrivateLinuxFilesystem {
             start
         };
         let mut depth = 0;
-        self.walk(start, path, follow, &mut depth)
+        self.walk(start, path, final_symlink, &mut depth)
     }
 
     pub(super) fn walk(
         &self,
         start: NodeId,
         path: &[u8],
-        follow: bool,
+        final_symlink: FinalSymlink,
         depth: &mut usize,
     ) -> Result<Lookup, i64> {
         let mut directory = if path.first() == Some(&b'/') {
@@ -269,22 +283,34 @@ impl PrivateLinuxFilesystem {
             };
             let dotted = matches!(component, b"." | b"..");
             if last {
-                let mut node = next;
-                if let Some(found) = node
-                    && (follow || trailing_slash)
+                if let Some(found) = next
                     && let Contents::Symlink(target) = &self.node(found)?.contents
                 {
-                    *depth += 1;
-                    if *depth > SYMLINK_DEPTH {
-                        return Err(ELOOP);
-                    }
-                    let resolved = self.walk(directory, target, true, depth)?;
-                    node = resolved.node;
-                    if node.is_none() {
+                    let should_follow = match final_symlink {
+                        FinalSymlink::Follow => true,
+                        FinalSymlink::FollowTrailingSlash => trailing_slash,
+                        FinalSymlink::NoFollow => false,
+                    };
+                    if should_follow {
+                        *depth += 1;
+                        if *depth > SYMLINK_DEPTH {
+                            return Err(ELOOP);
+                        }
+                        let mut resolved =
+                            self.walk(directory, target, FinalSymlink::Follow, depth)?;
+                        resolved.trailing_slash |= trailing_slash;
+                        if resolved.trailing_slash
+                            && resolved.node.is_some_and(|node| !self.is_directory(node))
+                        {
+                            return Err(ENOTDIR);
+                        }
                         return Ok(resolved);
                     }
                 }
-                if trailing_slash && node.is_some_and(|node| !self.is_directory(node)) {
+                if final_symlink != FinalSymlink::NoFollow
+                    && trailing_slash
+                    && next.is_some_and(|node| !self.is_directory(node))
+                {
                     return Err(ENOTDIR);
                 }
                 return Ok(Lookup {
@@ -294,7 +320,7 @@ impl PrivateLinuxFilesystem {
                     } else {
                         component.to_vec()
                     },
-                    node,
+                    node: next,
                     trailing_slash,
                 });
             }
@@ -307,7 +333,7 @@ impl PrivateLinuxFilesystem {
                     return Err(ELOOP);
                 }
                 found = self
-                    .walk(directory, target, true, depth)?
+                    .walk(directory, target, FinalSymlink::Follow, depth)?
                     .node
                     .ok_or(ENOENT)?;
             }
@@ -317,11 +343,16 @@ impl PrivateLinuxFilesystem {
     }
 
     pub(super) fn existing(&self, at: i32, path: &[u8], follow: bool) -> Result<NodeId, i64> {
-        self.lookup(at, path, follow)?.node.ok_or(ENOENT)
+        let policy = if follow {
+            FinalSymlink::Follow
+        } else {
+            FinalSymlink::FollowTrailingSlash
+        };
+        self.lookup(at, path, policy)?.node.ok_or(ENOENT)
     }
 
     // The parent of a component this call creates or removes, which must be a
-    // writable, searchable directory; `.`/`..` and the root name no entry.
+    // live, writable, searchable directory; `.`/`..` and the root name no entry.
     pub(super) fn creatable(&self, lookup: &Lookup) -> Result<(), i64> {
         if lookup.name.is_empty() {
             return Err(if lookup.node.is_some() {
@@ -329,6 +360,9 @@ impl PrivateLinuxFilesystem {
             } else {
                 ENOENT
             });
+        }
+        if self.node(lookup.parent)?.links == 0 {
+            return Err(ENOENT);
         }
         if !self.permits(lookup.parent, 2) || !self.permits(lookup.parent, 1) {
             return Err(EACCES);

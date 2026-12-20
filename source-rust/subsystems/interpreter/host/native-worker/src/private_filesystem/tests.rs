@@ -287,3 +287,346 @@ fn resize_symlink_and_directory_offset_bounds_reject_overflow_and_oversized_inpu
     assert_eq!(fs.getdirentries64(dir_fd, &mut entries), Ok((0, i64::MAX)));
     assert_eq!(fs.close(dir_fd), 0);
 }
+
+#[test]
+fn trailing_slash_symlink_mutations_preserve_directory_tree_and_refuse_dangling_creation() {
+    let mut fs = PrivateLinuxFilesystem::new();
+    for directory in ["/sub", "/sub/target_dir", "/src_dir"] {
+        let directory = path(directory);
+        assert_eq!(
+            fs.call(
+                Op::Mkdirat,
+                &mut [
+                    K::Directory(LINUX_AT_FDCWD),
+                    K::Path(&directory),
+                    K::Value(0o755),
+                ],
+            ),
+            0
+        );
+    }
+    let dir_target = path("/sub/target_dir");
+    let dir_link = path("/dir_link");
+    assert_eq!(
+        fs.call(
+            Op::Symlinkat,
+            &mut [
+                K::Path(&dir_target),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dir_link),
+            ],
+        ),
+        0
+    );
+
+    // `unlinkat` and `renameat` with a trailing slash on a symlink to a
+    // directory must fail with ENOTDIR instead of unlinking the symlink and
+    // freeing or aliasing the target directory.
+    let dir_link_slash = path("/dir_link/");
+    let dest = path("/dest");
+    let src_dir = path("/src_dir");
+    assert_eq!(
+        fs.call(
+            Op::Unlinkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dir_link_slash),
+                K::Value(super::AT_REMOVEDIR),
+            ],
+        ),
+        -super::ENOTDIR
+    );
+    assert_eq!(
+        fs.call(
+            Op::Renameat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dir_link_slash),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dest),
+            ],
+        ),
+        -super::ENOTDIR
+    );
+    assert_eq!(
+        fs.call(
+            Op::Renameat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&src_dir),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dir_link_slash),
+            ],
+        ),
+        -super::ENOTDIR
+    );
+
+    // Both the symlink and the target directory must remain intact, and
+    // `newfstatat("dir_link/", AT_SYMLINK_NOFOLLOW)` must still resolve to
+    // the directory while `openat("dir_link/", O_NOFOLLOW)` fails with ELOOP.
+    let mut link_target_buffer = [0u8; 64];
+    let link_len = fs.call(
+        Op::Readlinkat,
+        &mut [
+            K::Directory(LINUX_AT_FDCWD),
+            K::Path(&dir_link),
+            K::OutputView(&mut link_target_buffer),
+        ],
+    );
+    assert_eq!(link_len, dir_target.to_bytes().len() as i64);
+    let mut stat = [0u8; 144];
+    assert_eq!(
+        fs.call(
+            Op::Newfstatat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dir_link_slash),
+                K::Output(&mut stat),
+                K::Value(super::AT_SYMLINK_NOFOLLOW),
+            ],
+        ),
+        0
+    );
+    assert_eq!(
+        u32::from_le_bytes(stat[24..28].try_into().unwrap()) & 0o170000,
+        super::S_IFDIR
+    );
+    assert_eq!(open(&mut fs, "/dir_link/", 0o400000), -super::ELOOP);
+    assert_eq!(
+        open(&mut fs, "/sub/target_dir", super::O_TRUNC),
+        -super::EISDIR
+    );
+
+    // Positive controls on real directories with trailing slashes.
+    let src_dir_slash = path("/src_dir/");
+    let moved_dir_slash = path("/moved_dir/");
+    assert_eq!(
+        fs.call(
+            Op::Renameat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&src_dir_slash),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&moved_dir_slash),
+            ],
+        ),
+        0
+    );
+    assert_eq!(
+        fs.call(
+            Op::Unlinkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&moved_dir_slash),
+                K::Value(super::AT_REMOVEDIR),
+            ],
+        ),
+        0
+    );
+
+    // Dangling symlink with trailing slash must not create its target.
+    let seed_fd = open(&mut fs, "/seed", super::O_CREAT | super::O_WRONLY) as i32;
+    assert_eq!(fs.close(seed_fd), 0);
+    let seed = path("/seed");
+    let missing_target = path("/missing");
+    let dangling = path("/dangling");
+    let dangling_slash = path("/dangling/");
+    assert_eq!(
+        fs.call(
+            Op::Symlinkat,
+            &mut [
+                K::Path(&missing_target),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dangling),
+            ],
+        ),
+        0
+    );
+    assert_eq!(
+        open(&mut fs, "/dangling/", super::O_CREAT | super::O_WRONLY),
+        -super::EISDIR
+    );
+    assert_eq!(
+        open(
+            &mut fs,
+            "/dangling/",
+            super::O_CREAT | super::O_EXCL | super::O_WRONLY
+        ),
+        -super::EEXIST
+    );
+    assert_eq!(
+        fs.call(
+            Op::Mkdirat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dangling_slash),
+                K::Value(0o755),
+            ],
+        ),
+        -super::EEXIST
+    );
+    assert_eq!(
+        fs.call(
+            Op::Linkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&seed),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dangling_slash),
+                K::Value(0),
+            ],
+        ),
+        -super::ENOTDIR
+    );
+    assert_eq!(
+        fs.call(
+            Op::Symlinkat,
+            &mut [
+                K::Path(&seed),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dangling_slash),
+            ],
+        ),
+        -super::ENOTDIR
+    );
+    assert_eq!(open(&mut fs, "/missing", 0), -super::ENOENT);
+
+    // Non-existent destinations with trailing slashes must be refused by
+    // `linkat` and `symlinkat`, and `openat` on a file with `O_NOFOLLOW` and a
+    // trailing slash must fail with ENOTDIR.
+    let new_link_slash = path("/new_link/");
+    assert_eq!(
+        fs.call(
+            Op::Linkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&seed),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&new_link_slash),
+                K::Value(0),
+            ],
+        ),
+        -super::ENOENT
+    );
+    assert_eq!(
+        fs.call(
+            Op::Symlinkat,
+            &mut [
+                K::Path(&seed),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&new_link_slash),
+            ],
+        ),
+        -super::ENOENT
+    );
+    assert_eq!(open(&mut fs, "/seed/", 0o400000), -super::ENOTDIR);
+
+    // Positive control: `O_CREAT` through a dangling symlink without a trailing
+    // slash still creates the target file.
+    let created = open(&mut fs, "/dangling", super::O_CREAT | super::O_WRONLY) as i32;
+    assert!(created >= 3);
+    assert_eq!(fs.write(created, b"ok"), 2);
+    assert_eq!(fs.close(created), 0);
+    assert_eq!(
+        fs.file_bytes(b"/missing", 16).unwrap(),
+        Some(b"ok".to_vec())
+    );
+}
+
+#[test]
+fn unlinked_open_directory_refuses_new_entries_and_prevents_capacity_leaks() {
+    let mut fs = PrivateLinuxFilesystem::new();
+    let ephemeral = path("/ephemeral");
+    assert_eq!(
+        fs.call(
+            Op::Mkdirat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&ephemeral),
+                K::Value(0o755),
+            ],
+        ),
+        0
+    );
+    let seed_fd = open(&mut fs, "/seed", super::O_CREAT | super::O_WRONLY) as i32;
+    assert_eq!(fs.write(seed_fd, b"payload"), 7);
+    assert_eq!(fs.close(seed_fd), 0);
+
+    let dir_fd = open(&mut fs, "/ephemeral", 0o200000) as i32;
+    assert!(dir_fd >= 3);
+    assert_eq!(
+        fs.call(
+            Op::Unlinkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&ephemeral),
+                K::Value(super::AT_REMOVEDIR),
+            ],
+        ),
+        0
+    );
+
+    let child = path("child");
+    let seed = path("/seed");
+    assert_eq!(
+        fs.call(
+            Op::Openat,
+            &mut [
+                K::Directory(dir_fd),
+                K::Path(&child),
+                K::Value(super::O_CREAT | super::O_WRONLY),
+                K::Value(0o644),
+            ],
+        ),
+        -super::ENOENT
+    );
+    assert_eq!(
+        fs.call(
+            Op::Mkdirat,
+            &mut [K::Directory(dir_fd), K::Path(&child), K::Value(0o755)],
+        ),
+        -super::ENOENT
+    );
+    assert_eq!(
+        fs.call(
+            Op::Symlinkat,
+            &mut [K::Path(&seed), K::Directory(dir_fd), K::Path(&child)],
+        ),
+        -super::ENOENT
+    );
+    assert_eq!(
+        fs.call(
+            Op::Linkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&seed),
+                K::Directory(dir_fd),
+                K::Path(&child),
+                K::Value(0),
+            ],
+        ),
+        -super::ENOENT
+    );
+    assert_eq!(
+        fs.call(
+            Op::Renameat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&seed),
+                K::Directory(dir_fd),
+                K::Path(&child),
+            ],
+        ),
+        -super::ENOENT
+    );
+
+    assert_eq!(fs.close(dir_fd), 0);
+    assert_eq!(
+        fs.call(
+            Op::Unlinkat,
+            &mut [K::Directory(LINUX_AT_FDCWD), K::Path(&seed), K::Value(0)],
+        ),
+        0
+    );
+    assert_eq!(fs.stored, 0);
+}
