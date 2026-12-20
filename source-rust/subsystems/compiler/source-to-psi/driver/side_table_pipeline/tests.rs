@@ -2689,7 +2689,7 @@ fn full_samples_standalone_side_table_sweep() {
 }
 
 #[test]
-fn gui_windowed_apps_publish_via_side_tables_and_library_providers_fail_closed() {
+fn gui_windowed_apps_publish_via_side_tables() {
     let root = repo_root();
     let library_root = root.join("source/library");
     for rel in [
@@ -2700,20 +2700,46 @@ fn gui_windowed_apps_publish_via_side_tables_and_library_providers_fail_closed()
         let artifact = publish_sample_entry_with_imports(&root, rel, &library_root)
             .unwrap_or_else(|diags| panic!("{rel} failed to publish via side-tables: {diags:?}"));
         let module = artifact.view().module();
-        assert!(terminal_codec::first_unreviewed_row(module, module.entry).is_some());
-        assert!(terminal_codec::first_unreviewed_publication_row(module, module.entry).is_some());
-        let mut incomplete = module.clone();
-        incomplete.interfaces.services.clear();
-        assert!(terminal_codec::admit_psi_publication(&incomplete).is_err());
+        assert!(module.entry.is_some(), "{rel} must publish its entry");
+        terminal_codec::admit_psi_publication(module)
+            .unwrap_or_else(|why| panic!("{rel} must pass publication admission: {why:?}"));
+        assert_eq!(
+            terminal_codec::first_unreviewed_publication_row(module, module.entry),
+            None,
+            "{rel} must pass native synchronization review"
+        );
         assert!(
             artifact.semantic_bytes().starts_with(b"PSITERM\0"),
             "{rel} must publish canonical PSITERM artifact"
         );
     }
+}
 
-    // Fail-closed negative twin: a library module with no `main`/`entry_start` that declares
-    // a public conformance to a boundary trait must still refuse as unsupported provider
-    // candidate publication rather than silently lowering an empty entry.
+// A synchronous service invocation remains open until installation. The GUI
+// examples only call their platform providers and have no such invocation.
+#[test]
+fn open_service_invocation_requires_service_metadata() {
+    let artifact = publish_additive_portable_for_entry(
+        "
+boundary trait Notice { machine send() reaches Notice; }
+public boundary trait Host { machine poll() reaches Host invokes Notice; }
+machine main() reaches Host { Host::poll(); }
+",
+        "main",
+        false,
+    )
+    .expect("publish a provider requirement with a synchronous callback");
+    let module = artifact.view().module();
+    terminal_codec::admit_psi_publication(module).unwrap();
+    assert!(terminal_codec::first_unreviewed_row(module, module.entry).is_some());
+    assert!(terminal_codec::first_unreviewed_publication_row(module, module.entry).is_some());
+    let mut incomplete = module.clone();
+    incomplete.interfaces.services.clear();
+    assert!(terminal_codec::admit_psi_publication(&incomplete).is_err());
+}
+
+#[test]
+fn provider_library_without_entry_fails_closed() {
     let (lib_syntax, lib_sources) = parse_fixture_raw(
         "public boundary trait Ping { machine ping() -> u64 reaches none; }\n\
          public Impl satisfies Ping { machine ping() -> u64 { 1 } }",
@@ -2725,9 +2751,11 @@ fn gui_windowed_apps_publish_via_side_tables_and_library_providers_fail_closed()
         lib_result.is_err(),
         "library module with public boundary-trait conformance and no main/entry_start must fail closed"
     );
+}
 
-    // Fail-closed negative twin for Stage 03 qualified const generic argument type checking:
-    // passing a `u64` const to a `const N: i32` parameter must still fail with TypeMismatch.
+#[test]
+fn qualified_const_generic_wrong_type_is_refused() {
+    // Passing a `u64` const to a `const N: i32` parameter must still fail with TypeMismatch.
     let (neg_syntax, neg_sources) = parse_fixture_raw(
         "const WIDTH: u64 = 4;\n\
          data Holder<const N: i32> { x: i32; }\n\
