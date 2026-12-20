@@ -188,8 +188,23 @@ impl BoundDirectory {
             use std::os::unix::fs::OpenOptionsExt;
             reopen_options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            reopen_options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
         let reopened = reopen_options.open(&canonical)?;
-        if !reopened.metadata()?.is_file() {
+        let reopened_metadata = reopened.metadata()?;
+        #[cfg(windows)]
+        let is_reparse_point = {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+            reopened_metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        };
+        #[cfg(not(windows))]
+        let is_reparse_point = false;
+        if is_reparse_point || !reopened_metadata.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Build directory reads require a regular file",

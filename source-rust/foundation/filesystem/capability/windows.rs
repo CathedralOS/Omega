@@ -1048,6 +1048,12 @@ pub(super) struct DirInner {
 impl DirInner {
     pub(super) fn open_ambient_dir(path: &Path) -> io::Result<Self> {
         let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path contains an interior NUL unit",
+            ));
+        }
         wide.push(0);
         // SAFETY: `wide` is NUL-terminated UTF-16.
         let raw = unsafe {

@@ -1573,6 +1573,20 @@ pub mod fs {
             assert!(root.symlink_metadata("deep").is_err());
         }
 
+        #[test]
+        fn open_ambient_dir_rejects_interior_nul() {
+            let test_directory =
+                TemporaryDirectory::create("capability-ambient-nul", false).unwrap();
+            let mut path_with_nul = test_directory.path().as_os_str().to_os_string();
+            path_with_nul.push("\0ignored");
+            assert_eq!(
+                Dir::open_ambient_dir(&path_with_nul, super::super::ambient_authority())
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+
         #[cfg(windows)]
         #[test]
         fn windows_rejects_alternate_data_stream_components() {
