@@ -38,4 +38,5 @@ machine build(
     _ = builder.tests.group::<|lower_tests|::OperationRecordTests::run>();
     _ = builder.tests.group::<|lower_tests|::ImplementationArgumentTests::run>();
     _ = builder.tests.group::<|lower_tests|::GenericAssignTypeTests::run>();
+    _ = builder.tests.group::<|lower_tests|::NotEqualLowerTests::run>();
 }

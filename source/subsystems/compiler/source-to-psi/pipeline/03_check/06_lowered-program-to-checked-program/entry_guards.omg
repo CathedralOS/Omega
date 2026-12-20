@@ -512,7 +512,132 @@ public machine admits(
                     program.field_bound_count
                 )))
             },
+            |ir|::ScalarGuard::NotEqual { subject, value } -> {
+                let passed: u32 = actual(program, call, subject);
+                let id: u64 = passed as u64;
+                let range_disjoint: bool = id > 0 && id <= verdict.ranges.length && verdict.ranges[id - 1].known && (verdict.ranges[id - 1].maximum < value
+                    || verdict.ranges[id - 1].minimum > value);
+                subject.field == 0 && passed != 0 && instruction(program, passed).type_id == guard.carrier && (range_disjoint || not_equal_by_branch(
+                    program,
+                    history,
+                    verdict,
+                    call,
+                    guard.carrier,
+                    subject,
+                    value,
+                    branches,
+                    positive,
+                    positive.limit,
+                    true
+                ) || not_equal_by_branch(program, history, verdict, call, guard.carrier, subject, value, branches, negative, negative.limit, false))
+            },
             _ -> dominates(program, history, verdict, call, guard, branches, positive, positive.limit)
+        }
+    }
+
+    machine const_equals_i128(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        value: u32,
+        carrier: u32,
+        expected: i128
+    ) -> bool {
+        let id: u64 = value as u64;
+        let row: |ir|::LoweredInst = instruction(program, value);
+        id > 0 && id <= verdict.ranges.length && (row.op == |ir|::OP_CONST_INT || row.op == |ir|::OP_CONST_UINT) && row.type_id == carrier && verdict.ranges[id - 1].known
+            && verdict.ranges[id - 1].minimum == expected && verdict.ranges[id - 1].maximum == expected
+    }
+
+    machine edge_atom_not_equal(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        call: |ir|::LoweredInst,
+        carrier: u32,
+        subject: |ir|::GuardSubject,
+        expected: i128,
+        op: u8,
+        left: u32,
+        right: u32,
+        is_positive: bool
+    ) -> bool {
+        ((is_positive && op == |ir|::OP_NE) || (!is_positive && op == |ir|::OP_EQ)) && ((matches_subject(program, history, call, subject, left)
+            && const_equals_i128(program, verdict, right, carrier, expected)) || (matches_subject(program, history, call, subject, right) && const_equals_i128(
+            program,
+            verdict,
+            left,
+            carrier,
+            expected
+        )))
+    }
+
+    machine edge_proves_not_equal(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        call: |ir|::LoweredInst,
+        carrier: u32,
+        subject: |ir|::GuardSubject,
+        expected: i128,
+        op: u8,
+        left: u32,
+        right: u32,
+        is_positive: bool,
+        depth: u64
+    ) -> bool
+        terminates by depth {
+        transition {
+            !is_positive || op != |ir|::OP_LOG_AND ->
+                edge_atom_not_equal(program, history, verdict, call, carrier, subject, expected, op, left, right, is_positive),
+            depth == 0 -> false,
+            _ -> {
+                let first: |ir|::LoweredInst = instruction(program, left);
+                let second: |ir|::LoweredInst = instruction(program, right);
+                transition {
+                    first.type_id != |types|::TYPE_BOOL || second.type_id != |types|::TYPE_BOOL -> false,
+                    edge_atom_not_equal(program, history, verdict, call, carrier, subject, expected, second.op, second.arg_a, second.arg_b, true) -> true,
+                    _ -> edge_proves_not_equal(program, history, verdict, call, carrier, subject, expected, first.op, first.arg_a, first.arg_b, true, depth - 1)
+                }
+            }
+        }
+    }
+
+    machine not_equal_by_branch(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        call: |ir|::LoweredInst,
+        carrier: u32,
+        subject: |ir|::GuardSubject,
+        expected: i128,
+        branches: @[|bounds|::Branch],
+        facts: @|bounds|::BlockSet,
+        remaining: u64,
+        is_positive: bool
+    ) -> bool
+        terminates by remaining {
+        transition remaining > 0 && remaining <= branches.length {
+            false -> false,
+            true -> {
+                let edge: |bounds|::Branch = branches[remaining - 1];
+                transition |bounds|::has_block(facts, remaining - 1) && edge_proves_not_equal(
+                        program,
+                        history,
+                        verdict,
+                        call,
+                        carrier,
+                        subject,
+                        expected,
+                        edge.op,
+                        edge.left_value,
+                        edge.right_value,
+                        is_positive,
+                        12
+                    ) {
+                    true -> true,
+                    false -> not_equal_by_branch(program, history, verdict, call, carrier, subject, expected, branches, facts, remaining - 1, is_positive)
+                }
+            }
         }
     }
 

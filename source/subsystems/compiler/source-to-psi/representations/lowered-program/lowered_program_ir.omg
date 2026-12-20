@@ -220,6 +220,7 @@ public data ScalarGuard [copy] {
     case Affine(factor: GuardSubject, scale: u64, addend: GuardSubject, policy: u64, comparison: u8, endpoint: u64);
     case LengthBound(value: GuardSubject, collection: GuardSubject);
     case DifferenceBound(value: GuardSubject, lower: GuardSubject, upper: GuardSubject);
+    case NotEqual(subject: GuardSubject, value: i128);
 }
 
 public data EntryGuard [copy] {
