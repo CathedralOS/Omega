@@ -44,12 +44,16 @@ fn build_defaults<'a>(
 pub(crate) fn install(
     module: &TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    data_type_requires_origins: &[(semantic_vocabulary::StructuralTypeId, Vec<Option<usize>>)],
     tables: &mut CheckTables,
     sources: &mut IdTable<MachineId, MachineSources>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty: &[usize],
     parallel: bool,
-) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
+) -> Checked<(
+    Option<terminal_semantics::ReusableModuleAnalyses>,
+    Vec<(MachineId, semantic_vocabulary::OperationId, u32, u32)>,
+)> {
     let prepared_defaults = PreparedTypeDefaults::new(&module.types.structural_types).ok();
     let defaults = if parallel && module.machines.len() >= 2 {
         use worker_budget::prelude::*;
@@ -115,7 +119,7 @@ pub(crate) fn install(
          machine_tables: &mut terminal_check_tables::MachineTables,
          source: &mut MachineSources,
          references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>|
-         -> Checked<()> {
+         -> Checked<Vec<(semantic_vocabulary::OperationId, u32, u32)>> {
             use crate::lower::places::contents::{
                 append_resolved_storage_contents, interned_place, structural_path_to_segments,
             };
@@ -123,6 +127,7 @@ pub(crate) fn install(
             let resolve_reads = required.has_borrowed_read_source();
             let mut extra_demands = Vec::new();
             let mut extra_clauses = Vec::new();
+            let mut remapped_origins = Vec::new();
             let mut existing_contents: Option<ContentIndexBitset> = None;
             for block in &machine.blocks {
                 let mut at = ProgramPoint::BlockEntry(block.id);
@@ -217,10 +222,21 @@ pub(crate) fn install(
                             }
                         }
                     }
-                    for clause in 0..clauses.len() {
+                    for (clause, requirement) in clauses.iter().enumerate() {
                         let clause = u32::try_from(clause).map_err(|_| {
                             identity(machine.id, "default restoration has too many clauses")
                         })?;
+                        if !data_type_requires_origins.is_empty()
+                            && let Some(type_index) = requirement.type_clause_index()
+                            && let Some((_, origins)) = data_type_requires_origins
+                                .iter()
+                                .find(|(id, _)| *id == requirement.carrier)
+                            && let Some(Some(authored)) = origins.get(type_index).copied()
+                            && let Ok(authored) = u32::try_from(authored)
+                            && authored != clause
+                        {
+                            remapped_origins.push((operation.id, clause, authored));
+                        }
                         let obligation = machine_tables.obligations.push(ObligationRow {
                             kind: ObligationKind::DataDomain {
                                 operation: operation.id,
@@ -248,7 +264,7 @@ pub(crate) fn install(
                     &extra_clauses,
                 )?;
             }
-            Ok(())
+            Ok(remapped_origins)
         };
     let aligned = module.machines.len() == tables.machines.len()
         && module.machines.len() == sources.len()
@@ -259,6 +275,7 @@ pub(crate) fn install(
             .all(|(machine, (table_id, source_id))| {
                 machine.id == table_id && machine.id == source_id
             });
+    let mut data_requires_origins = Vec::new();
     if parallel && aligned && module.machines.len() >= 2 {
         use worker_budget::prelude::*;
         let work: Vec<_> = module
@@ -273,16 +290,21 @@ pub(crate) fn install(
                     .zip(sources.iter_mut().map(|(_, source)| source)),
             )
             .collect();
-        let results: Vec<Checked<()>> = work
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|((machine, required), (machine_tables, source))| {
-                let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-                install_machine(machine, required, machine_tables, source, &mut references)
-            })
-            .collect();
+        let results: Vec<Checked<(MachineId, Vec<(semantic_vocabulary::OperationId, u32, u32)>)>> =
+            work.into_par_iter()
+                .with_max_len(1)
+                .map(|((machine, required), (machine_tables, source))| {
+                    let mut references =
+                        analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+                    install_machine(machine, required, machine_tables, source, &mut references)
+                        .map(|origins| (machine.id, origins))
+                })
+                .collect();
         for result in results {
-            result?;
+            let (machine_id, origins) = result?;
+            for (operation_id, clause, authored) in origins {
+                data_requires_origins.push((machine_id, operation_id, clause, authored));
+            }
         }
     } else {
         let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
@@ -294,10 +316,14 @@ pub(crate) fn install(
             let source = sources
                 .get_mut(machine.id)
                 .ok_or_else(|| identity(machine.id, "default restoration lost its source owner"))?;
-            install_machine(machine, required, machine_tables, source, &mut references)?;
+            for (operation_id, clause, authored) in
+                install_machine(machine, required, machine_tables, source, &mut references)?
+            {
+                data_requires_origins.push((machine.id, operation_id, clause, authored));
+            }
         }
     }
-    Ok(Some(analyses.into_reusable()))
+    Ok((Some(analyses.into_reusable()), data_requires_origins))
 }
 
 fn referent_read_path(
@@ -417,7 +443,7 @@ mod tests {
             .push(super::super::empty_machine(machine_id));
         let mut tables = CheckTables::default();
         let mut sources = IdTable::default();
-        let err = match install(&module, &[], &mut tables, &mut sources, None, &[], false) {
+        let err = match install(&module, &[], &[], &mut tables, &mut sources, None, &[], false) {
             Ok(_) => panic!("missing machine tables must be refused"),
             Err(err) => err,
         };

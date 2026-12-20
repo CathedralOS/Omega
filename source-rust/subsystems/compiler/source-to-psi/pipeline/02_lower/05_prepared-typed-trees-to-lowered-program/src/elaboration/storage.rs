@@ -59,15 +59,17 @@ fn finish_storage_inner(
     )?;
     // `default_obligations::install` flushes `ends_dirty` into `carried`
     // without editing `module`, so downstream passes receive a warm bundle.
-    let carried = references::default_obligations::install(
+    let (carried, data_requires_origins) = references::default_obligations::install(
         module,
         &elaboration.nominal_calls,
+        &elaboration.data_type_requires_origins,
         tables,
         sources,
         carried,
         &ends_dirty,
         parallel,
     )?;
+    elaboration.data_requires_origins = data_requires_origins;
     let (carried, displaced_dirty) = expand_displaced_stores(
         module,
         &elaboration.nominal_calls,

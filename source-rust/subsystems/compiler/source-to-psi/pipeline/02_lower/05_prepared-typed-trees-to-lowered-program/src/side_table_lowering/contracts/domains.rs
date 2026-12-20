@@ -695,8 +695,8 @@ pub(crate) fn lower_data_requires(
             definition.type_parameters,
             spec_type_args,
         ));
-    let mut lowered = Vec::new();
-    for fact in facts {
+    let mut lowered: Vec<(Proposition, Option<usize>)> = Vec::new();
+    for (fact_index, fact) in facts.into_iter().enumerate() {
         match fact {
             ProofFact::Expression(expression_handle) => {
                 super::collect_contract_layout_queries(
@@ -707,25 +707,59 @@ pub(crate) fn lower_data_requires(
                     expression_handle,
                     &mut scope.layout_queries,
                 )?;
-                lowered.push(lower_proposition(context, &scope, expression_handle)?);
+                lowered.push((
+                    lower_proposition(context, &scope, expression_handle)?,
+                    Some(fact_index),
+                ));
             }
             ProofFact::Membership(membership) => {
-                lower_membership_fact_into(context, &scope, membership, &mut lowered)?;
+                let mut membership_clauses = Vec::new();
+                lower_membership_fact_into(context, &scope, membership, &mut membership_clauses)?;
+                lowered.extend(
+                    membership_clauses
+                        .into_iter()
+                        .map(|clause| (clause, Some(fact_index))),
+                );
             }
         }
     }
+    let mut field_clauses = Vec::new();
     lower_data_field_domain_constraints(
         context,
         &scope,
         machine_id,
         record_id,
         definition,
-        &mut lowered,
+        &mut field_clauses,
     )?;
+    lowered.extend(field_clauses.into_iter().map(|clause| (clause, None)));
     if lowered.is_empty() {
         Ok(Vec::new())
     } else {
-        crate::canonical::clauses(lowered, crate::canonical::Repeated::Merge, machine_id)
+        let canonical = crate::canonical::associated_clauses(
+            lowered,
+            crate::canonical::Repeated::Merge,
+            machine_id,
+        )?;
+        let (clauses, origins): (Vec<_>, Vec<_>) = canonical.into_iter().unzip();
+        if origins
+            .iter()
+            .enumerate()
+            .any(|(position, origin)| origin.is_some_and(|authored| authored != position))
+        {
+            if let Some((_, existing)) = context
+                .data_type_requires_origins
+                .iter_mut()
+                .find(|(id, _)| *id == record_id)
+            {
+                *existing = origins;
+            } else {
+                context
+                    .data_type_requires_origins
+                    .push((record_id, origins));
+            }
+        }
+        Ok(clauses)
     }
 }
 

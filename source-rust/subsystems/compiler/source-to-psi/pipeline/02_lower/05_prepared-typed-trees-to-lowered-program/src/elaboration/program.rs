@@ -905,6 +905,8 @@ pub(super) fn lower_program_with_parallel(
         callable_requires_origins: callables
             .contracts
             .map(|_, contract| contract.requires_origins.clone()),
+        data_type_requires_origins: Vec::new(),
+        data_requires_origins: Vec::new(),
         domain_sources: qualifications.domain_sources,
         calling_relationship_spans: Vec::new(),
         machines: IdTable::default(),

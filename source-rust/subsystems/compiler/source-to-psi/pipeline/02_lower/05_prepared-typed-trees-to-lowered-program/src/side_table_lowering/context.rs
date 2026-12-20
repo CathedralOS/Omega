@@ -916,6 +916,8 @@ pub(crate) struct SideTableContext<'a> {
     pub record_metadata: IdTable<StructuralTypeId, LoweredRecordMetadata>,
     /// Lowered `RecordType` table ready for `elaboration::lower_generic`.
     pub records: IdTable<StructuralTypeId, RecordType>,
+    /// Sparse diagnostic-only authored `requires` clause indices per data type.
+    pub data_type_requires_origins: Vec<(StructuralTypeId, Vec<Option<usize>>)>,
     pub package_schemas: Vec<terminal_psi::TerminalPackageSchema>,
     pub(super) opaque_representations: Vec<(
         StructuralTypeId,
@@ -1075,6 +1077,7 @@ impl<'a> SideTableContext<'a> {
             opaque_representations: Vec::new(),
             field_openings: Default::default(),
             records: IdTable::default(),
+            data_type_requires_origins: Vec::new(),
             machine_plans: Vec::new(),
             erased_private_machines: Vec::new(),
             qualified_arguments: Vec::new(),

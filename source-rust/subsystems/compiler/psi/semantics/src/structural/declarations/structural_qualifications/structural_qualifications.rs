@@ -503,6 +503,15 @@ impl DefaultRequirement {
             DefaultClause::Type(_) => None,
         }
     }
+
+    /// The canonical position inside the carrier data type's `requires` list,
+    /// or `None` when the clause belongs to a named domain.
+    pub fn type_clause_index(&self) -> Option<usize> {
+        match self.origin {
+            DefaultClause::Type(position) => Some(position),
+            DefaultClause::Domain(_) => None,
+        }
+    }
 }
 
 /// Existing storage one operation changes, as each possible lender holds it.
