@@ -1823,3 +1823,6 @@ pr225_signed_i64_add_missing_lower_bad	refuse	2	0	+ b
 pr225_unit_match_call_post_clobbered_bad	refuse	2	0	ensures state.dense_len <= stamps.length
 pr225_unit_match_call_post_false_mut_bad	refuse	2	0	ensures state.dense_len <= stamps.length
 pr225_unit_match_call_post_wrong_slice_bad	refuse	2	0	insert_into(state, overflow, stamps, id)
+pr226_tag31_across_unchanged_match_ok	exit	42
+pr226_tag31_across_mutating_match_bad	refuse	2	0	bad_slice(flag, def_state, def_stamps, def_overflow, id, rem - 1u64)
+pr226_tag31_across_call_mutating_match_bad	refuse	2	0	bad_slice(flag, def_state, def_stamps, def_overflow, id, rem - 1u64)

@@ -3541,6 +3541,7 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
             OmegaStatementKind::Discard -> check_expr_call(base, cursor, row.item_index)
             OmegaStatementKind::MatchTest -> step(base, cursor - 1)
             OmegaStatementKind::MatchOtherwise -> skip_sibling_arm(base, row.item_index - base)
+            OmegaStatementKind::MatchEnd -> skip_unchanged_match(base, cursor, row.item_index)
             OmegaStatementKind::Assembly -> check_asm(base, cursor, self.parser.expressions[row.item_index].payload2)
             OmegaStatementKind::Assignment -> check_assign(base, cursor, self.parser.assignment_statements[row.item_index])
             _ -> 0
@@ -3666,6 +3667,51 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
     machine skip_sibling_arm(base: i32, test_off: i32) {
         transition test_off >= 0 {
             true -> step(base, test_off - 1)
+            _ -> 0
+        }
+    }
+    // Skip a closed match block only when no call effect or assignment/assembly
+    // in any arm inside (mtest, cursor) can modify (root, offset, 8).
+    machine skip_unchanged_match(base: i32, cursor: i32, mtest: i32) {
+        transition (mtest >= base) && (mtest < base + cursor) &&
+            (self.call_effects.preserves_range_since(state_index, mtest - base + 1, cursor - 1, root, offset, 8) == 1) {
+            true -> scan_match(base, mtest - base, cursor - 1)
+            _ -> 0
+        }
+    }
+    machine scan_match(base: i32, test_off: i32, scan: i32) {
+        transition scan > test_off {
+            true -> scan_match_stmt(base, test_off, scan, self.parser.statements[base + scan])
+            _ -> step(base, test_off - 1)
+        }
+    }
+    machine scan_match_stmt(base: i32, test_off: i32, scan: i32, srow: OmegaStatementSyntax) {
+        transition srow.kind {
+            OmegaStatementKind::Assignment -> scan_match_assign(base, test_off, scan,
+                self.parser.assignment_statements[srow.item_index].target)
+            OmegaStatementKind::Assembly -> scan_match_assign(base, test_off, scan,
+                self.parser.expressions[srow.item_index].payload2)
+            OmegaStatementKind::LocalData -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::Call -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::UnitExpression -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::Discard -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::MatchTest -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::MatchOtherwise -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::MatchEnd -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::ArmResult -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::JoinedResult -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::ArmJoin -> scan_match(base, test_off, scan - 1)
+            OmegaStatementKind::CaseArmBody -> scan_match(base, test_off, scan - 1)
+            _ -> 0
+        }
+    }
+    machine scan_match_assign(base: i32, test_off: i32, scan: i32, target: i32) {
+        transition (target >= 0) && (target < 65536) &&
+            ((self.place_roots[target] != root) ||
+             ((self.place_offsets[target] >= 0) && (self.place_extent[target] > 0) &&
+              ((self.place_offsets[target] + self.place_extent[target] <= offset) ||
+               (offset + 8 <= self.place_offsets[target])))) {
+            true -> scan_match(base, test_off, scan - 1)
             _ -> 0
         }
     }
