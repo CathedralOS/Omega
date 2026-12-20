@@ -4333,6 +4333,23 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine signed_negate_i128(row: OmegaUnaryExpressionSyntax) {
+        transition self.value_kinds[row.operand] {
+            OmegaCheckedValueKind::Wide128Literal -> negate_i128_slot(row, self.value_payloads[row.operand])
+            _ -> signed_negate_i128_value(row)
+        }
+    }
+    machine negate_i128_slot(row: OmegaUnaryExpressionSyntax, slot: i32) {
+        let w0: i32 = self.wide128_w0[slot];
+        let w1: i32 = self.wide128_w1[slot];
+        let w2: i32 = self.wide128_w2[slot];
+        let w3: i32 = self.wide128_w3[slot];
+        transition omega_i128_can_negate(w0, w1, w2, w3) {
+            1 -> wide128_literal(omega_128_neg_w0(w0), omega_128_neg_w1(w0, w1),
+                omega_128_neg_w2(w0, w1, w2), omega_128_neg_w3(w0, w1, w2, w3))
+            _ -> unsupported(row.operator_start)
+        }
+    }
+    machine signed_negate_i128_value(row: OmegaUnaryExpressionSyntax) {
         transition self.wide128_s_bits(source, state_index, before, row.operand, 0) <= 127 {
             true -> retain(OmegaCheckedValueKind::Wide128Unary, row.operand)
             _ -> unsupported(row.operator_start)
@@ -16956,6 +16973,16 @@ machine OmegaScalarCompiler::wide128_s_bits(
     }
 }
 
+// Two values in [-2^126, 2^126 - 1] have an exact signed sum
+// and difference, even at opposite ends of the interval.
+machine OmegaScalarCompiler::signed128_half_range(
+    @mutable self, source: @[u8], state: i32, before: i32, expr: i32, bits: i32
+) -> i32 {
+    return (bits <= 127) || ((self.immutable_integer_place(state, expr) == 1) &&
+        (self.prove_wide128_bound(source, state, before, expr, 129, 0, 0, 0, 0, -1073741824) == 1) &&
+        (self.prove_wide128_bound(source, state, before, expr, 129, 1, -1, -1, -1, 1073741823) == 1));
+}
+
 machine OmegaScalarCompiler::prove_wide128_arith(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     row: OmegaBinaryExpressionSyntax, expected: i32
@@ -17016,7 +17043,8 @@ machine OmegaScalarCompiler::prove_wide128_arith(
         }
     }
     machine check_i128_addsub(lb: i32, rb: i32) {
-        transition ((lb <= 127) && (rb <= 126)) || ((lb <= 126) && (rb <= 127)) {
+        transition (self.signed128_half_range(source, state_index, before, row.left, lb) == 1) &&
+            (self.signed128_half_range(source, state_index, before, row.right, rb) == 1) {
             true -> 1
             _ -> check_i128_mul_add(lb, rb)
         }
@@ -17112,6 +17140,10 @@ machine OmegaScalarCompiler::is_i128_i64_product(
             _ -> 0
         }
     }
+}
+
+machine omega_i128_can_negate(w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
+    return (w3 != -2147483648) || (w2 != 0) || (w1 != 0) || (w0 != 0);
 }
 
 machine OmegaScalarCompiler::check_signed128_zero(@mutable self, expr: i32) -> i32 {
@@ -17447,8 +17479,17 @@ machine OmegaScalarCompiler::prove_signed128_argument(
     guard: i32, truth: i32, upper: i32, w0: i32, w1: i32, w2: i32, w3: i32
 ) -> i32 {
     transition self.cell_types[98304 + argument] == 129 {
-        true -> actual(self.immutable_value_source(argument))
+        true -> guarded_argument()
         _ -> 0
+    }
+    // A guard can name the immutable local holding a computed result.
+    // Test the read itself before following its initializer.
+    machine guarded_argument() {
+        transition (self.immutable_integer_place(state, argument) == 1) &&
+            (self.check_wide128_cond(argument, 129, upper, w0, w1, w2, w3, guard, truth, 0) == 1) {
+            true -> 1
+            _ -> actual(self.immutable_value_source(argument))
+        }
     }
     machine actual(origin: i32) {
         transition self.value_kinds[origin] {

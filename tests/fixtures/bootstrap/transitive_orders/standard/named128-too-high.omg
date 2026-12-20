@@ -1,0 +1,21 @@
+const LOWER: i128 = -85070591730234615865843651857942052864i128;
+const UPPER: i128 = 85070591730234615865843651857942052864i128;
+
+machine sum(a: i128, b: i128) -> i128
+    requires a >= LOWER && a <= UPPER && b >= LOWER && b <= UPPER {
+    a + b
+}
+
+machine difference(a: i128, b: i128) -> i128
+    requires a >= LOWER && a <= UPPER && b >= LOWER && b <= UPPER {
+    a - b
+}
+
+public machine main() -> u8 {
+    match sum(LOWER, LOWER) == -170141183460469231731687303715884105728i128 &&
+        difference(UPPER, LOWER) == 170141183460469231731687303715884105727i128 &&
+        sum(UPPER, UPPER) == 170141183460469231731687303715884105726i128 &&
+        difference(LOWER, UPPER) == -170141183460469231731687303715884105727i128 {
+        true -> 42u8, false -> 1u8
+    }
+}

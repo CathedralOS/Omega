@@ -1,0 +1,12 @@
+const MIN: i128 = -170141183460469231731687303715884105728i128;
+
+machine keep(value: i128) -> i128
+    requires value >= -MIN {
+    value
+}
+
+public machine main() -> u8 {
+    match keep(42i128) == 42i128 {
+        true -> 42u8, false -> 1u8
+    }
+}
