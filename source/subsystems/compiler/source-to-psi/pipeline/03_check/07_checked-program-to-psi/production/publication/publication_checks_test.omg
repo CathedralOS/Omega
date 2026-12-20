@@ -1,3 +1,9 @@
+use production/values/structural_joins.omg as joins;
+use production/values/field_projection.omg as projection;
+use cleanup.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publish_canonical_psiart.omg as publisher;
 use publish_canonical_psiart_test.omg as fixtures;
 
@@ -29,4 +35,26 @@ machine test_each_boundary_requires_its_own_supplier()
     |fixtures|::require_ok(|publisher|::all_boundaries_discharged(@workspace));
     workspace.published_native_bindings[0].boundary_id = 1;
     |fixtures|::require_ok(!|publisher|::all_boundaries_discharged(@workspace))
+}
+
+machine test_join_tracks_the_last_owned_place()
+    satisfies PublicationChecks::run
+    crashes? Trap {
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable roots: |cleanup|::BlockRoots;
+    let place: |projection|::Place = |projection|::Place { id: 1, storage: 1, .. };
+    let limit: u64 = |codec|::CANONICAL_MAX_STRUCTURAL_PLACES;
+    workspace.input.structural_type_count = 1;
+    workspace.input.structural_types[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    workspace.input.blocks.count = 2;
+    workspace.input.blocks.rows[0].exit = |scalar|::ScalarExit::Jump { successor: |scalar|::ScalarSuccessor { target: 2,.. } };
+    workspace.input.block_ext_count = 1;
+    workspace.input.block_exts[0].struct_arg_count = 1;
+    workspace.input.struct_arg_count = 1;
+    workspace.input.struct_args[0] = |codec|::PublishedStructArg { place_id: limit + 1, access: |tags|::ACCESS_OWNED, .. };
+    |fixtures|::require_ok(!|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable workspace.join_moved));
+    |fixtures|::require_ok(roots.inherited.count == 0 && !workspace.join_moved[limit - 1]);
+    workspace.input.struct_args[0].place_id = limit;
+    |fixtures|::require_ok(|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable workspace.join_moved));
+    |fixtures|::require_ok(roots.inherited.count == 1 && workspace.join_moved[limit - 1]);
 }
