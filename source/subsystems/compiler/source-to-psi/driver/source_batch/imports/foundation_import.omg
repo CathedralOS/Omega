@@ -59,19 +59,56 @@ public machine is_core(
     file: |custody|::SourceFile,
     expected: u8
 ) -> bool {
+    recognize(bytes, file, CoreQuery::File { expected: expected }).found
+}
+
+// Only these pages supply identities to the symbol table. A path can
+// select a candidate, but the installed bytes must authenticate it.
+public machine vocabulary_file(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> |core_files|::BundledFileResult {
+    recognize(bytes, file, CoreQuery::Vocabulary)
+}
+
+data CoreQuery [copy] {
+    case Vocabulary;
+    case File(expected: u8);
+}
+
+machine requested(
+    query: CoreQuery,
+    candidate: u8
+) -> bool {
+    match query {
+        CoreQuery::File { expected } -> candidate == expected,
+        CoreQuery::Vocabulary ->
+            candidate == |core_files|::BF_CORE_LAYOUT || candidate == |core_files|::BF_CORE_REFLECT || candidate == |core_files|::BF_CORE_EXTERNAL_BINDING
+                || candidate == |core_files|::BF_CORE_UNSAFE || candidate == |core_files|::BF_CORE_INTEGER || candidate == |core_files|::BF_CORE_PROCESS_EXIT
+                || candidate == |core_files|::BF_CORE_PROCESS_EXIT_NATIVE || candidate == |core_files|::BF_CORE_NUMERIC_POLICY || candidate == |core_files|::BF_CORE_NAT
+                || candidate == |core_files|::BF_CORE_PROCESS_AUTHORITY || candidate == |core_files|::BF_CORE_ALPHA_PRIMITIVES
+    }
+}
+
+machine recognize(
+    bytes: @[u8],
+    file: |custody|::SourceFile,
+    query: CoreQuery
+) -> |core_files|::BundledFileResult {
+    let missing: |core_files|::BundledFileResult = |core_files|::BundledFileResult { .. };
     let path: |custody|::TextSpan = file.path;
     let root: |custody|::TextSpan = file.package_root;
     let source: |custody|::TextSpan = file.source;
     transition {
-        file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.has_package_identity -> false,
+        file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.has_package_identity -> missing,
         path.start > bytes.length || path.len > bytes.length - path.start || root.start > bytes.length || root.len > bytes.length - root.start || source.start > bytes.length || source.len > bytes.length - source.start ->
-            false,
+            missing,
         _ ->
             relative(
                 @bytes[path.start..path.start + path.len],
                 @bytes[root.start..root.start + root.len],
                 @bytes[source.start..source.start + source.len],
-                expected
+                query
             )
     }
 
@@ -79,27 +116,40 @@ public machine is_core(
         path: @[u8],
         root: @[u8],
         source: @[u8],
-        expected: u8
-    ) -> bool {
+        query: CoreQuery
+    ) -> |core_files|::BundledFileResult {
+        let missing: |core_files|::BundledFileResult = |core_files|::BundledFileResult { .. };
         // The installed Build prelude stores {omega}-relative paths with an empty package root.
         let stripped: |custody|::StripResult = match root.length == 0 {
             true -> |custody|::strip_path_prefix(path, "language/core"),
             false -> |custody|::strip_path_prefix(path, root)
         };
         transition {
-            stripped.ok && stripped.offset < path.length -> exact(@path[stripped.offset..], source, expected),
-            root.length == 0 -> exact(path, source, expected),
-            _ -> false
+            stripped.ok && stripped.offset < path.length -> exact(@path[stripped.offset..], source, query),
+            root.length == 0 -> exact(path, source, query),
+            _ -> missing
         }
     }
 
     machine exact(
         relative: @[u8],
         source: @[u8],
+        query: CoreQuery
+    ) -> |core_files|::BundledFileResult {
+        let candidate: |core_files|::BundledFileResult = |core_files|::bundled_file_from_core_relative_path(relative);
+        match candidate.found && requested(query, candidate.file) {
+            true -> authenticate(relative, source, candidate.file),
+            false -> |core_files|::BundledFileResult { .. }
+        }
+    }
+
+    machine authenticate(
+        relative: @[u8],
+        source: @[u8],
         expected: u8
-    ) -> bool {
+    ) -> |core_files|::BundledFileResult {
         mutable enc: |dde|::DomainDigestEncoder;
-        let file: |core_files|::BundledFileResult = match expected {
+        match expected {
             |core_files|::BF_CORE_LAYOUT -> {
                 // source_content_digest of source/library/core/memory/layout.omg.
                 let digest: [u8; 32] = [
@@ -408,10 +458,11 @@ public machine is_core(
             },
             |core_files|::BF_CORE_ASSEMBLY_MODEL -> |bundled|::recognize_core_file(relative, source, |bundled|::assembly_model_bytes()),
             |core_files|::BF_CORE_FOUNDATION -> |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes()),
+            |core_files|::BF_CORE_ALPHA_PRIMITIVES -> |bundled|::recognize_core_file(relative, source, |bundled|::alpha_primitives_bytes()),
+            |core_files|::BF_CORE_PROCESS_AUTHORITY -> |bundled|::recognize_core_file(relative, source, |bundled|::process_authority_bytes()),
             |core_files|::BF_CORE_PROCESS_EXIT -> |bundled|::recognize_core_file(relative, source, |bundled|::process_exit_bytes()),
             |core_files|::BF_CORE_PROCESS_EXIT_NATIVE -> |bundled|::recognize_core_file(relative, source, |bundled|::process_exit_native_bytes()),
             _ -> |core_files|::BundledFileResult { found: false, file: 0u8 }
-        };
-        file.found && file.file == expected
+        }
     }
 }

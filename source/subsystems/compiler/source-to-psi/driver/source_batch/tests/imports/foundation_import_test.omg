@@ -5,6 +5,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use driver/source_batch/imports/foundation_import.omg as foundation;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {symbol_resolved_trees_to_typed_trees}/expressions/projection_embeddings.omg as embeddings;
@@ -48,6 +49,42 @@ machine file(
         source_id: |source_text|::source_id_new(id),
         source: |custody|::TextSpan { start: start, len: len },
         ..
+    }
+}
+
+public machine test_stream_pages_require_the_installed_path_and_body()
+    satisfies FoundationImportTests::run
+    crashes? Trap {
+    verify(|core_files|::BF_CORE_ALPHA_PRIMITIVES, |bundled|::alpha_primitives_bytes());
+    verify(|core_files|::BF_CORE_PROCESS_AUTHORITY, |bundled|::process_authority_bytes());
+
+    machine verify(
+        expected: u8,
+        body: @[u8]
+    )
+        crashes? Trap {
+        let path: @[u8] = |core_files|::bundled_file_core_relative_path(expected);
+        mutable pool: [u8; 1024];
+        let offset: u64 = |src|::append_bytes(@mutable pool[..], 0, "language/core/");
+        let end: u64 = |src|::append_bytes(@mutable pool[..], offset, path);
+        let limit: u64 = |src|::append_bytes(@mutable pool[..], end, body);
+        check(end >= offset && end - offset == path.length && end < limit && limit - end == body.length);
+        mutable row: |custody|::SourceFile = file(1, end, body.length);
+        row.path = |custody|::TextSpan { start: 0, len: end };
+        row.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+        let core: |core_files|::BundledFileResult = |foundation|::vocabulary_file(@pool[..], row);
+        check(core.found && core.file == expected);
+        check(!|foundation|::is_foundation(@pool[..], row));
+        row.has_package_identity = true;
+        check(!|foundation|::vocabulary_file(@pool[..], row).found);
+        row.has_package_identity = false;
+        row.origin = |custody|::SOURCE_ORIGIN_USER;
+        check(!|foundation|::vocabulary_file(@pool[..], row).found);
+        row.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+        row.package_root = |custody|::TextSpan { start: 0, len: offset -| 1 };
+        check(|foundation|::is_core(@pool[..], row, expected));
+        pool[end] = 0;
+        check(!|foundation|::vocabulary_file(@pool[..], row).found);
     }
 }
 
