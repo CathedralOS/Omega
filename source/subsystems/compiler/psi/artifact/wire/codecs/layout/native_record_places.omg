@@ -3226,7 +3226,7 @@ public machine read_store(
         pos.offset == 0 || locals.discard != 0 -> false,
         |stores|::decode_store_structural_field(@mutable reader, bytes, store) != |codec|::CODEC_OK -> false,
         store.streaming || store.field != 0 -> false,
-        store.path.len != 0 && (store.disposition != |storage|::DISPOSITION_REPLACE_DISCARDABLE || store.path.len != 1 || store.path.segments[0].tag != |places|::SEG_FIXED_INDEX) ->
+        store.path.len != 0 && (store.disposition != |storage|::DISPOSITION_REPLACE_DISCARDABLE || store.path.len != 1 || (store.path.segments[0].tag != |places|::SEG_FIXED_INDEX && store.path.segments[0].tag != |places|::SEG_RUNTIME_INDEX)) ->
             false,
         _ -> {
             store.destination = local_id(locals, store.destination);
@@ -3235,6 +3235,7 @@ public machine read_store(
             let dest: u64 = store.destination;
             transition {
                 dest == 0 || dest > locals.slots.length -> false,
+                store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX -> replace_record_element_runtime(locals, dest, @store.value),
                 store.path.len == 1 -> replace_record_element(locals, dest, store.path.segments[0].u64_a, @store.value),
                 store.disposition == |storage|::DISPOSITION_REPLACE_DISCARDABLE -> replace_record(locals, dest, @store.value),
                 store.disposition != |storage|::DISPOSITION_VACANT || dest != locals.vacant || !transfer(locals, dest, @store.value) -> false,
@@ -3243,6 +3244,45 @@ public machine read_store(
                     locals.discard = dest;
                     true
                 }
+            }
+        }
+    }
+}
+
+public machine replace_record_element_runtime(
+    locals: @mutable Locals,
+    dest: u64,
+    argument: @|operands|::StructuralArgument
+) -> bool {
+    let source: u64 = argument.place;
+    transition {
+        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || locals.vacant != 0 -> false,
+        source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
+        is_shared(locals, dest) || is_write_only(locals, dest) -> false,
+        !stable_record(locals, source) || borrowed_parameter(locals, source) -> false,
+        _ -> {
+            let target: Place = locals.slots[dest - 1];
+            let value: Place = locals.slots[source - 1];
+            transition {
+                target.byte_view -> {
+                    let writable_view: bool = !has_open_views(locals) || (is_open_view(locals, dest) && !has_child_view(locals, dest, false))
+                        || !open_view_aliases(locals, dest, false);
+                    writable_view && !open_view_aliases(locals, source, true) && target.live && target.view_mutable && target.count == 2 && target.view_field_count > 0
+                        && target.view_stride > 0 && target.view_stride <= 512 && target.element_storage != 0 && value.live && !value.primitive
+                        && !value.byte_view && value.referent == 0 && value.extent == 0 && value.case_count == 0 && value.storage == target.element_storage
+                        && value.count == target.view_field_count && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && pass_record(
+                        locals,
+                        source,
+                        argument.access
+                    )
+                },
+                has_open_views(locals) -> false,
+                _ ->
+                    target.live && !target.primitive && target.referent == 0 && target.case_count == 0 && target.record_element != 0 && target.rank <= 1
+                        && target.fields_per_element > 0 && target.extent > 0 && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && (!locals.closed
+                        || |sets|::contains (locals.copies, dest)) && value.live && !value.primitive && !value.byte_view && value.referent == 0
+                        && value.extent == 0 && value.case_count == 0 && value.storage == target.record_element && value.count == target.fields_per_element
+                        && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && pass_record(locals, source, argument.access)
             }
         }
     }
