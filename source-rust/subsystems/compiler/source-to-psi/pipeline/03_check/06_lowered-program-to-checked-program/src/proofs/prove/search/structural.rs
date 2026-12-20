@@ -779,6 +779,11 @@ impl<'a> Prover<'a> {
                 })
                 .or_else(|| {
                     (!self.floor_only())
+                        .then(|| self.difference_pair_order(goal))
+                        .flatten()
+                })
+                .or_else(|| {
+                    (!self.floor_only())
                         .then(|| self.linear_order(goal))
                         .flatten()
                 })
