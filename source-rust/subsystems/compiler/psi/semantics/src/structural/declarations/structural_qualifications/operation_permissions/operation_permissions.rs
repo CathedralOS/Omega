@@ -1819,6 +1819,29 @@ impl<'a> Permissions<'_, 'a> {
                 .block(machine, position.0)?
                 .operations
                 .get(position.1 as usize);
+            // A selected body can account for its own writes, but it cannot
+            // bound the effects of another service on a mutable operand.
+            if let Some(op) = operation
+                && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
+                && let OperationKind::BoundaryCall {
+                    boundary,
+                    structural_arguments,
+                    ..
+                } = &op.kind
+                && structural_arguments.iter().any(|argument| {
+                    argument.access == terminal_psi::StructuralAccess::MutableBorrow
+                })
+                && self
+                    .module
+                    .boundary_machine(*boundary)
+                    .is_none_or(|header| {
+                        header
+                            .reach_beyond_owning_supply()
+                            .any(|service| !self.module.is_core_operand_bounded_service(service))
+                    })
+            {
+                return Ok(None);
+            }
             if let Some(op) = operation
                 && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
                 && let OperationKind::BoundaryCall { boundary, .. } = &op.kind

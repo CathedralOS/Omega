@@ -321,10 +321,42 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .then_some(qualification.domains),
             }
             .ok_or_else(|| self.index_error())?;
+            // A cast on a loan changes the referent qualification. Keep
+            // its descriptor so checking still sees the captured field.
+            let result = if let ExpressionKind::Borrow { access, .. } = operand.kind {
+                let backing = operand.result.ok_or_else(|| self.index_error())?;
+                let carrier = self
+                    .context
+                    .intern_scalar_element_record(scalar, backing.qualification());
+                let Some(application) = self
+                    .context
+                    .scalar_applications
+                    .iter_mut()
+                    .find(|application| application.instance == instance)
+                else {
+                    return Err(self.index_error());
+                };
+                if !application.borrowed_carriers.contains(&carrier) {
+                    application.borrowed_carriers.push(carrier);
+                }
+                let descriptor = self.context.intern_reference_record(
+                    self.machine_id,
+                    backing,
+                    crate::lower::places::borrowed_access(access),
+                )?;
+                operand.result = Some(ValueType::Record(
+                    descriptor,
+                    backing.qualification(),
+                    Default::default(),
+                ));
+                ValueType::Record(descriptor, qualification, Default::default())
+            } else {
+                ValueType::Scalar(scalar, qualification)
+            };
             return Ok(Expression {
                 call_context: None,
                 kind: ExpressionKind::Requalify(Box::new(operand)),
-                result: Some(ValueType::Scalar(scalar, qualification)),
+                result: Some(result),
                 source,
             });
         }
@@ -677,6 +709,41 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let carrier = operand
                         .result
                         .ok_or_else(|| super::super::access::unsupported(self.machine_id))?;
+                    // Removing a scalar domain observes its protected value.
+                    // Scalar operation policies cannot yet be published.
+                    // Report the unsupported removal at the consuming cast.
+                    if entry.kind == CastEntryKind::Remove
+                        && matches!(carrier, ValueType::Scalar(..))
+                        && let Some(plan) = definition.and_then(|definition| {
+                            super::super::access::domain_policy_plan(self.context, definition)
+                        })
+                        && !plan.readers.is_empty()
+                    {
+                        let namespace = self
+                            .context
+                            .sources
+                            .and_then(|files| files.get(path.first()?.source_span().source_id))
+                            .and_then(|file| {
+                                file.path.strip_prefix(&file.package_root).ok()?.parent()
+                            })
+                            .map(|directory| {
+                                directory
+                                    .iter()
+                                    .map(|part| part.to_string_lossy())
+                                    .collect::<Vec<_>>()
+                                    .join("::")
+                            })
+                            .filter(|name| !name.is_empty())
+                            .map_or_else(String::new, |name| format!("{name}::"));
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            format!(
+                                "cannot verify removal of a domain governed by an access policy in the body of `{namespace}{}`",
+                                self.names.machine
+                            ),
+                        ));
+                    }
                     let mut qualification = carrier.qualification();
                     let refinement = if entry.kind == CastEntryKind::Add
                         && let Some(child) = definition

@@ -652,9 +652,11 @@ pub(super) fn conflict_statement(
             });
         }
         crate::LoanConflict::ChangeWhileBorrowed => {
-            return retained_access_conflict(elaboration, machine, conflict).unwrap_or_else(|| {
-                "storage is changed while a conflicting reference remains live".into()
-            });
+            let reason = "storage is changed while a conflicting reference remains live";
+            return match retained_access_conflict(elaboration, machine, conflict) {
+                Some(detail) => format!("{reason}. This operation {detail}"),
+                None => reason.into(),
+            };
         }
         crate::LoanConflict::ReleaseBeforeChildren => {
             return "reference release precedes its complete child-loan closure".into();

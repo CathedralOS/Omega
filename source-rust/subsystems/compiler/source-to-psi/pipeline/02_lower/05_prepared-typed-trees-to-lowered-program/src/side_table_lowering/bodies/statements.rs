@@ -109,25 +109,42 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .record_metadata_for(record_id)
                         .map(|meta| meta.field_names.clone())
                         .unwrap_or_default();
-                    let covers_all = is_record_shape
-                        && roster.len() == field_count
-                        && field_names.len() == field_count
-                        && field_names.iter().enumerate().all(|(index, name)| {
-                            roster
+                    // A final rest selector waives exactly the fields that
+                    // remain after the explicit selectors have been resolved.
+                    let (explicit, rest) = match roster.split_last() {
+                        Some((last, prefix))
+                            if last.selector == language_core::PatternSelector::Rest
+                                && matches!(
+                                    last.action,
+                                    syntax_trees::expression::MatchFieldAction::Waive
+                                ) =>
+                        {
+                            (prefix, true)
+                        }
+                        _ => (roster, false),
+                    };
+                    let mut matched = 0;
+                    if !is_record_shape
+                        || field_names.len() != field_count
+                        || (!rest && explicit.len() != field_count)
+                        || !field_names.iter().enumerate().all(|(index, field)| {
+                            let count = explicit
                                 .iter()
                                 .filter(|entry| match entry.selector {
                                     language_core::PatternSelector::Name => {
-                                        entry.member.as_str(self.context.syntax) == name
+                                        entry.member.as_str(self.context.syntax) == field
                                     }
                                     language_core::PatternSelector::Position(position) => {
                                         position as usize == index
                                     }
                                     language_core::PatternSelector::Rest => false,
                                 })
-                                .count()
-                                == 1
-                        });
-                    if !covers_all {
+                                .count();
+                            matched += count;
+                            count == 1 || (rest && count == 0)
+                        })
+                        || matched != explicit.len()
+                    {
                         return Err(crate::reject(
                             self.machine_id,
                             subject.source,
@@ -253,10 +270,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             if self.is_native_borrow_call_expr(local.initial_value)
                     )
                 };
+                // Borrowing a binding exposes the reference cell itself, even
+                // when its initializer is a forwarded parameter.
+                let binding_is_borrowed = self
+                    .borrowed_local_names
+                    .iter()
+                    .any(|name| name == local.name.as_str(self.context.syntax));
                 let declared_referent_type = value_type;
                 let is_stored_ref_local = is_ref
                     && (local.is_mutable
-                        || (!is_slice_view_local && (is_recast_init || borrows_place)));
+                        || (!is_slice_view_local
+                            && (binding_is_borrowed || is_recast_init || borrows_place)));
                 if is_stored_ref_local {
                     let stored_access = if local.type_reference.is_valid()
                         && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
@@ -300,10 +324,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .local_symbol(self.context.dense_index, statement_handle)
                     .map(|symbol| symbol.raw());
                 let local_name = local.name.as_str(self.context.syntax).to_owned();
-                let needs_home = self
-                    .borrowed_local_names
-                    .iter()
-                    .any(|name| name == &local_name);
+                let needs_home = binding_is_borrowed;
                 let slot = self.scope.push_local(value_type, local_symbol, local_name);
                 self.bind_package_names(slot, local.type_reference, declared_referent_type)?;
                 if local.is_mutable {
@@ -1376,6 +1397,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                                 self.lower_domain_membership_predicate(
                                                     subject_expr.clone(),
                                                     &joined,
+                                                    arena::HandleSpan::empty(),
                                                     arm_origin,
                                                 )?
                                             } else {

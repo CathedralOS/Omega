@@ -11,16 +11,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         symbol: Option<symbol_resolved_trees::side_table::SymbolId>,
         value: ExpressionHandle,
         members: &[syntax_trees::identifier::Identifier],
-        has_arguments: bool,
+        arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        if has_arguments {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Expression("unresolved membership arguments"),
-            ));
-        }
         let syntax = self.context.syntax;
         let subject = self.lower_expression(value)?;
         let path = members
@@ -33,7 +26,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Some(StorageShape::Reference { referent, .. }) => *referent,
                 _ => record,
             };
-            if let Some(case) = self.context.case_index(target_record, symbol, &path) {
+            if arguments.is_empty()
+                && let Some(case) = self.context.case_index(target_record, symbol, &path)
+            {
                 let (projected_subject, _) = self.project_record(subject, record);
                 return Ok(Expression {
                     call_context: None,
@@ -50,7 +45,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             && let syntax_trees::item::Item::Domain(domain) = syntax.items.item(item)
         {
             return self
-                .lower_selected_domain_predicate(subject, &path, source, domain)?
+                .lower_selected_domain_predicate(subject, &path, arguments, source, domain)?
                 .ok_or_else(|| {
                     refuse(
                         self.machine_id,
@@ -59,10 +54,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )
                 });
         }
-        if let Some(predicate) = self.lower_domain_membership_predicate(subject, &path, source)? {
+        if let Some(predicate) =
+            self.lower_domain_membership_predicate(subject, &path, arguments, source)?
+        {
             return Ok(predicate);
         }
-        if self.context.is_declared_domain_name(&path) {
+        if arguments.is_empty() && self.context.is_declared_domain_name(&path) {
             // Built-in arithmetic policies impose no value predicate.
             return Ok(Expression {
                 call_context: None,
@@ -82,18 +79,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         &mut self,
         subject: Expression,
         domain_name: &str,
+        arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         let Some(domain_def) = self.context.domain_definition_by_name(domain_name) else {
             return Ok(None);
         };
-        self.lower_selected_domain_predicate(subject, domain_name, source, domain_def)
+        self.lower_selected_domain_predicate(subject, domain_name, arguments, source, domain_def)
     }
 
     fn lower_selected_domain_predicate(
         &mut self,
         subject: Expression,
         domain_name: &str,
+        arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
         source: SourceOrigin,
         domain_def: &'ctx syntax_trees::item::DomainDefinition,
     ) -> Checked<Option<Expression>> {
@@ -137,16 +136,67 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .as_deref()
             .is_some_and(|access_policy| !self.access_policy_is_unrestricted(access_policy));
         let domain_instance = if restricted_policy {
-            Some(super::super::access::instance(
+            // A test may be the only use of a policy in the program.
+            // Register its concrete carrier without granting membership.
+            let applications = super::super::access::application_for_definition(
                 self.context,
-                domain_def,
                 self.machine_id,
-            )?)
+                domain_def,
+                subject.result,
+                false,
+                arguments,
+                self.spec_type_args,
+            )?;
+            let mut instances = applications.members();
+            let Some(instance) = instances.next() else {
+                return Err(self.index_error());
+            };
+            if instances.next().is_some() {
+                return Err(self.index_error());
+            }
+            Some(instance)
         } else {
             None
         };
         let subject_for_membership = restricted_policy.then(|| subject.clone());
         let syntax = self.context.syntax;
+        let mut indices = Vec::new();
+        if !arguments.is_empty() {
+            let parameters = syntax.items.type_parameters(domain_def.type_parameters);
+            let actuals = syntax.type_references.type_reference_handles(arguments);
+            if parameters.len() != actuals.len() {
+                return Err(self.index_error());
+            }
+            for (parameter, &actual) in parameters.iter().zip(actuals) {
+                let syntax_trees::item::TypeParameterKind::Const { type_reference } =
+                    parameter.kind
+                else {
+                    return Err(self.index_error());
+                };
+                let syntax_trees::types::TypeReferenceNode::ConstExpression(handle) =
+                    *syntax.type_references.type_reference(actual)
+                else {
+                    return Err(self.index_error());
+                };
+                let integer = self
+                    .context
+                    .type_reference_type(type_reference)
+                    .and_then(|ty| self.context.integer_type(ty))
+                    .ok_or_else(|| self.index_error())?;
+                let expected = ValueType::plain(ScalarType::Integer(integer));
+                let mut value = self.lower_expression(handle)?;
+                self.coerce_literal_expression(handle, &mut value, expected);
+                if value.result != Some(expected)
+                    || !matches!(
+                        value.kind,
+                        ExpressionKind::Integer(_) | ExpressionKind::WideInteger(_)
+                    )
+                {
+                    return Err(self.index_error());
+                }
+                indices.push((parameter.name.as_str(syntax), value));
+            }
+        }
         let domain_facts = syntax.items.proof_facts(domain_def.facts);
         let predicate = if domain_facts.is_empty() {
             if domain_def.access_policy.is_none() {
@@ -196,7 +246,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ));
             }
             self.active_domains.push(name);
-            let previous_self = self.self_substitution.replace(subject);
+            let previous_self = self
+                .self_substitution
+                .replace(DomainSubstitution { subject, indices });
             let lowered = domain_facts.iter().try_fold(None, |combined, fact| {
                 let predicate = match fact {
                     syntax_trees::item::ProofFact::Expression(expression) => {
@@ -210,7 +262,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .and_then(|member| self.context.proof_symbol(member.source_span())),
                         inner.value,
                         syntax.items.identifier_path_members(inner.domain),
-                        !inner.domain_arguments.is_empty(),
+                        inner.domain_arguments,
                         source,
                     )?,
                 };
@@ -584,6 +636,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             && let Some(domain_pred) = self.lower_domain_membership_predicate(
                                 subject_expr.clone(),
                                 &domain_name,
+                                arena::HandleSpan::empty(),
                                 arm_origin,
                             )?
                         {

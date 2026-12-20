@@ -1654,6 +1654,42 @@ impl<'a> SideTableContext<'a> {
         field_type: TypeId,
         lowered: ValueType,
     ) -> Checked<ValueType> {
+        // A projected field needs its own persistent byte contract. A
+        // standalone cast instead carries its predicate on the arrival edge.
+        if let ValueType::Record(carrier, mut qualification, regions) = lowered
+            && reference.is_valid()
+            && self.typed.type_pool.kind(field_type) == Some(TypeKind::Array)
+            && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                *self.syntax.type_references.type_reference(reference)
+        {
+            for ordinal in 0..constraints.len() {
+                if let Some(domain) = self
+                    .constraint_definition(reference, ordinal)
+                    .and_then(|definition| super::super::access::domain_symbol(self, definition))
+                    .and_then(SymbolId::new)
+                    && let Some(predicate) = self.whole_byte_predicate(machine, domain)?
+                    && let Some(instance) = self.structural_instance(
+                        machine,
+                        carrier,
+                        domain,
+                        arena::HandleSpan::empty(),
+                        &[],
+                        crate::qualifications::NominalPredicate::Bytes(predicate),
+                    )?
+                    && !qualification.domains.contains(instance)
+                {
+                    qualification.domains =
+                        qualification.domains.with(instance).ok_or_else(|| {
+                            refuse(
+                                machine,
+                                Construct::Machine,
+                                Unserved::Type("invalid byte domain set"),
+                            )
+                        })?;
+                }
+            }
+            return Ok(ValueType::Record(carrier, qualification, regions));
+        }
         // A foreign mutable loan can replace the stored value. Keep the
         // scalar predicate on the leaf so a fresh read has the same contract
         // even when the original construction no longer reaches it.

@@ -162,9 +162,22 @@ pub(super) fn path_notes(
         .collect::<Vec<_>>();
     let calls = path
         .into_iter()
-        .map(|callable| {
-            name(module, headers.get(callable))
-                .map(application_identity::type_identity::callable_display_path)
+        .map(|callable| -> Result<_, Vec<Diagnostic>> {
+            let identity = name(module, headers.get(callable))?;
+            if let Callable::Machine(machine) = callable
+                && let Some(declaration) = module
+                    .machine(machine)
+                    .and_then(|body| body.declaration.as_ref())
+                && let Some(nominal) = module.identities.text(declaration.machine.identity())
+                && nominal.starts_with("nominal(")
+            {
+                return Ok(std::borrow::Cow::Owned(
+                    application_identity::type_identity::display_type(nominal),
+                ));
+            }
+            Ok(application_identity::type_identity::callable_display_path(
+                identity,
+            ))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut notes = Vec::new();

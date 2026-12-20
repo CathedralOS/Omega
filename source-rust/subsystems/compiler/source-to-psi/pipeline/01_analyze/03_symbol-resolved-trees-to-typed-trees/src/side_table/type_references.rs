@@ -1851,6 +1851,15 @@ impl<'input> SideTableTyper<'input> {
                                     ),
                                 );
                             }
+                        } else {
+                            self.check_domain_carrier(
+                                domain_sym,
+                                domain_constraint.arguments,
+                                base_ty,
+                                domain_constraint.name.source_span(),
+                                None,
+                                None,
+                            );
                         }
                     }
                 }

@@ -383,7 +383,22 @@ impl<'a> Storage<'a> {
         beneath: &[Segment],
         concerns: Construct,
     ) -> Checked<Option<ScalarType>> {
-        let shape = self.shape_with(root, beneath, concerns, |at, segment| {
+        let shape = self.zero_shape(root, beneath, concerns)?;
+        Ok(match shape {
+            Some(Shape::Scalar(scalar_type)) if !matches!(scalar_type, ScalarType::Callable(_)) => {
+                Some(scalar_type)
+            }
+            _ => None,
+        })
+    }
+
+    pub(super) fn zero_shape(
+        &self,
+        root: PlaceId,
+        beneath: &[Segment],
+        concerns: Construct,
+    ) -> Checked<Option<Shape<'a>>> {
+        self.shape_with(root, beneath, concerns, |at, segment| {
             Ok(match (at, segment) {
                 (_, Segment::Field(_)) => true,
                 (Shape::Typed(owner), Segment::Case(case)) => self
@@ -399,12 +414,6 @@ impl<'a> Storage<'a> {
                 }
                 _ => false,
             })
-        })?;
-        Ok(match shape {
-            Some(Shape::Scalar(scalar_type)) if !matches!(scalar_type, ScalarType::Callable(_)) => {
-                Some(scalar_type)
-            }
-            _ => None,
         })
     }
 

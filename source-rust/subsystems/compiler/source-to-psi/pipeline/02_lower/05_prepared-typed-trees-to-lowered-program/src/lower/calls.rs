@@ -726,8 +726,26 @@ impl Lowering<'_> {
                 }
             }
             if let ExpressionKind::Borrow { access, place, .. } = &argument.kind {
-                if signature.borrowed(position).map(|formal| formal.access) != Some(*access) {
-                    return Err(self.internal("a loan for a formal that is not borrowed alike"));
+                let Some(formal) = signature.borrowed(position) else {
+                    return Err(crate::reject(
+                        self.id,
+                        argument.source,
+                        "this parameter takes a value, but the argument supplies a loan",
+                    ));
+                };
+                if formal.access != *access {
+                    let detail = match formal.access {
+                        language_core::ReferenceAccess::Shared => {
+                            "the declared parameter grants shared access only"
+                        }
+                        language_core::ReferenceAccess::Mutable => {
+                            "the declared parameter requires mutable access"
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            "the declared parameter requires write-only access"
+                        }
+                    };
+                    return Err(crate::reject(self.id, argument.source, detail));
                 }
                 if let (
                     Some(ValueType::Record(formal_id, ..)),

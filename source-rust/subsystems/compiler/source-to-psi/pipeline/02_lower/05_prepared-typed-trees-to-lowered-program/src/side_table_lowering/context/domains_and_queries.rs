@@ -160,6 +160,25 @@ impl<'a> SideTableContext<'a> {
         arguments: arena::HandleSpan<TypeReferenceHandle>,
         specialization: &[u32],
     ) -> Checked<Option<crate::body::DomainInstance>> {
+        self.structural_instance(
+            machine,
+            carrier,
+            domain,
+            arguments,
+            specialization,
+            crate::qualifications::NominalPredicate::Marker,
+        )
+    }
+
+    pub(super) fn structural_instance(
+        &mut self,
+        machine: MachineId,
+        carrier: StructuralTypeId,
+        domain: SymbolId,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+        specialization: &[u32],
+        predicate: crate::qualifications::NominalPredicate,
+    ) -> Checked<Option<crate::body::DomainInstance>> {
         let syntax = self.syntax;
         let invalid = || {
             refuse(
@@ -187,7 +206,8 @@ impl<'a> SideTableContext<'a> {
         {
             return Ok(None);
         }
-        if !definition.facts.is_empty()
+        let has_predicate = !matches!(predicate, crate::qualifications::NominalPredicate::Marker);
+        if (!definition.facts.is_empty() && !has_predicate)
             || syntax
                 .items
                 .type_parameters(definition.type_parameters)
@@ -196,7 +216,12 @@ impl<'a> SideTableContext<'a> {
         {
             return Ok(None);
         }
-        if let Some(alias) = definition.alias.clone() {
+        if let Some(alias) = definition.alias.clone()
+            && !matches!(
+                predicate,
+                crate::qualifications::NominalPredicate::Condition(_)
+            )
+        {
             let mut marker_target: Option<SymbolId> = None;
             let mut all_predicated = !alias.constituents.is_empty();
             for constituent in &alias.constituents {
@@ -236,7 +261,8 @@ impl<'a> SideTableContext<'a> {
         }
         if definition.access_policy.is_some()
             || definition.classification.is_some()
-            || definition.predicate_presence != language_core::DomainPredicatePresence::Absent
+            || (!has_predicate
+                && definition.predicate_presence != language_core::DomainPredicatePresence::Absent)
             || definition.cleanup_selection.is_some()
         {
             return Err(invalid());
@@ -361,6 +387,7 @@ impl<'a> SideTableContext<'a> {
                 instance,
                 carrier,
                 identity: label,
+                predicate,
                 subject,
             });
         self.nominal_indices.push(arguments);
@@ -531,6 +558,7 @@ impl<'a> SideTableContext<'a> {
         };
         self.scalar_applications
             .push(crate::qualifications::ScalarApplication {
+                borrowed_carriers: Vec::new(),
                 instance,
                 name,
                 arguments: Vec::new(),

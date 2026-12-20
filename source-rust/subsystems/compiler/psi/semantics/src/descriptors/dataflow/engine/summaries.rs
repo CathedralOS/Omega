@@ -220,11 +220,22 @@ impl<'a> DescriptorDataflow<'a> {
     pub(super) fn owns_roster_type(&self, ty: Option<StructuralTypeId>) -> bool {
         ty.and_then(|ty| self.type_index.find(ty))
             .is_some_and(|declaration| {
+                let StructuralTypeShape::ElementView {
+                    element,
+                    access: None,
+                } = declaration.shape
+                else {
+                    return false;
+                };
+                // Copyable elements can still form an owned sequence. Only
+                // export a copy as self-contained when its complete element
+                // inventory proves there is no borrowed storage to duplicate.
                 !declaration.is_copyable()
-                    && matches!(
-                        declaration.shape,
-                        StructuralTypeShape::ElementView { access: None, .. }
-                    )
+                    || crate::descriptor_results::DescriptorSlotKind::BorrowedStorage
+                        .owned_inventory_template_indexed(&self.type_index, element)
+                        .is_some_and(|inventory| {
+                            inventory.slots.is_empty() && inventory.unknown_contents.is_empty()
+                        })
             })
     }
 
