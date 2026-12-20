@@ -458,16 +458,21 @@ public machine encoder_scratch(
     transition (enc.failed) {
         true -> ENC_ERR_RECORD_OR_BUDGET,
         false -> {
-            let used: u64 = enc.budget_used;
-            let max_b: u64 = enc.budget_max;
-            transition (used <= max_b && bytes <= max_b - used) {
-                true -> {
-                    enc.budget_used = used + bytes;
-                    ENC_OK
-                },
+            transition (enc.counting) {
+                true -> ENC_OK,
                 false -> {
-                    enc.failed = true;
-                    ENC_ERR_RECORD_OR_BUDGET
+                    let used: u64 = enc.budget_used;
+                    let max_b: u64 = enc.budget_max;
+                    transition (used <= max_b && bytes <= max_b - used) {
+                        true -> {
+                            enc.budget_used = used + bytes;
+                            ENC_OK
+                        },
+                        false -> {
+                            enc.failed = true;
+                            ENC_ERR_RECORD_OR_BUDGET
+                        }
+                    }
                 }
             }
         }
@@ -799,7 +804,7 @@ machine validate_lineage_once(
                 false -> {
                     transition (t == TAG_LIN_GIT) {
                         true -> {
-                            transition (lineage.transport > TAG_TRANSPORT_SCP_LIKE) {
+                            transition (lineage.transport > TAG_TRANSPORT_SCP_LIKE || (lineage.transport == TAG_TRANSPORT_SCP_LIKE && lineage.has_port)) {
                                 true -> {
                                     ENC_ERR_INVALID_TAG
                                 },
@@ -1121,6 +1126,19 @@ public machine encode_resolution(
     }
 }
 
+machine lineage_matches_resolution(
+    lineage_tag: u8,
+    resolution_tag: u8
+) -> bool {
+    match {
+        lineage_tag == TAG_LIN_GITHUB || lineage_tag == TAG_LIN_GITLAB || lineage_tag == TAG_LIN_GIT -> resolution_tag == TAG_RES_GIT,
+        lineage_tag == TAG_LIN_WORKSPACE -> resolution_tag == TAG_RES_WORKSPACE,
+        lineage_tag == TAG_LIN_EXTERNAL_LOCAL -> resolution_tag == TAG_RES_EXTERNAL_LOCAL,
+        lineage_tag == TAG_LIN_BUNDLED -> resolution_tag == TAG_RES_BUNDLED,
+        _ -> false
+    }
+}
+
 public machine encode_source_identity(
     enc: @mutable BoundedEncoder,
     source: EncSourceIdentity,
@@ -1133,13 +1151,18 @@ public machine encode_source_identity(
             transition (vr != ENC_OK) {
                 true -> vr,
                 false -> {
-                    mutable work: BoundedEncoder = encoder_snapshot(enc);
-                    let rk: u64 = encode_package_key_inner(@mutable work, source.key, max_id);
-                    let rc: u64 = match rk != ENC_OK {
-                        true -> rk,
-                        false -> encode_resolution_inner(@mutable work, source.resolution)
-                    };
-                    encoder_finish_tx(enc, @work, rc)
+                    transition (!lineage_matches_resolution(source.key.lineage.tag, source.resolution.tag)) {
+                        true -> ENC_ERR_INVALID_TAG,
+                        false -> {
+                            mutable work: BoundedEncoder = encoder_snapshot(enc);
+                            let rk: u64 = encode_package_key_inner(@mutable work, source.key, max_id);
+                            let rc: u64 = match rk != ENC_OK {
+                                true -> rk,
+                                false -> encode_resolution_inner(@mutable work, source.resolution)
+                            };
+                            encoder_finish_tx(enc, @work, rc)
+                        }
+                    }
                 }
             }
         }
