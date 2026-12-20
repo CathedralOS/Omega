@@ -2,6 +2,12 @@
 
 use super::*;
 
+enum MissingOperator {
+    QualifiedComparison,
+    QualifiedArithmetic,
+    Builtin(TypeRefusalKind),
+}
+
 impl<'input> SideTableTyper<'input> {
     // A callback binder may rename its own generic parameters. Compare
     // their positions under identical reference modes, preserving all
@@ -3452,12 +3458,14 @@ impl<'input> SideTableTyper<'input> {
         Some(self.substitute_and_expand_aliases(raw_return, bindings, span))
     }
 
-    fn lookup_operator_machine_return(
-        &self,
+    fn declared_operator_result(
+        &mut self,
         operator: BinaryOperator,
         left_type: TypeId,
         right_type: TypeId,
         operands: [ExpressionHandle; 2],
+        span: SourceSpan,
+        missing: MissingOperator,
     ) -> Option<TypeId> {
         use language_core::OperatorSpelling;
         let expected_spelling = match operator {
@@ -3487,6 +3495,9 @@ impl<'input> SideTableTyper<'input> {
                     .map(|domain| domain.into_iter().collect())
             })
         });
+        // Count matching declarations, even when both signatures interned
+        // to the same machine type. Result context cannot break a tie.
+        let mut selected = None;
         for candidate in &self.operator_machines {
             let machine_type = candidate.machine_type;
             if candidate.spelling != expected_spelling
@@ -3512,12 +3523,51 @@ impl<'input> SideTableTyper<'input> {
                 continue;
             }
             let params = pool.arguments_slice(row.data_first, 2);
-            if TypeId::new(params[0]) == Some(left_type)
-                && TypeId::new(params[1]) == Some(right_type)
+            if TypeId::new(params[0]) != Some(left_type)
+                || TypeId::new(params[1]) != Some(right_type)
             {
-                return TypeId::new(row.data_third);
+                continue;
             }
+            if selected.is_some() {
+                self.record_diagnostic(
+                    TypeRefusalKind::DomainAmbiguous,
+                    span,
+                    Some(left_type),
+                    Some(right_type),
+                    format!(
+                        "ambiguous operator `{}`: multiple declarations match both operands",
+                        expected_spelling.symbol()
+                    ),
+                );
+                return None;
+            }
+            selected = Some(row.data_third);
         }
+        if let Some(result) = selected {
+            return TypeId::new(result);
+        }
+        let message = match missing {
+            MissingOperator::Builtin(reason) => {
+                self.record_refusal(reason, span, Some(left_type), Some(right_type));
+                return None;
+            }
+            MissingOperator::QualifiedComparison => {
+                "cannot apply builtin comparison operator to domain-qualified operands with no declared overload".to_owned()
+            }
+            MissingOperator::QualifiedArithmetic => {
+                let op_text = expected_spelling.symbol();
+                format!(
+                    "cannot apply operator `{op_text}` to domain-qualified operands with no declared `{op_text}` overload"
+                )
+            }
+        };
+        self.record_diagnostic(
+            TypeRefusalKind::TypeMismatch,
+            span,
+            Some(left_type),
+            Some(right_type),
+            message,
+        );
         None
     }
 
@@ -3584,22 +3634,14 @@ impl<'input> SideTableTyper<'input> {
                 if self.needs_declared_operator(operator, left_handle, right_handle)
                     && !literal_comparison
                 {
-                    if let Some(result) = self.lookup_operator_machine_return(
+                    return self.declared_operator_result(
                         operator,
                         left_type,
                         right_type,
                         [left_handle, right_handle],
-                    ) {
-                        return Some(result);
-                    }
-                    self.record_diagnostic(
-                        TypeRefusalKind::TypeMismatch,
                         span,
-                        Some(left_type),
-                        Some(right_type),
-                        "cannot apply builtin comparison operator to domain-qualified operands with no declared overload".to_owned(),
+                        MissingOperator::QualifiedComparison,
                     );
-                    return None;
                 }
                 // Only a built-in result receives the Boolean destination.
                 // Operand inference and declared returns are independent of it.
@@ -3621,21 +3663,15 @@ impl<'input> SideTableTyper<'input> {
                             == self.typed.type_pool.peel_references(right_type))
                 {
                     Some(builtin_result)
-                } else if let Some(return_type) = self.lookup_operator_machine_return(
-                    operator,
-                    left_type,
-                    right_type,
-                    [left_handle, right_handle],
-                ) {
-                    Some(return_type)
                 } else {
-                    self.record_refusal(
-                        TypeRefusalKind::TypeMismatch,
+                    self.declared_operator_result(
+                        operator,
+                        left_type,
+                        right_type,
+                        [left_handle, right_handle],
                         span,
-                        Some(left_type),
-                        Some(right_type),
-                    );
-                    None
+                        MissingOperator::Builtin(TypeRefusalKind::TypeMismatch),
+                    )
                 }
             }
             BinaryOperator::Add
@@ -3653,44 +3689,14 @@ impl<'input> SideTableTyper<'input> {
                 if self.needs_declared_operator(operator, left_handle, right_handle) {
                     // Built-in operand unification and shift rules do not
                     // determine the result of a selected operator machine.
-                    if let Some(result) = self.lookup_operator_machine_return(
+                    return self.declared_operator_result(
                         operator,
                         left_type,
                         right_type,
                         [left_handle, right_handle],
-                    ) {
-                        return Some(result);
-                    }
-                    let op_text = match operator {
-                        BinaryOperator::Add => "+",
-                        BinaryOperator::Subtract => "-",
-                        BinaryOperator::Multiply => "*",
-                        BinaryOperator::Divide => "/",
-                        BinaryOperator::Modulo => "%",
-                        BinaryOperator::BitwiseAnd => "&",
-                        BinaryOperator::BitwiseOr => "|",
-                        BinaryOperator::BitwiseXor => "^",
-                        BinaryOperator::ShiftLeft => "<<",
-                        BinaryOperator::ShiftRight => ">>",
-                        BinaryOperator::And
-                        | BinaryOperator::Or
-                        | BinaryOperator::Equal
-                        | BinaryOperator::NotEqual
-                        | BinaryOperator::Less
-                        | BinaryOperator::LessOrEqual
-                        | BinaryOperator::Greater
-                        | BinaryOperator::GreaterOrEqual => unreachable!(),
-                    };
-                    self.record_diagnostic(
-                        TypeRefusalKind::TypeMismatch,
                         span,
-                        Some(left_type),
-                        Some(right_type),
-                        format!(
-                            "cannot apply operator `{op_text}` to domain-qualified operands with no declared `{op_text}` overload"
-                        ),
+                        MissingOperator::QualifiedArithmetic,
                     );
-                    return None;
                 }
                 let is_bitwise = matches!(
                     operator,
@@ -3716,21 +3722,14 @@ impl<'input> SideTableTyper<'input> {
                     }
                 };
                 if !valid_operand(left_type) || !valid_operand(right_type) {
-                    if let Some(return_type) = self.lookup_operator_machine_return(
+                    return self.declared_operator_result(
                         operator,
                         left_type,
                         right_type,
                         [left_handle, right_handle],
-                    ) {
-                        return Some(return_type);
-                    }
-                    self.record_refusal(
-                        TypeRefusalKind::InvalidOperator,
                         span,
-                        Some(left_type),
-                        Some(right_type),
+                        MissingOperator::Builtin(TypeRefusalKind::InvalidOperator),
                     );
-                    return None;
                 }
                 if matches!(
                     operator,
