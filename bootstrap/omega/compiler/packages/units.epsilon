@@ -98,11 +98,10 @@ data OmegaConstructionDirectory {
     // A positive tag names an ordinary trait, a negative tag names a
     // boundary operation signature. Both count from one, zero means free.
     member_traits: [i32; 16384];
-    // Positive slots are callable by name. A checked boundary block has
-    // -1 because calls must go through a separately selected service.
-    member_slots: [i32; 4096];
-    // Per activated Build selection, a contiguous range in machines.
-    provider_blocks: [OmegaProviderBlock; 256];
+    // Complete implementations occupy contiguous machine rows. Only an
+    // ordinary block is directly callable. A provider needs a Build choice.
+    member_blocks: [OmegaMemberBlock; 4096];
+    provider_implementations: [i32; 256];
     collected_blocks: i32;
     pooled_inline_count: i32;
     types: [OmegaConstructionDeclaration; 4096];
@@ -145,7 +144,7 @@ data OmegaConstructionDirectory {
     build_bucket: i32;
 }
 
-data OmegaProviderBlock {
+data OmegaMemberBlock {
     first: i32;
     end: i32;
 }
@@ -258,7 +257,7 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
         }
     }
     machine reset(index: i32) {
-        self.construction.provider_blocks[index].end = 0;
+        self.construction.provider_implementations[index] = -1;
         transition true { true -> clear(index + 1) }
     }
 }

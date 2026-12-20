@@ -322,7 +322,7 @@ machine OmegaScalarCompiler::resolve_named_call(@mutable self, source: @[u8],
     machine block(name: OmegaRelativeSpan, index: i32) {
         transition (index < 0) && (self.build.selected_provider_count > 0) {
             true -> service(self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service))
-            _ -> ordinary(index)
+            _ -> self.block_member(source, index, target, 1)
         }
     }
     machine service(index: i32) {
@@ -331,20 +331,32 @@ machine OmegaScalarCompiler::resolve_named_call(@mutable self, source: @[u8],
             _ -> -1
         }
     }
-    machine ordinary(index: i32) {
-        // Checking a boundary provider never grants direct call authority.
-        transition (index >= 0) && (self.construction.member_slots[index] > 0) {
-            true -> slot(self.construction.member_slots[index] - 1)
+}
+
+// The same operation search serves an ordinary receiver and a selected
+// service. Check the block kind before exposing any of its machines.
+machine OmegaScalarCompiler::block_member(@mutable self, source: @[u8],
+    index: i32, operation: OmegaRelativeSpan, direct: i32) -> i32 {
+    transition index >= 0 {
+        true -> block(self.construction.member_blocks[index])
+        _ -> -1
+    }
+    machine block(row: OmegaMemberBlock) {
+        transition (row.end > 0) && ((self.construction.member_traits[row.first] > 0) == direct) {
+            true -> member(row.first, row.end)
             _ -> -1
         }
     }
-    machine slot(index: i32) {
-        transition true { true -> member(index, self.declaration_name(OmegaDeclarationKind::Machine, index)) }
-    }
-    machine member(index: i32, name: OmegaRelativeSpan) {
-        transition self.parser.sources.equal_name(source, name, target) {
-            1 -> index
+    machine member(slot: i32, end: i32) {
+        transition slot < end {
+            true -> named(slot, end, self.declaration_name(OmegaDeclarationKind::Machine, slot))
             _ -> -1
+        }
+    }
+    machine named(slot: i32, end: i32, name: OmegaRelativeSpan) {
+        transition self.parser.sources.equal_name(source, name, operation) {
+            1 -> slot
+            _ -> member(slot + 1, end)
         }
     }
 }
