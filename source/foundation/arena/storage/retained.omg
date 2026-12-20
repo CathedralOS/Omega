@@ -122,45 +122,49 @@ public machine finish_append_page_meta(
 ) -> u8 {
     match appended_len == 0u64 {
         true -> RET_OK,
-        false -> {
-            let current_start: u64 = $start;
-            let current_pages: u64 = $page_count;
-            match current_start <= U32_MAX_U64 {
-                false -> RET_ERR_OVERFLOW,
-                true ->
-                    match appended_len <= U32_MAX_U64 - current_start {
+        false ->
+            match appended_live <= appended_len && fresh_generation > 0u32 && max_generation >= fresh_generation {
+                false -> RET_ERR_INVALID_PAGE,
+                true -> {
+                    let current_start: u64 = $start;
+                    let current_pages: u64 = $page_count;
+                    match current_start <= U32_MAX_U64 {
                         false -> RET_ERR_OVERFLOW,
-                        true -> {
-                            let end: u64 = current_start + appended_len;
-                            match current_pages < pages.length {
-                                false -> RET_ERR_CAPACITY,
-                                true ->
-                                    match end <= page_by_slot.length {
+                        true ->
+                            match appended_len <= U32_MAX_U64 - current_start {
+                                false -> RET_ERR_OVERFLOW,
+                                true -> {
+                                    let end: u64 = current_start + appended_len;
+                                    match current_pages < pages.length {
                                         false -> RET_ERR_CAPACITY,
                                         true ->
-                                            match current_pages <= U32_MAX_U64 {
-                                                false -> RET_ERR_OVERFLOW,
-                                                true -> {
-                                                    pages[current_pages] = RetainedPageMeta {
-                                                        start: current_start,
-                                                        len: appended_len,
-                                                        live_count: appended_live,
-                                                        fresh_generation: fresh_generation,
-                                                        max_generation: max_generation,
-                                                        page_identity: page_identity
-                                                    };
-                                                    fill_slot_map_loop(page_by_slot, end, current_pages as u32, current_start);
-                                                    $page_count = current_pages + 1u64;
-                                                    $start = end;
-                                                    RET_OK
-                                                }
+                                            match end <= page_by_slot.length {
+                                                false -> RET_ERR_CAPACITY,
+                                                true ->
+                                                    match current_pages <= U32_MAX_U64 {
+                                                        false -> RET_ERR_OVERFLOW,
+                                                        true -> {
+                                                            pages[current_pages] = RetainedPageMeta {
+                                                                start: current_start,
+                                                                len: appended_len,
+                                                                live_count: appended_live,
+                                                                fresh_generation: fresh_generation,
+                                                                max_generation: max_generation,
+                                                                page_identity: page_identity
+                                                            };
+                                                            fill_slot_map_loop(page_by_slot, end, current_pages as u32, current_start);
+                                                            $page_count = current_pages + 1u64;
+                                                            $start = end;
+                                                            RET_OK
+                                                        }
+                                                    }
                                             }
                                     }
+                                }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 

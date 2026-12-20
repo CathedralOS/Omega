@@ -347,21 +347,13 @@ public machine roster_starts_with_shared(
     match right_len == 0u64 {
         true -> true,
         false ->
-            match left_len < right_len {
+            match left_len < right_len || left_len > left_order.length || right_len > right_order.length {
                 true -> false,
                 false -> {
                     let shared_all: bool = left_roster_id != 0u64 && left_roster_id == right_roster_id && left_records_id != 0u64 && left_records_id == right_records_id;
                     match shared_all {
                         true -> true,
-                        false ->
-                            match right_len <= left_order.length {
-                                true ->
-                                    match right_len <= right_order.length {
-                                        true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, right_len, 0u64, comparisons),
-                                        false -> false
-                                    },
-                                false -> false
-                            }
+                        false -> starts_with_shared_loop(left_records, left_order, right_records, right_order, right_len, 0u64, comparisons)
                     }
                 }
             }
@@ -412,7 +404,7 @@ machine retire_tail_loop(
             match raw_idx > 0u64 {
                 true -> {
                     let slot: u64 = raw_idx - 1u64;
-                    match slot < records.length {
+                    match slot < records.length && records[slot].handle.generation == row_handle.generation {
                         true -> {
                             records[slot].live = false;
                         },

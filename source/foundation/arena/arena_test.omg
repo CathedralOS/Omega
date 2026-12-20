@@ -838,6 +838,16 @@ public machine test_ordered_root_arena(
     require_true(stat_prefix.kept_count == 1u64 && stat_prefix.moved_handles == 0u64 && stat_prefix.prefix_truncated);
     let last_after: |h|::OptHandle = |ord|::ordered_roots_last(@bufs.ordered);
     require_true(last_after.some && |h|::handle_eq(last_after.handle, p0.handle));
+
+    // Corrupted root_len > ARENA_MAX_SLOTS fails closed instead of clamping across get/contains/retain.
+    let rev_corrupt: u64 = |ord|::ordered_roots_revision(@bufs.ordered);
+    bufs.ordered.root_len = |sa|::ARENA_MAX_SLOTS + 5u64;
+    require_true(!|ord|::ordered_roots_get(@bufs.ordered, 0u64).some);
+    require_true(!|ord|::ordered_roots_contains(@bufs.ordered, p0.handle));
+    require_true(|ord|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_prefix[..]) == |sa|::ARENA_MAX_SLOTS + 5u64);
+    let bad_ret: |ord|::RetainOutcome = |ord|::ordered_roots_retain_with_stats(@mutable bufs.ordered, @keep_prefix[..]);
+    require_true(bad_ret.kept_count == |sa|::ARENA_MAX_SLOTS + 5u64 && bad_ret.moved_handles == 0u64 && !bad_ret.prefix_truncated);
+    require_true(bufs.ordered.root_len == |sa|::ARENA_MAX_SLOTS + 5u64 && |ord|::ordered_roots_revision(@bufs.ordered) == rev_corrupt);
 }
 
 public machine test_retained_arena_and_rows(
@@ -872,6 +882,42 @@ public machine test_retained_arena_and_rows(
         5u32,
         202u64
     ) == |ret|::RET_OK);
+    require_true(page_count == 2u64 && append_start == 7u64);
+
+    // Negative twins: finish_append_page_meta rejects live > len, zero fresh_generation, and max < fresh.
+    require_true(|ret|::finish_append_page_meta(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable page_by_slot[..],
+        @mutable append_start,
+        2u64,
+        3u64,
+        1u32,
+        1u32,
+        303u64
+    ) == |ret|::RET_ERR_INVALID_PAGE);
+    require_true(|ret|::finish_append_page_meta(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable page_by_slot[..],
+        @mutable append_start,
+        2u64,
+        2u64,
+        0u32,
+        1u32,
+        303u64
+    ) == |ret|::RET_ERR_INVALID_PAGE);
+    require_true(|ret|::finish_append_page_meta(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable page_by_slot[..],
+        @mutable append_start,
+        2u64,
+        2u64,
+        3u32,
+        2u32,
+        303u64
+    ) == |ret|::RET_ERR_INVALID_PAGE);
     require_true(page_count == 2u64 && append_start == 7u64);
 
     let h_page0: |h|::Handle = |ret|::handle_to_absolute(|h|::handle_from_parts(2u32, 1u32), 0u64);
@@ -1035,6 +1081,43 @@ public machine test_retained_arena_and_rows(
 
     |rrows|::roster_truncate(@mutable records[..], @order_a[..], @mutable len_a, 1u64);
     require_true(len_a == 1u64 && records[0u64].live && !records[2u64].live && !records[3u64].live);
+
+    // Negative twins: roster_truncate respects generation match (stale handle does not retire newer generation),
+    // and roster_starts_with_shared rejects out-of-bounds declared lengths even on shared IDs.
+    mutable gen_recs: [|rrows|::RowEntry; 2] = [
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(1u32, 1u32),
+            value: 10u64,
+            cell_identity: 1u64,
+            live: true
+        },
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(2u32, 2u32),
+            value: 20u64,
+            cell_identity: 2u64,
+            live: true
+        }
+    ];
+    let stale_order: [|h|::Handle; 2] = [
+        |h|::handle_from_parts(1u32, 1u32),
+        |h|::handle_from_parts(2u32, 1u32)
+    ];
+    mutable stale_len: u64 = 2u64;
+    |rrows|::roster_truncate(@mutable gen_recs[..], @stale_order[..], @mutable stale_len, 1u64);
+    require_true(stale_len == 1u64 && gen_recs[0u64].live && gen_recs[1u64].live);
+    require_true(!|rrows|::roster_starts_with_shared(
+        1u64,
+        10u64,
+        @gen_recs[..],
+        @stale_order[..],
+        5u64,
+        1u64,
+        10u64,
+        @gen_recs[..],
+        @stale_order[..],
+        2u64,
+        @mutable cmp_count
+    ));
 }
 
 public machine test_paged_arena_and_text_interner(
@@ -1267,6 +1350,17 @@ public machine test_paged_arena_and_text_interner(
     // Parent's local (storage_id=2) matches child's second prefix -> skip all 15 shared slots!
     let skip: u64 = |itxt|::shared_prefix_skip(@pfx_parent[..], 1u64, 10u64, 2u64, @pfx_child[..], 2u64, 15u64, 3u64, 16u64);
     require_true(skip == 15u64);
+    // Negative twins: zero storage_id and inverted prefixes must never be treated as shared,
+    // skip is capped by total_len, and route_text_slot rejects slots outside [start, end).
+    let pfx_zero_id: [|itxt|::TextPrefixMeta; 1] = [|itxt|::TextPrefixMeta { start: 0u64, end: 10u64, storage_id: 0u64 }];
+    require_true(|itxt|::shared_prefix_skip(@pfx_zero_id[..], 1u64, 10u64, 0u64, @pfx_zero_id[..], 1u64, 10u64, 0u64, 10u64) == 0u64);
+    let pfx_inv: [|itxt|::TextPrefixMeta; 2] = [
+        |itxt|::TextPrefixMeta { start: 0u64, end: 10u64, storage_id: 1u64 },
+        |itxt|::TextPrefixMeta { start: 10u64, end: 5u64, storage_id: 2u64 }
+    ];
+    require_true(|itxt|::shared_prefix_skip(@pfx_parent[..], 1u64, 10u64, 2u64, @pfx_inv[..], 2u64, 5u64, 3u64, 16u64) == 10u64);
+    require_true(|itxt|::shared_prefix_skip(@pfx_parent[..], 1u64, 10u64, 2u64, @pfx_child[..], 2u64, 15u64, 3u64, 8u64) == 8u64);
+    require_true(!|itxt|::route_text_slot(@pfx_inv[..], 2u64, 15u64, 3u64, 12u64).found);
 
     // Renumbering bijection check: accepts permutations, rejects duplicates and out-of-range.
     let good_perm: [u32; 3] = [2u32, 0u32, 1u32];
@@ -1338,6 +1432,8 @@ public machine test_rooted_arena_and_rows(
     require_true(|rt|::validate_rooted_span(4u64, false, 1u32, @gens[..], @occ[..], sp_ok));
     require_true(!|rt|::validate_rooted_span(4u64, false, 1u32, @gens[..], @occ[..], sp_bad_gen));
     require_true(!|rt|::validate_rooted_span(4u64, false, 1u32, @gens[..], @occ[..], sp_retired));
+    let sp_zero_gen: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(1u32, 0u32), 1u32);
+    require_true(!|rt|::validate_rooted_span(4u64, true, 0u32, @gens[..], @occ[..], sp_zero_gen));
 
     // RootRows slice & split_last.
     let range: |rt|::RootRowsRange = |rt|::RootRowsRange { start_slot: 10u64, len: 5u64 };
