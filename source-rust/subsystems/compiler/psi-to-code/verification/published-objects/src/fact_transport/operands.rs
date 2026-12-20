@@ -1,0 +1,286 @@
+use super::{ExactOperationTokenRecord, entry_lengths, lengths};
+use legalized_operations::LegalizedScalarInstructionKind;
+use semantic_vocabulary::{MachineId, OperationId, ValueId};
+use terminal_psi::{StructuralPathSegment, TerminalModule};
+
+/// Equal SSA expressions may share a register. Keep their independent proof
+/// identities, and only compare definitions whose original site was verified.
+#[derive(Clone, Copy)]
+pub(super) struct ExactDefinition {
+    pub(super) operation: OperationId,
+    pub(super) value: ValueId,
+    pub(super) scalar_type: semantic_vocabulary::ClosedScalarType,
+    pub(super) token: ExactOperationTokenRecord,
+}
+
+#[derive(Default)]
+pub(super) struct OperandDefinitions {
+    pub(super) arithmetic: Vec<ExactDefinition>, // Sorted by `(machine, value)` for O(log N) lookup.
+    pub(super) hoisted: Vec<(MachineId, selected_instructions::VirtualRegisterId, ValueId)>, // Verified entry-block scratch/fragment registers.
+    /// Typed SSA identities from a single edge, an initial field snapshot,
+    /// a borrowed extent or an exact integer conversion.
+    pub(super) forwarded: Vec<(MachineId, ValueId, ValueId)>, // Sorted `(machine, derived, canonical)` triples.
+}
+
+/// In a run of primitive reads, the same direct field retains its value.
+/// Indexed reads cannot alter that field, but do not themselves establish
+/// an identity. End the run at any other operation or ownership event.
+pub(super) fn collect_field_reads(
+    machine: MachineId,
+    instructions: &[legalized_operations::LegalizedScalarInstruction],
+    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
+) {
+    let mut reads = Vec::new();
+    for run in instructions.split(|row| {
+        !row.ownership.is_empty()
+            || !matches!(
+                row.kind,
+                LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+            )
+    }) {
+        if run.len() < 2 {
+            continue;
+        }
+        reads.clear();
+        for (position, row) in run.iter().enumerate() {
+            if let LegalizedScalarInstructionKind::PrimitiveScalarRead {
+                source,
+                path,
+                indices,
+                storage_scalar,
+            } = &row.kind
+                && indices.is_empty()
+                && !path.is_empty()
+                && path
+                    .iter()
+                    .all(|part| matches!(part, StructuralPathSegment::Field(_)))
+                && let Some(result) = row.result
+                && result.scalar_type.as_checking() == *storage_scalar
+            {
+                reads.push(((*source, path.as_slice()), position, result));
+            }
+        }
+        reads.sort_unstable_by_key(|&(location, position, _)| (location, position));
+        for same in reads.chunk_by(|left, right| left.0 == right.0) {
+            let original = same[0].2;
+            for &(_, _, read) in &same[1..] {
+                if read.scalar_type == original.scalar_type {
+                    forwarded.push((machine, read.value, original.value));
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn whole_byte_length(
+    row: &legalized_operations::LegalizedScalarInstruction,
+) -> Option<(semantic_vocabulary::PlaceId, ValueId)> {
+    entry_lengths::observed_length(row, false)
+}
+
+/// A whole-view length in the entry block dominates later observations.
+/// Check the original descriptor and any eliminated loop transfers before
+/// treating a reused register as evidence for a later operand.
+pub(super) fn collect_parameter_lengths(
+    module: &TerminalModule,
+    function: &legalized_operations::LegalizedScalarFunction,
+    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
+) {
+    let Some(contract) = &function.structural else {
+        return;
+    };
+    let parameters = contract
+        .parameters
+        .iter()
+        .map(|row| &row.semantic)
+        .filter(|parameter| {
+            entry_lengths::fixed_shape(module, contract, parameter.place).is_some()
+        });
+    lengths::collect(module, function, parameters, forwarded);
+}
+
+pub(super) fn record_parameter_lengths(
+    machine: MachineId,
+    lengths: &[(semantic_vocabulary::PlaceId, ValueId)],
+    reads: impl Iterator<Item = (semantic_vocabulary::PlaceId, ValueId)>,
+    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
+) {
+    for (place, value) in reads {
+        if let Ok(index) = lengths.binary_search_by_key(&place, |&(original, _)| original) {
+            forwarded.push((machine, value, lengths[index].1));
+        }
+    }
+}
+
+/// A block parameter can share its incoming value only on a unique edge.
+/// Entry arguments, case payloads and joins need separate correspondence.
+/// Read all bindings in parallel. Never substitute transitively around a loop.
+pub(super) fn collect_single_edge_inputs<'body>(
+    function: &'body legalized_operations::LegalizedScalarFunction,
+    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
+) {
+    use legalized_operations::{LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator};
+    if !function
+        .blocks
+        .iter()
+        .any(|block| !block.parameters.is_empty())
+    {
+        return;
+    }
+    let mut incoming = vec![(0usize, None); function.blocks.len()];
+    let mut visit = |target, edge: Option<&'body LegalizedScalarSuccessor>| {
+        if let Some(index) = function.block_index(target) {
+            let slot = &mut incoming[index];
+            slot.0 += 1;
+            slot.1 = edge;
+        }
+    };
+    for block in &function.blocks {
+        match &block.terminator {
+            Terminator::Jump { successor, .. } => visit(successor.target, Some(successor)),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                visit(when_true.target, Some(when_true));
+                visit(when_false.target, Some(when_false));
+            }
+            Terminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    visit(case.target, None);
+                }
+            }
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. }
+            | Terminator::Return(_)
+            | Terminator::ReturnCleanup { .. } => {}
+        }
+    }
+    for (block, info) in function.blocks.iter().zip(incoming) {
+        let (1, Some(edge)) = info else {
+            continue;
+        };
+        if block.id == function.entry_block || edge.bindings.len() != block.parameters.len() {
+            continue;
+        }
+        for (parameter, binding) in block.parameters.iter().zip(&edge.bindings) {
+            if parameter.value == binding.parameter
+                && parameter.scalar_type.as_checking() == binding.scalar_type
+                && !block
+                    .parameters
+                    .iter()
+                    .any(|row| row.value == binding.argument)
+            {
+                forwarded.push((function.machine, parameter.value, binding.argument));
+            }
+        }
+    }
+}
+
+pub(super) fn initial_field_snapshot(
+    module: &TerminalModule,
+    establish: &legalized_operations::LegalizedScalarInstruction,
+    read: &legalized_operations::LegalizedScalarInstruction,
+) -> Option<(ValueId, ValueId)> {
+    let LegalizedScalarInstructionKind::EstablishRecord { result, fields, .. } = &establish.kind
+    else {
+        return None;
+    };
+    let LegalizedScalarInstructionKind::PrimitiveScalarRead {
+        storage_scalar,
+        source,
+        path,
+        indices,
+    } = &read.kind
+    else {
+        return None;
+    };
+    let [StructuralPathSegment::Field(identity)] = path.as_slice() else {
+        return None;
+    };
+    let output = read.result?;
+    if result.place != *source
+        || !indices.is_empty()
+        || output.scalar_type.as_checking() != *storage_scalar
+    {
+        return None;
+    }
+    let declaration = module.structural_type(result.structural_type)?;
+    let mut names = declaration
+        .shape
+        .direct_fields()?
+        .iter()
+        .filter(|field| field.identity == *identity);
+    let field = names.next()?;
+    if names.next().is_some()
+        || field.relevance.is_erased()
+        || field.field_type != terminal_psi::StructuralFieldType::Scalar(*storage_scalar)
+    {
+        return None;
+    }
+    let mut initializers = fields
+        .iter()
+        .filter(|initializer| initializer.field == field.id);
+    let terminal_psi::RecordFieldValue::Scalar { value, .. } = initializers.next()?.value else {
+        return None;
+    };
+    initializers
+        .next()
+        .is_none()
+        .then_some((output.value, value))
+}
+
+pub(super) fn equivalent_definitions(
+    definitions: &OperandDefinitions,
+    expected: &ExactOperationTokenRecord,
+    actual: &ExactOperationTokenRecord,
+) -> bool {
+    let lookup = |value| {
+        let definitions = &definitions.arithmetic;
+        let key = (expected.machine, value);
+        let start = definitions.partition_point(|row| (row.token.machine, row.value) < key);
+        let entry = definitions.get(start)?;
+        if (entry.token.machine, entry.value) != key
+            || definitions
+                .get(start + 1)
+                .is_some_and(|row| (row.token.machine, row.value) == key)
+        {
+            return None;
+        }
+        Some(entry)
+    };
+    let same = |left, right| {
+        if left == right
+            || definitions
+                .forwarded
+                .binary_search(&(expected.machine, left, right))
+                .is_ok()
+        {
+            return true;
+        }
+        let (Some(a), Some(b)) = (lookup(left), lookup(right)) else {
+            return false;
+        };
+        a.scalar_type == b.scalar_type
+            && a.token.operator == b.token.operator
+            && a.token.accepted_fact != b.token.accepted_fact
+            && a.token.left_value == b.token.left_value
+            && a.token.right_value == b.token.right_value
+    };
+    match (
+        expected.left_value,
+        expected.right_value,
+        actual.left_value,
+        actual.right_value,
+    ) {
+        (Some(a), Some(b), Some(x), Some(y)) => {
+            (same(a, x) && same(b, y))
+                || (expected.operator.is_commutative() && same(a, y) && same(b, x))
+        }
+        _ => false,
+    }
+}

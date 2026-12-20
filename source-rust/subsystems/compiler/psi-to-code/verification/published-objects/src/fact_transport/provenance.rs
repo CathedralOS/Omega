@@ -1,0 +1,372 @@
+use super::backed_facts::BackedNonExactFact;
+use super::{
+    ExactOperationTokenRecord, FactTransportAuditReport, FactTransportViolation, sort_if_needed,
+};
+use operation_evidence::value_ranges::ProvedValueRanges;
+use selected_instructions::SelectedInstructionPlan;
+use semantic_vocabulary::{MachineId, ObligationId, ScalarType, ValueId};
+use terminal_codec::ObligationEvidenceSeal;
+use terminal_psi::{
+    ElementViewRegion, OperationKind, ReferenceStorageView, StructuralPathSegment, TerminalModule,
+};
+
+// The production audit owns both rosters. Normalize them in place and keep
+// substitution diagnostics ahead of missing obligations, even in strict mode.
+pub(super) fn audit_owned_provenance(
+    mut sorted_upstream: Vec<(MachineId, ObligationId)>,
+    mut sorted_downstream: Vec<(MachineId, ObligationId)>,
+    require_all_present: bool,
+) -> FactTransportAuditReport {
+    let mut report = FactTransportAuditReport::default();
+    sort_if_needed(&mut sorted_upstream);
+    sorted_upstream.dedup();
+    sort_if_needed(&mut sorted_downstream);
+    sorted_downstream.dedup();
+
+    let mut remaining = sorted_upstream.as_slice();
+    for &(machine, obligation) in &sorted_downstream {
+        let key = (machine, obligation);
+        while remaining.first().is_some_and(|candidate| *candidate < key) {
+            remaining = &remaining[1..];
+        }
+        if remaining.first() == Some(&key) {
+            report.provenance_obligations_retained += 1;
+            remaining = &remaining[1..];
+        } else {
+            report.provenance_obligations_substituted += 1;
+            report
+                .violations
+                .push(FactTransportViolation::SilentSubstitution {
+                    stage_boundary: "stage04_to_stage06_provenance",
+                    machine,
+                    detail: format!(
+                        "SelectedInstructionProvenance carries unbacked obligation {obligation:?}"
+                    ),
+                });
+        }
+    }
+    report.provenance_obligations_absent =
+        sorted_upstream.len() - report.provenance_obligations_retained;
+    report.provenance_obligations_in =
+        sorted_upstream.len() + report.provenance_obligations_substituted;
+
+    if require_all_present && report.provenance_obligations_absent != 0 {
+        for (machine, obligation) in sorted_upstream {
+            if sorted_downstream
+                .binary_search(&(machine, obligation))
+                .is_err()
+            {
+                report
+                    .violations
+                    .push(FactTransportViolation::UnexplainedLoss {
+                        stage_boundary: "stage04_to_stage06_provenance",
+                        machine,
+                        detail: format!(
+                            "required obligation {obligation:?} missing from SelectedInstructionProvenance"
+                        ),
+                    });
+            }
+        }
+    }
+
+    report
+}
+
+pub(super) fn collect_selected_provenance_obligations(
+    selected_plan: &SelectedInstructionPlan,
+) -> Vec<(MachineId, ObligationId)> {
+    let mut provenance = Vec::new();
+    for function in selected_plan.functions.iter() {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                for &obligation in &instruction.provenance.obligations {
+                    provenance.push((function.machine, obligation));
+                }
+                for &(inlined_machine, obligation) in instruction.provenance.inlined_obligations() {
+                    provenance.push((inlined_machine, obligation));
+                }
+            }
+            for &(inlined_machine, obligation) in
+                selected_instructions::terminator_instruction(&block.terminator)
+                    .provenance
+                    .inlined_obligations()
+            {
+                provenance.push((inlined_machine, obligation));
+            }
+        }
+    }
+    provenance
+}
+
+pub(super) fn collect_module_obligations(
+    terminal_module: &TerminalModule,
+    lowered_machines: &[MachineId],
+    upstream_tokens: &[ExactOperationTokenRecord],
+    backed_non_exact_facts: &[BackedNonExactFact],
+    abstract_ranges: &ProvedValueRanges,
+    stage00_evidence_seals: Option<&[ObligationEvidenceSeal]>,
+) -> Vec<(MachineId, ObligationId)> {
+    let mut obligations = Vec::new();
+    for token in upstream_tokens {
+        obligations.push((token.machine, token.obligation));
+    }
+    for entry in backed_non_exact_facts {
+        obligations.push((entry.machine, entry.obligation));
+    }
+    if let Some(seals) = stage00_evidence_seals {
+        for seal in seals {
+            if lowered_machines.binary_search(&seal.machine).is_ok() {
+                obligations.push((seal.machine, seal.obligation));
+            }
+        }
+    }
+    for machine in &terminal_module.machines {
+        if lowered_machines.binary_search(&machine.id).is_err() {
+            continue;
+        }
+        for sealed in abstract_ranges.sealed_index_orders(machine.id) {
+            obligations.push((machine.id, sealed.obligation));
+        }
+        for ensures_clause in &machine.contract.ensures {
+            obligations.push((machine.id, ensures_clause.obligation));
+        }
+        for invocation in machine.module_invocations() {
+            for &obligation_id in invocation.inputs.requirement_obligations {
+                obligations.push((machine.id, obligation_id));
+            }
+        }
+        for invocation in machine.boundary_invocations() {
+            for &obligation_id in invocation.requirement_obligations {
+                obligations.push((machine.id, obligation_id));
+            }
+        }
+        for invocation in machine.callable_invocations() {
+            for &obligation_id in invocation.inputs.requirement_obligations {
+                obligations.push((machine.id, obligation_id));
+            }
+        }
+        let scalar_types: Vec<(ValueId, ScalarType)> = machine
+            .scalar_values()
+            .map(|declaration| (declaration.id, declaration.scalar_type))
+            .collect();
+        let value_types = terminal_semantics::SortedValueTypes::new(scalar_types);
+        for block in &machine.blocks {
+            for projection in block.terminator.storage_uses() {
+                for (_, obligation_id) in projection
+                    .path
+                    .iter()
+                    .filter_map(StructuralPathSegment::runtime_index)
+                {
+                    obligations.push((machine.id, obligation_id));
+                }
+            }
+        }
+        for operation in machine.operations() {
+            if let Some(ref resolved_types) = value_types
+                && let Ok(Some((obligation_id, _))) =
+                    terminal_semantics::operation_safety_goal(operation, resolved_types)
+            {
+                obligations.push((machine.id, obligation_id));
+            }
+            for projection in operation.kind.structural_projections() {
+                for (_, obligation_id) in projection
+                    .path
+                    .iter()
+                    .filter_map(StructuralPathSegment::runtime_index)
+                {
+                    obligations.push((machine.id, obligation_id));
+                }
+            }
+            match &operation.kind {
+                OperationKind::EstablishReference {
+                    storage:
+                        Some(ReferenceStorageView {
+                            window_end: Some((_, obligation_id)),
+                            ..
+                        }),
+                    ..
+                }
+                | OperationKind::EstablishElementView {
+                    region:
+                        ElementViewRegion::WholeRepresentation {
+                            obligation: obligation_id,
+                            ..
+                        }
+                        | ElementViewRegion::RepresentationBytes {
+                            obligation: obligation_id,
+                            ..
+                        },
+                    ..
+                }
+                | OperationKind::WriteOnlyPrimitiveStore {
+                    range_obligation: Some(obligation_id),
+                    ..
+                }
+                | OperationKind::EstablishPrimitiveLocal {
+                    range_obligation: Some(obligation_id),
+                    ..
+                }
+                | OperationKind::AtomicAccess {
+                    resident_obligation: Some(obligation_id),
+                    ..
+                } => {
+                    obligations.push((machine.id, *obligation_id));
+                }
+                OperationKind::EstablishRecord { fields, .. }
+                | OperationKind::EstablishStructuralCase { fields, .. } => {
+                    for field in fields {
+                        if let Some(obligation_id) = field.value.range_obligation() {
+                            obligations.push((machine.id, obligation_id));
+                        }
+                    }
+                }
+                OperationKind::EstablishScalarCase { fields, .. } => {
+                    for field in fields {
+                        if let Some(obligation_id) = field.range_obligation {
+                            obligations.push((machine.id, obligation_id));
+                        }
+                    }
+                }
+                OperationKind::EstablishReference {
+                    storage:
+                        None
+                        | Some(ReferenceStorageView {
+                            window_end: None, ..
+                        }),
+                    ..
+                }
+                | OperationKind::EstablishElementView {
+                    region: ElementViewRegion::WholeCollection,
+                    ..
+                }
+                | OperationKind::WriteOnlyPrimitiveStore {
+                    range_obligation: None,
+                    ..
+                }
+                | OperationKind::EstablishPrimitiveLocal {
+                    range_obligation: None,
+                    ..
+                }
+                | OperationKind::AtomicAccess {
+                    resident_obligation: None,
+                    ..
+                }
+                | OperationKind::CpuSupports { .. }
+                | OperationKind::ActivateTaskRegister { .. }
+                | OperationKind::PackedIntegerUnary { .. }
+                | OperationKind::PackedIntegerBinary { .. }
+                | OperationKind::PackedIntegerTernary { .. }
+                | OperationKind::PackedFloatUnary { .. }
+                | OperationKind::PackedFloatBinary { .. }
+                | OperationKind::PackedFloatTernary { .. }
+                | OperationKind::ReadTaskRegister { .. }
+                | OperationKind::ReloadSegmentDescriptors { .. }
+                | OperationKind::ReadSegmentSelector { .. }
+                | OperationKind::ReadScalarApplication { .. }
+                | OperationKind::EstablishNativeCodeLayout { .. }
+                | OperationKind::MachineAddress { .. }
+                | OperationKind::BorrowAt { .. }
+                | OperationKind::UpgradeMutability { .. }
+                | OperationKind::StorageAddress { .. }
+                | OperationKind::StorageAlignment { .. }
+                | OperationKind::FixedArrayLength { .. }
+                | OperationKind::GlobalDescriptorTable { .. }
+                | OperationKind::FxState { .. }
+                | OperationKind::EstablishAccessReference { .. }
+                | OperationKind::ReleaseReference { .. }
+                | OperationKind::EstablishScalarArray { .. }
+                | OperationKind::EstablishActivationClaim { .. }
+                | OperationKind::ReleaseActivationClaim { .. }
+                | OperationKind::SplitActivationClaim { .. }
+                | OperationKind::MergeActivationClaim { .. }
+                | OperationKind::EstablishStructuralArray { .. }
+                | OperationKind::EstablishZeroedStructural { .. }
+                | OperationKind::EstablishStructuralLocal { .. }
+                | OperationKind::PrimitiveScalarRead { .. }
+                | OperationKind::StructuralByteSequenceFieldLength { .. }
+                | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                | OperationKind::ByteSequenceStore { .. }
+                | OperationKind::StructuralByteSequenceFieldStore { .. }
+                | OperationKind::StructuralByteViewFieldStore { .. }
+                | OperationKind::StructuralByteSequenceFieldRead { .. }
+                | OperationKind::StructuralScalarFieldStore { .. }
+                | OperationKind::MoveStructuralField { .. }
+                | OperationKind::StoreStructuralField { .. }
+                | OperationKind::StructuralCaseMembership { .. }
+                | OperationKind::MoveStructuralValue { .. }
+                | OperationKind::DecomposeStructuralValue { .. }
+                | OperationKind::TransformContent { .. }
+                | OperationKind::StructuralLeafCopy { .. }
+                | OperationKind::StructuralCaseLeafCopy { .. }
+                | OperationKind::EstablishByteSequenceConcatenation { .. }
+                | OperationKind::EstablishByteSequenceLiteral { .. }
+                | OperationKind::ByteSequenceLength { .. }
+                | OperationKind::ByteSequenceRead { .. }
+                | OperationKind::ByteSequenceWrite { .. }
+                | OperationKind::ByteSequenceSubslice { .. }
+                | OperationKind::ByteSequencePredicate { .. }
+                | OperationKind::ByteSequenceEqual { .. }
+                | OperationKind::EstablishMutableElementView { .. }
+                | OperationKind::ElementViewLength { .. }
+                | OperationKind::ElementViewRead { .. }
+                | OperationKind::ElementViewSubslice { .. }
+                | OperationKind::ElementViewFixedArray { .. }
+                | OperationKind::ElementViewWrite { .. }
+                | OperationKind::EstablishTrivialAffineLocal { .. }
+                | OperationKind::SelectMachine { .. }
+                | OperationKind::CallMachine { .. }
+                | OperationKind::Call { .. }
+                | OperationKind::CallUnit { .. }
+                | OperationKind::CallStructuralScalar { .. }
+                | OperationKind::CallStructural { .. }
+                | OperationKind::CallStructuralWithScalarArguments { .. }
+                | OperationKind::BoundaryCall { .. }
+                | OperationKind::PortWrite { .. }
+                | OperationKind::RegisterAccess { .. }
+                | OperationKind::IntegerConstant { .. }
+                | OperationKind::BooleanConstant { .. }
+                | OperationKind::IeeeFloatConstant { .. }
+                | OperationKind::FloatResultPolicy { .. }
+                | OperationKind::IeeeFloatCompare { .. }
+                | OperationKind::ScalarRepresentationView { .. }
+                | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | OperationKind::BooleanStructuralField { .. }
+                | OperationKind::ScalarStructuralField { .. }
+                | OperationKind::BooleanNot { .. }
+                | OperationKind::BooleanEqual { .. }
+                | OperationKind::IntegerEqual { .. }
+                | OperationKind::IntegerLessThan { .. }
+                | OperationKind::IntegerLessOrEqual { .. }
+                | OperationKind::IntegerBitwiseNot { .. }
+                | OperationKind::IntegerBitOp { .. }
+                | OperationKind::IntegerWiden { .. }
+                | OperationKind::IntegerExactCast { .. }
+                | OperationKind::IntegerBitwiseAnd { .. }
+                | OperationKind::IntegerBitwiseOr { .. }
+                | OperationKind::IntegerBitwiseXor { .. }
+                | OperationKind::WrappingIntegerShiftLeft { .. }
+                | OperationKind::WrappingIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerShiftLeft { .. }
+                | OperationKind::ExactIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerAdd { .. }
+                | OperationKind::ExactIntegerSubtract { .. }
+                | OperationKind::ExactIntegerMultiply { .. }
+                | OperationKind::ExactIntegerDivide { .. }
+                | OperationKind::ExactIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerDivide { .. }
+                | OperationKind::WrappingIntegerRemainder { .. }
+                | OperationKind::SaturatingIntegerDivide { .. }
+                | OperationKind::SaturatingIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerAdd { .. }
+                | OperationKind::SaturatingIntegerAdd { .. }
+                | OperationKind::WrappingIntegerSubtract { .. }
+                | OperationKind::SaturatingIntegerSubtract { .. }
+                | OperationKind::WrappingIntegerMultiply { .. }
+                | OperationKind::SaturatingIntegerMultiply { .. }
+                | OperationKind::TrappingInteger { .. }
+                | OperationKind::AtomicFence { .. } => {}
+            }
+        }
+    }
+    obligations
+}
