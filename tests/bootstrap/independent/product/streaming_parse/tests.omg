@@ -1,0 +1,249 @@
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public trait StreamingParseTests {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+public machine build_product_stdin_header(
+    logical_paths: @[@[u8]],
+    file_contents: @[@[u8]],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    requires logical_paths.length == file_contents.length
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as arena_init } ->
+            match |byte_buffer|::buffer_push_slice(move arena_init, "prod") {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_seeded } ->
+                    match |byte_buffer|::buffer_open(256u64) {
+                        |byte_buffer|::BufferOpenOutcome::Failed -> {
+                            |byte_buffer|::buffer_close(move arena_seeded);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |byte_buffer|::BufferOpenOutcome::Ok { buffer as header_init } ->
+                            build_header_and_arena(logical_paths, file_contents, move header_init, move arena_seeded, move output)
+                    }
+            }
+    }
+
+    machine build_header_and_arena(
+        logical_paths: @[@[u8]],
+        file_contents: @[@[u8]],
+        header_init: |byte_buffer|::ByteBuffer,
+        arena_seeded: |byte_buffer|::ByteBuffer,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let count: u64 = logical_paths.length;
+        transition count > 4294967295u64 {
+            true -> {
+                |byte_buffer|::buffer_close(move header_init);
+                |byte_buffer|::buffer_close(move arena_seeded);
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            false ->
+                match push_three_words(move header_init, count as u32, 0u32, 4u32) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        |byte_buffer|::buffer_close(move arena_seeded);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as header_prefix } ->
+                        append_unit_rows(logical_paths, file_contents, 0u64, move header_prefix, move arena_seeded, move output)
+                }
+        }
+    }
+
+    machine push_three_words(
+        buffer: |byte_buffer|::ByteBuffer,
+        word0: u32,
+        word1: u32,
+        word2: u32
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_push_u32_le(move buffer, word0) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after0 } ->
+                match |byte_buffer|::buffer_push_u32_le(move after0, word1) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after1 } -> |byte_buffer|::buffer_push_u32_le(move after1, word2)
+                }
+        }
+    }
+
+    machine push_four_words(
+        buffer: |byte_buffer|::ByteBuffer,
+        word0: u32,
+        word1: u32,
+        word2: u32,
+        word3: u32
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition push_three_words(move buffer, word0, word1, word2) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after3 } -> |byte_buffer|::buffer_push_u32_le(move after3, word3)
+        }
+    }
+
+    machine append_unit_rows(
+        logical_paths: @[@[u8]],
+        file_contents: @[@[u8]],
+        index: u64,
+        header_buffer: |byte_buffer|::ByteBuffer,
+        arena_buffer: |byte_buffer|::ByteBuffer,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length && index <= logical_paths.length
+        terminates by logical_paths.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < logical_paths.length {
+            false -> combine_header_and_arena(move header_buffer, move arena_buffer, move output),
+            true -> {
+                let path_start: u64 = arena_buffer.length;
+                match |byte_buffer|::buffer_push_slice(move arena_buffer, logical_paths[index]) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        |byte_buffer|::buffer_close(move header_buffer);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_after_path } -> {
+                        let path_end: u64 = arena_after_path.length;
+                        let src_start: u64 = path_end;
+                        match |byte_buffer|::buffer_push_slice(move arena_after_path, file_contents[index]) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                |byte_buffer|::buffer_close(move kept_buffer);
+                                |byte_buffer|::buffer_close(move header_buffer);
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_after_src } -> {
+                                let src_end: u64 = arena_after_src.length;
+                                match path_start > 4294967295u64 || path_end > 4294967295u64 || src_start > 4294967295u64 || src_end > 4294967295u64 {
+                                    true -> {
+                                        |byte_buffer|::buffer_close(move arena_after_src);
+                                        |byte_buffer|::buffer_close(move header_buffer);
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                    },
+                                    false ->
+                                        match push_four_words(move header_buffer, path_start as u32, path_end as u32, src_start as u32, src_end as u32) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                |byte_buffer|::buffer_close(move kept_buffer);
+                                                |byte_buffer|::buffer_close(move arena_after_src);
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                            },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_header } ->
+                                                append_unit_rows(
+                                                    logical_paths,
+                                                    file_contents,
+                                                    index + 1u64,
+                                                    move next_header,
+                                                    move arena_after_src,
+                                                    move output
+                                                )
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine combine_header_and_arena(
+        header_buffer: |byte_buffer|::ByteBuffer,
+        arena_buffer: |byte_buffer|::ByteBuffer,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let head_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@header_buffer.run);
+        let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@arena_buffer.run);
+        match header_buffer.length <= head_raw.length && arena_buffer.length <= arena_raw.length {
+            false -> {
+                |byte_buffer|::buffer_close(move arena_buffer);
+                |byte_buffer|::buffer_close(move header_buffer);
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            true ->
+                match |byte_buffer|::buffer_push_slice(move output, @head_raw[0..header_buffer.length]) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move arena_buffer);
+                        |byte_buffer|::buffer_close(move header_buffer);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer }
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } -> {
+                        let result: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move after_head, @arena_raw[0..arena_buffer.length]);
+                        |byte_buffer|::buffer_close(move arena_buffer);
+                        |byte_buffer|::buffer_close(move header_buffer);
+                        result
+                    }
+                }
+        }
+    }
+}
+
+public machine test_product_stdin_header()
+    satisfies StreamingParseTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let paths: [@[u8]; 1] = ["a.omg"];
+    let contents: [@[u8]; 1] = ["machine main() {}"];
+    match |byte_buffer|::buffer_open(256u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as stdin_init } ->
+            match build_product_stdin_header(@paths[..], @contents[..], move stdin_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_buffer } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_buffer.run);
+                    let ok: bool = stdin_buffer.length == 28u64 + 26u64 && stdin_buffer.length <= raw.length && |byte_buffer|::read_u32_le(
+                        @raw[0..stdin_buffer.length],
+                        0u64
+                    ) == 1u32 && |byte_buffer|::read_u32_le(@raw[0..stdin_buffer.length], 4u64) == 0u32 && |byte_buffer|::read_u32_le(
+                        @raw[0..stdin_buffer.length],
+                        8u64
+                    ) == 4u32 && |byte_buffer|::read_u32_le(@raw[0..stdin_buffer.length], 12u64) == 4u32 && |byte_buffer|::read_u32_le(
+                        @raw[0..stdin_buffer.length],
+                        16u64
+                    ) == 9u32 && |byte_buffer|::read_u32_le(@raw[0..stdin_buffer.length], 20u64) == 9u32 && |byte_buffer|::read_u32_le(
+                        @raw[0..stdin_buffer.length],
+                        24u64
+                    ) == 26u32 && |byte_buffer|::bytes_equal(@raw[28..32], "prod");
+                    |byte_buffer|::buffer_close(move stdin_buffer);
+                    match ok {
+                        true -> {},
+                        false -> {
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+    }
+}

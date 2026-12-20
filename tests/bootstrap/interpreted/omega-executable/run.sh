@@ -8,7 +8,8 @@ GATE_ENVS="alpha/seed_env.sh beta/artifact_env.sh delta/compiler_env.sh epsilon/
 # --identity is a lone flag: it materializes every bound artifact and checks
 # every wrapper-side identity without executing the seed, so a host
 # with the materializer and a SHA-256 tool can check the
-# gate's non-executing surface. Every other argument belongs to gate.py and
+# gate's non-executing surface. Every other argument belongs to the Omega
+# gate binary (`tests/bootstrap/interpreted/omega-executable/cli/build.omg`) and
 # passes through unchanged; the default run still requires a seed host.
 IDENTITY_ONLY=0
 if [ "$#" -eq 1 ] && [ "$1" = --identity ]; then
@@ -16,17 +17,6 @@ if [ "$#" -eq 1 ] && [ "$1" = --identity ]; then
 fi
 
 if [ "$IDENTITY_ONLY" = 0 ]; then
-    command -v python3 >/dev/null 2>&1 || {
-        for option in "$@"; do
-            case "$option" in
-                --fixed-point-request*|--request-sha256*)
-                    echo "Omega fixed point requires python3" >&2
-                    exit 2 ;;
-            esac
-        done
-        echo "Omega executable: skipped (python3 absent)"
-        exit 0
-    }
     require_seed_execution_host "Omega executable"
     export ALPHA_SEED ALPHA_SEED_SHA256
 fi
@@ -44,7 +34,7 @@ require_omega_executable_entries_identity
 require_beta_compiler_identity
 if [ "$IDENTITY_ONLY" = 1 ]; then
     materialize_gamma_evaluator "$OUTPUT_DIR/evaluator.exe" >/dev/null
-    # The executing path delegates its remaining pins to gate.py; this leg
+    # The executing path delegates its remaining pins to the Omega gate binary; this leg
     # covers the execution-adapter record through its shared env-file
     # identity instead.
     require_epsilon_execution_driver_identity
@@ -63,22 +53,31 @@ require_gamma_evaluator_identity
 cmp "$OUTPUT_DIR/gamma.tape" "$OMEGA_PATH_GAMMA_EVALUATOR_TAPE"
 stamp_seed "$OUTPUT_DIR/gamma.tape" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$OUTPUT_DIR/evaluator.exe" >/dev/null
 echo "Beta self-reconstruction and Gamma source construction: byte-exact"
-# Windows Python receives native paths, including any path options supplied by the caller.
-GATE_PY=$GATE_DIR/gate.py
+# Native Omega gate executable receives host paths, including any path options supplied by the caller.
+GATE_BIN=$(ensure_bootstrap_tool omega_executable "$GATE_DIR/cli") || exit $?
 OUTPUT_DIR_ARG=$OUTPUT_DIR
 DRIVER_ARG=$OMEGA_PATH_EPSILON_EXECUTION_DRIVER
 if command -v cygpath >/dev/null 2>&1; then
-    GATE_PY=$(cygpath -w "$GATE_PY")
     OUTPUT_DIR_ARG=$(cygpath -w "$OUTPUT_DIR_ARG")
     DRIVER_ARG=$(cygpath -w "$DRIVER_ARG")
-    EXECUTABLE_SHIM_TMP=$(mktemp -d)
-    trap 'rm -rf -- "$EXECUTABLE_SHIM_TMP"' EXIT HUP INT TERM
-    install_mingw_python3_shim "$EXECUTABLE_SHIM_TMP/python3-shim"
+    ARG_COUNT=$#
+    ARG_POS=1
+    WAIT_FOR_PATH=0
+    while [ "$ARG_POS" -le "$ARG_COUNT" ]; do
+        CURRENT_ARG=$1
+        shift
+        if [ "$WAIT_FOR_PATH" = 1 ]; then
+            CURRENT_ARG=$(cygpath -w "$CURRENT_ARG")
+            WAIT_FOR_PATH=0
+        else
+            case "$CURRENT_ARG" in
+                --fixed-point-request|--source|--receipt-cache|--emit-inputs)
+                    WAIT_FOR_PATH=1
+                    ;;
+            esac
+        fi
+        set -- "$@" "$CURRENT_ARG"
+        ARG_POS=$((ARG_POS + 1))
+    done
 fi
-if [ -n "${EXECUTABLE_SHIM_TMP:-}" ]; then
-    # Windows needs the path shim until Python finishes. Keep EXIT cleanup and
-    # exit within this parsed branch instead of resuming the script afterward.
-    python3 "$GATE_PY" "$OUTPUT_DIR_ARG" "$DRIVER_ARG" "$@"
-    exit $?
-fi
-exec python3 "$GATE_PY" "$OUTPUT_DIR_ARG" "$DRIVER_ARG" "$@"
+exec "$GATE_BIN" "$OUTPUT_DIR_ARG" "$DRIVER_ARG" "$@"

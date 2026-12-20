@@ -30,7 +30,7 @@ EPSILON_EXECUTION_DRIVER_SHA256=ab79416b4278d3b132a4fd432485f1b90e868c0549af96e6
 EPSILON_EVALUATOR_RECEIPT_SIZE=735549
 EPSILON_EVALUATOR_RECEIPT_SHA256=7524db8629c98485ca8eb89de33e5684700e11ab334615da8ea8801c366fa912
 # The executable gate checks its profile 2 construction receipt directly
-# in tests/bootstrap/interpreted/gate_lib.py (require_receipt_identity).
+# in tests/bootstrap/interpreted/gate_lib.py and gate_lib/identity.omg (require_receipt_identity).
 
 # Append bootstrap/epsilon/interpreter.delta to the packed interpreter source
 # and compile through Delta with its bound support. The resulting evaluator
@@ -49,7 +49,7 @@ EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256=bceb29d634e611fc3e9ddf78caa3b636395e7b88e
 # evaluator; checking-invariants, runtime-invariants, runtime-references, and
 # source-views instead repack a gate-owned controls closure manifest and
 # append the packed bytes, so each binds its manifest and the packed bytes it
-# reproduces. The identical pins in each gate's {README.md,run.sh} or gate.py
+# reproduces. The identical pins in each gate's {README.md,run.sh}, gate.py, or Omega main.omg
 # are records of these same subjects, not independent identities. A digest
 # here is an identity check on the driver or controls bytes; it is not a
 # proof of the gate's judgment. Changing a driver or a controls member

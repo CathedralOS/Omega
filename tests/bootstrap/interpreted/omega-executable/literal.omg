@@ -1,0 +1,67 @@
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Escaped Epsilon literal formatter shared between the `omega_executable` package
+// tests and the native CLI core deployment builder.
+
+public machine push_epsilon_literal(
+    data_bytes: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_push_byte(move output, 34u8) {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_open } ->
+            match append_escaped(data_bytes, 0u64, move after_open) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_body } -> |byte_buffer|::buffer_push_byte(move after_body, 34u8)
+            }
+    }
+
+    machine hex_nibble(
+        value: u8
+    ) -> u8
+        requires value < 16u8
+        reaches none {
+        transition value < 10u8 {
+            true -> 48u8 + value,
+            false -> 87u8 + value
+        }
+    }
+
+    machine append_escaped(
+        data_bytes: @[u8],
+        index: u64,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires index <= data_bytes.length
+        terminates by data_bytes.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < data_bytes.length {
+            false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
+            true -> {
+                let current_byte: u8 = data_bytes[index];
+                let step: |byte_buffer|::BufferGrowOutcome = match current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8 {
+                    true -> |byte_buffer|::buffer_push_byte(move output, current_byte),
+                    false -> {
+                        let escaped: [u8; 4] = [
+                            92u8,
+                            120u8,
+                            hex_nibble((current_byte >> 4u8) & 15u8),
+                            hex_nibble(current_byte & 15u8)
+                        ];
+                        |byte_buffer|::buffer_push_slice(move output, @escaped[..])
+                    }
+                };
+                match step {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> append_escaped(data_bytes, index + 1u64, move next_output)
+                }
+            }
+        }
+    }
+}

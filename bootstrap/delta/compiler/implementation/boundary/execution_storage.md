@@ -307,7 +307,7 @@ failure and is never mapped to DCOUT.
 
 ### Live containment and resource-boundary validation (Windows x64)
 
-[`tests/bootstrap/interpreted/delta/containment.py`](../../../../../tests/bootstrap/interpreted/delta/containment.py)
+[`tests/bootstrap/interpreted/delta/containment/`](../../../../../tests/bootstrap/interpreted/delta/containment/)
 tests the unchanged 152,411-byte compiler (`cfa4f2a6…`) and 4,301-byte support
 section (`439fef90…`) on native Windows 11 Pro x64 using the audited
 `alpha_x64_windows.exe` seed (`4bf1f4eb…`), requiring exact 40-byte `DCOUT`

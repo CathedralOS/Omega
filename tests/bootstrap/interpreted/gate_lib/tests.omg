@@ -1,0 +1,187 @@
+use epsilon_vectors.omg as eps_vec;
+use frames.omg as wire_frames;
+use identity.omg as ident;
+use process.omg as proc_lib;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {omega}/language/core/memory/run.omg as run_mod;
+
+public trait GateLibTests {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_frames_and_epsilon_vectors()
+    satisfies GateLibTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_open(256u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as dcout_init } ->
+            match |wire_frames|::push_dcout_frame(move dcout_init, 1u8, 2u8, 4u32, 99u64, 1000u64, 1001u64) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as dcout_buffer } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@dcout_buffer.run);
+                    require_true(dcout_buffer.length == 40u64 && dcout_buffer.length <= raw.length);
+                    match dcout_buffer.length == 40u64 && dcout_buffer.length <= raw.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move dcout_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            let decoded: |wire_frames|::DcoutFrame = |wire_frames|::decode_dcout(1u64, @raw[0..40]);
+                            require_true(decoded.ok && decoded.tag == 1u8 && decoded.space == 2u8 && decoded.code == 4u32 && decoded.coordinate == 99u64
+                                && decoded.limit == 1000u64 && decoded.requested == 1001u64);
+                            |byte_buffer|::buffer_close(move dcout_buffer);
+                        }
+                    }
+                }
+            }
+    };
+
+    match |byte_buffer|::buffer_open(256u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as lit_init } ->
+            match |wire_frames|::push_epsilon_literal(move lit_init, "AB") {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as lit_buffer } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lit_buffer.run);
+                    match lit_buffer.length <= raw.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move lit_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            require_true(|byte_buffer|::bytes_equal(@raw[0..lit_buffer.length], "(bytes_concat (bytes_single 65) (bytes_single 66))"));
+                            |byte_buffer|::buffer_close(move lit_buffer);
+                        }
+                    }
+                }
+            }
+    };
+
+    match |byte_buffer|::buffer_open(256u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as decl_init } ->
+            match |wire_frames|::push_extracted_declaration(move decl_init, "(def a () 1)\n(def target (x) (+ x 1))\n(def b () 2)", "(def target ") {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as decl_buffer } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decl_buffer.run);
+                    match decl_buffer.length <= raw.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move decl_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            require_true(|byte_buffer|::bytes_equal(@raw[0..decl_buffer.length], "(def target (x) (+ x 1))"));
+                            |byte_buffer|::buffer_close(move decl_buffer);
+                        }
+                    }
+                }
+            }
+    };
+}
+
+public machine test_identity_manifest()
+    satisfies GateLibTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let sample_manifest: @[u8] = "EpsilonSourceClosureV1\n# packed 12345 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nmember a.omg\nmember b.omg\n";
+    let pin: |ident|::CompilerPin = |ident|::parse_omega_compiler_manifest(sample_manifest);
+    require_true(pin.ok && pin.expected_length == 12345u64);
+}
+
+public machine test_epsilon_vectors()
+    satisfies GateLibTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    match |eps_vec|::observation_list_open() {
+        |eps_vec|::ObservationListOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |eps_vec|::ObservationListOpenOutcome::Ok { list as init_list } ->
+            match |eps_vec|::append_epsilon_envelope_observations(move init_list, "closure") {
+                |eps_vec|::ObservationListStepOutcome::Failed { list as kept_list } -> {
+                    |eps_vec|::observation_list_close(move kept_list);
+                    crash Trap;
+                },
+                |eps_vec|::ObservationListStepOutcome::Ok { list as env_list } -> {
+                    require_true(|eps_vec|::observation_list_count(@env_list) == 49u64);
+                    |eps_vec|::observation_list_close(move env_list);
+                }
+            }
+    };
+    match |eps_vec|::observation_list_open() {
+        |eps_vec|::ObservationListOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |eps_vec|::ObservationListOpenOutcome::Ok { list as init_list } ->
+            match |eps_vec|::append_epsilon_observations(move init_list, "closure") {
+                |eps_vec|::ObservationListStepOutcome::Failed { list as kept_list } -> {
+                    |eps_vec|::observation_list_close(move kept_list);
+                    crash Trap;
+                },
+                |eps_vec|::ObservationListStepOutcome::Ok { list as lang_list } -> {
+                    require_true(|eps_vec|::observation_list_count(@lang_list) == 5u64);
+                    |eps_vec|::observation_list_close(move lang_list);
+                }
+            }
+    }
+}
+
+public machine test_epsilon_historical_at()
+    satisfies GateLibTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let min_timeout: |proc_lib|::EnvSecondsOutcome = |proc_lib|::EnvSecondsOutcome { ok: true, seconds: 30u64 };
+    require_true(min_timeout.ok && min_timeout.seconds == 30u64);
+    match |eps_vec|::observation_list_open() {
+        |eps_vec|::ObservationListOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |eps_vec|::ObservationListOpenOutcome::Ok { list as init_list } ->
+            match |eps_vec|::append_epsilon_historical_at_observations(move init_list, "closure") {
+                |eps_vec|::ObservationListStepOutcome::Failed { list as kept_list } -> {
+                    |eps_vec|::observation_list_close(move kept_list);
+                    crash Trap;
+                },
+                |eps_vec|::ObservationListStepOutcome::Ok { list as hist_list } -> {
+                    require_true(|eps_vec|::observation_list_count(@hist_list) == 5u64);
+                    |eps_vec|::observation_list_close(move hist_list);
+                }
+            }
+    }
+}

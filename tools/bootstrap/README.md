@@ -47,7 +47,7 @@ and the profile 1 receipt described in [EVALUATOR_PROFILE.md](../../bootstrap/ep
 Use `require_epsilon_evaluator_receipt_identity FILE` for that reconstruction.
 The executable gate checks its larger profile 2 receipt in
 [`gate_lib.py`](../../tests/bootstrap/interpreted/gate_lib.py) before execution,
-including on cache hits. [`portable.py`](../../tests/bootstrap/interpreted/epsilon/portable.py)
+including on cache hits. [`epsilon/portable/`](../../tests/bootstrap/interpreted/epsilon/portable/)
 checks the separate [canonical entry and receipt](../../bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md). The archived
 [Epsilon identity test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/epsilon-identity.sh)
 records those driver and output refusals and every consuming test's record.
@@ -117,8 +117,8 @@ each input. Follow these consumers under [tests/bootstrap/interpreted/](../../te
 | `alpha/seed_env.sh` | `alpha-beta-edge.sh` validates the seed. Both tape materializers use `stamp_seed` to install bytes in its tape hole. |
 | `beta/artifact_env.sh` | `beta/compiler/reconstruction.sh` calls `materialize_beta_compiler` for the self-rebuild. `tools/bootstrap/beta/build.sh` uses it for disposable programs. |
 | `gamma/evaluator_env.sh` | `omega-executable/run.sh` calls `materialize_gamma_evaluator` or checks the Beta reconstruction against the selected evaluator. |
-| `delta/compiler_env.sh` | `delta/containment.py` calls `materialize_delta_compiler` and `materialize_delta_support` to compile Delta requests. |
-| `epsilon/evaluator_env.sh` | `epsilon/portable.py` calls `materialize_epsilon_evaluator` and appends the canonical entry. `omega-executable/run.sh` uses the private driver. |
+| `delta/compiler_env.sh` | [`delta/containment/`](../../tests/bootstrap/interpreted/delta/containment/) calls `materialize_delta_compiler` and `materialize_delta_support` to compile Delta requests. |
+| `epsilon/evaluator_env.sh` | [`epsilon/portable/`](../../tests/bootstrap/interpreted/epsilon/portable/) calls `materialize_epsilon_evaluator` and appends the canonical entry. `omega-executable/run.sh` uses the private driver. |
 | `omega/compiler_env.sh` | `omega-executable/run.sh` calls `materialize_omega_compiler` and checks its customer entries. |
 | `xtask source-closure` | The Delta, Epsilon and Omega materializers verify ordered members and pack the exact bundles consumed above. |
 

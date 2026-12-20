@@ -11,10 +11,12 @@ From the repository root, with the repository's xtask built for packing source
 manifests, run
 
 ```sh
-python3 tests/bootstrap/interpreted/epsilon/portable.py /tmp/epsilon-cold
-python3 tests/bootstrap/interpreted/epsilon/portable.py /tmp/epsilon-invalid \
+omega build tests/bootstrap/interpreted/epsilon/portable/cli/build.omg
+# Run the built binary (`omega-program` / `omega-program.exe`):
+omega-program /tmp/epsilon-cold
+omega-program /tmp/epsilon-invalid \
   --receipt /tmp/epsilon-cold/evaluator.gamma --profile syntax-controls
-python3 tests/bootstrap/interpreted/epsilon/portable.py /tmp/omega-interpreted \
+omega-program /tmp/omega-interpreted \
   --receipt /tmp/epsilon-cold/evaluator.gamma --omega
 ```
 

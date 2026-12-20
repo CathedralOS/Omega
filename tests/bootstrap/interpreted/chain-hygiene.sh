@@ -3,18 +3,19 @@
 set -eu
 
 TEST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-OMEGA_REPO_ROOT=$(CDPATH= cd -- "$TEST_DIR/../../.." && pwd -P)
-. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-. "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
+GATE_DIR=$TEST_DIR
+GATE_ENVS="alpha/seed_env.sh"
+. "$TEST_DIR/../support/gate_env.sh"
 
 command -v git >/dev/null 2>&1 || {
   echo "bootstrap owner inventory: skipped (git absent)"
   exit 0
 }
-command -v python3 >/dev/null 2>&1 || {
-  echo "bootstrap owner inventory: skipped (python3 absent)"
+resolve_omega_bin >/dev/null 2>&1 || {
+  echo "bootstrap owner inventory: skipped (omega binary absent)"
   exit 0
 }
+SNAPSHOT_CHECKOUT_BIN=$(ensure_bootstrap_tool snapshot_checkout "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/snapshot_checkout") || exit $?
 [ -x "$OMEGA_XTASK_BIN" ] || {
   echo "bootstrap owner inventory: xtask binary is not executable at $OMEGA_XTASK_BIN" >&2
   exit 1
@@ -29,25 +30,13 @@ mkdir "$FIXTURE_ROOT"
 # top-level owner tree enters the fixture with the rest of the checkout, so
 # the cases below exercise it instead of silently missing it. This keeps the
 # gate, path registry, manifests, and their bytes from one state.
-python3 - "$OMEGA_REPO_ROOT" "$FIXTURE_ROOT" <<'PY'
-import shutil
-import subprocess
-import sys
-from pathlib import Path
-
-source, destination = map(Path, sys.argv[1:])
-paths = subprocess.check_output([
-    "git", "-C", str(source), "ls-files", "--cached", "--others",
-    "--exclude-standard", "-z",
-])
-for spelling in set(paths.split(b"\0")) - {b""}:
-    relative = Path(spelling.decode())
-    original = source / relative
-    copied = destination / relative
-    if original.is_file() or original.is_symlink():
-        copied.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(original, copied, follow_symlinks=False)
-PY
+SNAPSHOT_SRC_ARG=$OMEGA_REPO_ROOT
+SNAPSHOT_DST_ARG=$FIXTURE_ROOT
+if command -v cygpath >/dev/null 2>&1; then
+  SNAPSHOT_SRC_ARG=$(cygpath -w "$SNAPSHOT_SRC_ARG")
+  SNAPSHOT_DST_ARG=$(cygpath -w "$SNAPSHOT_DST_ARG")
+fi
+"$SNAPSHOT_CHECKOUT_BIN" "$SNAPSHOT_SRC_ARG" "$SNAPSHOT_DST_ARG"
 
 expect_result() {
   expected=$1

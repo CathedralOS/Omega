@@ -75,7 +75,7 @@ The test [execution driver](execution_driver.delta) frames the Epsilon source
 and sealed stdin for the interpreted Omega gate. Passing `--diagnostic` keeps
 the retired raw-source adapter ([main.epsilon](../../conformance/omega/main.epsilon))
 available for refusal tests:
-`python3 gate.py "$OUTPUT_DIR" "$OMEGA_PATH_EPSILON_EXECUTION_DRIVER" --diagnostic`.
+`omega build tests/bootstrap/interpreted/omega-executable/cli/build.omg` (running the built binary with `"$OUTPUT_DIR" "$OMEGA_PATH_EPSILON_EXECUTION_DRIVER" --diagnostic`).
 
 From the repository root on macOS arm64, Linux x86-64, or Windows x64 with Git Bash:
 
@@ -83,7 +83,7 @@ From the repository root on macOS arm64, Linux x86-64, or Windows x64 with Git B
 sh tests/bootstrap/interpreted/omega-executable/run.sh
 ```
 
-The gate needs Python 3, the checked-in Alpha seed, and standard shell tools
+The gate needs the Omega-built `omega_executable` gate binary, the checked-in Alpha seed, and standard shell tools
 (plus `codesign` on macOS). It stamps the trusted
 [Beta tape](../../../../bootstrap/beta/AUDIT.md) into the Alpha container,
 rebuilds Beta from source, uses the rebuilt Beta to build the Gamma evaluator
@@ -92,7 +92,7 @@ It then runs those binaries to rebuild the Epsilon execution output through
 the Gamma-written Delta compiler, verifies the Epsilon-written bootstrap
 compiler and its request entry, packs the Omega source into the request, and
 stamps and runs the output only if compilation succeeds. No Rust compiler or
-host parser, typechecker, or code generator runs here. Shell and Python helpers
+host parser, typechecker, or code generator runs here. Shell and Omega helpers
 only pack, stamp, run, compare, and save bytes. The separate
 [Alpha-to-Beta gate](../alpha-beta-edge.sh) checks how the native seed binary
 was built; this gate does not rebuild the seed.
@@ -240,10 +240,7 @@ never part of its source manifest.
 | `controls_i.epsilon` | 3,776 | `9949699e2cbe09335c8b71887f7ca97e86233f4474e542c5963fcd600381fc66` |
 | `controls_j.epsilon` | 5,603 | `aab5a0d89d66eb2cebabffc5d9b6d29dfabbe5a6151402a37329f02347a8dade` |
 
-`tools/bootstrap/omega/compiler_env.sh` verifies each entry's hash before
-packing, and `tests/bootstrap/interpreted/omega-identity.sh` tests failure cases.
-Each run appends the chosen entry to the pinned compiler bundle and prints the
-combined size and digest without maintaining a second hash table.
+`tools/bootstrap/omega/compiler_env.sh` and the Omega `gate_lib` identity checks verify each entry's hash before packing. Each run appends the chosen entry to the pinned compiler bundle and prints the combined size and digest without maintaining a second hash table.
 
 ## Execution boundary
 

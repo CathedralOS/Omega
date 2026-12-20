@@ -1,0 +1,50 @@
+use lib.omg as helpers;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {omega}/language/core/memory/run.omg as run_mod;
+
+public trait InterpreterGateTests {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+public machine test_profile_and_framing()
+    satisfies InterpreterGateTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let valid_conf: bool = |helpers|::profile_code_of("conformance") == |helpers|::PROFILE_CONFORMANCE;
+    let valid_cons: bool = |helpers|::profile_code_of("construction") == |helpers|::PROFILE_CONSTRUCTION;
+    let valid_dep: bool = |helpers|::profile_code_of("epsilon-deployment") == |helpers|::PROFILE_EPSILON_DEPLOYMENT;
+    let invalid: bool = |helpers|::profile_code_of("other") == 0u8;
+    match valid_conf && valid_cons && valid_dep && invalid {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    match |byte_buffer|::buffer_open(64u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as frame_init } ->
+            match |helpers|::push_framed_gamma_payload("abc", "xy", move frame_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as framed } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@framed.run);
+                    let ok: bool = framed.length == 9u64 && framed.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..9], "\x03\x00\x00\x00abcxy");
+                    |byte_buffer|::buffer_close(move framed);
+                    match ok {
+                        true -> {},
+                        false -> {
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+    }
+}
