@@ -925,18 +925,30 @@ pub(crate) fn lower_declarations_and_signatures(
                     })
                 })
         };
-        let returns_unit = syntax
-            .items
-            .state_handles(decl.states)
+        // A mathematical premise alone is a call obligation. A quotient law
+        // must also promise a result, which can be ordinary equality even
+        // when only the premise names the mathematical relation.
+        let promises_law = |contracts| {
+            syntax
+                .items
+                .capability_contracts(contracts)
+                .iter()
+                .any(|contract| {
+                    contract.kind == syntax_trees::item::CapabilityContractKind::Ensures
+                })
+        };
+        let states = syntax.items.state_handles(decl.states);
+        states
             .first()
-            .is_some_and(|&sh| !syntax.items.state(sh).return_type.is_valid());
-        returns_unit
-            && (has_math_fact(decl.contracts)
-                || syntax
-                    .items
-                    .state_handles(decl.states)
+            .is_some_and(|&state| !syntax.items.state(state).return_type.is_valid())
+            && (promises_law(decl.contracts)
+                || states
                     .iter()
-                    .any(|&sh| has_math_fact(syntax.items.state(sh).contracts)))
+                    .any(|&state| promises_law(syntax.items.state(state).contracts)))
+            && (has_math_fact(decl.contracts)
+                || states
+                    .iter()
+                    .any(|&state| has_math_fact(syntax.items.state(state).contracts)))
     };
 
     // Declaration products can span several user files. An explicitly

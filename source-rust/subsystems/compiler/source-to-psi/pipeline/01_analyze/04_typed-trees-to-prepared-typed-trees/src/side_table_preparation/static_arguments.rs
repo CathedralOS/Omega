@@ -355,11 +355,20 @@ pub(super) fn collect_static_call_args(
                 continue;
             }
         }
-        // Stage 03 interns the named implementation's descriptor by declaration
-        // symbol. Reuse it for the specialization key, including forwarded calls.
+        // Preserve the applied conformance in the specialization key. The
+        // declaration descriptor alone erases its selected type arguments.
         if let [name] = static_arg.path.as_ref()
             && let Some((symbol, _)) = resolved.static_conformance_argument(name.source_span())
         {
+            if let Some(application) =
+                call_slot.and_then(|slot| typed.applied_call_argument(slot, ordinal as u32))
+                && let Some(row) = typed.type_pool.row(application)
+                && row.kind == TypeKind::GenericInstance
+                && row.data_first == symbol.raw()
+            {
+                out.push(application.raw());
+                continue;
+            }
             if let Some(descriptor) = typed.symbol_type(symbol.zero_based_index() as u32) {
                 out.push(descriptor.raw());
             } else {

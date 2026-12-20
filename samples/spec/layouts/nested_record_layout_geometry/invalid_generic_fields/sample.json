@@ -2,7 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "scalar predicate is false",
-    "layout-dependent ensures clause"
+    "cannot prove ensures contract for exit from required_bytes",
+    "result == 16"
   ]
 }

@@ -1066,7 +1066,7 @@ pub(super) fn lower_signature_fact(
         },
     };
     let Some(definition_handle) = resolve_membership_domain(context, members, value, expr_handle)
-        .filter(|definition| super::super::access::needs_membership(context, definition))
+        .filter(|definition| super::super::access::needs_routed_membership(context, definition))
         .and_then(|definition| super::super::access::domain_symbol(context, definition))
         .and_then(|symbol| context.item_for_symbol(symbol))
     else {

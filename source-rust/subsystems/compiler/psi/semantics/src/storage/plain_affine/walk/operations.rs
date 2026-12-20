@@ -935,6 +935,38 @@ impl<'a> Analysis<'a> {
         Ok(())
     }
 
+    /// Retire an emptied sum on its arm while the case is still known.
+    /// Disposal still checks root claims and any protected fields.
+    pub(super) fn empty_sum_payload(
+        &mut self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        region: &Region,
+    ) -> Result<bool, Error> {
+        if region.whole || region.mode != Mode::Value || region.contains_partition(&[]) {
+            return Ok(false);
+        }
+        let declaration = &self.types[index(structural_type.get())?];
+        if !matches!(declaration.shape, StructuralTypeShape::Sum { .. })
+            || declaration.nominal_cleanup.is_some()
+            || declaration.owns_linear_claim
+        {
+            return Ok(false);
+        }
+        let selected = match self.components(place, structural_type, &[]) {
+            Ok(Some(components)) => components.case,
+            Ok(None) | Err(Error::MissingActiveCase { .. }) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(selected.is_some_and(|case| {
+            !case.fields.is_empty()
+                && case.fields.iter().all(|field| {
+                    let payload = region.view(&[Segment::Case(case.id), Segment::Field(field.id)]);
+                    !payload.base && payload.children.is_empty() && payload.mode == Mode::Value
+                })
+        }))
+    }
+
     /// Unread storage still owes its value unless ordinary cleanup is allowed
     /// or every component has moved out of an unclaimed home. Retiring that
     /// empty home grants no disposition of a surviving value or root claim.
