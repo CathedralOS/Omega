@@ -1284,24 +1284,54 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
 machine OmegaScalarCompiler::post_match_join_place_order(
     @mutable self, state: i32, before: i32, a: i32, b: i32
 ) -> i32 {
+    return self.post_match_join_place_order_unfold(state, before, a, b, 2);
+}
+
+machine OmegaScalarCompiler::post_match_join_place_order_unfold(
+    @mutable self, state: i32, before: i32, a: i32, b: i32, depth: i32
+) -> i32 {
     let ra: i32 = self.place_roots[a];
-    transition (ra >= 65536) && (ra < 81920) && (self.place_offsets[a] == 0) &&
+    transition (depth > 0) && (ra >= 65536) && (ra < 81920) && (self.place_offsets[a] == 0) &&
         (self.place_fields[a] < 0) && (self.place_indirect[a] == 0) {
-        true -> unfold_local(ra - 65536, self.parser.local_data_statements[ra - 65536])
-        _ -> self.post_match_join_place_order_at(state, before, a, b)
+        true -> unfold_a(ra - 65536, self.parser.local_data_statements[ra - 65536])
+        _ -> try_b()
     }
-    machine unfold_local(lslot: i32, decl: OmegaLocalDataStatementSyntax) {
+    machine unfold_a(lslot: i32, decl: OmegaLocalDataStatementSyntax) {
         let decl_before: i32 = self.local_befores[lslot];
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
             (decl_before >= 0) && (decl_before < before) &&
             (self.place_unchanged_between(state, decl_before, before,
                 self.place_roots[b], self.place_offsets[b], self.place_extent[b]) == 1) {
-            true -> unfold_init(decl_before, self.unsigned_place_read(decl.initial_value))
+            true -> unfold_a_init(decl_before, self.unsigned_place_read(decl.initial_value))
+            _ -> try_b()
+        }
+    }
+    machine unfold_a_init(decl_before: i32, init_a: i32) {
+        transition (init_a >= 0) && (self.post_match_join_place_order_unfold(state, decl_before, init_a, b, depth - 1) == 1) {
+            true -> 1
+            _ -> try_b()
+        }
+    }
+    machine try_b() {
+        let rb: i32 = self.place_roots[b];
+        transition (depth > 0) && (rb >= 65536) && (rb < 81920) && (self.place_offsets[b] == 0) &&
+            (self.place_fields[b] < 0) && (self.place_indirect[b] == 0) {
+            true -> unfold_b(rb - 65536, self.parser.local_data_statements[rb - 65536])
             _ -> self.post_match_join_place_order_at(state, before, a, b)
         }
     }
-    machine unfold_init(decl_before: i32, init_a: i32) {
-        transition (init_a >= 0) && (self.post_match_join_place_order_at(state, decl_before, init_a, b) == 1) {
+    machine unfold_b(lslot: i32, decl: OmegaLocalDataStatementSyntax) {
+        let decl_before: i32 = self.local_befores[lslot];
+        transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
+            (decl_before >= 0) && (decl_before < before) &&
+            (self.place_unchanged_between(state, decl_before, before,
+                self.place_roots[a], self.place_offsets[a], self.place_extent[a]) == 1) {
+            true -> unfold_b_init(decl_before, self.unsigned_place_read(decl.initial_value))
+            _ -> self.post_match_join_place_order_at(state, before, a, b)
+        }
+    }
+    machine unfold_b_init(decl_before: i32, init_b: i32) {
+        transition (init_b >= 0) && (self.post_match_join_place_order_unfold(state, decl_before, a, init_b, depth - 1) == 1) {
             true -> 1
             _ -> self.post_match_join_place_order_at(state, before, a, b)
         }
@@ -1396,19 +1426,19 @@ machine OmegaScalarCompiler::post_match_join_place_order_scan(
     }
     machine check_match_b(base: i32, cursor: i32, active_edge: i32, mtest: i32, otherwise_rel: i32) {
         let mtest_rel: i32 = mtest - base;
-        transition self.place_unchanged_between(state, mtest_rel + 1, cursor, rb, ob, eb) {
-            1 -> try_case_a(base, cursor, active_edge, mtest, mtest_rel, otherwise_rel,
+        transition true {
+            true -> try_case_a(base, cursor, active_edge, mtest, mtest_rel, otherwise_rel,
                 self.parser.statements[mtest].item_index,
                 OmegaGuardGoal::PlaceOrder(ra, oa, fa, rb, ob, fb, 0))
-            _ -> 0
         }
     }
     machine try_case_a(base: i32, cursor: i32, active_edge: i32, mtest: i32, mtest_rel: i32,
         otherwise_rel: i32, cond: i32, goal: OmegaGuardGoal) {
         transition (self.place_unchanged_between(state, otherwise_rel + 1, cursor, ra, oa, ea) == 1) &&
+            (self.place_unchanged_between(state, otherwise_rel + 1, cursor, rb, ob, eb) == 1) &&
             (self.impure_condition_implies(goal, cond, 0, 16) == 1) &&
             (self.post_match_arm_assigns_le(state, base, mtest + 1, base + otherwise_rel, mtest + 1,
-                ra, oa, ea, ta, rb, ob, fb) == 1) {
+                ra, oa, ea, ta, rb, ob, eb, fb) == 1) {
             true -> 1
             _ -> try_case_b(base, cursor, active_edge, mtest, mtest_rel, otherwise_rel, cond, goal)
         }
@@ -1416,16 +1446,18 @@ machine OmegaScalarCompiler::post_match_join_place_order_scan(
     machine try_case_b(base: i32, cursor: i32, active_edge: i32, mtest: i32, mtest_rel: i32,
         otherwise_rel: i32, cond: i32, goal: OmegaGuardGoal) {
         transition (self.place_unchanged_between(state, mtest_rel + 1, otherwise_rel, ra, oa, ea) == 1) &&
+            (self.place_unchanged_between(state, mtest_rel + 1, otherwise_rel, rb, ob, eb) == 1) &&
             (self.impure_condition_implies(goal, cond, 1, 16) == 1) &&
             (self.post_match_arm_assigns_le(state, base, base + otherwise_rel + 1, base + cursor, -1 - mtest,
-                ra, oa, ea, ta, rb, ob, fb) == 1) {
+                ra, oa, ea, ta, rb, ob, eb, fb) == 1) {
             true -> 1
             _ -> skip_match(base, active_edge, mtest_rel, cursor)
         }
     }
     machine skip_match(base: i32, active_edge: i32, mtest_rel: i32, cursor: i32) {
-        transition self.place_unchanged_between(state, mtest_rel + 1, cursor, ra, oa, ea) {
-            1 -> step(base, mtest_rel - 1, active_edge)
+        transition (self.place_unchanged_between(state, mtest_rel + 1, cursor, ra, oa, ea) == 1) &&
+            (self.place_unchanged_between(state, mtest_rel + 1, cursor, rb, ob, eb) == 1) {
+            true -> step(base, mtest_rel - 1, active_edge)
             _ -> 0
         }
     }
@@ -1433,7 +1465,7 @@ machine OmegaScalarCompiler::post_match_join_place_order_scan(
 
 machine OmegaScalarCompiler::post_match_arm_assigns_le(
     @mutable self, state: i32, base: i32, start_abs: i32, end_abs: i32, want_edge: i32,
-    ra: i32, oa: i32, ea: i32, ta: i32, rb: i32, ob: i32, fb: i32
+    ra: i32, oa: i32, ea: i32, ta: i32, rb: i32, ob: i32, eb: i32, fb: i32
 ) -> i32 {
     transition true { true -> scan(end_abs - 1) }
     machine scan(k: i32) {
@@ -1471,20 +1503,21 @@ machine OmegaScalarCompiler::post_match_arm_assigns_le(
             (self.place_roots[tgt] == ra) && (self.place_offsets[tgt] == oa) &&
             (self.place_extent[tgt] == ea) && (self.place_types[tgt] == ta) &&
             (self.call_effects.preserves_since(state, (k - base) + 1, (end_abs - base) - 1, ra, oa) == 1) {
-            true -> arm_rhs(rhs)
+            true -> arm_rhs(k, rhs)
             _ -> 0
         }
     }
-    machine arm_rhs(rhs: i32) {
+    machine arm_rhs(k: i32, rhs: i32) {
         transition self.interval_literal(rhs) == 0 {
             true -> 1
-            _ -> arm_rhs_place(rhs)
+            _ -> arm_rhs_place(k, rhs)
         }
     }
-    machine arm_rhs_place(rhs: i32) {
+    machine arm_rhs_place(k: i32, rhs: i32) {
         transition self.value_kinds[rhs] {
             OmegaCheckedValueKind::Place -> (self.place_roots[rhs] == rb) &&
-                (self.place_offsets[rhs] == ob) && (self.place_fields[rhs] == fb)
+                (self.place_offsets[rhs] == ob) && (self.place_fields[rhs] == fb) &&
+                (self.place_unchanged_between(state, (k - base) + 1, end_abs - base, rb, ob, eb) == 1)
             _ -> 0
         }
     }

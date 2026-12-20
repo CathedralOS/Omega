@@ -8188,14 +8188,14 @@ machine OmegaScalarCompiler::prove_call_slice_term(
     }
     machine check_param_pair(lt: i32, rt: i32) {
         transition self.equation_terms[lt] {
-            OmegaEquationTerm::Parameter{lslot} -> check_param_right(self.equation_argument(lslot, first_argument, count, target), rt)
-            _ -> 0
+            OmegaEquationTerm::Parameter{lslot} -> check_param_right(self.equation_argument(lslot, first_argument, count, target), lt, rt)
+            _ -> check_diff_cancel(lt, rt, 1)
         }
     }
-    machine check_param_right(larg: i32, rt: i32) {
+    machine check_param_right(larg: i32, lt: i32, rt: i32) {
         transition self.equation_terms[rt] {
             OmegaEquationTerm::Parameter{rslot} -> check_match_sum(larg, self.equation_argument(rslot, first_argument, count, target))
-            _ -> 0
+            _ -> check_diff_cancel(lt, rt, 1)
         }
     }
     machine check_match_sum(a_arg: i32, b_arg: i32) {
@@ -8209,6 +8209,126 @@ machine OmegaScalarCompiler::prove_call_slice_term(
         transition self.prove_expr_le_slice_minus(source, state_index, before, a_arg, b_arg, rslot, guard, truth, 4) {
             1 -> 1
             _ -> self.prove_expr_le_slice_minus(source, state_index, before, b_arg, a_arg, rslot, guard, truth, 4)
+        }
+    }
+    machine check_diff_cancel(dt: i32, ot: i32, retry: i32) {
+        transition self.equation_terms[dt] {
+            OmegaEquationTerm::Difference{left, right} -> diff_cancel_const(left, right, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_const(pterm: i32, cterm: i32, dt: i32, ot: i32, retry: i32) {
+        transition self.equation_terms[cterm] {
+            OmegaEquationTerm::Constant{value} -> diff_cancel_param(pterm, value, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_param(pterm: i32, k: i32, dt: i32, ot: i32, retry: i32) {
+        transition (k >= 0) {
+            true -> diff_cancel_slot(pterm, k, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_slot(pterm: i32, k: i32, dt: i32, ot: i32, retry: i32) {
+        transition self.equation_terms[pterm] {
+            OmegaEquationTerm::Parameter{pslot} -> diff_cancel_arg(
+                self.equation_argument(pslot, first_argument, count, target), k, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_arg(parg: i32, k: i32, dt: i32, ot: i32, retry: i32) {
+        transition parg >= 0 {
+            true -> diff_cancel_add(self.immutable_value_source(parg), k, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_add(psrc: i32, k: i32, dt: i32, ot: i32, retry: i32) {
+        transition self.value_kinds[psrc] {
+            OmegaCheckedValueKind::ExactAddition -> diff_cancel_add_row(self.parser.binary_expressions[self.value_payloads[psrc]], k, dt, ot, retry)
+            OmegaCheckedValueKind::ExactWordArithmetic -> diff_cancel_add_word(self.parser.binary_expressions[self.parser.expressions[psrc].payload0], k, dt, ot, retry)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> diff_cancel_add_word(self.parser.binary_expressions[self.parser.expressions[psrc].payload0], k, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_add_word(row: OmegaBinaryExpressionSyntax, k: i32, dt: i32, ot: i32, retry: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> diff_cancel_add_row(row, k, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_add_row(row: OmegaBinaryExpressionSyntax, k: i32, dt: i32, ot: i32, retry: i32) {
+        transition self.interval_literal(row.right) == k {
+            true -> diff_cancel_base(row.left, dt, ot, retry)
+            _ -> diff_cancel_add_rev(row, k, dt, ot, retry)
+        }
+    }
+    machine diff_cancel_add_rev(row: OmegaBinaryExpressionSyntax, k: i32, dt: i32, ot: i32, retry: i32) {
+        transition self.interval_literal(row.left) == k {
+            true -> diff_cancel_base(row.right, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_base(base: i32, dt: i32, ot: i32, retry: i32) {
+        let rslot: i32 = self.slice_descriptor_slot(slice);
+        transition rslot >= 0 {
+            true -> diff_cancel_other(base, rslot, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_other(base: i32, rslot: i32, dt: i32, ot: i32, retry: i32) {
+        transition self.equation_terms[ot] {
+            OmegaEquationTerm::Parameter{oslot} -> diff_cancel_param_other(base,
+                self.equation_argument(oslot, first_argument, count, target), rslot, dt, ot, retry)
+            OmegaEquationTerm::SliceLength{oslot} -> diff_cancel_slice_other(base,
+                self.equation_argument(oslot, first_argument, count, target), rslot, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_param_other(base: i32, oarg: i32, rslot: i32, dt: i32, ot: i32, retry: i32) {
+        transition (oarg >= 0) &&
+            (self.prove_expr_le_slice_minus(source, state_index, before, base, oarg, rslot, guard, truth, 4) == 1) {
+            true -> 1
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_slice_other(base: i32, oarg: i32, rslot: i32, dt: i32, ot: i32, retry: i32) {
+        transition oarg >= 0 {
+            true -> diff_cancel_slice_slot(base, self.slice_descriptor_slot(oarg), rslot, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_slice_slot(base: i32, oslot: i32, rslot: i32, dt: i32, ot: i32, retry: i32) {
+        let bsrc: i32 = self.immutable_value_source(base);
+        transition (oslot >= 0) && (omega_unsigned_width(self.cell_types[98304 + bsrc]) > 0) {
+            true -> diff_cancel_slice_sub(bsrc, oslot, rslot, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_slice_sub(bsrc: i32, oslot: i32, rslot: i32, dt: i32, ot: i32, retry: i32) {
+        transition self.value_kinds[bsrc] {
+            OmegaCheckedValueKind::ExactSubtraction -> diff_cancel_slice_row(self.parser.binary_expressions[self.value_payloads[bsrc]], oslot, rslot, dt, ot, retry)
+            OmegaCheckedValueKind::ExactWordArithmetic -> diff_cancel_slice_word(self.parser.binary_expressions[self.parser.expressions[bsrc].payload0], oslot, rslot, dt, ot, retry)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> diff_cancel_slice_word(self.parser.binary_expressions[self.parser.expressions[bsrc].payload0], oslot, rslot, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_slice_word(row: OmegaBinaryExpressionSyntax, oslot: i32, rslot: i32, dt: i32, ot: i32, retry: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> diff_cancel_slice_row(row, oslot, rslot, dt, ot, retry)
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_slice_row(row: OmegaBinaryExpressionSyntax, oslot: i32, rslot: i32, dt: i32, ot: i32, retry: i32) {
+        transition (self.slice_length_operand(row.left, rslot) == 1) &&
+            (self.slice_length_operand(row.right, oslot) == 1) {
+            true -> 1
+            _ -> diff_cancel_retry(dt, ot, retry)
+        }
+    }
+    machine diff_cancel_retry(dt: i32, ot: i32, retry: i32) {
+        transition retry {
+            1 -> check_diff_cancel(ot, dt, 0)
+            _ -> 0
         }
     }
 }
