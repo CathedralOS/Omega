@@ -217,4 +217,114 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::Arm64Imports::put_image>(builder, linux_arm64, arm64_put_image);
+    let x64_lookup: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::lookup::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::lookup>(builder, linux_x86_64, x64_lookup);
+    let x64_translated: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::translated::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::translated>(builder, linux_x86_64, x64_translated);
+    let x64_new_context: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::new_context::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::new_context>(builder, linux_x86_64, x64_new_context);
+    let x64_new_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::new_map::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::new_map>(builder, linux_x86_64, x64_new_map);
+    let x64_new_state: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::new_state::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::new_state>(builder, linux_x86_64, x64_new_state);
+    let x64_drop_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::drop_map::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::drop_map>(builder, linux_x86_64, x64_drop_map);
+    let x64_drop_state: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::drop_state::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::drop_state>(builder, linux_x86_64, x64_drop_state);
+    let x64_drop_context: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::drop_context::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::drop_context>(builder, linux_x86_64, x64_drop_context);
+    let x64_update_mask: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::update_mask::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::update_mask>(builder, linux_x86_64, x64_update_mask);
+    let x64_character: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::character::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::character>(builder, linux_x86_64, x64_character);
+    let x64_unicode: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::unicode::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::unicode>(builder, linux_x86_64, x64_unicode);
+    let arm64_lookup: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::lookup::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::lookup>(builder, linux_arm64, arm64_lookup);
+    let arm64_translated: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::translated::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::translated>(builder, linux_arm64, arm64_translated);
+    let arm64_new_context: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::new_context::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::new_context>(builder, linux_arm64, arm64_new_context);
+    let arm64_new_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::new_map::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::new_map>(builder, linux_arm64, arm64_new_map);
+    let arm64_new_state: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::new_state::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::new_state>(builder, linux_arm64, arm64_new_state);
+    let arm64_drop_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::drop_map::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::drop_map>(builder, linux_arm64, arm64_drop_map);
+    let arm64_drop_state: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::drop_state::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::drop_state>(builder, linux_arm64, arm64_drop_state);
+    let arm64_drop_context: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::drop_context::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::drop_context>(builder, linux_arm64, arm64_drop_context);
+    let arm64_update_mask: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::update_mask::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::update_mask>(builder, linux_arm64, arm64_update_mask);
+    let arm64_character: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::character::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::character>(builder, linux_arm64, arm64_character);
+    let arm64_unicode: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::unicode::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::unicode>(builder, linux_arm64, arm64_unicode);
 }

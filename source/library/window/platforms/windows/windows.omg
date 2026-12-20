@@ -1,3 +1,6 @@
+use {system}/input/platforms/windows/input.omg as native;
+use platforms/windows/input.omg as events;
+use input.omg;
 use window.omg as api;
 use {system}/window/platforms/windows/gui_host.omg as win;
 
@@ -19,6 +22,8 @@ public Win32WindowHost satisfies |api|::WindowHost {
                     true -> {
                         window.width = width;
                         window.height = height;
+                        mutable fresh: |input|::State;
+                        window.input = fresh;
                         window.backend = 3;
                         true
                     }
@@ -34,9 +39,12 @@ public Win32WindowHost satisfies |api|::WindowHost {
         terminates? {
         mutable message: |win|::WindowsMessage;
         event.kind = 0;
-        transition window.backend == 3 && |win|::WindowsGuiHost::pump_message(@mutable message) {
-            false -> false,
-            true -> {
+        let focused: bool = window.backend == 3 && |native|::UserInput::focused_window() == window.handle;
+        transition {
+            window.backend != 3 -> false,
+            focused != window.input.focused -> |api|::focus(@mutable window.input, event, focused),
+            !|native|::pump(@mutable message) -> false,
+            _ -> {
                 let kind: u64 = |win|::windows_message_kind(@message);
                 transition {
                     !|win|::WindowsGuiHost::is_window(window.handle) || kind == 18 -> {
@@ -52,7 +60,7 @@ public Win32WindowHost satisfies |api|::WindowHost {
                         event.kind = |api|::CLOSE_REQUESTED;
                         true
                     },
-                    _ -> false
+                    _ -> |events|::decode(window, event, kind, message.words[2], message.words[3])
                 }
             }
         }

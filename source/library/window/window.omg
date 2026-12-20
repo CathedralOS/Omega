@@ -1,3 +1,5 @@
+use {system}/input/platforms/darwin/input.omg as mac_input;
+use input.omg;
 use {system}/window/platforms/darwin/gui.omg as cocoa;
 use platforms/linux/imports.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
@@ -9,14 +11,28 @@ use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg as trust;
 
 public data Window {
+    input: |input|::State;
     width: u32;
     height: u32;
     backend: u32;
     handle: u64;
     display: u64;
+    keyboard: |imports|::KeyboardCache;
+    keymap_fd: i32;
+    seat: u32;
+    pointer_id: u32;
+    keyboard_id: u32;
+    pointer_inside: bool;
+    key_state: u64;
+    plain_state: u64;
+    keyboard_library: u64;
     cache: |imports|::Cache;
     library: u64;
     graphics: u64;
+    selectors: |mac_input|::Selectors;
+    text_string: u64;
+    text_index: u64;
+    text_length: u64;
     mac: |cocoa|::Window;
     protocols: u64;
     delete_window: u64;
@@ -30,6 +46,7 @@ public data Window {
 }
 
 public data Event {
+    input: |input|::Details;
     kind: u32;
     width: u32;
     height: u32;
@@ -68,4 +85,36 @@ public boundary trait WindowHost {
     )
         reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
         terminates?;
+}
+
+// A key may produce text. Deliver the text on the next poll, before reading
+// another native event. Text is never reconstructed from physical key codes.
+public machine pending_text(
+    state: @mutable |input|::State,
+    event: @mutable Event
+) -> bool {
+    let scalar: u32 = state.pending;
+    state.pending = 0;
+    event.kind = 0;
+    transition |input|::printable(scalar) {
+        true -> {
+            event.input.scalar = scalar;
+            event.kind = |input|::TEXT;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine focus(
+    state: @mutable |input|::State,
+    event: @mutable Event,
+    focused: bool
+) -> bool {
+    state.focused = focused;
+    state.high_surrogate = 0;
+    state.modifiers = 0;
+    event.input.focused = focused;
+    event.kind = |input|::FOCUS;
+    true
 }

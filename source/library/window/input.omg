@@ -1,0 +1,357 @@
+// Key positions use USB Keyboard/Keypad usages, independent of layout.
+// Logical keys are unmodified Unicode scalars or SPECIAL + usage.
+public const KEY: u32 = 5;
+public const TEXT: u32 = 6;
+public const MOTION: u32 = 7;
+public const BUTTON: u32 = 8;
+public const SCROLL: u32 = 9;
+public const FOCUS: u32 = 10;
+public const SPECIAL: u32 = 0x110000;
+public const SHIFT: u32 = 1;
+public const CONTROL: u32 = 2;
+public const ALT: u32 = 4;
+public const SUPER: u32 = 8;
+public const LEFT: u32 = 1;
+public const RIGHT: u32 = 2;
+public const MIDDLE: u32 = 3;
+public const STEPS: u32 = 1;
+public const PIXELS: u32 = 2;
+public const SURFACE: u32 = 3;
+
+public data State {
+    focused: bool;
+    modifiers: u32;
+    high_surrogate: u32;
+    pending: u32;
+    horizontal: f64;
+    vertical: f64;
+}
+
+public data Details {
+    physical: u32;
+    logical: u32;
+    native_code: u32;
+    modifiers: u32;
+    pressed: bool;
+    repeated: bool;
+    scalar: u32;
+    button: u32;
+    horizontal: f64;
+    vertical: f64;
+    unit: u32;
+    focused: bool;
+}
+
+public machine pc_position(
+    code: u32
+) -> u32 {
+    let usages: [u8; 128] = [
+        0,
+        41,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        45,
+        46,
+        42,
+        43,
+        20,
+        26,
+        8,
+        21,
+        23,
+        28,
+        24,
+        12,
+        18,
+        19,
+        47,
+        48,
+        40,
+        224,
+        4,
+        22,
+        7,
+        9,
+        10,
+        11,
+        13,
+        14,
+        15,
+        51,
+        52,
+        53,
+        225,
+        49,
+        29,
+        27,
+        6,
+        25,
+        5,
+        17,
+        16,
+        54,
+        55,
+        56,
+        229,
+        85,
+        226,
+        44,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        83,
+        71,
+        95,
+        96,
+        97,
+        86,
+        92,
+        93,
+        94,
+        87,
+        89,
+        90,
+        91,
+        98,
+        99,
+        0,
+        0,
+        100,
+        68,
+        69,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        88,
+        228,
+        84,
+        70,
+        230,
+        0,
+        74,
+        82,
+        75,
+        80,
+        79,
+        77,
+        81,
+        78,
+        73,
+        76,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        72,
+        0,
+        0,
+        0,
+        0,
+        0,
+        227,
+        231,
+        101
+    ];
+    transition code < 128 {
+        true -> usages[code as u64] as u32,
+        false -> 0
+    }
+}
+
+public machine apple_position(
+    code: u32
+) -> u32 {
+    let usages: [u8; 128] = [
+        4,
+        22,
+        7,
+        9,
+        11,
+        10,
+        29,
+        27,
+        6,
+        25,
+        100,
+        5,
+        20,
+        26,
+        8,
+        21,
+        28,
+        23,
+        30,
+        31,
+        32,
+        33,
+        35,
+        34,
+        46,
+        38,
+        36,
+        45,
+        37,
+        39,
+        48,
+        18,
+        24,
+        47,
+        12,
+        19,
+        40,
+        15,
+        13,
+        52,
+        14,
+        51,
+        49,
+        54,
+        56,
+        17,
+        16,
+        55,
+        43,
+        44,
+        53,
+        42,
+        0,
+        41,
+        231,
+        227,
+        225,
+        57,
+        226,
+        224,
+        229,
+        230,
+        228,
+        0,
+        108,
+        99,
+        0,
+        85,
+        0,
+        87,
+        0,
+        83,
+        0,
+        0,
+        0,
+        84,
+        88,
+        0,
+        86,
+        109,
+        110,
+        103,
+        98,
+        89,
+        90,
+        91,
+        92,
+        93,
+        94,
+        95,
+        0,
+        96,
+        97,
+        0,
+        0,
+        0,
+        62,
+        63,
+        64,
+        60,
+        65,
+        66,
+        0,
+        68,
+        104,
+        105,
+        107,
+        106,
+        0,
+        67,
+        0,
+        69,
+        0,
+        0,
+        73,
+        74,
+        75,
+        76,
+        61,
+        77,
+        59,
+        78,
+        58,
+        80,
+        79,
+        81,
+        82,
+        0
+    ];
+    transition code < 128 {
+        true -> usages[code as u64] as u32,
+        false -> 0
+    }
+}
+
+public machine logical(
+    scalar: u32,
+    physical: u32
+) -> u32 {
+    transition {
+        scalar >= 65 && scalar <= 90 -> scalar + 32,
+        printable(scalar) -> scalar,
+        physical != 0 && physical <= 255 -> SPECIAL + physical,
+        _ -> 0
+    }
+}
+
+public machine printable(
+    scalar: u32
+) -> bool {
+    scalar >= 32 && (scalar < 127 || scalar >= 160) && (scalar < 0xD800 || scalar > 0xDFFF) && scalar <= 0x10FFFF
+}
+
+// One Unicode scalar at a time. Never turn half of a surrogate pair into text.
+public machine utf16(
+    state: @mutable State,
+    unit: u32
+) -> u32 {
+    let high: u32 = state.high_surrogate;
+    state.high_surrogate = 0;
+    transition {
+        unit >= 0xD800 && unit <= 0xDBFF -> {
+            state.high_surrogate = unit;
+            0
+        },
+        unit >= 0xDC00 && unit <= 0xDFFF && high >= 0xD800 && high <= 0xDBFF -> 65536 + (high - 0xD800) * 1024 + (unit - 0xDC00),
+        unit <= 65535 && printable(unit) -> unit,
+        _ -> 0
+    }
+}

@@ -1,0 +1,156 @@
+use window.omg as api;
+use input.omg;
+use platforms/linux/imports.omg;
+use platforms/linux/x11.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/float/float_operations.omg as floats;
+
+public machine begin(
+    window: @mutable |api|::Window
+) {
+    mutable fresh: |input|::State;
+    window.input = fresh;
+    let library: u64 = |imports|::load_keyboard();
+    window.keyboard_library = library;
+    transition library != 0 {
+        true -> {
+            window.keyboard = |imports|::resolve_keyboard(library);
+        },
+        false -> {}
+    }
+}
+
+public machine finish(
+    window: @mutable |api|::Window
+) {
+    transition window.keyboard_library != 0 {
+        true -> {
+            window.keyboard = |imports|::KeyboardCache::Empty;
+            |imports|::unload(window.keyboard_library);
+            window.keyboard_library = 0;
+        },
+        false -> {}
+    }
+}
+
+public machine modifiers(
+    mask: u32
+) -> u32 {
+    (mask & 1) | ((mask & 12) >> 1) | ((mask & 64) >> 3)
+}
+
+machine unicode(
+    keyboard: @|imports|::KeyboardCache,
+    symbol: u64
+) -> u32 {
+    transition {
+        symbol <= 255 -> symbol as u32,
+        symbol >= 0x1000100 && symbol <= 0x110FFFF -> (symbol - 0x1000000) as u32,
+        _ -> {
+            transition keyboard {
+                |imports|::KeyboardCache::Ready { symbols } -> |imports|::Calls::unicode(|numeric|::narrow_u64_to_u32_wrapping(symbol), @symbols),
+                _ -> 0
+            }
+        }
+    }
+}
+
+machine key_event(
+    state: @mutable |input|::State,
+    keyboard: @|imports|::KeyboardCache,
+    display: u64,
+    event: @mutable |api|::Event,
+    code: u32,
+    mask: u32,
+    pressed: bool,
+    symbols: @|imports|::Symbols
+) -> bool {
+    transition code >= 8 && code <= 255 {
+        false -> false,
+        true -> {
+            let key: u8 = code as u8;
+            let usage: u32 = |input|::pc_position(code - 8);
+            let group: i32 = |numeric|::narrow_u32_to_i32_wrapping((mask >> 13) & 3);
+            let plain: u64 = |imports|::Calls::lookup(display, key, group, 0, symbols);
+            event.kind = |input|::KEY;
+            event.input.physical = usage;
+            event.input.native_code = code;
+            event.input.logical = |input|::logical(unicode(keyboard, plain), usage);
+            event.input.pressed = pressed;
+            event.input.repeated = false;
+            mutable translated: u64;
+            mutable consumed: u32;
+            transition pressed && (mask & 4) == 0 && |imports|::Calls::translated(display, key, mask, @mutable consumed, @mutable translated, symbols) != 0 {
+                true -> {
+                    state.pending = unicode(keyboard, translated);
+                    true
+                },
+                false -> true
+            }
+        }
+    }
+}
+
+machine signed(
+    bits: u64
+) -> f64 {
+    |floats|::F64::from_i32(|numeric|::narrow_u32_to_i32_wrapping(|numeric|::narrow_u64_to_u32_wrapping(bits)))
+}
+
+public machine decode(
+    state: @mutable |input|::State,
+    keyboard: @|imports|::KeyboardCache,
+    display: u64,
+    event: @mutable |api|::Event,
+    native: @|x11|::Event,
+    symbols: @|imports|::Symbols
+) -> bool {
+    let kind: u64 = |x11|::event_type(native);
+    let mask: u32 = |numeric|::narrow_u64_to_u32_wrapping(native.words[10]);
+    let code: u32 = |numeric|::narrow_u64_to_u32_wrapping(native.words[10] >> 32);
+    event.input.modifiers = modifiers(mask);
+    transition {
+        kind == 9 || kind == 10 -> |api|::focus(state, event, kind == 9),
+        kind == 2 || kind == 3 -> key_event(state, keyboard, display, event, code, mask, kind == 2, symbols),
+        kind == 5 && code >= 4 && code <= 7 -> false,
+        kind == 4 && code >= 4 && code <= 7 -> {
+            event.kind = |input|::SCROLL;
+            event.input.unit = |input|::STEPS;
+            event.input.horizontal = match code {
+                6 -> -1.0,
+                7 -> 1.0,
+                _ -> 0.0
+            };
+            event.input.vertical = match code {
+                4 -> 1.0,
+                5 -> -1.0,
+                _ -> 0.0
+            };
+            true
+        },
+        kind >= 4 && kind <= 6 -> {
+            event.input.horizontal = signed(native.words[8]);
+            event.input.vertical = signed(native.words[8] >> 32);
+            transition kind == 6 {
+                true -> {
+                    event.kind = |input|::MOTION;
+                    true
+                },
+                false -> {
+                    event.kind = |input|::BUTTON;
+                    event.input.button = match code {
+                        1 -> 1,
+                        2 -> 3,
+                        3 -> 2,
+                        8 -> 4,
+                        9 -> 5,
+                        _ -> 0
+                    };
+                    event.input.pressed = kind == 4;
+                    true
+                }
+            }
+        },
+        _ -> false
+    }
+}

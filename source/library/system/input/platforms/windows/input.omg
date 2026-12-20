@@ -1,0 +1,54 @@
+use window/platforms/windows/gui_host.omg as gui;
+use window/platforms/windows/gui.omg as gui_calls;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/time_authority.omg as time;
+
+// The Unicode queue yields UTF-16 WM_CHAR units even when a legacy
+// application has registered ANSI window classes on the same thread.
+public boundary trait UserInput {
+    machine focused_window(
+    ) -> u64
+        reaches |presentation|::WindowEventObservation;
+
+    machine key_state(
+        key: i32
+    ) -> i16
+        reaches |presentation|::GlobalInputObservation;
+
+    machine translate_key(
+        key: u32,
+        mode: u32
+    ) -> u32
+        reaches |presentation|::WindowEventObservation;
+
+    machine peek_message(
+        message: @mutable |gui|::WindowsMessage,
+        window: u64,
+        minimum: u32,
+        maximum: u32,
+        remove: u32
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine dispatch_message(
+        message: @|gui|::WindowsMessage
+    ) -> i64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+}
+
+public machine pump(
+    message: @mutable |gui|::WindowsMessage
+) -> bool {
+    transition UserInput::peek_message(message, 0, 0, 0, 1) != 0 {
+        true -> {
+            _ = |gui_calls|::WindowsGuiIo::translate_message(message);
+            _ = UserInput::dispatch_message(message);
+            true
+        },
+        false -> false
+    }
+}

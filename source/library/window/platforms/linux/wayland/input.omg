@@ -1,0 +1,96 @@
+use window.omg as api;
+use input.omg;
+use platforms/linux/wayland/keyboard.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/float/float_operations.omg as floats;
+
+machine coordinate(
+    bits: u32
+) -> f64 {
+    |floats|::F64::from_i32(|numeric|::narrow_u32_to_i32_wrapping(bits)) / 256.0
+}
+
+public machine pointer(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    words: @[u32; 1024]
+) {
+    event.input.modifiers = window.input.modifiers;
+    transition {
+        words[1] == 0x180000 && words[3] == 7 -> {
+            window.pointer_inside = true;
+            motion(window, event, words[4], words[5]);
+        },
+        words[1] == 0x100001 -> {
+            window.pointer_inside = false;
+        },
+        !window.pointer_inside -> {},
+        words[1] == 0x140002 -> {
+            motion(window, event, words[3], words[4]);
+        },
+        words[1] == 0x180003 -> {
+            event.kind = |input|::BUTTON;
+            event.input.horizontal = window.input.horizontal;
+            event.input.vertical = window.input.vertical;
+            event.input.pressed = words[5] == 1;
+            event.input.button = match words[4] {
+                272 -> 1,
+                273 -> 2,
+                274 -> 3,
+                275 -> 4,
+                276 -> 5,
+                _ -> 0
+            };
+        },
+        words[1] == 0x140004 && words[3] <= 1 -> {
+            event.kind = |input|::SCROLL;
+            event.input.unit = |input|::SURFACE;
+            let delta: f64 = coordinate(words[4]);
+            event.input.horizontal = match words[3] == 1 {
+                true -> delta,
+                false -> 0.0
+            };
+            event.input.vertical = match words[3] == 0 {
+                true -> 0.0 - delta,
+                false -> 0.0
+            };
+        },
+        _ -> {}
+    }
+}
+
+machine motion(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    horizontal: u32,
+    vertical: u32
+) {
+    window.input.horizontal = coordinate(horizontal);
+    window.input.vertical = coordinate(vertical);
+    event.input.horizontal = window.input.horizontal;
+    event.input.vertical = window.input.vertical;
+    event.kind = |input|::MOTION;
+}
+
+public machine keyboard_event(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    words: @[u32; 1024]
+) {
+    event.input.modifiers = window.input.modifiers;
+    transition {
+        (words[1] & 65535) == 1 && (words[1] >> 16) >= 20 && words[3] == 7 -> {
+            _ = |api|::focus(@mutable window.input, event, true);
+        },
+        words[1] == 0x100002 && words[3] == 7 -> {
+            _ = |api|::focus(@mutable window.input, event, false);
+        },
+        words[1] == 0x180003 && window.input.focused -> {
+            |keyboard|::key(window, event, words[4], words[5] == 1);
+        },
+        words[1] == 0x1C0004 -> {
+            |keyboard|::update(window, words);
+        },
+        _ -> {}
+    }
+}

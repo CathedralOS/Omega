@@ -19,7 +19,7 @@ data Symbol = |c|::CLayout<Entry>;
 domain Entry::Loaded access |layout|::IssuedBy<|reflect|::callable(Loader::lookup)>;
 boundary trait Loader {
     machine load(
-        name: @[u8; 12],
+        name: @u8,
         flags: i32
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |native|::NativeImageLoad;
@@ -37,6 +37,8 @@ boundary trait Loader {
 }
 
 public data Symbols {
+    lookup: Symbol in Entry::Loaded;
+    translated: Symbol in Entry::Loaded;
     open_display: Symbol in Entry::Loaded;
     close_display: Symbol in Entry::Loaded;
     default_root: Symbol in Entry::Loaded;
@@ -176,6 +178,8 @@ public machine resolve(
     handle: u64
 ) -> Cache {
     let entries: Symbols = Symbols {
+        lookup: resolve_lookup(handle),
+        translated: resolve_translated(handle),
         open_display: resolve_open_display(handle),
         close_display: resolve_close_display(handle),
         default_root: resolve_default_root(handle),
@@ -202,10 +206,10 @@ public machine resolve(
 machine valid(
     entries: @Symbols
 ) -> bool {
-    entries.open_display.target != (0 as address) && entries.close_display.target != (0 as address) && entries.default_root.target != (0 as address)
-        && entries.create_simple.target != (0 as address) && entries.select_input.target != (0 as address) && entries.intern_atom.target != (0 as address)
-        && entries.set_protocol.target != (0 as address) && entries.map_window.target != (0 as address) && entries.flush.target != (0 as address)
-        && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address) && entries.default_screen.target != (0 as address)
+    entries.lookup.target != (0 as address) && entries.translated.target != (0 as address) && entries.open_display.target != (0 as address) && entries.close_display.target != (0 as address)
+        && entries.default_root.target != (0 as address) && entries.create_simple.target != (0 as address) && entries.select_input.target != (0 as address)
+        && entries.intern_atom.target != (0 as address) && entries.set_protocol.target != (0 as address) && entries.map_window.target != (0 as address)
+        && entries.flush.target != (0 as address) && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address) && entries.default_screen.target != (0 as address)
         && entries.default_depth.target != (0 as address) && entries.default_gc.target != (0 as address) && entries.init_image.target != (0 as address)
         && entries.put_image.target != (0 as address)
 }
@@ -213,7 +217,7 @@ machine valid(
 public machine load(
 ) -> u64 {
     let name: [u8; 12] = "libX11.so.6\0";
-    Loader::load(@name, 2)
+    Loader::load(@name[0], 2)
 }
 
 public machine unload(
@@ -223,6 +227,90 @@ public machine unload(
 }
 
 public boundary trait Calls {
+    machine lookup(
+        display: u64,
+        key: u8,
+        group: i32,
+        level: i32,
+        symbols: @Symbols
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine translated(
+        display: u64,
+        key: u8,
+        modifiers: u32,
+        consumed: @mutable u32,
+        symbol: @mutable u64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine new_context(
+        flags: u32,
+        symbols: @KeyboardSymbols
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine new_map(
+        context: u64,
+        bytes: u64,
+        length: u64,
+        format: u32,
+        flags: u32,
+        symbols: @KeyboardSymbols
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine new_state(
+        map: u64,
+        symbols: @KeyboardSymbols
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine drop_map(
+        map: u64,
+        symbols: @KeyboardSymbols
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine drop_state(
+        state: u64,
+        symbols: @KeyboardSymbols
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine drop_context(
+        context: u64,
+        symbols: @KeyboardSymbols
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine update_mask(
+        state: u64,
+        depressed: u32,
+        latched: u32,
+        locked: u32,
+        depressed_layout: u32,
+        latched_layout: u32,
+        locked_layout: u32,
+        symbols: @KeyboardSymbols
+    ) -> u32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine character(
+        state: u64,
+        key: u32,
+        symbols: @KeyboardSymbols
+    ) -> u32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine unicode(
+        symbol: u32,
+        symbols: @KeyboardSymbols
+    ) -> u32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
     machine open_display(
         name: u64,
         symbols: @Symbols
@@ -380,6 +468,90 @@ X64Calling satisfies |abi|::CallingPolicy {
 }
 
 boundary trait X64Imports: |abi|::Calling<X64Calling> {
+    machine lookup(
+        display: u64,
+        key: u8,
+        group: i32,
+        level: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine translated(
+        display: u64,
+        key: u8,
+        modifiers: u32,
+        consumed: @mutable u32,
+        symbol: @mutable u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine new_context(
+        flags: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine new_map(
+        context: u64,
+        bytes: u64,
+        length: u64,
+        format: u32,
+        flags: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine new_state(
+        map: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine drop_map(
+        map: u64,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine drop_state(
+        state: u64,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine drop_context(
+        context: u64,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine update_mask(
+        state: u64,
+        depressed: u32,
+        latched: u32,
+        locked: u32,
+        depressed_layout: u32,
+        latched_layout: u32,
+        locked_layout: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine character(
+        state: u64,
+        key: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine unicode(
+        symbol: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
     machine open_display(
         name: u64,
         table: @Symbol in Entry::Loaded
@@ -509,6 +681,101 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
 }
 
 X64Calls satisfies Calls {
+    machine lookup(
+        display: u64,
+        key: u8,
+        group: i32,
+        level: i32,
+        symbols: @Symbols
+    ) -> u64 {
+        X64Imports::lookup(display, key, group, level, @symbols.lookup)
+    }
+
+    machine translated(
+        display: u64,
+        key: u8,
+        modifiers: u32,
+        consumed: @mutable u32,
+        symbol: @mutable u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::translated(display, key, modifiers, consumed, symbol, @symbols.translated)
+    }
+
+    machine new_context(
+        flags: u32,
+        symbols: @KeyboardSymbols
+    ) -> u64 {
+        X64Imports::new_context(flags, @symbols.new_context)
+    }
+
+    machine new_map(
+        context: u64,
+        bytes: u64,
+        length: u64,
+        format: u32,
+        flags: u32,
+        symbols: @KeyboardSymbols
+    ) -> u64 {
+        X64Imports::new_map(context, bytes, length, format, flags, @symbols.new_map)
+    }
+
+    machine new_state(
+        map: u64,
+        symbols: @KeyboardSymbols
+    ) -> u64 {
+        X64Imports::new_state(map, @symbols.new_state)
+    }
+
+    machine drop_map(
+        map: u64,
+        symbols: @KeyboardSymbols
+    ) {
+        X64Imports::drop_map(map, @symbols.drop_map);
+    }
+
+    machine drop_state(
+        state: u64,
+        symbols: @KeyboardSymbols
+    ) {
+        X64Imports::drop_state(state, @symbols.drop_state);
+    }
+
+    machine drop_context(
+        context: u64,
+        symbols: @KeyboardSymbols
+    ) {
+        X64Imports::drop_context(context, @symbols.drop_context);
+    }
+
+    machine update_mask(
+        state: u64,
+        depressed: u32,
+        latched: u32,
+        locked: u32,
+        depressed_layout: u32,
+        latched_layout: u32,
+        locked_layout: u32,
+        symbols: @KeyboardSymbols
+    ) -> u32 {
+        X64Imports::update_mask(state, depressed, latched, locked, depressed_layout, latched_layout, locked_layout, @symbols.update_mask)
+    }
+
+    machine character(
+        state: u64,
+        key: u32,
+        symbols: @KeyboardSymbols
+    ) -> u32 {
+        X64Imports::character(state, key, @symbols.character)
+    }
+
+    machine unicode(
+        symbol: u32,
+        symbols: @KeyboardSymbols
+    ) -> u32 {
+        X64Imports::unicode(symbol, @symbols.unicode)
+    }
+
     machine open_display(
         name: u64,
         symbols: @Symbols
@@ -681,6 +948,90 @@ Arm64Calling satisfies |abi|::CallingPolicy {
 }
 
 boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
+    machine lookup(
+        display: u64,
+        key: u8,
+        group: i32,
+        level: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine translated(
+        display: u64,
+        key: u8,
+        modifiers: u32,
+        consumed: @mutable u32,
+        symbol: @mutable u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine new_context(
+        flags: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine new_map(
+        context: u64,
+        bytes: u64,
+        length: u64,
+        format: u32,
+        flags: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine new_state(
+        map: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine drop_map(
+        map: u64,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine drop_state(
+        state: u64,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine drop_context(
+        context: u64,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine update_mask(
+        state: u64,
+        depressed: u32,
+        latched: u32,
+        locked: u32,
+        depressed_layout: u32,
+        latched_layout: u32,
+        locked_layout: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine character(
+        state: u64,
+        key: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine unicode(
+        symbol: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
     machine open_display(
         name: u64,
         table: @Symbol in Entry::Loaded
@@ -810,6 +1161,101 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
 }
 
 Arm64Calls satisfies Calls {
+    machine lookup(
+        display: u64,
+        key: u8,
+        group: i32,
+        level: i32,
+        symbols: @Symbols
+    ) -> u64 {
+        Arm64Imports::lookup(display, key, group, level, @symbols.lookup)
+    }
+
+    machine translated(
+        display: u64,
+        key: u8,
+        modifiers: u32,
+        consumed: @mutable u32,
+        symbol: @mutable u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::translated(display, key, modifiers, consumed, symbol, @symbols.translated)
+    }
+
+    machine new_context(
+        flags: u32,
+        symbols: @KeyboardSymbols
+    ) -> u64 {
+        Arm64Imports::new_context(flags, @symbols.new_context)
+    }
+
+    machine new_map(
+        context: u64,
+        bytes: u64,
+        length: u64,
+        format: u32,
+        flags: u32,
+        symbols: @KeyboardSymbols
+    ) -> u64 {
+        Arm64Imports::new_map(context, bytes, length, format, flags, @symbols.new_map)
+    }
+
+    machine new_state(
+        map: u64,
+        symbols: @KeyboardSymbols
+    ) -> u64 {
+        Arm64Imports::new_state(map, @symbols.new_state)
+    }
+
+    machine drop_map(
+        map: u64,
+        symbols: @KeyboardSymbols
+    ) {
+        Arm64Imports::drop_map(map, @symbols.drop_map);
+    }
+
+    machine drop_state(
+        state: u64,
+        symbols: @KeyboardSymbols
+    ) {
+        Arm64Imports::drop_state(state, @symbols.drop_state);
+    }
+
+    machine drop_context(
+        context: u64,
+        symbols: @KeyboardSymbols
+    ) {
+        Arm64Imports::drop_context(context, @symbols.drop_context);
+    }
+
+    machine update_mask(
+        state: u64,
+        depressed: u32,
+        latched: u32,
+        locked: u32,
+        depressed_layout: u32,
+        latched_layout: u32,
+        locked_layout: u32,
+        symbols: @KeyboardSymbols
+    ) -> u32 {
+        Arm64Imports::update_mask(state, depressed, latched, locked, depressed_layout, latched_layout, locked_layout, @symbols.update_mask)
+    }
+
+    machine character(
+        state: u64,
+        key: u32,
+        symbols: @KeyboardSymbols
+    ) -> u32 {
+        Arm64Imports::character(state, key, @symbols.character)
+    }
+
+    machine unicode(
+        symbol: u32,
+        symbols: @KeyboardSymbols
+    ) -> u32 {
+        Arm64Imports::unicode(symbol, @symbols.unicode)
+    }
+
     machine open_display(
         name: u64,
         symbols: @Symbols
@@ -951,5 +1397,127 @@ Arm64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         Arm64Imports::put_image(display, window, graphics, image, source_left, source_top, left, top, width, height, @symbols.put_image)
+    }
+}
+
+// libxkbcommon is optional. Keep its lifetime independent of the X display.
+public data KeyboardSymbols {
+    new_context: Symbol in Entry::Loaded;
+    new_map: Symbol in Entry::Loaded;
+    new_state: Symbol in Entry::Loaded;
+    drop_map: Symbol in Entry::Loaded;
+    drop_state: Symbol in Entry::Loaded;
+    drop_context: Symbol in Entry::Loaded;
+    update_mask: Symbol in Entry::Loaded;
+    character: Symbol in Entry::Loaded;
+    unicode: Symbol in Entry::Loaded;
+}
+public data KeyboardCache {
+    case Empty;
+    case Ready(symbols: KeyboardSymbols);
+}
+
+machine resolve_lookup(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 19] = "XkbKeycodeToKeysym\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_translated(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 16] = "XkbLookupKeySym\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_new_context(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 16] = "xkb_context_new\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_new_map(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 27] = "xkb_keymap_new_from_buffer\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_new_state(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 14] = "xkb_state_new\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_drop_map(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 17] = "xkb_keymap_unref\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_drop_state(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 16] = "xkb_state_unref\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_drop_context(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 18] = "xkb_context_unref\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_update_mask(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 22] = "xkb_state_update_mask\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_character(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 24] = "xkb_state_key_get_utf32\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_unicode(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 20] = "xkb_keysym_to_utf32\0";
+    Loader::lookup(handle, @name[0])
+}
+
+public machine load_keyboard(
+) -> u64 {
+    let name: [u8; 18] = "libxkbcommon.so.0\0";
+    Loader::load(@name[0], 2)
+}
+
+public machine resolve_keyboard(
+    handle: u64
+) -> KeyboardCache {
+    let entries: KeyboardSymbols = KeyboardSymbols {
+        new_context: resolve_new_context(handle),
+        new_map: resolve_new_map(handle),
+        new_state: resolve_new_state(handle),
+        drop_map: resolve_drop_map(handle),
+        drop_state: resolve_drop_state(handle),
+        drop_context: resolve_drop_context(handle),
+        update_mask: resolve_update_mask(handle),
+        character: resolve_character(handle),
+        unicode: resolve_unicode(handle)
+    };
+    transition entries.new_context.target != (0 as address) && entries.new_map.target != (0 as address) && entries.new_state.target != (0 as address)
+            && entries.drop_map.target != (0 as address) && entries.drop_state.target != (0 as address) && entries.drop_context.target != (0 as address)
+            && entries.update_mask.target != (0 as address) && entries.character.target != (0 as address) && entries.unicode.target != (0 as address) {
+        true -> KeyboardCache::Ready { symbols: entries },
+        false -> KeyboardCache::Empty
     }
 }

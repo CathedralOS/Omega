@@ -21,9 +21,41 @@ For X11 use `X11WindowHost` from `{window}/platforms/linux/linux.omg`. Select se
 ## Software windows
 
 - Start with zero-initialized `Window` storage. Open on the UI thread with dimensions from 1 to 8192 on each axis. Treat the fields as provider state: do not edit them, duplicate the handles or transfer them to another thread.
-- Use `poll` to process native messages without waiting. A true result supplies an event. False means no portable event was delivered; continue pumping on subsequent ticks. Handle `REDRAW`, `CLOSE_REQUESTED` and `DISCONNECTED`. A `RESIZED` notification reports a suggested size; it does not reallocate the fixed-size pixel surface. This is a minimal presentation API, not a keyboard, pointer or widget toolkit.
+- Use `poll` to process native messages without waiting. A true result supplies an event. False means no portable event was delivered; continue pumping on subsequent ticks. Handle `REDRAW`, `CLOSE_REQUESTED` and `DISCONNECTED`. A `RESIZED` notification reports a suggested size; it does not reallocate the fixed-size pixel surface. Keyboard and pointer input use this same event stream.
 - Pass exactly width × height top-down `u32` pixel words to `present`. Use opaque pixels (`0xFFRRGGBB`). The call borrows your pixels only until it returns. Success means submitted, not displayed. On Wayland, each submission writes into one of two shared buffers. If both are busy, `present` returns false; pump events to process compositor releases before retrying. On X11 the default visual must be depth 24.
 - Call `close` once for each successful open, including after disconnect. The Win32 message pump dispatches thread messages; use a single window on that UI thread. For native control use the [Win32](../system/window/platforms/windows/gui_host.omg) or [AppKit](../system/window/platforms/darwin/gui.omg) APIs in `system`.
+
+## Window input
+
+Import `{window}/input.omg`. Call `WindowHost::poll` on the UI thread and inspect
+`event.kind` before reading the corresponding `event.input` fields. The caller
+owns both records. Only the fields listed for the current event are meaningful.
+
+| Kind | Payload |
+| --- | --- |
+| `KEY` | `physical` is a USB keyboard usage (e.g. 4 for the US A position), or 0 if unmapped. `native_code` preserves the platform code. `logical` is the layout's unmodified Unicode scalar (ASCII letters folded to lowercase), `SPECIAL + physical` for non-text keys, or 0 if unknown. `pressed` distinguishes down/up. `repeated` is set only when the native event explicitly identifies a repeat. |
+| `TEXT` | `scalar` is one Unicode scalar, separate from the key action. Append text here, never by interpreting the physical key. |
+| `MOTION`, `BUTTON` | `horizontal` and `vertical` are client coordinates from the top left in native window units. Button events add `button` (1 left, 2 right, 3 middle, 4/5 side) and `pressed`. |
+| `SCROLL` | Signed `horizontal` (right positive) and `vertical` (up positive) deltas. `unit` distinguishes wheel `STEPS`, precise `PIXELS` and Wayland `SURFACE` distances. |
+| `FOCUS` | `focused` reports keyboard focus. Clear application-held keys and buttons on focus loss. |
+
+Key, button, motion and scroll events also report a `modifiers` mask
+(`SHIFT`, `CONTROL`, `ALT`, `SUPER`). The library does not maintain a game
+key-state table. A single key can produce no text or multiple text events.
+Keep polling even on ticks without a redraw.
+
+The Win32 adapter reads Unicode messages. The AppKit adapter reads key-event
+characters and drains them before advancing the native event pool. X11 uses
+XKB key symbols. Wayland binds one seat and reads the compositor's XKB keymap.
+Linux resolves `libxkbcommon.so.0` at runtime. Without it, Wayland still reports
+physical keys but cannot translate text, and X11 text is limited to directly
+encoded Unicode and Latin-1 symbols. This is basic text entry, not an IME
+composition or preedit interface. There is no synthesized repeat timer,
+raw relative mouse capture, or multi-seat routing.
+
+[Native input tests](../../../source-rust/application/tests/fixtures/window_input/run)
+exercise the message queues on Win32 and X11 and use a live Wayland keymap
+with protocol test events.
 
 ## Direct X11 and XWayland
 

@@ -1,0 +1,84 @@
+use {window}/window.omg as api;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+use {window}/input.omg;
+boundary trait Test {
+    machine post(
+        handle: u64,
+        kind: u32,
+        word: u64,
+        parameter: u64
+    ) -> i32
+        reaches |presentation|::WindowEventDispatch;
+}
+
+machine send_test(
+    window: @|api|::Window
+) {
+    _ = Test::post(window.handle, 256, 65, 0x001E0001);
+    _ = Test::post(window.handle, 257, 65, 0xC01E0001);
+    _ = Test::post(window.handle, 258, 0xD83D, 1);
+    _ = Test::post(window.handle, 258, 0xDE00, 1);
+    _ = Test::post(window.handle, 512, 0, 0x0011000C);
+    _ = Test::post(window.handle, 513, 1, 0x0011000C);
+    _ = Test::post(window.handle, 514, 0, 0x0011000C);
+    _ = Test::post(window.handle, 522, 7864320, 0);
+}
+
+public machine main()
+    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    crashes? Trap
+    terminates? {
+    mutable window: |api|::Window;
+    transition |api|::WindowHost::open(@mutable window, 128, 96) {
+        true -> {
+            send_test(@window);
+            let correct: bool = drain(@mutable window, 0, 256);
+            |api|::WindowHost::close(@mutable window);
+            transition correct && window.backend == 0 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        false -> {
+            |process|::ProcessExit::exit_process(77);
+        }
+    }
+}
+
+machine drain(
+    window: @mutable |api|::Window,
+    found: u32,
+    remaining: u32
+) -> bool
+    terminates? {
+    mutable event: |api|::Event;
+    _ = |api|::WindowHost::poll(window, @mutable event);
+    let seen: u32 = found | checked(@event);
+    transition {
+        seen == 31 -> true,
+        remaining > 0 -> drain(window, seen, remaining - 1),
+        _ -> false
+    }
+}
+
+machine checked(
+    event: @|api|::Event
+) -> u32 {
+    transition {
+        event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed -> 1,
+        event.kind == |input|::TEXT && event.input.scalar == 0x1F600 -> 2,
+        event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 -> 4,
+        event.kind == |input|::BUTTON && event.input.button == 1 && event.input.pressed -> 8,
+        event.kind == |input|::SCROLL && event.input.vertical == 1.0 -> 16,
+        _ -> 0
+    }
+}

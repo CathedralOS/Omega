@@ -1,3 +1,6 @@
+use input.omg;
+use {system}/input/platforms/darwin/input.omg as native;
+use platforms/darwin/input.omg as events;
 use window.omg as api;
 use {system}/window/platforms/darwin/gui.omg as cocoa;
 
@@ -20,6 +23,11 @@ public AppKitWindowHost satisfies |api|::WindowHost {
                     true -> {
                         window.width = width;
                         window.height = height;
+                        mutable fresh: |input|::State;
+                        window.input = fresh;
+                        window.text_index = 0;
+                        window.text_length = 0;
+                        |native|::configure(@mutable window.selectors, window.handle);
                         window.backend = 4;
                         true
                     }
@@ -35,19 +43,21 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         terminates? {
         mutable message: [u64; 6];
         event.kind = 0;
-        transition window.backend == 4 && |cocoa|::macos_window_msg_peek(@mutable window.mac, message) != 0 {
-            false -> false,
-            true -> {
+        let focused: bool = window.backend == 4 && |cocoa|::ObjectiveC::send(window.mac.app, window.mac.ksel) == window.handle;
+        transition {
+            window.backend != 4 -> false,
+            window.text_index < window.text_length -> |events|::next_scalar(window, event),
+            focused != window.input.focused -> |api|::focus(@mutable window.input, event, focused),
+            |cocoa|::macos_window_msg_peek(@mutable window.mac, message) == 0 -> false,
+            _ -> {
+                let delivered: bool = |events|::decode(window, event);
                 _ = |cocoa|::macos_window_msg_dispatch(@window.mac, message);
                 transition |cocoa|::macos_window_is_window(@window.mac, window.handle) == 0 {
                     true -> {
                         event.kind = |api|::DISCONNECTED;
                         true
                     },
-                    false -> {
-                        event.kind = |api|::REDRAW;
-                        true
-                    }
+                    false -> delivered
                 }
             }
         }
