@@ -275,6 +275,8 @@ machine populate_external_imports(
         !bindings_ok -> false,
         needs_exit && target == |targets|::PROFILE_WINDOWS_X64 ->
             |psiart_bridge|::register_import(imports, |psiart_bridge|::ImportSource::ProcessExit, "kernel32.dll", "ExitProcess"),
+        needs_exit && target == |targets|::PROFILE_MACOS_X64 ->
+            |psiart_bridge|::register_import(imports, |psiart_bridge|::ImportSource::ProcessExit, "/usr/lib/libSystem.B.dylib", "_exit"),
         needs_exit -> false,
         _ -> true
     }
