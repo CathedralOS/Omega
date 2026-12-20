@@ -47,22 +47,24 @@ public machine character_end(
     }
 }
 
-data Escape [copy] {
+// On success, byte is the decoded value and after resumes scanning.
+// On failure, start..after is the exact source span to report.
+public data QuotedEscape [copy] {
     status: u8;
     start: u64;
     after: u64;
     byte: u8;
 }
 
-machine read_escape(
+public machine read_escape(
     source: @[u8],
     start: u64,
     slash: u64
-) -> Escape
+) -> QuotedEscape
     requires slash < source.length {
     let position: u64 = slash + 1u64;
     transition position < source.length {
-        false -> Escape {
+        false -> QuotedEscape {
                 status: QUOTED_ERR_UNTERMINATED_ESCAPE,
                 start: start,
                 after: position,
@@ -73,7 +75,7 @@ machine read_escape(
             let after: u64 = position + 1u64;
             transition {
                 escaped == 120u8 -> read_hex(source, start, after, 2u8, 0u8),
-                escaped == 117u8 -> Escape {
+                escaped == 117u8 -> QuotedEscape {
                         status: QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE,
                         start: slash,
                         after: after,
@@ -87,9 +89,9 @@ machine read_escape(
                         48u8 -> 0u8,
                         _ -> escaped
                     };
-                    Escape { status: QUOTED_OK, start: slash, after: after, byte: decoded }
+                    QuotedEscape { status: QUOTED_OK, start: slash, after: after, byte: decoded }
                 },
-                _ -> Escape {
+                _ -> QuotedEscape {
                         status: QUOTED_ERR_UNSUPPORTED_ESCAPE,
                         start: slash,
                         after: character_end(source, position),
@@ -106,16 +108,16 @@ machine read_hex(
     position: u64,
     remaining: u8,
     value: u8
-) -> Escape
+) -> QuotedEscape
     terminates by remaining {
     transition {
-        remaining == 0u8 -> Escape {
+        remaining == 0u8 -> QuotedEscape {
                 status: QUOTED_OK,
                 start: start,
                 after: position,
                 byte: value
             },
-        position >= source.length -> Escape {
+        position >= source.length -> QuotedEscape {
                 status: QUOTED_ERR_UNTERMINATED_HEX_ESCAPE,
                 start: start,
                 after: source.length,
@@ -124,7 +126,7 @@ machine read_hex(
         _ -> {
             let nibble: u8 = hex_nibble(source[position]);
             transition nibble > 15u8 {
-                true -> Escape {
+                true -> QuotedEscape {
                         status: QUOTED_ERR_INVALID_HEX_DIGIT,
                         start: position,
                         after: character_end(source, position),
@@ -204,7 +206,7 @@ public machine scan_quoted(
                 scan(source, start, offset + 1u64, out, count + 1u64)
             },
             _ -> {
-                let step: Escape = read_escape(source, start, offset);
+                let step: QuotedEscape = read_escape(source, start, offset);
                 transition step.status == QUOTED_OK && step.after > offset && step.after <= source.length {
                     true -> {
                         emit(out, count, step.byte);

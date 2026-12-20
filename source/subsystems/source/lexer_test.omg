@@ -1,5 +1,5 @@
-// Support file: Layer 1 (Lexer) positive and negative twin tests.
-// Edge cases cross-checked against MARK II (00_source-files-to-tokens/tests/lexing.rs).
+// Source facade lexer tests. The ingest lexer's Rust and hosted suites
+// check the same quoted bytes and refusal spans across chunk boundaries.
 
 use {source_lexer_literals}/lexer.omg as lex;
 
@@ -63,17 +63,6 @@ machine test_lex_string_escapes(
     let src: [u8; 18] = "\"\\\"\\\\\\n\\r\\t\\0\\x4A\"";
     let ok: bool = |lex|::lex_slice(@src[..], ts);
     ok && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_STRING
-}
-
-machine test_lex_neg_bad_escapes(
-    ts: @mutable |lex|::TokenStream
-) -> bool {
-    // Retired \u escape and truncated \x4 must fail closed.
-    let s1: [u8; 5] = "\"\\u0\"";
-    let s2: [u8; 5] = "\"\\x4\"";
-    let r1: bool = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 2;
-    let r2: bool = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 2;
-    r1 && r2
 }
 
 machine test_lex_neg_whitespace_and_illegal(
@@ -337,11 +326,40 @@ public machine lex_string_escapes(
 }
 
 public machine lex_neg_bad_escapes(
-    ts: @mutable |lex|::TokenStream
+    stream: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
     crashes? Trap {
-    require_true(test_lex_neg_bad_escapes(ts));
+    require_true(!|lex|::lex_slice("\"\\u0\"", stream) && !stream.ok && stream.err_pos == 1 && stream.err_len == 2);
+    require_true(!|lex|::lex_slice("\"\\x4\"", stream) && !stream.ok && stream.err_pos == 4 && stream.err_len == 1);
+    require_true(!|lex|::lex_slice("\"\\x4", stream) && !stream.ok && stream.err_pos == 0 && stream.err_len == 4);
+    require_true(!|lex|::lex_slice("\"\\x4\xf0\x9f\x98\x80\"", stream) && !stream.ok && stream.err_pos == 4 && stream.err_len == 4);
+}
+
+public machine lex_quoted_bytes_at_vector_boundaries(
+    stream: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap {
+    // Exercise the short tail, a full 16-byte window and its next lane.
+    require_true(|lex|::lex_slice("\"\0\"", stream) && stream.count == 1 && stream.tokens[1].len == 3);
+    require_true(|lex|::lex_slice("\"aaaaaaaaaaaaaaa\0\\r\\x00abcdefghijklmnop\"", stream));
+    require_true(stream.count == 1 && stream.tokens[1].kind == |lex|::TOK_STRING && stream.tokens[1].len == 40);
+    require_true(!|lex|::lex_slice("\"\r\"", stream) && stream.err_pos == 1 && stream.err_len == 1);
+    require_true(!|lex|::lex_slice("\"aaaaaaaaaaaaaaa\rabcdefghijklmnop\"", stream) && stream.err_pos == 16 && stream.err_len == 1);
+    require_true(!|lex|::lex_slice("\"aaaaaaaaaaaaaaaa\nabcdefghijklmnop\"", stream) && stream.err_pos == 17 && stream.err_len == 1);
+}
+
+public machine lex_mixed_whitespace_before_quoted_bytes(
+    stream: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap {
+    // The first space enters the whitespace loop, then one full vector
+    // and a partial vector precede the opening quote.
+    require_true(|lex|::lex_slice(" \t\r\n \t\r\n \t\r\n \t\r\n \t\"abcdefghijklmnop\"", stream));
+    require_true(stream.count == 1 && stream.tokens[1].kind == |lex|::TOK_STRING);
+    require_true(stream.tokens[1].start == 18 && stream.tokens[1].len == 18);
 }
 
 public machine lex_neg_whitespace_and_illegal(
