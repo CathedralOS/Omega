@@ -485,6 +485,23 @@ impl<'input> SideTableTyper<'input> {
                     }
                     return None;
                 }
+                if let Some(symbol) = self.resolved.expression_symbol(self.dense_index, value)
+                    && let Some(const_def) = self.ast.roots.items.iter().find_map(|&item| {
+                        if let Item::Const(constant) = self.ast.items.item(item)
+                            && self.resolved.item_symbol(self.dense_index, item) == Some(symbol)
+                        {
+                            Some(constant)
+                        } else {
+                            None
+                        }
+                    })
+                {
+                    if const_def.type_reference.is_valid() {
+                        return self.binding_domains(const_def.type_reference);
+                    } else if const_def.value().is_valid() {
+                        return self.known_supplied_domains(const_def.value());
+                    }
+                }
                 None
             }
             ExpressionNode::Cast(cast) => match cast.form {
@@ -896,6 +913,9 @@ impl<'input> SideTableTyper<'input> {
         ) {
             return;
         }
+        if self.check_call_parameterized_result_domains(carrier, expected_ref, value) {
+            return;
+        }
         let Some(expected) = self.binding_domains(expected_ref) else {
             return;
         };
@@ -925,6 +945,286 @@ impl<'input> SideTableTyper<'input> {
                 message,
             );
         }
+    }
+
+    fn eval_canonical_const_expr(
+        &self,
+        expr: ExpressionHandle,
+        expected_type: Option<TypeId>,
+        depth: usize,
+    ) -> Option<application_identity::const_value::DecodedCanonicalConstValue> {
+        use application_identity::const_value::DecodedCanonicalConstValue;
+        use numeric_literals::LandedIntegerType;
+        use numerics::integer_carrier::FixedInteger;
+        if depth >= 16 || !expr.is_valid() {
+            return None;
+        }
+        let int_ty = |ty: Option<TypeId>| -> LandedIntegerType {
+            if let Some(ty) = ty
+                && let Some(name) = self.typed.type_pool.scalar_name(ty)
+                && let Some(fixed) = FixedInteger::from_decimal_spelling(&name)
+            {
+                return LandedIntegerType::Fixed(fixed);
+            }
+            LandedIntegerType::Fixed(FixedInteger::from_decimal_spelling("i32").expect("i32"))
+        };
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Integer(lit) => {
+                let value = lit.decimal_value_i128()?;
+                let expr_ty = self
+                    .dense_index
+                    .expression_slot(expr)
+                    .and_then(|slot| self.typed.expression_type(slot))
+                    .or(expected_type);
+                Some(DecodedCanonicalConstValue::Integer {
+                    integer_type: int_ty(expr_ty),
+                    value: value.into(),
+                })
+            }
+            ExpressionNode::Boolean(flag) => Some(DecodedCanonicalConstValue::Boolean(*flag)),
+            ExpressionNode::Name { .. } => {
+                let sym = self.resolved.expression_symbol(self.dense_index, expr)?;
+                let item = self
+                    .ast
+                    .roots
+                    .items
+                    .iter()
+                    .copied()
+                    .find(|&h| self.resolved.item_symbol(self.dense_index, h) == Some(sym))?;
+                let Item::Const(const_def) = self.ast.items.item(item) else {
+                    return None;
+                };
+                let const_ty = const_def
+                    .type_reference
+                    .is_valid()
+                    .then(|| {
+                        self.dense_index
+                            .type_reference_slot(const_def.type_reference)
+                            .and_then(|slot| self.typed.type_reference_type(slot))
+                    })
+                    .flatten()
+                    .or(expected_type);
+                self.eval_canonical_const_expr(const_def.value(), const_ty, depth + 1)
+            }
+            ExpressionNode::StructLiteral(lit) => {
+                let data_sym = self.resolved.expression_symbol(self.dense_index, expr)?;
+                let item =
+                    self.ast.roots.items.iter().copied().find(|&h| {
+                        self.resolved.item_symbol(self.dense_index, h) == Some(data_sym)
+                    })?;
+                let Item::Data(data) = self.ast.items.item(item) else {
+                    return None;
+                };
+                let type_name = data.name.as_str(self.ast).to_owned();
+                let mut field_types = Vec::new();
+                for member in self.ast.items.data_members(data.members) {
+                    if let syntax_trees::item::DataMember::Field(field) = member {
+                        let ty = self
+                            .dense_index
+                            .type_reference_slot(field.type_reference)
+                            .and_then(|slot| self.typed.type_reference_type(slot));
+                        field_types.push((field.name.as_str(self.ast), ty));
+                    }
+                }
+                let mut fields = Vec::new();
+                for field in self.ast.expressions.struct_fields(lit.fields) {
+                    let field_name = field.name.as_str(self.ast);
+                    let fty = field_types
+                        .iter()
+                        .find_map(|&(name, ty)| (name == field_name).then_some(ty))
+                        .flatten();
+                    let decoded = self.eval_canonical_const_expr(field.value, fty, depth + 1)?;
+                    fields.push((field_name.to_owned(), decoded));
+                }
+                Some(DecodedCanonicalConstValue::Record { type_name, fields })
+            }
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
+        }
+    }
+
+    fn normalized_parameterized_domain_set(
+        &self,
+        mut reference: TypeReferenceHandle,
+    ) -> Option<(Vec<String>, bool)> {
+        let mut saw_parameterized = false;
+        while reference.is_valid() {
+            reference = self.unwrap_transparent_alias_ref(reference);
+            match *self.ast.type_references.type_reference(reference) {
+                TypeReferenceNode::Reference { referee, .. } => reference = referee,
+                TypeReferenceNode::Constrained { constraints, .. } => {
+                    let mut entries = Vec::new();
+                    for (ordinal, constraint) in self
+                        .ast
+                        .type_references
+                        .constraints(constraints)
+                        .iter()
+                        .enumerate()
+                    {
+                        let domain_sym = self.resolved.constraint_domain(
+                            self.dense_index,
+                            reference,
+                            ordinal,
+                        )?;
+                        let domain_name = self.domain_short_name(domain_sym);
+                        let args = self
+                            .ast
+                            .type_references
+                            .type_reference_handles(constraint.arguments);
+                        if args.is_empty() {
+                            entries.push(format!("{domain_name}#{}", domain_sym.raw()));
+                            continue;
+                        }
+                        saw_parameterized = true;
+                        let mut encoded_args = Vec::with_capacity(args.len());
+                        for &arg_ref in args {
+                            let decoded = match self.ast.type_references.type_reference(arg_ref) {
+                                TypeReferenceNode::ConstExpression(expr) => {
+                                    self.eval_canonical_const_expr(*expr, None, 0)?
+                                }
+                                TypeReferenceNode::Named(_) => {
+                                    let sym =
+                                        self.resolved.type_symbol(self.dense_index, arg_ref)?;
+                                    let item = self.ast.roots.items.iter().copied().find(|&h| {
+                                        self.resolved.item_symbol(self.dense_index, h) == Some(sym)
+                                    })?;
+                                    let Item::Const(const_def) = self.ast.items.item(item) else {
+                                        return None;
+                                    };
+                                    self.eval_canonical_const_expr(const_def.value(), None, 0)?
+                                }
+                                TypeReferenceNode::Reference { .. }
+                                | TypeReferenceNode::Constrained { .. }
+                                | TypeReferenceNode::FixedArray { .. }
+                                | TypeReferenceNode::Slice { .. }
+                                | TypeReferenceNode::Generic { .. }
+                                | TypeReferenceNode::StaticSelection(_)
+                                | TypeReferenceNode::ConstructorCarrier(_)
+                                | TypeReferenceNode::Callable { .. }
+                                | TypeReferenceNode::SomeOpening(_)
+                                | TypeReferenceNode::Unit => return None,
+                            };
+                            let canonical = application_identity::const_value::CanonicalConstValue::from_decoded(
+                                &decoded,
+                                "",
+                            )?;
+                            encoded_args.push(canonical.encoding);
+                        }
+                        entries.push(format!(
+                            "{domain_name}#{}<{}>",
+                            domain_sym.raw(),
+                            encoded_args.join(",")
+                        ));
+                    }
+                    entries.sort();
+                    entries.dedup();
+                    return Some((entries, saw_parameterized));
+                }
+                TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => return Some((Vec::new(), false)),
+            }
+        }
+        Some((Vec::new(), false))
+    }
+
+    fn check_call_parameterized_result_domains(
+        &mut self,
+        carrier: TypeId,
+        expected_ref: TypeReferenceHandle,
+        value: ExpressionHandle,
+    ) -> bool {
+        let ExpressionNode::Call(call) = self.ast.expressions.expression(value) else {
+            return false;
+        };
+        let Some(callee_sym) = self
+            .dense_index
+            .expression_slot(value)
+            .and_then(|slot| self.typed.call_target_for_expression(slot))
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        self.resolved
+                            .expression_symbol(self.dense_index, call.callee)
+                    })
+                    .flatten()
+                    .map(SymbolId::raw)
+            })
+        else {
+            return false;
+        };
+        let Some(&item_handle) = self.ast.roots.items.iter().find(|&&h| {
+            self.resolved
+                .item_symbol(self.dense_index, h)
+                .map(SymbolId::raw)
+                == Some(callee_sym)
+        }) else {
+            return false;
+        };
+        let Item::Machine(machine) = self.ast.items.item(item_handle) else {
+            return false;
+        };
+        if !machine.type_parameters.is_empty() || machine.spelling.is_some() {
+            return false;
+        }
+        let Some(&entry_handle) = self.ast.items.state_handles(machine.states).first() else {
+            return false;
+        };
+        let entry_state = self.ast.items.state(entry_handle);
+        let Some((actual_set, actual_param)) =
+            self.normalized_parameterized_domain_set(entry_state.return_type)
+        else {
+            return false;
+        };
+        let Some((expected_set, expected_param)) =
+            self.normalized_parameterized_domain_set(expected_ref)
+        else {
+            return false;
+        };
+        if !actual_param && !expected_param {
+            return false;
+        }
+        if actual_set != expected_set {
+            let actual_text = actual_set.join(" & ");
+            let expected_text = expected_set.join(" & ");
+            self.record_diagnostic(
+                TypeRefusalKind::DomainConstraint,
+                self.ast.expressions.source_span(value),
+                Some(carrier),
+                Some(carrier),
+                format!(
+                    "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set (declared result domains `{actual_text}`; expected `{expected_text}`)"
+                ),
+            );
+            return true;
+        }
+        true
     }
 
     pub(super) fn check_binding_domain(

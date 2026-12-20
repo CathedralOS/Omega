@@ -8,7 +8,8 @@ use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::{PreparedCallTarget, SpecId};
 use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
 use prepared_typed_trees_to_lowered_program::{
-    SideTableLoweringInput, lower_from_side_tables_entry_only, lower_from_side_tables_initializer,
+    SideTableLoweringInput, lower_from_side_tables_entry_only,
+    lower_from_side_tables_entry_only_with_providers, lower_from_side_tables_initializer,
     lower_from_side_tables_initializer_with_providers,
 };
 use symbol_resolved_trees_to_typed_trees::LATE_CODE_LAYOUT_REASON;
@@ -168,6 +169,45 @@ impl CompiledSideTableInvocation {
         Ok(Self { produced })
     }
 
+    pub fn require_crash_free(&self) -> Result<(), Vec<Diagnostic>> {
+        let module = self.produced.view().module();
+        let Some(entry_target) = module.entry else {
+            return Ok(());
+        };
+        let terminal_psi::TargetMachineCallable::Machine(entry_id) = entry_target else {
+            return Ok(());
+        };
+        let Some(entry_machine) = module.machine(entry_id) else {
+            return Ok(());
+        };
+        let root_decl = module
+            .scalars
+            .scalar_applications
+            .proof_scope
+            .callable_declaration(entry_target);
+        if let Some(root) = root_decl {
+            terminal_semantics::evaluation_crashes::require_crash_free_evaluation(module, root)
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+                    ]
+                })?;
+        } else if let Some(bucket) = entry_machine.contract.crash_routes.first() {
+            let cause_name = match bucket.cause {
+                semantic_vocabulary::CrashCause::Trap => "Trap",
+                semantic_vocabulary::CrashCause::Abort => "Abort",
+            };
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "machine is not build-time admissible: the checked {cause_name} crash route can occur; constant evaluation requires proof that no crash route can occur before execution"
+                ))
+                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+            ]);
+        }
+        Ok(())
+    }
+
     pub fn execute(
         &self,
         scalar_arguments: &[TerminalScalarValue],
@@ -200,6 +240,53 @@ pub fn execute_side_table_invocation(
 ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
     compile_side_table_invocation(context, entry_specialization)?
         .execute(scalar_arguments, structural_inputs)
+}
+
+pub(crate) fn execute_side_table_invocation_with_providers(
+    context: &SideTableContext<'_>,
+    entry_specialization: SpecId,
+    provider_conformance_symbols: &[(u32, bool)],
+    prepared_provider_selections: &[PreparedProviderSelection],
+) -> Result<BuildTimeValue, Vec<Diagnostic>> {
+    if !context.prepared.is_ok() {
+        return Err(context
+            .prepared
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                Diagnostic::error(format!(
+                    "compile-time side-table preparation refused ({:?})",
+                    refusal.kind
+                ))
+                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed)
+            })
+            .collect());
+    }
+    let input = SideTableLoweringInput {
+        syntax: context.syntax,
+        dense_index: context.dense_index,
+        resolved: context.resolved,
+        typed: context.typed,
+        prepared: context.prepared,
+        entry_specialization: Some(entry_specialization),
+    };
+    let elaboration = lower_from_side_tables_entry_only_with_providers(
+        input,
+        provider_conformance_symbols,
+        prepared_provider_selections,
+    )
+    .map_err(|refusal| {
+        vec![
+            Diagnostic::error(format!(
+                "compile-time side-table lowering refused ({:?}: {})",
+                refusal.reason, refusal.detail
+            ))
+            .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+        ]
+    })?;
+    let compiled = CompiledSideTableInvocation::from_elaboration(elaboration)?;
+    compiled.require_crash_free()?;
+    compiled.execute(&[], &[])
 }
 
 pub(crate) fn execute_initializer(

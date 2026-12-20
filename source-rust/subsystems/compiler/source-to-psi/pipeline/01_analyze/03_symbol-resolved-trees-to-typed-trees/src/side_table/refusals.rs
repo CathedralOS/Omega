@@ -626,8 +626,22 @@ impl SideTableTyper<'_> {
                         "the destination of this array literal expects an array with {required} elements but the supplied array has {actual}"
                     ));
                 }
+                let receiving = match destination {
+                    Destination::Argument => "the parameter it is passed for",
+                    Destination::Value
+                    | Destination::Local(_)
+                    | Destination::ArrayElement
+                    | Destination::Field { .. }
+                    | Destination::Assignment
+                    | Destination::Result
+                    | Destination::Pattern
+                    | Destination::RecordPattern
+                    | Destination::Arm(_)
+                    | Destination::DomainMembership
+                    | Destination::RemovedDomain(_) => place,
+                };
                 return format!(
-                    "{place} expects an array with {required} elements but the supplied array has {actual} (TypeMismatch)"
+                    "{receiving} expects an array with {required} elements but the supplied array has {actual} (TypeMismatch)"
                 );
             }
             if let (Some(required), Some(actual)) = (

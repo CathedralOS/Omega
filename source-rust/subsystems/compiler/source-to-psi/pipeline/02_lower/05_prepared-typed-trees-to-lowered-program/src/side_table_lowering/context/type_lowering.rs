@@ -1903,12 +1903,15 @@ impl<'a> SideTableContext<'a> {
                 .iter()
                 .enumerate()
             {
-                if constraint.arguments.is_empty()
-                    && let Some(definition) = self.constraint_definition(type_reference, ordinal)
+                if let Some(definition) = self.constraint_definition(type_reference, ordinal)
                     && let Some(domain) = super::super::access::domain_symbol(self, definition)
                         .and_then(SymbolId::new)
-                    && let Some(instance) =
-                        self.scalar_nominal_instance(machine_id, scalar, domain)?
+                    && let Some(instance) = self.scalar_nominal_instance(
+                        machine_id,
+                        scalar,
+                        domain,
+                        constraint.arguments,
+                    )?
                     && !qualification.domains.contains(instance)
                 {
                     qualification.domains =
@@ -3105,6 +3108,96 @@ impl<'a> SideTableContext<'a> {
             .find_map(|&(slot, value)| (slot == index).then_some(EvaluatedConstArg::U64(value)))
     }
 
+    fn layout_extent_application_for_const(
+        &mut self,
+        machine_id: MachineId,
+        symbol_slot: u32,
+    ) -> Checked<Option<semantic_vocabulary::ScalarApplicationId>> {
+        use language_core::data_layout_queries::DataLayoutQueryKind;
+        use symbol_resolved_trees::side_table::CallRouteKind;
+        use syntax_trees::expression::ExpressionNode;
+        use terminal_psi::LayoutMeasurement;
+
+        let Some(item_handle) = self.item_for_symbol(symbol_slot) else {
+            return Ok(None);
+        };
+        let Item::Const(const_def) = self.syntax.items.item(item_handle) else {
+            return Ok(None);
+        };
+        let init_handle = const_def.value();
+        let Some(CallRouteKind::DataLayout(query)) = self
+            .resolved
+            .call_route_for_expression(self.dense_index, init_handle)
+            .map(|route| route.kind)
+        else {
+            return Ok(None);
+        };
+        let ExpressionNode::Call(call) = self.syntax.expressions.expression(init_handle).clone()
+        else {
+            return Ok(None);
+        };
+        if !self
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .is_empty()
+            || call.receiver.is_valid()
+            || !call.lifetime_arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+        {
+            return Ok(None);
+        }
+        let static_args = if call.callee.is_valid()
+            && let ExpressionNode::Name {
+                application: Some(application),
+                ..
+            } = self.syntax.expressions.expression(call.callee)
+        {
+            application.arguments.clone()
+        } else {
+            call.machine_arguments.clone()
+        };
+        let [operand] = &static_args[..] else {
+            return Ok(None);
+        };
+        let measurement = match query {
+            DataLayoutQueryKind::Size => LayoutMeasurement::Size,
+            DataLayoutQueryKind::Alignment => LayoutMeasurement::Alignment,
+        };
+        let lowered_value_type = if operand.type_reference.is_valid() {
+            let Some(ty_id) = self.type_reference_type(operand.type_reference) else {
+                return Ok(None);
+            };
+            self.lower_type_for_reference(machine_id, operand.type_reference, ty_id, &[])?
+        } else if !operand.path.is_empty() && operand.application.is_none() {
+            if operand.path.len() == 1
+                && let Some(lowered) = super::super::contracts::lower_primitive_layout_name(
+                    operand.path[0].as_str(self.syntax),
+                )
+            {
+                lowered
+            } else if let Some(symbol) = self
+                .resolved
+                .static_argument_symbol(self.dense_index, operand)
+            {
+                self.record_for_symbol(symbol.raw()).map(ValueType::record)
+            } else {
+                return Ok(None);
+            }
+        } else {
+            return Ok(None);
+        };
+        let subject = match lowered_value_type {
+            Some(ValueType::Record(record_id, _, _)) => record_id,
+            Some(ValueType::Scalar(scalar_type, _)) => {
+                self.intern_scalar_element_record(scalar_type, Qualification::NONE)
+            }
+            Some(ValueType::Rigid(_)) | None => return Ok(None),
+        };
+        let app_id = self.intern_layout_observation(machine_id, subject, measurement)?;
+        Ok(Some(app_id))
+    }
+
     // A canonical array TypeId omits the element's authored arithmetic policy.
     // Keep that reference through extent specialization and out of the TypeId-only cache.
     pub(super) fn lower_fixed_array(
@@ -3154,16 +3247,22 @@ impl<'a> SideTableContext<'a> {
             match self.typed.type_pool.array_extent(type_id) {
                 FixedArrayExtent::Literal(length) => terminal_psi::ArrayExtent::Literal(length),
                 FixedArrayExtent::ConstParameter { symbol_slot } => {
-                    let resolved_const = SymbolId::new(symbol_slot).and_then(|symbol| {
-                        self.extent_for_symbol(machine_id, symbol, spec_type_args)
-                    });
-                    terminal_psi::ArrayExtent::Literal(resolved_const.ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("unresolved const-parameter array extent"),
-                        )
-                    })?)
+                    if let Some(app_id) =
+                        self.layout_extent_application_for_const(machine_id, symbol_slot)?
+                    {
+                        terminal_psi::ArrayExtent::Application(app_id)
+                    } else {
+                        let resolved_const = SymbolId::new(symbol_slot).and_then(|symbol| {
+                            self.extent_for_symbol(machine_id, symbol, spec_type_args)
+                        });
+                        terminal_psi::ArrayExtent::Literal(resolved_const.ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("unresolved const-parameter array extent"),
+                            )
+                        })?)
+                    }
                 }
                 FixedArrayExtent::Expression {
                     expression_slot, ..
@@ -3291,7 +3390,10 @@ impl<'a> SideTableContext<'a> {
 
     // Owned sequences move their elements just like fixed arrays. A shared
     // view copies only its descriptor, regardless of the element type.
-    fn element_multiplicity(&self, element: StructuralTypeId) -> StructuralMultiplicity {
+    pub(in super::super) fn element_multiplicity(
+        &self,
+        element: StructuralTypeId,
+    ) -> StructuralMultiplicity {
         self.records
             .get(element)
             .map_or(StructuralMultiplicity::Affine, |record| record.multiplicity)

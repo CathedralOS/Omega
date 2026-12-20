@@ -419,6 +419,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         terminal_psi::StructuralMultiplicity::Unrestricted,
                     );
                     Some(ValueType::record(arr_rec))
+                } else if let Some(ValueType::Record(elem_rec, qual, _)) =
+                    elements.first().and_then(|elem| elem.result)
+                    && !qual.is_none()
+                    && elements.iter().all(|elem| {
+                        matches!(
+                            elem.result,
+                            Some(ValueType::Record(rec, elem_qual, _))
+                                if rec == elem_rec && elem_qual == qual
+                        )
+                    })
+                {
+                    let elem_mult = self.context.element_multiplicity(elem_rec);
+                    let arr_rec = self.context.intern_fixed_array_record(
+                        elem_rec,
+                        qual,
+                        elements.len() as u64,
+                        elem_mult,
+                    );
+                    Some(ValueType::record(arr_rec))
                 } else {
                     result_type
                 };
@@ -516,13 +535,63 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source,
                         });
                     }
+                    // 1b. Direct data-layout query constant (`const SIZE: u64 = size_of::<T>()`):
+                    // preserve as `ScalarApplication::LayoutObservation` so target-closure
+                    // predicates and array extents share one observation identity.
+                    if let Some(item_handle) = self.context.item_for_symbol(symbol_id.raw())
+                        && let syntax_trees::item::Item::Const(const_def) =
+                            self.context.syntax.items.item(item_handle)
+                        && matches!(
+                            self.context
+                                .resolved
+                                .call_route_for_expression(
+                                    self.context.dense_index,
+                                    const_def.value()
+                                )
+                                .map(|route| route.kind),
+                            Some(symbol_resolved_trees::side_table::CallRouteKind::DataLayout(_))
+                        )
+                        && let syntax_trees::expression::ExpressionNode::Call(layout_call) = self
+                            .context
+                            .syntax
+                            .expressions
+                            .expression(const_def.value())
+                        && let Some(layout_expr) = self.try_lower_data_layout_query(
+                            const_def.value(),
+                            layout_call,
+                            source,
+                        )?
+                    {
+                        return Ok(layout_expr);
+                    }
                     // 2. Stage 04 folded declaration constant.
                     if let Some(const_value) =
                         self.context.prepared.symbol_const_value(symbol_id.raw())
-                        && let Some(folded) =
-                            self.lower_prepared_const(const_value, result_type, source)?
                     {
-                        return Ok(folded);
+                        let declared_const_type = if let Some(item_handle) =
+                            self.context.item_for_symbol(symbol_id.raw())
+                            && let syntax_trees::item::Item::Const(const_def) =
+                                self.context.syntax.items.item(item_handle)
+                            && const_def.type_reference.is_valid()
+                            && let Some(ty_id) =
+                                self.context.type_reference_type(const_def.type_reference)
+                        {
+                            self.context
+                                .lower_type_for_reference(
+                                    self.machine_id,
+                                    const_def.type_reference,
+                                    ty_id,
+                                    &[],
+                                )?
+                                .or(result_type)
+                        } else {
+                            result_type
+                        };
+                        if let Some(folded) =
+                            self.lower_prepared_const(const_value, declared_const_type, source)?
+                        {
+                            return Ok(folded);
+                        }
                     }
                     // 2b. Unfolded `Item::Const` declaration fallback.
                     if let Some(item_handle) = self.context.item_for_symbol(symbol_id.raw())

@@ -1878,11 +1878,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         nested(*value, declarations.get(ordinal)?.value_type)?,
                     ));
                 }
-                ExpressionKind::Record {
-                    mutable_omission: None,
-                    package_witnesses: Vec::new(),
-                    erased: Vec::new(),
-                    fields: lowered,
+                let bare = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Record {
+                        mutable_omission: None,
+                        package_witnesses: Vec::new(),
+                        erased: Vec::new(),
+                        fields: lowered,
+                    },
+                    result: Some(ValueType::record(record)),
+                    source,
+                };
+                if let ValueType::Record(_, qual, _) = expected
+                    && !qual.is_none()
+                {
+                    ExpressionKind::Requalify(Box::new(bare))
+                } else {
+                    bare.kind
                 }
             }
             PreparedPayload::Array(values) => {
