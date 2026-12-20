@@ -1,18 +1,128 @@
 use super::SideTableProviderSelection;
+use prepared_source::side_table::{PreparedSideTable, SpecId};
+use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
+use syntax_trees::item::{
+    ConformanceItem, ConformanceMember, ConstDefinition, DataDefinition, Item, Machine,
+    TraitDefinition, TypeAliasDefinition,
+};
+
+#[derive(Clone, Copy)]
+enum LayoutDeclaration<'syntax> {
+    Machine(&'syntax Machine),
+    Conformance(&'syntax ConformanceItem),
+    Constant(&'syntax ConstDefinition),
+    Data(&'syntax DataDefinition),
+    Alias(&'syntax TypeAliasDefinition),
+    Trait(&'syntax TraitDefinition),
+    Method { owner: u32, ordinal: u32 },
+}
+
+fn member_machine(member: &ConformanceMember) -> Option<&Machine> {
+    match member {
+        ConformanceMember::Machine(machine)
+        | ConformanceMember::TraitDefault { machine, .. }
+        | ConformanceMember::Synthesized(machine) => Some(machine),
+        ConformanceMember::Selection { .. } => None,
+    }
+}
+
+// Index the frozen declarations once. Local references have no layout work of
+// their own, and synthesized specializations can have high-bit symbol IDs, so
+// use compact sorted rows rather than allocating up to the largest raw ID.
+struct LayoutDemandIndex<'syntax> {
+    declarations: Vec<(u32, LayoutDeclaration<'syntax>)>,
+    specializations: Vec<(u32, SpecId)>,
+}
+
+impl<'syntax> LayoutDemandIndex<'syntax> {
+    fn new(typed: &'syntax TypedSyntaxProgram, prepared: &PreparedSideTable) -> Self {
+        let mut declarations = Vec::with_capacity(typed.ast.root_item_handles().len());
+        for &handle in typed.ast.root_item_handles() {
+            let Some(symbol) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
+                continue;
+            };
+            let declaration = match typed.ast.root_item(handle) {
+                Item::Machine(machine) => LayoutDeclaration::Machine(machine),
+                Item::Conformance(conformance) => {
+                    for (ordinal, member) in typed
+                        .ast
+                        .items
+                        .conformance_members(conformance.members)
+                        .iter()
+                        .enumerate()
+                    {
+                        if let Some(machine) = member_machine(member)
+                            && let Some(member_symbol) = typed
+                                .resolved
+                                .conformance_member_symbol(symbol.raw(), ordinal)
+                        {
+                            declarations
+                                .push((member_symbol.raw(), LayoutDeclaration::Machine(machine)));
+                        }
+                    }
+                    LayoutDeclaration::Conformance(conformance)
+                }
+                Item::Const(constant) => LayoutDeclaration::Constant(constant),
+                Item::Data(data) => LayoutDeclaration::Data(data),
+                Item::TypeAlias(alias) => LayoutDeclaration::Alias(alias),
+                Item::Trait(definition) => LayoutDeclaration::Trait(definition),
+                Item::Use(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Domain(_)
+                | Item::Capability(_) => continue,
+            };
+            declarations.push((symbol.raw(), declaration));
+        }
+        // Stage 02 records both boundary and ordinary methods with their
+        // nominal owner. Identical signatures on different traits stay distinct.
+        for &(member, owner, ordinal) in &typed.resolved.trait_members {
+            declarations.push((
+                member.raw(),
+                LayoutDeclaration::Method {
+                    owner: owner.raw(),
+                    ordinal,
+                },
+            ));
+        }
+        declarations.sort_unstable_by_key(|&(symbol, _)| symbol);
+        let mut specializations: Vec<_> = prepared
+            .specs
+            .iter()
+            .enumerate()
+            .map(|(slot, spec)| (spec.declaration_symbol_id, SpecId::from_zero_based(slot)))
+            .collect();
+        specializations.sort_by_key(|&(symbol, _)| symbol);
+        Self {
+            declarations,
+            specializations,
+        }
+    }
+
+    fn slot(&self, symbol: u32) -> Option<usize> {
+        self.declarations
+            .binary_search_by_key(&symbol, |&(key, _)| key)
+            .ok()
+    }
+
+    fn declaration(&self, symbol: u32) -> Option<LayoutDeclaration<'syntax>> {
+        self.slot(symbol).map(|slot| self.declarations[slot].1)
+    }
+}
 
 pub(super) fn collect_demanded_layout_storage_types_for_scope(
-    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
-    prepared: &prepared_source::side_table::PreparedSideTable,
-    entry_specialization: Option<prepared_source::side_table::SpecId>,
+    typed: &TypedSyntaxProgram,
+    prepared: &PreparedSideTable,
+    entry_specialization: Option<SpecId>,
     root_symbols: &[u32],
     scope_providers: &[SideTableProviderSelection],
     prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
     scope_target: Option<&str>,
 ) -> Vec<crate::compile_time_invocations::DemandedLayoutStorage> {
     use crate::compile_time_invocations::DemandedLayoutStorage;
-    use prepared_source::side_table::{PreparedCallTarget, SpecId};
+    use prepared_source::side_table::PreparedCallTarget;
     use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
-    use syntax_trees::item::{ConformanceMember, DataMember, Item, Machine};
+    use syntax_trees::item::DataMember;
     use syntax_trees::statement::{StatementHandle, StatementNode};
     use typed_trees::side_table::{TypeId, TypeKind};
 
@@ -20,14 +130,15 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
         return Vec::new();
     }
 
+    let index = LayoutDemandIndex::new(typed, prepared);
     let spec_count = prepared.specs.len();
     let mut visited_specs = vec![false; spec_count];
     let mut spec_worklist: Vec<SpecId> = Vec::new();
     let mut visited_types = vec![false; typed.typed.type_pool.rows.len()];
     let mut type_worklist: Vec<TypeId> = Vec::new();
-    let mut visited_data_symbols: Vec<u32> = Vec::new();
-    let mut visited_symbols: Vec<u32> = Vec::new();
-    let mut symbol_worklist: Vec<u32> = Vec::new();
+    let mut visited_data_symbols = vec![false; index.declarations.len()];
+    let mut visited_symbols = vec![false; index.declarations.len()];
+    let mut symbol_worklist = Vec::new();
     let mut demanded: Vec<DemandedLayoutStorage> = Vec::new();
 
     let enqueue_spec = |spec_id: SpecId, visited: &mut [bool], queue: &mut Vec<SpecId>| {
@@ -45,81 +156,53 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
         }
     };
     let enqueue_symbol = |symbol_raw: u32,
-                          visited_syms: &mut Vec<u32>,
-                          sym_queue: &mut Vec<u32>,
+                          visited_syms: &mut [bool],
+                          sym_queue: &mut Vec<usize>,
                           visited_specs: &mut [bool],
                           spec_worklist: &mut Vec<SpecId>| {
-        if symbol_raw == 0 || visited_syms.contains(&symbol_raw) {
+        if symbol_raw == 0 {
             return;
         }
-        visited_syms.push(symbol_raw);
-        sym_queue.push(symbol_raw);
-        for (slot_index, spec) in prepared.specs.iter().enumerate() {
-            if spec.declaration_symbol_id == symbol_raw {
-                enqueue_spec(
-                    SpecId::from_zero_based(slot_index),
-                    visited_specs,
-                    spec_worklist,
-                );
+        if let Some(slot) = index.slot(symbol_raw) {
+            if visited_syms[slot] {
+                return;
             }
+            visited_syms[slot] = true;
+            sym_queue.push(slot);
+        }
+        // A prepared specialization can exist without a root syntax item.
+        let first = index
+            .specializations
+            .partition_point(|&(symbol, _)| symbol < symbol_raw);
+        for &(symbol, spec) in &index.specializations[first..] {
+            if symbol != symbol_raw {
+                break;
+            }
+            enqueue_spec(spec, visited_specs, spec_worklist);
         }
     };
 
-    // Resolve `(owner_trait_raw, method_name)` for both `boundary trait` members
-    // (`resolved.boundary_members`) and ordinary trait methods (`resolved.trait_members`).
-    let resolve_trait_member = |member_sym_raw: u32| -> Option<(u32, &str)> {
-        for &item_handle in typed.ast.root_item_handles() {
-            let Item::Trait(trait_def) = typed.ast.root_item(item_handle) else {
-                continue;
-            };
-            let Some(owner_sym) = typed.resolved.item_symbol(&typed.dense_index, item_handle)
-            else {
-                continue;
-            };
-            for &sig_handle in typed.ast.items.state_signatures(trait_def.machines) {
-                if typed
-                    .resolved
-                    .boundary_member(sig_handle)
-                    .map(|sym| sym.raw())
-                    == Some(member_sym_raw)
-                {
-                    return Some((
-                        owner_sym.raw(),
-                        typed
-                            .ast
-                            .items
-                            .state_signature(sig_handle)
-                            .name
-                            .as_str(&typed.ast),
-                    ));
-                }
-            }
-        }
-        let sym = symbol_resolved_trees::side_table::SymbolId::new(member_sym_raw)?;
-        let (owner_sym, sig_index) = typed.resolved.trait_method(sym)?;
-        for &item_handle in typed.ast.root_item_handles() {
-            let Item::Trait(trait_def) = typed.ast.root_item(item_handle) else {
-                continue;
-            };
-            if typed.resolved.item_symbol(&typed.dense_index, item_handle) != Some(owner_sym) {
-                continue;
-            }
-            let sig_handle = *typed
+    let resolve_trait_member = |symbol: u32| -> Option<(u32, &str)> {
+        let LayoutDeclaration::Method { owner, ordinal } = index.declaration(symbol)? else {
+            return None;
+        };
+        let LayoutDeclaration::Trait(definition) = index.declaration(owner)? else {
+            return None;
+        };
+        let signature = *typed
+            .ast
+            .items
+            .state_signatures(definition.machines)
+            .get(ordinal as usize)?;
+        Some((
+            owner,
+            typed
                 .ast
                 .items
-                .state_signatures(trait_def.machines)
-                .get(sig_index as usize)?;
-            return Some((
-                owner_sym.raw(),
-                typed
-                    .ast
-                    .items
-                    .state_signature(sig_handle)
-                    .name
-                    .as_str(&typed.ast),
-            ));
-        }
-        None
+                .state_signature(signature)
+                .name
+                .as_str(&typed.ast),
+        ))
     };
 
     // Resolve active provider conformance symbols for a trait or trait-member symbol in this scope.
@@ -336,95 +419,27 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             let callee_sym_raw = callee_sym.raw();
             if let Some((_, method_name)) = resolve_trait_member(callee_sym_raw) {
                 for conf_raw in provider_conformances_for_symbol(callee_sym_raw) {
-                    for &item_handle in typed.ast.root_item_handles() {
-                        let Item::Conformance(conformance) = typed.ast.root_item(item_handle)
-                        else {
-                            continue;
-                        };
-                        if typed
-                            .resolved
-                            .item_symbol(&typed.dense_index, item_handle)
-                            .map(|sym| sym.raw())
-                            != Some(conf_raw)
-                        {
-                            continue;
-                        }
-                        for member in typed.ast.items.conformance_members(conformance.members) {
-                            let (ConformanceMember::Machine(machine)
-                            | ConformanceMember::TraitDefault { machine, .. }
-                            | ConformanceMember::Synthesized(machine)) = member
-                            else {
-                                continue;
-                            };
-                            if machine.name.as_str(&typed.ast) == method_name {
-                                collect_machine_const_override_layouts(
-                                    machine,
-                                    &const_args,
-                                    demanded,
-                                );
-                            }
-                        }
-                    }
-                }
-            } else {
-                // Direct call to a generic machine or conformance member.
-                for &item_handle in typed.ast.root_item_handles() {
-                    match typed.ast.root_item(item_handle) {
-                        Item::Machine(machine)
-                            if typed
-                                .resolved
-                                .item_symbol(&typed.dense_index, item_handle)
-                                .map(|sym| sym.raw())
-                                == Some(callee_sym_raw) =>
-                        {
+                    let Some(LayoutDeclaration::Conformance(conformance)) =
+                        index.declaration(conf_raw)
+                    else {
+                        continue;
+                    };
+                    for machine in typed
+                        .ast
+                        .items
+                        .conformance_members(conformance.members)
+                        .iter()
+                        .filter_map(member_machine)
+                    {
+                        if machine.name.as_str(&typed.ast) == method_name {
                             collect_machine_const_override_layouts(machine, &const_args, demanded);
-                            break;
                         }
-                        Item::Conformance(conformance) => {
-                            let Some(conf_sym) = typed
-                                .resolved
-                                .item_symbol(&typed.dense_index, item_handle)
-                                .map(|sym| sym.raw())
-                            else {
-                                continue;
-                            };
-                            for (ordinal, member) in typed
-                                .ast
-                                .items
-                                .conformance_members(conformance.members)
-                                .iter()
-                                .enumerate()
-                            {
-                                if typed
-                                    .resolved
-                                    .conformance_member_symbol(conf_sym, ordinal)
-                                    .map(|sym| sym.raw())
-                                    == Some(callee_sym_raw)
-                                    && let ConformanceMember::Machine(machine)
-                                    | ConformanceMember::TraitDefault { machine, .. }
-                                    | ConformanceMember::Synthesized(machine) = member
-                                {
-                                    collect_machine_const_override_layouts(
-                                        machine,
-                                        &const_args,
-                                        demanded,
-                                    );
-                                    break;
-                                }
-                            }
-                        }
-                        Item::Use(_)
-                        | Item::Measure(_)
-                        | Item::Package(_)
-                        | Item::Data(_)
-                        | Item::TypeAlias(_)
-                        | Item::Const(_)
-                        | Item::Trait(_)
-                        | Item::Domain(_)
-                        | Item::Capability(_)
-                        | Item::Machine(_) => {}
                     }
                 }
+            } else if let Some(LayoutDeclaration::Machine(machine)) =
+                index.declaration(callee_sym_raw)
+            {
+                collect_machine_const_override_layouts(machine, &const_args, demanded);
             }
         };
 
@@ -433,8 +448,8 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     // and alternate-target provider defaults still contribute their full layout demand.
     let visit_machine_ast =
         |machine: &Machine,
-         visited_syms: &mut Vec<u32>,
-         sym_queue: &mut Vec<u32>,
+         visited_syms: &mut [bool],
+         sym_queue: &mut Vec<usize>,
          visited_specs: &mut [bool],
          spec_worklist: &mut Vec<SpecId>,
          visited_types: &mut [bool],
@@ -728,144 +743,82 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     }
 
     while !spec_worklist.is_empty() || !symbol_worklist.is_empty() {
-        while let Some(symbol_raw) = symbol_worklist.pop() {
-            for &item_handle in typed.ast.root_item_handles() {
-                match typed.ast.root_item(item_handle) {
-                    Item::Machine(machine)
-                        if typed
-                            .resolved
-                            .item_symbol(&typed.dense_index, item_handle)
-                            .map(|sym| sym.raw())
-                            == Some(symbol_raw) =>
+        while let Some(slot) = symbol_worklist.pop() {
+            let (symbol_raw, declaration) = index.declarations[slot];
+            match declaration {
+                LayoutDeclaration::Machine(machine) => {
+                    visit_machine_ast(
+                        machine,
+                        &mut visited_symbols,
+                        &mut symbol_worklist,
+                        &mut visited_specs,
+                        &mut spec_worklist,
+                        &mut visited_types,
+                        &mut type_worklist,
+                        &mut demanded,
+                    );
+                }
+                LayoutDeclaration::Conformance(conformance) => {
+                    for (ordinal, member) in typed
+                        .ast
+                        .items
+                        .conformance_members(conformance.members)
+                        .iter()
+                        .enumerate()
                     {
-                        visit_machine_ast(
-                            machine,
-                            &mut visited_symbols,
-                            &mut symbol_worklist,
-                            &mut visited_specs,
-                            &mut spec_worklist,
-                            &mut visited_types,
-                            &mut type_worklist,
-                            &mut demanded,
-                        );
-                        break;
-                    }
-                    Item::Conformance(conformance) => {
-                        let Some(conf_sym) = typed
+                        if let Some(member_symbol) = typed
                             .resolved
-                            .item_symbol(&typed.dense_index, item_handle)
-                            .map(|sym| sym.raw())
-                        else {
-                            continue;
-                        };
-                        if conf_sym == symbol_raw {
-                            for (ordinal, member) in typed
-                                .ast
-                                .items
-                                .conformance_members(conformance.members)
-                                .iter()
-                                .enumerate()
-                            {
-                                if let ConformanceMember::Machine(machine)
-                                | ConformanceMember::TraitDefault { machine, .. }
-                                | ConformanceMember::Synthesized(machine) = member
-                                {
-                                    visit_machine_ast(
-                                        machine,
-                                        &mut visited_symbols,
-                                        &mut symbol_worklist,
-                                        &mut visited_specs,
-                                        &mut spec_worklist,
-                                        &mut visited_types,
-                                        &mut type_worklist,
-                                        &mut demanded,
-                                    );
-                                }
-                                if let Some(member_sym) =
-                                    typed.resolved.conformance_member_symbol(conf_sym, ordinal)
-                                {
-                                    enqueue_symbol(
-                                        member_sym.raw(),
-                                        &mut visited_symbols,
-                                        &mut symbol_worklist,
-                                        &mut visited_specs,
-                                        &mut spec_worklist,
-                                    );
-                                }
-                            }
-                            break;
-                        }
-                        for (ordinal, member) in typed
-                            .ast
-                            .items
-                            .conformance_members(conformance.members)
-                            .iter()
-                            .enumerate()
-                        {
-                            if typed
-                                .resolved
-                                .conformance_member_symbol(conf_sym, ordinal)
-                                .map(|sym| sym.raw())
-                                == Some(symbol_raw)
-                                && let ConformanceMember::Machine(machine)
-                                | ConformanceMember::TraitDefault { machine, .. }
-                                | ConformanceMember::Synthesized(machine) = member
-                            {
-                                visit_machine_ast(
-                                    machine,
-                                    &mut visited_symbols,
-                                    &mut symbol_worklist,
-                                    &mut visited_specs,
-                                    &mut spec_worklist,
-                                    &mut visited_types,
-                                    &mut type_worklist,
-                                    &mut demanded,
-                                );
-                                break;
-                            }
-                        }
-                    }
-                    Item::Const(const_def)
-                        if typed
-                            .resolved
-                            .item_symbol(&typed.dense_index, item_handle)
-                            .map(|sym| sym.raw())
-                            == Some(symbol_raw) =>
-                    {
-                        if const_def.type_reference.is_valid()
-                            && let Some(slot) = typed
-                                .dense_index
-                                .type_reference_slot(const_def.type_reference)
-                            && let Some(ty) = typed.typed.type_reference_type(slot)
-                        {
-                            enqueue_type(ty, &mut visited_types, &mut type_worklist);
-                        }
-                        let init = const_def.value();
-                        if init.is_valid()
-                            && let Some(init_sym) =
-                                typed.resolved.expression_symbol(&typed.dense_index, init)
+                            .conformance_member_symbol(symbol_raw, ordinal)
                         {
                             enqueue_symbol(
-                                init_sym.raw(),
+                                member_symbol.raw(),
                                 &mut visited_symbols,
                                 &mut symbol_worklist,
                                 &mut visited_specs,
                                 &mut spec_worklist,
                             );
+                        } else if let Some(machine) = member_machine(member) {
+                            // An unbound member has no worklist key. Walk its body here.
+                            visit_machine_ast(
+                                machine,
+                                &mut visited_symbols,
+                                &mut symbol_worklist,
+                                &mut visited_specs,
+                                &mut spec_worklist,
+                                &mut visited_types,
+                                &mut type_worklist,
+                                &mut demanded,
+                            );
                         }
-                        break;
                     }
-                    Item::Use(_)
-                    | Item::Measure(_)
-                    | Item::Package(_)
-                    | Item::Data(_)
-                    | Item::TypeAlias(_)
-                    | Item::Trait(_)
-                    | Item::Domain(_)
-                    | Item::Capability(_)
-                    | Item::Machine(_)
-                    | Item::Const(_) => {}
                 }
+                LayoutDeclaration::Constant(const_def) => {
+                    if const_def.type_reference.is_valid()
+                        && let Some(slot) = typed
+                            .dense_index
+                            .type_reference_slot(const_def.type_reference)
+                        && let Some(ty) = typed.typed.type_reference_type(slot)
+                    {
+                        enqueue_type(ty, &mut visited_types, &mut type_worklist);
+                    }
+                    let init = const_def.value();
+                    if init.is_valid()
+                        && let Some(init_sym) =
+                            typed.resolved.expression_symbol(&typed.dense_index, init)
+                    {
+                        enqueue_symbol(
+                            init_sym.raw(),
+                            &mut visited_symbols,
+                            &mut symbol_worklist,
+                            &mut visited_specs,
+                            &mut spec_worklist,
+                        );
+                    }
+                }
+                LayoutDeclaration::Data(_)
+                | LayoutDeclaration::Alias(_)
+                | LayoutDeclaration::Trait(_)
+                | LayoutDeclaration::Method { .. } => {}
             }
         }
 
@@ -989,27 +942,30 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     }
 
     let enqueue_data_members = |data_sym: u32,
-                                visited_data: &mut Vec<u32>,
+                                visited_data: &mut [bool],
                                 visited_types: &mut [bool],
                                 type_worklist: &mut Vec<TypeId>| {
-        if visited_data.contains(&data_sym) {
+        let Some(slot) = index.slot(data_sym) else {
+            return;
+        };
+        if visited_data[slot] {
             return;
         }
-        visited_data.push(data_sym);
-        for &item_handle in typed.ast.root_item_handles() {
-            if typed
-                .resolved
-                .item_symbol(&typed.dense_index, item_handle)
-                .map(|sym| sym.raw())
-                != Some(data_sym)
-            {
-                continue;
-            }
-            match typed.ast.root_item(item_handle) {
-                Item::Data(data) => {
-                    for member in typed.ast.items.data_members(data.members) {
-                        match member {
-                            DataMember::Field(field) => {
+        visited_data[slot] = true;
+        match index.declarations[slot].1 {
+            LayoutDeclaration::Data(data) => {
+                for member in typed.ast.items.data_members(data.members) {
+                    match member {
+                        DataMember::Field(field) => {
+                            if let Some(slot) =
+                                typed.dense_index.type_reference_slot(field.type_reference)
+                                && let Some(field_ty) = typed.typed.type_reference_type(slot)
+                            {
+                                enqueue_type(field_ty, visited_types, type_worklist);
+                            }
+                        }
+                        DataMember::Variant(variant) => {
+                            for field in typed.ast.items.data_payload_fields(variant.payload) {
                                 if let Some(slot) =
                                     typed.dense_index.type_reference_slot(field.type_reference)
                                     && let Some(field_ty) = typed.typed.type_reference_type(slot)
@@ -1017,39 +973,23 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                                     enqueue_type(field_ty, visited_types, type_worklist);
                                 }
                             }
-                            DataMember::Variant(variant) => {
-                                for field in typed.ast.items.data_payload_fields(variant.payload) {
-                                    if let Some(slot) =
-                                        typed.dense_index.type_reference_slot(field.type_reference)
-                                        && let Some(field_ty) =
-                                            typed.typed.type_reference_type(slot)
-                                    {
-                                        enqueue_type(field_ty, visited_types, type_worklist);
-                                    }
-                                }
-                            }
-                            DataMember::Retired(_) => {}
                         }
+                        DataMember::Retired(_) => {}
                     }
                 }
-                Item::TypeAlias(alias) => {
-                    if let Some(slot) = typed.dense_index.type_reference_slot(alias.expansion)
-                        && let Some(target_ty) = typed.typed.type_reference_type(slot)
-                    {
-                        enqueue_type(target_ty, visited_types, type_worklist);
-                    }
-                }
-                Item::Use(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Machine(_)
-                | Item::Const(_)
-                | Item::Trait(_)
-                | Item::Conformance(_)
-                | Item::Domain(_)
-                | Item::Capability(_) => {}
             }
-            break;
+            LayoutDeclaration::Alias(alias) => {
+                if let Some(slot) = typed.dense_index.type_reference_slot(alias.expansion)
+                    && let Some(target_ty) = typed.typed.type_reference_type(slot)
+                {
+                    enqueue_type(target_ty, visited_types, type_worklist);
+                }
+            }
+            LayoutDeclaration::Conformance(_)
+            | LayoutDeclaration::Machine(_)
+            | LayoutDeclaration::Constant(_)
+            | LayoutDeclaration::Trait(_)
+            | LayoutDeclaration::Method { .. } => {}
         }
     };
 
@@ -1118,4 +1058,106 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     }
 
     demanded
+}
+
+#[test]
+fn exported_layout_demand_with_many_boundary_methods_and_repeated_calls() {
+    use std::fmt::Write;
+    use std::sync::Arc;
+
+    // A shared library can expose a small reachable body amid thousands of
+    // boundary methods. Looking up every local by scanning all signatures and
+    // then all boundary bindings makes this case cubic as the input grows.
+    let mut source = String::from("public boundary trait Service {\n");
+    for ordinal in 0..2048 {
+        writeln!(source, "machine method{ordinal}() reaches none;").unwrap();
+    }
+    source.push_str(
+        "}
+        data Storage<Value, Policy> { value: Value; }
+        data Policy {}
+        machine consume(value: u32) { mutable slot: Storage<u32, Policy>; }
+        machine unrelated() { mutable slot: Storage<u64, Policy>; }
+        public machine exported(value: u32) {\n",
+    );
+    source.push_str(&"consume(value);\n".repeat(4096));
+    source.push('}');
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let file = sources.add_with_metadata(
+        "export.omg".into(),
+        source,
+        ".".into(),
+        None,
+        source_admission::SourceOrigin::User,
+    );
+    let mut syntax = syntax_trees::SyntaxTrees::new(file.source_id);
+    let mut scratch = tokens::TokenScratch::default();
+    let tokens = source_lexer::lex_unit_reusing(&file.source, &mut scratch).unwrap();
+    source_parser::parse_with_shared_source(
+        &mut syntax,
+        file.source_id,
+        Arc::from(file.source.as_ref()),
+        &tokens,
+    )
+    .unwrap();
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+        syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+    );
+    assert!(resolved.is_ok());
+    let mut typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+    assert!(typed.is_ok());
+    let symbol = |name: &str| {
+        typed
+            .ast
+            .root_item_handles()
+            .iter()
+            .find_map(|&handle| {
+                let identifier = match typed.ast.root_item(handle) {
+                    Item::Data(data) => &data.name,
+                    Item::Machine(machine) => &machine.name,
+                    _ => return None,
+                };
+                (identifier.as_str(&typed.ast) == name).then(|| {
+                    typed
+                        .resolved
+                        .item_symbol(&typed.dense_index, handle)
+                        .unwrap()
+                })
+            })
+            .unwrap()
+    };
+    let exported = symbol("exported");
+    let unrelated = symbol("unrelated");
+    let storage = symbol("Storage");
+    typed.resolved.layout_storage_symbols.push(storage);
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+    );
+    let demand = |root| {
+        collect_demanded_layout_storage_types_for_scope(
+            &typed,
+            &prepared,
+            None,
+            &[root],
+            &[],
+            &[],
+            Some("windows_x86_64"),
+        )
+    };
+    // Bound only the walk. Parsing, typing and preparation have separate costs.
+    let start = std::time::Instant::now();
+    let reachable = demand(exported.raw());
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "repeated calls took {elapsed:?} to resolve layout demand"
+    );
+    let other = demand(unrelated.raw());
+    assert_eq!(reachable.len(), 1);
+    assert_eq!(other.len(), 1);
+    assert_ne!(reachable[0].layout_type_id, other[0].layout_type_id);
 }
