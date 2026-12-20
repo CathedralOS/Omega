@@ -351,6 +351,8 @@ machine OmegaScalarCompiler::statement_arm_place_u64_below_max(
             OmegaGuardGoal::U64BelowMax(state_index, before, expression, low))
         OmegaCheckedValueKind::SliceRead -> self.statement_arm_indexed_goal(state_index, before, expression,
             OmegaGuardGoal::U64BelowMax(state_index, before, expression, low))
+        OmegaCheckedValueKind::ProjectedRead -> self.statement_arm_indexed_goal(state_index, before, expression,
+            OmegaGuardGoal::U64BelowMax(state_index, before, expression, low))
         _ -> 0
     }
     machine place_check() {

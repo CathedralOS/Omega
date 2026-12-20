@@ -1732,7 +1732,14 @@ machine OmegaScalarCompiler::statement_arm_indexed_goal(
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::IndexedRead -> plan_check(self.index_plans[expression])
         OmegaCheckedValueKind::SliceRead -> slice_check(self.value_payloads[expression], self.parser.expressions[expression])
+        OmegaCheckedValueKind::ProjectedRead -> proj_check(self.parser.expressions[expression])
         _ -> 0
+    }
+    machine proj_check(syntax: OmegaExpressionSyntax) {
+        transition syntax.kind {
+            OmegaExpressionKind::Projection -> self.statement_arm_indexed_goal(state, before, syntax.payload0, goal)
+            _ -> 0
+        }
     }
     machine plan_check(plan: OmegaIndexPlan) {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
