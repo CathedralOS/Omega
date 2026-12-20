@@ -392,7 +392,12 @@ impl Analysis<'_> {
                 .closed_descriptors(machine.id, call.callee, call.contract)
                 .or_else(|| {
                     // Interrupt registrations introduce roots outside the entry call graph.
-                    if !self.module.interfaces.installed_interrupt_registrations.is_empty() {
+                    if !self
+                        .module
+                        .interfaces
+                        .installed_interrupt_registrations
+                        .is_empty()
+                    {
                         return None;
                     }
                     let summary = reachable.as_ref()?;
