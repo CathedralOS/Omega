@@ -1,6 +1,6 @@
 // Unit tests for `IntegerOrderDiscreteness` over compact, open mathematical, and >128-bit wide carriers.
 
-use super::{IntegerValue, Proposition, ScalarTerm, adjacent};
+use super::{IntegerValue, Proposition, ScalarTerm, adjacent, is_adjacent};
 use crate::proof::semantic_axiom_proof;
 use crate::{
     MathematicalCoreDecision, ProofNode, ProofRule, accept_proof_evidence, check_proof_evidence,
@@ -107,7 +107,7 @@ fn the_open_mathematical_form_reaches_the_core_and_rejects_a_wrong_endpoint() {
 
 #[test]
 fn adjacency_never_wraps_at_carrier_or_host_limits() {
-    for bits in [8, 128, 257] {
+    for bits in [8, 32, 64, 128, 257] {
         for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
             let integer_type = IntegerType::new(sign, bits).unwrap();
             let minimum =
@@ -118,12 +118,22 @@ fn adjacency_never_wraps_at_carrier_or_host_limits() {
                     .unwrap();
             assert!(adjacent(&minimum, false).is_none());
             assert!(adjacent(&maximum, true).is_none());
-            assert!(adjacent(&minimum, true).is_some());
-            assert!(adjacent(&maximum, false).is_some());
+            let above_minimum = adjacent(&minimum, true).unwrap();
+            let below_maximum = adjacent(&maximum, false).unwrap();
+            assert!(is_adjacent(&minimum, &above_minimum, true));
+            assert!(is_adjacent(&above_minimum, &minimum, false));
+            assert!(is_adjacent(&maximum, &below_maximum, false));
+            assert!(is_adjacent(&below_maximum, &maximum, true));
+            assert!(!is_adjacent(&minimum, &maximum, false));
+            assert!(!is_adjacent(&maximum, &minimum, true));
         }
     }
     let address =
         ScalarTerm::integer(IntegerType::address(64).unwrap(), IntegerValue::Unsigned(1)).unwrap();
+    let zero =
+        ScalarTerm::integer(IntegerType::address(64).unwrap(), IntegerValue::Unsigned(0)).unwrap();
+    assert!(!is_adjacent(&zero, &address, true));
+    assert!(!is_adjacent(&address, &zero, false));
     assert!(adjacent(&address, false).is_none());
     assert!(adjacent(&address, true).is_none());
 }

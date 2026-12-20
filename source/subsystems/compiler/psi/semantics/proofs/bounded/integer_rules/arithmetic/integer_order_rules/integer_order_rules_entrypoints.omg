@@ -2,10 +2,10 @@ use discreteness_and_power_of_two.omg as dp;
 use transitivity_and_substitution.omg as ts;
 
 public machine terms_equal(
-    a: |dp|::OrderTerm,
-    b: |dp|::OrderTerm
+    first: |dp|::OrderTerm,
+    second: |dp|::OrderTerm
 ) -> bool {
-    |dp|::terms_equal(a, b)
+    |dp|::terms_equal(first, second)
 }
 
 public machine check_order_discreteness(
