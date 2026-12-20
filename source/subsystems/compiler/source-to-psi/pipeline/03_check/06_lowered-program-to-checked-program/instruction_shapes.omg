@@ -183,6 +183,12 @@ machine valid_record_projection(
                                         typed.sym_types[id - 1] != field.type_id -> false,
                                         _ -> {
                                             let expected: u32 = |tside|::applied_field_type(typed, ty, field.symbol);
+                                            // Stage 05 uses the unwrapped integer carrier for SSA reads and
+                                            // writes of policy-integer fields (see lower_syntax.omg:runtime_carrier).
+                                            let carrier_expected: u32 = match |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_POLICY_INTEGER {
+                                                true -> |tside|::type_data_a(@typed.pool, expected),
+                                                false -> expected
+                                            };
                                             let recv_ty: u32 = program.insts[receiver - 1].type_id;
                                             let borrowed_read: bool = inst.op == |lpir|::OP_FIELD_READ && |tside|::type_kind(@typed.pool, recv_ty) == |tside|::TY_KIND_REFERENCE
                                                 && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_REFERENCE && (|tside|::type_data_b(
@@ -191,8 +197,13 @@ machine valid_record_projection(
                                             ) == |tside|::REF_ACCESS_SHARED || |tside|::type_data_b(@typed.pool, inst.type_id) == |tside|::type_data_b(
                                                 @typed.pool,
                                                 recv_ty
-                                            )) && |tside|::types_compatible(@typed.pool, expected, |tside|::type_data_a(@typed.pool, inst.type_id));
-                                            |tside|::types_compatible(@typed.pool, expected, inst.type_id) || borrowed_read
+                                            )) && (|tside|::types_compatible(@typed.pool, expected, |tside|::type_data_a(@typed.pool, inst.type_id))
+                                                || |tside|::types_compatible(@typed.pool, carrier_expected, |tside|::type_data_a(@typed.pool, inst.type_id)));
+                                            |tside|::types_compatible(@typed.pool, expected, inst.type_id) || |tside|::types_compatible(
+                                                @typed.pool,
+                                                carrier_expected,
+                                                inst.type_id
+                                            ) || borrowed_read
                                         }
                                     }
                                 }
