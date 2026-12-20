@@ -406,7 +406,7 @@ machine git_batch_output_limit_slice_loop(
                     transition (carries_blob(entry.kind)) {
                         false -> git_batch_output_limit_slice_loop(entries, idx + 1u64, count, max_bytes, payload_bytes, output_bytes),
                         true -> {
-                            transition (entry.oid_len == 0u64 || entry.oid_len > 64u64) {
+                            transition (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len])) {
                                 true -> BatchLimitResult { err: ERR_INVALID_OID, output_bytes: 0u64 },
                                 false -> {
                                     transition (entry.size > max_bytes || payload_bytes > max_bytes - entry.size) {
@@ -476,7 +476,7 @@ machine validate_request_entries_slice_loop(
             transition (!is_valid_entry_kind(entry.kind)) {
                 true -> ERR_HEADER_MISMATCH,
                 false -> {
-                    transition (carries_blob(entry.kind) && (entry.oid_len == 0u64 || entry.oid_len > 64u64)) {
+                    transition (carries_blob(entry.kind) && (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len]))) {
                         true -> ERR_INVALID_OID,
                         false -> validate_request_entries_slice_loop(entries, idx + 1u64, count)
                     }
@@ -506,7 +506,7 @@ machine sum_request_capacity_slice_loop(
             transition (carries_blob(entry.kind)) {
                 false -> sum_request_capacity_slice_loop(entries, idx + 1u64, count, acc),
                 true -> {
-                    transition (entry.oid_len == 0u64 || entry.oid_len > 64u64) {
+                    transition (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len])) {
                         true -> RequestCapResult { ok: false, capacity: 0u64 },
                         false -> {
                             let step: u64 = entry.oid_len + 1u64;
@@ -774,8 +774,8 @@ public machine matches_blob_header_slice(
     size: u64
 ) -> bool {
     let dec: Decimal20 = format_decimal_u64(size);
-    transition (start > header_end || header_end >= buf.length || oid.length == 0u64 || oid.length > 64u64 || dec.start > 20u64 || dec.len == 0u64
-            || dec.len > 20u64 || dec.len > 20u64 - dec.start) {
+    transition (start > header_end || header_end >= buf.length || oid.length == 0u64 || oid.length > 64u64 || !validate_requested_oid_slice(oid)
+            || dec.start > 20u64 || dec.len == 0u64 || dec.len > 20u64 || dec.len > 20u64 - dec.start) {
         true -> false,
         false -> {
             let hdr: @[u8] = @buf[start..header_end];
@@ -860,10 +860,10 @@ machine validate_git_batch_slice_loop(
                                 skipped_arc_alloc: false
                             },
                         false -> {
-                            transition (entry.oid_len == 0u64 || entry.oid_len > 64u64) {
+                            transition (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len])) {
                                 true ->
                                     BatchAssignResult {
-                                        err: ERR_HEADER_MISMATCH,
+                                        err: ERR_INVALID_OID,
                                         blob_entries: blob_entries,
                                         header_heap_allocs: 0u64,
                                         skipped_arc_alloc: false

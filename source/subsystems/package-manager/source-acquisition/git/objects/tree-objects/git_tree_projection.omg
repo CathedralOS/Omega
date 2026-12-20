@@ -133,37 +133,48 @@ machine project_slice_loop(
                                 false -> {
                                     transition (prefix.len <= entry.path.len && entry.path.len <= 32u64) {
                                         true -> {
-                                            let depth: u64 = |gp|::count_slashes_slice(@entry.path.bytes[prefix.len..entry.path.len]);
-                                            transition (depth > max_depth) {
+                                            transition (|gp|::has_dot_gitmodules_component_slice(@entry.path.bytes[0u64..entry.path.len])) {
                                                 true ->
                                                     ProjectionResult {
-                                                        err: |gp|::ERR_TOO_DEEP,
+                                                        err: |gp|::ERR_SUBMODULE_UNSUPPORTED,
                                                         projected_count: projected,
                                                         entries_scanned: scanned + 1u64,
                                                         first_projected_depth: first_depth
                                                     },
                                                 false -> {
-                                                    transition (projected + 1u64 > max_entries) {
+                                                    let depth: u64 = |gp|::count_slashes_slice(@entry.path.bytes[prefix.len..entry.path.len]);
+                                                    transition (depth > max_depth) {
                                                         true ->
                                                             ProjectionResult {
-                                                                err: |gp|::ERR_TOO_MANY_FILES,
+                                                                err: |gp|::ERR_TOO_DEEP,
                                                                 projected_count: projected,
                                                                 entries_scanned: scanned + 1u64,
                                                                 first_projected_depth: first_depth
                                                             },
                                                         false -> {
-                                                            let next_first_depth: u64 = pick_first_depth(projected, first_depth, depth);
-                                                            project_slice_loop(
-                                                                entries,
-                                                                idx + 1u64,
-                                                                total_len,
-                                                                prefix,
-                                                                max_entries,
-                                                                max_depth,
-                                                                projected + 1u64,
-                                                                scanned + 1u64,
-                                                                next_first_depth
-                                                            )
+                                                            transition (projected + 1u64 > max_entries) {
+                                                                true ->
+                                                                    ProjectionResult {
+                                                                        err: |gp|::ERR_TOO_MANY_FILES,
+                                                                        projected_count: projected,
+                                                                        entries_scanned: scanned + 1u64,
+                                                                        first_projected_depth: first_depth
+                                                                    },
+                                                                false -> {
+                                                                    let next_first_depth: u64 = pick_first_depth(projected, first_depth, depth);
+                                                                    project_slice_loop(
+                                                                        entries,
+                                                                        idx + 1u64,
+                                                                        total_len,
+                                                                        prefix,
+                                                                        max_entries,
+                                                                        max_depth,
+                                                                        projected + 1u64,
+                                                                        scanned + 1u64,
+                                                                        next_first_depth
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -463,7 +474,7 @@ machine project_span_slice_loop(
                                         first_projected_depth: first_depth
                                     },
                                 false -> {
-                                    transition (entry.kind == |gp|::KIND_GITLINK) {
+                                    transition (entry.kind == |gp|::KIND_GITLINK || |gp|::has_dot_gitmodules_component_slice(entry_path)) {
                                         true ->
                                             ProjectionResult {
                                                 err: |gp|::ERR_SUBMODULE_UNSUPPORTED,

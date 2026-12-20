@@ -299,22 +299,17 @@ public machine is_reserved_windows_device_stem(
 public machine validate_portable_git_component_slice(
     bytes: @[u8]
 ) -> u64 {
-    transition (has_forbidden_byte_slice_loop(bytes, 0u64)) {
+    transition (bytes.length == 0u64 || has_forbidden_byte_slice_loop(bytes, 0u64)) {
         true -> COMP_ERR_FORBIDDEN_CHAR,
         false -> {
-            transition (bytes.length > 0u64) {
-                false -> COMP_OK,
-                true -> {
-                    let last: u8 = bytes[bytes.length - 1u64];
-                    transition (last == 46u8 || last == 32u8) {
-                        true -> COMP_ERR_TRAILING_DOT_OR_SPACE,
-                        false -> {
-                            let slen: u64 = stem_len_slice_loop(bytes, 0u64);
-                            transition (is_reserved_windows_device_stem_slice(@bytes[0u64..slen])) {
-                                true -> COMP_ERR_RESERVED_DEVICE,
-                                false -> COMP_OK
-                            }
-                        }
+            let last: u8 = bytes[bytes.length - 1u64];
+            transition (last == 46u8 || last == 32u8) {
+                true -> COMP_ERR_TRAILING_DOT_OR_SPACE,
+                false -> {
+                    let slen: u64 = stem_len_slice_loop(bytes, 0u64);
+                    transition (is_reserved_windows_device_stem_slice(@bytes[0u64..slen])) {
+                        true -> COMP_ERR_RESERVED_DEVICE,
+                        false -> COMP_OK
                     }
                 }
             }
@@ -633,16 +628,17 @@ machine insert_bucket_slice_loop(
     entry_index: u64,
     start_slot: u64,
     probe: u64
-)
+) -> bool
     requires buckets.length > 0u64 && start_slot < buckets.length && probe <= buckets.length
     terminates by buckets.length - probe {
     transition (probe >= buckets.length) {
-        true -> {},
+        true -> false,
         false -> {
             let slot: u64 = probe_slot_wrap(start_slot, probe, buckets.length);
             transition buckets[slot] == GIT_DIR_EMPTY_BUCKET {
                 true -> {
                     buckets[slot] = entry_index;
+                    true
                 },
                 false -> insert_bucket_slice_loop(buckets, entry_index, start_slot, probe + 1u64)
             }
@@ -708,7 +704,7 @@ machine flat_git_dir_slice_activate_loop(
             };
             entry_hashes[idx] = h;
             let start_slot: u64 = h % buckets.length;
-            insert_bucket_slice_loop(buckets, idx, start_slot, 0u64);
+            let _placed: bool = insert_bucket_slice_loop(buckets, idx, start_slot, 0u64);
             flat_git_dir_slice_activate_loop(name_pool, entries, entry_hashes, buckets, count, idx + 1u64)
         }
     }
@@ -855,13 +851,19 @@ public machine flat_git_dir_slice_push_unique(
                             let h: u64 = hash_git_entry_name_slice(entry_slice);
                             entries[count] = entry;
                             entry_hashes[count] = h;
-                            header.entry_count = next_count;
                             match header.index_active {
                                 true -> {
                                     let start_slot: u64 = h % buckets.length;
-                                    insert_bucket_slice_loop(buckets, count, start_slot, 0u64);
+                                    match insert_bucket_slice_loop(buckets, count, start_slot, 0u64) {
+                                        false -> false,
+                                        true -> {
+                                            header.entry_count = next_count;
+                                            true
+                                        }
+                                    }
                                 },
                                 false -> {
+                                    header.entry_count = next_count;
                                     match next_count > GIT_DIR_INDEX_THRESHOLD {
                                         true -> {
                                             clear_buckets_slice_loop(buckets, 0u64);
@@ -870,9 +872,9 @@ public machine flat_git_dir_slice_push_unique(
                                         },
                                         false -> {}
                                     };
+                                    true
                                 }
-                            };
-                            true
+                            }
                         }
                     }
                 }
@@ -911,7 +913,7 @@ machine flat_git_dir_activate_loop(
             let h: u64 = hash_git_entry_name(@existing_name, existing.name_length);
             dir.entry_hashes[idx] = h;
             let start_slot: u64 = h & GIT_DIR_BUCKET_MASK;
-            insert_bucket_slice_loop(@mutable dir.buckets[..], idx, start_slot, 0u64);
+            let _placed: bool = insert_bucket_slice_loop(@mutable dir.buckets[..], idx, start_slot, 0u64);
             flat_git_dir_activate_loop(dir, count, idx + 1u64)
         }
     }
@@ -1027,13 +1029,19 @@ public machine flat_git_dir_push_unique(
                     dir.entries[count] = entry;
                     dir.entry_hashes[count] = h;
                     let next_count: u64 = count + 1u64;
-                    dir.entry_count = next_count;
                     match dir.index_active {
                         true -> {
                             let start_slot: u64 = h & GIT_DIR_BUCKET_MASK;
-                            insert_bucket_slice_loop(@mutable dir.buckets[..], count, start_slot, 0u64);
+                            match insert_bucket_slice_loop(@mutable dir.buckets[..], count, start_slot, 0u64) {
+                                false -> false,
+                                true -> {
+                                    dir.entry_count = next_count;
+                                    true
+                                }
+                            }
                         },
                         false -> {
+                            dir.entry_count = next_count;
                             match next_count > GIT_DIR_INDEX_THRESHOLD {
                                 true -> {
                                     clear_buckets_slice_loop(@mutable dir.buckets[..], 0u64);
@@ -1042,9 +1050,9 @@ public machine flat_git_dir_push_unique(
                                 },
                                 false -> {}
                             };
+                            true
                         }
-                    };
-                    true
+                    }
                 }
             }
         }

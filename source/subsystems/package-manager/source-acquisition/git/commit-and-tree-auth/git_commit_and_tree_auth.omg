@@ -999,60 +999,68 @@ public machine resolve_parent_directory_in_slice_trusted(
     parent_key: u64
 ) -> SliceInsertOutcome
     ensures result.err != AUTH_OK || result.found_index < slots.length {
-    match header.len > slots.length {
+    match parent_key == 0u64 {
         true -> SliceInsertOutcome {
-                err: INSERT_ERR_CAPACITY_FULL,
+                err: INSERT_ERR_EMPTY_ENTRY,
                 header: header,
                 found_index: 0u64
             },
-        false -> {
-            let hit_last: bool = slice_last_matches(slots, header.len, parent_key);
-            match hit_last && header.len > 0u64 {
-                true -> {
-                    let last_idx: u64 = header.len - 1u64;
-                    let updated: DirectoryTableHeader = DirectoryTableHeader {
-                        len: header.len,
-                        fast_append_hits: header.fast_append_hits,
-                        fast_parent_hits: inc_counter(header.fast_parent_hits),
-                        binary_search_hits: header.binary_search_hits
-                    };
-                    match slots[last_idx].is_tree {
-                        true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: last_idx },
-                        false -> SliceInsertOutcome {
-                                err: INSERT_ERR_TRAVERSES_BLOB,
-                                header: updated,
-                                found_index: last_idx
-                            }
-                    }
-                },
+        false ->
+            match header.len > slots.length {
+                true -> SliceInsertOutcome {
+                        err: INSERT_ERR_CAPACITY_FULL,
+                        header: header,
+                        found_index: 0u64
+                    },
                 false -> {
-                    let pos: u64 = lower_bound_slice_loop(slots, parent_key, 0u64, header.len);
-                    let updated: DirectoryTableHeader = DirectoryTableHeader {
-                        len: header.len,
-                        fast_append_hits: header.fast_append_hits,
-                        fast_parent_hits: header.fast_parent_hits,
-                        binary_search_hits: inc_counter(header.binary_search_hits)
-                    };
-                    let found: bool = slot_matches_key_slice(slots, header.len, pos, parent_key);
-                    match found && pos < slots.length {
-                        false -> SliceInsertOutcome {
-                                err: INSERT_ERR_MISSING_PARENT_TREE,
-                                header: updated,
-                                found_index: 0u64
-                            },
-                        true ->
-                            match slots[pos].is_tree {
-                                true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos },
+                    let hit_last: bool = slice_last_matches(slots, header.len, parent_key);
+                    match hit_last && header.len > 0u64 {
+                        true -> {
+                            let last_idx: u64 = header.len - 1u64;
+                            let updated: DirectoryTableHeader = DirectoryTableHeader {
+                                len: header.len,
+                                fast_append_hits: header.fast_append_hits,
+                                fast_parent_hits: inc_counter(header.fast_parent_hits),
+                                binary_search_hits: header.binary_search_hits
+                            };
+                            match slots[last_idx].is_tree {
+                                true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: last_idx },
                                 false -> SliceInsertOutcome {
                                         err: INSERT_ERR_TRAVERSES_BLOB,
                                         header: updated,
-                                        found_index: pos
+                                        found_index: last_idx
                                     }
                             }
+                        },
+                        false -> {
+                            let pos: u64 = lower_bound_slice_loop(slots, parent_key, 0u64, header.len);
+                            let updated: DirectoryTableHeader = DirectoryTableHeader {
+                                len: header.len,
+                                fast_append_hits: header.fast_append_hits,
+                                fast_parent_hits: header.fast_parent_hits,
+                                binary_search_hits: inc_counter(header.binary_search_hits)
+                            };
+                            let found: bool = slot_matches_key_slice(slots, header.len, pos, parent_key);
+                            match found && pos < slots.length {
+                                false -> SliceInsertOutcome {
+                                        err: INSERT_ERR_MISSING_PARENT_TREE,
+                                        header: updated,
+                                        found_index: 0u64
+                                    },
+                                true ->
+                                    match slots[pos].is_tree {
+                                        true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos },
+                                        false -> SliceInsertOutcome {
+                                                err: INSERT_ERR_TRAVERSES_BLOB,
+                                                header: updated,
+                                                found_index: pos
+                                            }
+                                    }
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -1064,20 +1072,28 @@ public machine resolve_parent_directory_in_slice(
     parent_key: u64
 ) -> SliceInsertOutcome
     ensures result.err != AUTH_OK || result.found_index < slots.length {
-    match header.len > slots.length {
+    match parent_key == 0u64 {
         true -> SliceInsertOutcome {
-                err: INSERT_ERR_CAPACITY_FULL,
+                err: INSERT_ERR_EMPTY_ENTRY,
                 header: header,
                 found_index: 0u64
             },
         false ->
-            match !directory_slots_valid_sorted_slice(slots, header.len) {
+            match header.len > slots.length {
                 true -> SliceInsertOutcome {
-                        err: INSERT_ERR_MISSING_PARENT_TREE,
+                        err: INSERT_ERR_CAPACITY_FULL,
                         header: header,
                         found_index: 0u64
                     },
-                false -> resolve_parent_directory_in_slice_trusted(slots, header, parent_key)
+                false ->
+                    match !directory_slots_valid_sorted_slice(slots, header.len) {
+                        true -> SliceInsertOutcome {
+                                err: INSERT_ERR_MISSING_PARENT_TREE,
+                                header: header,
+                                found_index: 0u64
+                            },
+                        false -> resolve_parent_directory_in_slice_trusted(slots, header, parent_key)
+                    }
             }
     }
 }
