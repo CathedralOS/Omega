@@ -10,6 +10,8 @@ import ast
 import hashlib
 import json
 import os
+import re
+import stat
 from pathlib import Path, PurePosixPath
 import struct
 import subprocess
@@ -3956,12 +3958,98 @@ def product_role(role):
     return 0 if role == 3 else role
 
 
+def installed_library(snapshot, revision):
+    """Capture every directory and regular file once, including the catalog."""
+    rows = {}
+    if revision is not None:
+        listing = deployment_origins.git_object(snapshot, 'ls-tree', '-rtz', revision + ':source/library')
+        with deployment_origins.blob_reader(snapshot) as read:
+            for record in listing.rstrip(b'\0').split(b'\0'):
+                metadata, path = record.split(b'\t', 1)
+                mode, kind, oid = metadata.split()
+                if (mode, kind) == (b'040000', b'tree'):
+                    rows[path] = None
+                elif mode in (b'100644', b'100755') and kind == b'blob':
+                    rows[path] = (mode == b'100755', read(oid))
+                else:
+                    raise ValueError(f'unsupported installed library entry {path!r}')
+    else:
+        root = snapshot / 'source/library'
+        pending = [root]
+        while pending:
+            directory = pending.pop()
+            if not stat.S_ISDIR(directory.lstat().st_mode):
+                raise ValueError(f'expected installed library directory {directory}')
+            for entry in directory.iterdir():
+                path = entry.relative_to(root).as_posix().encode()
+                mode = entry.lstat().st_mode
+                if stat.S_ISDIR(mode):
+                    rows[path] = None
+                    pending.append(entry)
+                elif stat.S_ISREG(mode):
+                    rows[path] = (bool(mode & 0o111), entry.read_bytes())
+                else:
+                    raise ValueError(f'unsupported installed library entry {path!r}')
+    return rows
+
+
+def installed_catalog(library):
+    file = library.get(b'packages.tsv')
+    if file is None:
+        raise ValueError('missing installed package catalog')
+    catalog = {}
+    for line in file[1].splitlines():
+        name, _, path = line.partition(b'\t')
+        if (not re.fullmatch(rb'[a-z][a-z0-9]*(?:_[a-z0-9]+)*', name)
+                or not deployment_origins.canonical_path(path)
+                or name in catalog or path in catalog.values()):
+            raise ValueError(f'invalid or duplicate installed package catalog row {line!r}')
+        catalog[name] = path
+    return catalog
+
+
+def library_member(library, directory):
+    if directory not in library or library[directory] is not None:
+        raise ValueError(f'missing installed package directory {directory!r}')
+    prefix = directory + b'/'
+    return {path[len(prefix):]: file for path, file in library.items() if path.startswith(prefix)}
+
+
+def bundled_members(packages, library):
+    """Bind each supplied name to its exact catalog directory before projection."""
+    catalog = installed_catalog(library) if library is not None else {}
+    for index, (name, root, role) in enumerate(packages):
+        if role in (2, 3):
+            directory = catalog.get(name.encode())
+            if directory is None or root.encode() != b'source/library/' + directory:
+                raise ValueError(f'installed package catalog does not supply {name} at {root}')
+            yield index, directory, library_member(library, directory)
+
+
+def tree_identity(rows, blake3_digest):
+    """Match SourceIdentityHasher and toolchain_tree_identity on captured entries."""
+    data = bytearray(b'omega-source-tree-v4\0' + struct.pack('<Q', len(rows)))
+    for path, file in sorted(rows.items()):
+        data.extend(b'entry' + struct.pack('<Q', len(path)) + path)
+        if file is None:
+            data.extend(b'directory' + struct.pack('<H', 0o555))
+        else:
+            executable, contents = file
+            data.extend(b'file' + struct.pack('<BQ', executable, len(contents)))
+            data.extend(contents)
+    return blake3_digest(bytes(data))
+
+
 def alpha_request(packages, dependencies, sources, builds, *, build_dependencies=()):
+    return alpha_capture(packages, dependencies, sources, builds, build_dependencies, None)[0]
+
+
+def alpha_capture(packages, dependencies, sources, builds, build_dependencies, library):
     """Project the captured files into OCREQ, before closed-set arena encoding."""
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'conformance'))
     try:
-        from vectors import (OCREQ_SUBJECT_LIMIT, blake3_package_key, ocreq_multi_package_request)
+        from vectors import (OCREQ_SUBJECT_LIMIT, blake3_digest, blake3_package_key, ocreq_multi_package_request)
     finally:
         sys.path.pop(0)
 
@@ -3969,11 +4057,27 @@ def alpha_request(packages, dependencies, sources, builds, *, build_dependencies
             or len(sources) + len(builds) > 8192):
         raise ValueError('Alpha request inventory exceeds capacity')
     snapshots = [{} for _ in packages]
-    total = 0
+    source_bytes = sum(len(data) for _, _, data in sources)
+    source_count, build_count = len(sources), len(builds)
+    total = source_bytes + sum(len(data) for _, _, data in builds)
+    bundled = {}
+    for index, directory, rows in bundled_members(packages, library):
+        bundled[index] = directory
+        snapshots[index] = rows
+        for path, file in rows.items():
+            if file is None:
+                continue
+            total += len(file[1])
+            if path == b'build.omg':
+                build_count += 1
+            else:
+                source_count += 1
+                source_bytes += len(file[1])
+    if source_count + build_count > 8192 or total > OCREQ_SUBJECT_LIMIT:
+        raise ValueError('Alpha source content exceeds subject capacity')
     for owner, path, data in sources + builds:
-        total += len(data)
-        if total > OCREQ_SUBJECT_LIMIT:
-            raise ValueError('Alpha source content exceeds subject capacity')
+        if owner in bundled:
+            raise ValueError('bundled input supplied outside the installed library')
         relative = PurePosixPath(path)
         if relative.is_absolute() or '..' in relative.parts or not relative.name:
             raise ValueError('invalid Alpha snapshot path')
@@ -3986,20 +4090,24 @@ def alpha_request(packages, dependencies, sources, builds, *, build_dependencies
         key = relative.as_posix().encode()
         if key in rows:
             raise ValueError('duplicate Alpha snapshot path')
-        rows[key] = data
+        rows[key] = (False, data)
 
     # Bind the workspace and core to the captured bytes, independently of
     # checkout location. Build selection stays with the receiving compiler.
+    library_id = tree_identity(library, blake3_digest) if bundled else None
     identities = []
-    for rows in snapshots:
+    for index, rows in enumerate(snapshots):
+        if index in bundled:
+            identities.append(tree_identity(rows, blake3_digest))
+            continue
         state = hashlib.sha256()
         for path, data in sorted(rows.items()):
             state.update(struct.pack('<I', len(path)) + path)
-            state.update(b'D' if data is None else b'F' + hashlib.sha256(data).digest())
+            state.update(b'D' if data is None else b'F' + hashlib.sha256(data[1]).digest())
         identities.append(state.digest())
-    workspace = hashlib.sha256(b''.join(identities)).digest()
+    workspace = hashlib.sha256(b''.join(key for i, key in enumerate(identities) if i not in bundled)).digest()
     core, = [index for index, (_, _, role) in enumerate(packages) if role == 1]
-    default = hashlib.sha256(snapshots[core][b'defaults/build.omg']).digest()
+    default = hashlib.sha256(snapshots[core][b'defaults/build.omg'][1]).digest()
     # The closed set captures the implicit toolchain as a supplier. Its
     # snapshot still binds every owner above, but it is not a second root.
     # Preserve explicit edges and let the receiver check graph reachability.
@@ -4010,15 +4118,27 @@ def alpha_request(packages, dependencies, sources, builds, *, build_dependencies
     for index, (name, directory, _) in enumerate(packages):
         if index == core and implicit_core:
             continue
-        member = directory.encode()
-        lineage = b'\x03' + workspace + struct.pack('<I', len(member)) + member
+        tree = identities[index]
+        if index in bundled:
+            path = bundled[index]
+            lineage = b'\x05' + library_id + struct.pack('<I', len(path)) + path
+            # Bundled resolution carries content. The catalog directory is
+            # part of lineage, with no repository revision or navigation.
+            revision = member = b''
+            domain = b'omega-source-content-v1'
+            content = blake3_digest(struct.pack('<Q', len(domain)) + domain
+                                    + struct.pack('<Q', 64) + tree.hex().encode())
+        else:
+            member = directory.encode()
+            lineage = b'\x03' + workspace + struct.pack('<I', len(member)) + member
+            revision, content = workspace, tree
         rows = snapshots[index]
         package = dict(name=name.encode(), lineage_payload=lineage, member=member,
-                       revision=workspace, tree=identities[index], content=identities[index],
+                       revision=revision, tree=tree, content=content,
                        core=identities[core], default=default, build=1 if b'build.omg' in rows else 2,
                        role=2 if index == 0 else 1,
-                       snapshots=[(1, path, None) if data is None else (2, path, (0, data))
-                                  for path, data in sorted(rows.items())])
+                       snapshots=[(1 if file is None else 2, path, file)
+                                  for path, file in sorted(rows.items())])
         ordered.append((blake3_package_key(name.encode(), lineage), index, package))
     ordered.sort()
     indices = {original: index for index, (_, original, _) in enumerate(ordered)}
@@ -4028,7 +4148,9 @@ def alpha_request(packages, dependencies, sources, builds, *, build_dependencies
              for scope, rows in scopes for owner, target, alias in rows]
     edges.sort(key=lambda row: (row[0], row[2], row[1]))
     wire, _ = ocreq_multi_package_request([package for _, _, package in ordered], edges, indices[0])
-    return wire
+    return wire, {'contract': 'OCREQ V1 Alpha capture', 'input_sha256': digest(wire),
+                  'input_bytes': len(wire), 'source_bytes': source_bytes,
+                  'source_count': source_count, 'build_count': build_count}
 
 
 def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, target='hosted', ocreq=False):
@@ -4045,11 +4167,23 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, ta
     sources = []
     declarations = []
     build_sources = []
+    library = None
+    if ocreq and any(role in (2, 3) for _, _, role in package_specs):
+        library = installed_library(snapshot, revision)
     for package, (_, directory, role) in enumerate(package_specs):
+        if ocreq and role in (2, 3):
+            continue
         root = PurePosixPath(directory)
         extra = imports.get(directory.encode('ascii'), ())
-        files = (working_sources(snapshot, root, extra) if revision is None else
-                 committed_sources(snapshot, revision, root, extra))
+        if library is not None and role == 1:
+            # Pin the implicit core from the same read as the installed packages.
+            core = library_member(library, root.relative_to('source/library').as_posix().encode())
+            files = ((PurePosixPath(path.decode()), file[1]) for path, file in core.items()
+                     if file is not None and path.endswith(b'.omg'))
+        elif revision is None:
+            files = working_sources(snapshot, root, extra)
+        else:
+            files = committed_sources(snapshot, revision, root, extra)
         build_inputs = {PurePosixPath('build.omg')}
         if package == 0:
             # The outer Build selects this authored interpreted Build entry.
@@ -4068,11 +4202,8 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, ta
     if ocreq:
         relative_sources = [(owner, PurePosixPath(path).relative_to(package_specs[owner][1]).as_posix(), data)
                             for owner, path, data in sources]
-        wire = alpha_request(package_specs, dependency_edges, relative_sources, build_sources,
-                             build_dependencies=build_edges)
-        return wire, {'contract': 'OCREQ V1 Alpha capture', 'input_sha256': digest(wire),
-                      'input_bytes': len(wire), 'source_bytes': sum(len(data) for _, _, data in sources),
-                      'source_count': len(sources), 'build_count': len(build_sources)}
+        return alpha_capture(package_specs, dependency_edges, relative_sources, build_sources,
+                             build_edges, library)
     paths = [path for _, path, _ in sources]
     # The two entry_start machines belong to different files. Older snapshots
     # have only main.omg. The executed Build still has to confirm the binding.

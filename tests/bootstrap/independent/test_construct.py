@@ -275,6 +275,53 @@ class ConstructionInputTests(unittest.TestCase):
         rows = [struct.pack('<III6sI', root, scope, 6, b'system', 1 - root) for scope in (1, 2)]
         self.assertTrue(request[16:end - 8].endswith(struct.pack('<I', 2) + b''.join(rows)))
 
+    def test_bundled_capture_matches_omega_acquisition(self):
+        # Independent acquisition vector from
+        # source/application/project_build/entry/host/dependency_requests_test.omg.
+        packages = [('app', 'app', 0), ('system', 'source/library/lib', 2), ('core', 'core', 1)]
+        library = {b'lib': None, b'lib/build.omg': (False, b'abc'),
+                   b'packages.tsv': (False, b'system\tlib\n')}
+
+        def resolution(rows):
+            request, _ = construct.alpha_capture(packages, [(0, 1, 'system')], [],
+                                                 [(2, 'defaults/build.omg', b'default')], [], rows)
+            cursor = request.index(b'\x06\0\0\0system') + 10
+            fields = []
+            for _ in range(5):
+                length, = struct.unpack_from('<I', request, cursor)
+                cursor += 4
+                fields.append(request[cursor:cursor + length])
+                cursor += length
+            return fields
+
+        lineage, revision, tree, content, member = resolution(library)
+        digest = bytes.fromhex('13baf908e79cd3eefb552a9d30d36856f26aa9600e4c5992ad1704e18c4e1849')
+        self.assertEqual(lineage, b'\x05' + digest + b'\x03\0\0\0lib')
+        self.assertEqual((revision, member), (b'', b''))
+        self.assertEqual(content.hex(), '472600433ff1fe834a3ef1965256ce049dc98b9d42c4db30f63c246ec2eaabef')
+        changed = resolution({**library, b'other': (False, b'unselected')})
+        self.assertNotEqual(changed[0], lineage)
+        self.assertEqual(changed[2:4], [tree, content])
+        executable = resolution({**library, b'lib/build.omg': (True, b'abc')})
+        self.assertNotEqual(executable[0], lineage)
+        self.assertNotEqual(executable[3], content)
+        for invalid in (b'wrong\tlib\n', b'system\tother\n', b'system\t../lib\n',
+                        b'system\tlib\nalias\tlib\n', b'system\tlib\nsystem\talt\n'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'catalog'):
+                resolution({**library, b'packages.tsv': (False, invalid)})
+
+    def test_library_capture_rejects_symlinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            root = repo / 'source/library'
+            root.mkdir(parents=True)
+            try:
+                (root / 'link').symlink_to('target')
+            except OSError as error:
+                self.skipTest(str(error))
+            with self.assertRaisesRegex(ValueError, 'unsupported installed library entry'):
+                construct.installed_library(repo, None)
+
     def test_build_edges_participate_in_owner_selection_and_alias_order(self):
         packages = [('app', 'app', 0), ('core', 'core', 1), ('lib', 'lib', 0)]
         builds = [(1, 'defaults/build.omg', b'core default')]
