@@ -523,3 +523,150 @@ public machine test_unbounded_calls_past_legacy_caps()
         @mutable stack_e80[..]
     ));
 }
+
+public machine test_target_sum_dependent_argument_matches()
+    satisfies CallsTests::run
+    crashes? Trap {
+    let elem: |c|::CallTypeDesc = zero_call_type(1u64, |c|::SHAPE_PRIMITIVE, 1u32, 0u64);
+    mutable arr_lit: |c|::CallTypeDesc = zero_call_type(2u64, |c|::SHAPE_FIXED_ARRAY, 2u32, 1u64);
+    arr_lit.extent_kind = |c|::EXTENT_LITERAL;
+    arr_lit.extent_value_or_len = 8u64;
+    mutable arr_param: |c|::CallTypeDesc = zero_call_type(3u64, |c|::SHAPE_FIXED_ARRAY, 2u32, 1u64);
+    arr_param.extent_kind = |c|::EXTENT_PARAMETER;
+    arr_param.extent_owner = 20u64;
+    arr_param.extent_value_or_len = 100u64;
+
+    mutable actual_target_sum: |c|::CallTypeDesc = zero_call_type(4u64, |c|::SHAPE_TARGET_SUM, 50u32, 0u64);
+    actual_target_sum.record_storage = 7u32;
+    actual_target_sum.fields_start = 0u64;
+    actual_target_sum.fields_len = 1u64;
+    actual_target_sum.cases_start = 0u64;
+    actual_target_sum.cases_len = 1u64;
+
+    mutable expected_target_sum: |c|::CallTypeDesc = zero_call_type(5u64, |c|::SHAPE_TARGET_SUM, 50u32, 0u64);
+    expected_target_sum.record_storage = 7u32;
+    expected_target_sum.fields_start = 1u64;
+    expected_target_sum.fields_len = 1u64;
+    expected_target_sum.cases_start = 1u64;
+    expected_target_sum.cases_len = 1u64;
+
+    mutable mismatched_storage_sum: |c|::CallTypeDesc = expected_target_sum;
+    mismatched_storage_sum.id = 6u64;
+    mismatched_storage_sum.record_storage = 8u32;
+
+    mutable mixed_sum: |c|::CallTypeDesc = expected_target_sum;
+    mixed_sum.id = 7u64;
+    mixed_sum.shape = |c|::SHAPE_MIXED;
+
+    mutable mismatched_case_sum: |c|::CallTypeDesc = expected_target_sum;
+    mismatched_case_sum.id = 8u64;
+    mismatched_case_sum.cases_start = 2u64;
+
+    let types: [|c|::CallTypeDesc; 8] = [
+        elem,
+        arr_lit,
+        arr_param,
+        actual_target_sum,
+        expected_target_sum,
+        mismatched_storage_sum,
+        mixed_sum,
+        mismatched_case_sum
+    ];
+    let fields: [|c|::CallFieldDesc; 2] = [
+        |c|::CallFieldDesc {
+            structural_target: 2u64,
+            inline_carrier: 0u64,
+            identity: 11u32,
+            decl_identity: 21u32,
+            relevance: 0u32,
+            storage: 0u32,
+            leaf_tag: 0u32,
+            is_structural: true,
+            has_inline_carrier: false
+        },
+        |c|::CallFieldDesc {
+            structural_target: 3u64,
+            inline_carrier: 0u64,
+            identity: 11u32,
+            decl_identity: 21u32,
+            relevance: 0u32,
+            storage: 0u32,
+            leaf_tag: 0u32,
+            is_structural: true,
+            has_inline_carrier: false
+        }
+    ];
+    let cases: [|c|::CallCaseDesc; 3] = [
+        |c|::CallCaseDesc { identity: 31u32, decl_identity: 41u32, fields_len: 1u64 },
+        |c|::CallCaseDesc { identity: 31u32, decl_identity: 41u32, fields_len: 1u64 },
+        |c|::CallCaseDesc { identity: 32u32, decl_identity: 41u32, fields_len: 1u64 }
+    ];
+    let bindings_ok: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 100u64, actual_value_id: 50u64, has_literal_const: true, literal_const: 8u64, folded_match_owner: 0u64, folded_match_param_id: 0u64 }];
+    let bindings_wrong: [|c|::ParamBinding; 1] = [|c|::ParamBinding { callee_param_id: 100u64, actual_value_id: 50u64, has_literal_const: true, literal_const: 4u64, folded_match_owner: 0u64, folded_match_param_id: 0u64 }];
+
+    require_true(|c|::dependent_argument_matches(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        10u64,
+        20u64,
+        @bindings_ok[..],
+        4u64,
+        5u64,
+        true,
+        |c|::ACCESS_OWNED,
+        false
+    ));
+    require_true(!|c|::dependent_argument_matches(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        10u64,
+        20u64,
+        @bindings_ok[..],
+        4u64,
+        6u64,
+        true,
+        |c|::ACCESS_OWNED,
+        false
+    ));
+    require_true(!|c|::dependent_argument_matches(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        10u64,
+        20u64,
+        @bindings_ok[..],
+        4u64,
+        7u64,
+        true,
+        |c|::ACCESS_OWNED,
+        false
+    ));
+    require_true(!|c|::dependent_argument_matches(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        10u64,
+        20u64,
+        @bindings_ok[..],
+        4u64,
+        8u64,
+        true,
+        |c|::ACCESS_OWNED,
+        false
+    ));
+    require_true(!|c|::dependent_argument_matches(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        10u64,
+        20u64,
+        @bindings_wrong[..],
+        4u64,
+        5u64,
+        true,
+        |c|::ACCESS_OWNED,
+        false
+    ));
+}

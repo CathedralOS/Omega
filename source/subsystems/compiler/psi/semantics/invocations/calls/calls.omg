@@ -20,6 +20,7 @@ public const SHAPE_FIXED_ARRAY: u32 = 3u32;
 public const SHAPE_RECORD: u32 = 4u32;
 public const SHAPE_SUM: u32 = 5u32;
 public const SHAPE_MIXED: u32 = 6u32;
+public const SHAPE_TARGET_SUM: u32 = 7u32;
 
 public const EXTENT_LITERAL: u32 = 0u32;
 public const EXTENT_PARAMETER: u32 = 1u32;
@@ -832,8 +833,10 @@ public machine dependent_argument_matches_with_scratch(
                                                                                     _ -> {
                                                                                         let same_agg: bool = has_const_args && ((aty.shape == SHAPE_RECORD
                                                                                             && ety.shape == SHAPE_RECORD && aty.record_storage == ety.record_storage)
-                                                                                            || (aty.shape == SHAPE_SUM && ety.shape == SHAPE_SUM)
-                                                                                            || (aty.shape == SHAPE_MIXED && ety.shape == SHAPE_MIXED));
+                                                                                            || (aty.shape == SHAPE_TARGET_SUM && ety.shape == SHAPE_TARGET_SUM
+                                                                                            && aty.record_storage == ety.record_storage) || (aty.shape == SHAPE_SUM
+                                                                                            && ety.shape == SHAPE_SUM) || (aty.shape == SHAPE_MIXED
+                                                                                            && ety.shape == SHAPE_MIXED));
                                                                                         match same_agg {
                                                                                             true ->
                                                                                                 match aty.decl_identity == 0u32 || aty.cases_len != ety.cases_len
