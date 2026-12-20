@@ -30,7 +30,7 @@ pub(super) fn collect<'parameter>(
         module,
         machine,
         function,
-        descriptor: std::cell::OnceCell::new(),
+        descriptors: std::cell::OnceCell::new(),
     };
     let mut lengths = Vec::new();
     for (position, instruction) in entry.instructions.iter().enumerate() {
@@ -72,7 +72,7 @@ struct LengthSources<'body> {
     module: &'body TerminalModule,
     machine: &'body TerminalMachine,
     function: &'body LegalizedScalarFunction,
-    descriptor: std::cell::OnceCell<Option<Descriptor<'body>>>,
+    descriptors: std::cell::OnceCell<Vec<Descriptor<'body>>>,
 }
 
 impl LengthSources<'_> {
@@ -122,22 +122,30 @@ impl LengthSources<'_> {
             if block == self.function.entry_block {
                 return None;
             }
-            let descriptor = self
-                .descriptor
-                .get_or_init(|| eliminated(self.machine, self.function))
-                .as_ref()?;
-            if original.place == observed {
+            let descriptors = self
+                .descriptors
+                .get_or_init(|| eliminated(self.machine, self.function));
+            let descriptor = if original.place == observed {
                 // A copied descriptor must precede this read in both programs.
                 let prior = &self.function.block(block)?.instructions[..position];
-                if !operations[..index]
-                    .iter()
-                    .any(|row| descriptor.shared_copy(row, prior) == Some(observed))
-                {
+                let mut matches = descriptors.iter().filter(|candidate| {
+                    operations[..index]
+                        .iter()
+                        .any(|row| candidate.shared_copy(row, prior) == Some(observed))
+                });
+                let (Some(descriptor), None) = (matches.next(), matches.next()) else {
                     return None;
-                }
-            } else if descriptor.root != observed || descriptor.parameter.place != original.place {
-                return None;
-            }
+                };
+                descriptor
+            } else {
+                let mut matches = descriptors.iter().filter(|candidate| {
+                    candidate.root == observed && candidate.parameter.place == original.place
+                });
+                let (Some(descriptor), None) = (matches.next(), matches.next()) else {
+                    return None;
+                };
+                descriptor
+            };
             parameter(descriptor.root)?
         };
         let shape = &self.module.structural_type(root.structural_type)?.shape;
@@ -153,52 +161,68 @@ impl LengthSources<'_> {
 fn eliminated<'body>(
     machine: &'body TerminalMachine,
     function: &LegalizedScalarFunction,
-) -> Option<Descriptor<'body>> {
+) -> Vec<Descriptor<'body>> {
     if machine.blocks.len() != function.blocks.len() {
-        return None;
+        return Vec::new();
     }
+    let Some(entry) = machine.block(&machine.entry) else {
+        return Vec::new();
+    };
     let Terminator::Jump {
         target,
         structural_arguments,
         ..
-    } = &machine.block(&machine.entry)?.terminator
+    } = &entry.terminator
     else {
-        return None;
+        return Vec::new();
     };
-    let [anchor] = structural_arguments.as_slice() else {
-        return None;
+    let Some(header) = machine.block(target) else {
+        return Vec::new();
     };
-    let header = machine.block(target)?;
-    let [parameter] = header.structural_parameters.as_slice() else {
-        return None;
-    };
-    let root = machine
-        .structural_parameters
-        .iter()
-        .find(|candidate| candidate.place == anchor.place)?;
-    if root.structural_type != parameter.structural_type
-        || root.access != parameter.access
-        || root.multiplicity != parameter.multiplicity
-        || root.qualifications != parameter.qualifications
-        || root.projected_qualifications != parameter.projected_qualifications
-        || root.additional_input_qualifications != parameter.additional_input_qualifications
-        || root.place == parameter.place
-    {
-        return None;
+    let parameter_count = header.structural_parameters.len();
+    if parameter_count == 0 || structural_arguments.len() != parameter_count {
+        return Vec::new();
     }
-    let descriptor = Descriptor {
-        root: root.place,
-        header: header.id,
-        parameter,
-    };
-    descriptor
-        .preserved(machine, function)
-        .then_some(descriptor)
+    let mut descriptors = Vec::new();
+    for (slot, (anchor, parameter)) in structural_arguments
+        .iter()
+        .zip(&header.structural_parameters)
+        .enumerate()
+    {
+        let Some(root) = machine
+            .structural_parameters
+            .iter()
+            .find(|candidate| candidate.place == anchor.place)
+        else {
+            continue;
+        };
+        if root.structural_type != parameter.structural_type
+            || root.access != parameter.access
+            || root.multiplicity != parameter.multiplicity
+            || root.qualifications != parameter.qualifications
+            || root.projected_qualifications != parameter.projected_qualifications
+            || root.additional_input_qualifications != parameter.additional_input_qualifications
+            || root.place == parameter.place
+        {
+            continue;
+        }
+        let descriptor = Descriptor {
+            root: root.place,
+            header: header.id,
+            slot,
+            parameter,
+        };
+        if descriptor.preserved(machine, function, parameter_count) {
+            descriptors.push(descriptor);
+        }
+    }
+    descriptors
 }
 
 struct Descriptor<'a> {
     root: PlaceId,   // Entry-block borrowed-view parameter place.
     header: BlockId, // Loop header whose structural parameter was eliminated.
+    slot: usize,     // Positional index in the loop header parameter and argument lists.
     parameter: &'a StructuralParameterDeclaration, // Original loop-header parameter declaration.
 }
 
@@ -270,7 +294,46 @@ impl Descriptor<'_> {
             && argument.access == self.parameter.access
     }
 
-    fn preserved(&self, machine: &TerminalMachine, function: &LegalizedScalarFunction) -> bool {
+    fn cleanup_matches(
+        &self,
+        cleanup_actions: &[terminal_psi::TerminalAffineCleanupAction],
+        copy: Option<PlaceId>,
+        parameter_count: usize,
+    ) -> bool {
+        use terminal_psi::TerminalAffineCleanupAction as Cleanup;
+        let mut retired_copy = false;
+        for action in cleanup_actions {
+            let target = action.place();
+            if self.tracks(target) {
+                return false;
+            }
+            match action {
+                Cleanup::RetireHome(retired) => {
+                    if let Some(place) = copy
+                        && *retired == place
+                    {
+                        if retired_copy {
+                            return false;
+                        }
+                        retired_copy = true;
+                    } else if parameter_count == 1 {
+                        return false;
+                    }
+                }
+                Cleanup::DiscardRoot(_) | Cleanup::DiscardResidual(_) | Cleanup::InvokeOwned(_) => {
+                    return false;
+                }
+            }
+        }
+        copy.is_none() || retired_copy
+    }
+
+    fn preserved(
+        &self,
+        machine: &TerminalMachine,
+        function: &LegalizedScalarFunction,
+        parameter_count: usize,
+    ) -> bool {
         if self.header == machine.entry {
             return false;
         }
@@ -390,20 +453,33 @@ impl Descriptor<'_> {
             {
                 return false;
             }
-            let [argument] = structural_arguments.as_slice() else {
+            if structural_arguments.len() != parameter_count {
+                return false;
+            }
+            let Some(argument) = structural_arguments.get(self.slot) else {
                 return false;
             };
+            if structural_arguments
+                .iter()
+                .enumerate()
+                .any(|(slot, other)| {
+                    slot != self.slot && (self.tracks(other.place) || Some(other.place) == copy)
+                })
+            {
+                return false;
+            }
+            if !self.cleanup_matches(cleanup_actions, copy, parameter_count) {
+                return false;
+            }
             if let Some(place) = copy {
                 if entry
                     || argument.place != place
                     || !argument.path.is_empty()
                     || argument.access != StructuralAccess::SharedBorrow
-                    || cleanup_actions.as_slice()
-                        != [terminal_psi::TerminalAffineCleanupAction::RetireHome(place)]
                 {
                     return false;
                 }
-            } else if !cleanup_actions.is_empty() || !self.transfer(entry, argument) {
+            } else if !self.transfer(entry, argument) {
                 return false;
             }
             established |= entry;
@@ -618,6 +694,7 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
         };
         assert!(bindings(&changed, &lowered).is_empty());
     }
+    check_multi_parameter_header(module.clone(), function.clone());
     check_shared_backedge_copy(elements, lowered);
     let mut direct = module.clone();
     let OperationKind::ByteSequenceLength { source } =
@@ -828,4 +905,96 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
     };
     cleanup_actions[0] = TerminalAffineCleanupAction::RetireHome(root.place);
     assert!(forwarded(&module, &function).is_empty());
+}
+
+#[cfg(test)]
+fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedScalarFunction) {
+    use terminal_psi::TerminalAffineCleanupAction;
+
+    let body = &mut module.machines[0];
+    let mut second_root = body.contract.structural_parameters[0].clone();
+    second_root.place = PlaceId::new(3).unwrap();
+    second_root.position = 1;
+    let mut second_param = body.blocks[1].structural_parameters[0].clone();
+    second_param.place = PlaceId::new(4).unwrap();
+    second_param.position = 1;
+    let first_root = body.contract.structural_parameters[0].clone();
+    let first_param = body.blocks[1].structural_parameters[0].clone();
+    let unrelated = PlaceId::new(5).unwrap();
+    body.contract
+        .structural_parameters
+        .push(second_root.clone());
+    body.blocks[1]
+        .structural_parameters
+        .push(second_param.clone());
+    for (block, extra) in body
+        .blocks
+        .iter_mut()
+        .zip([second_root.place, second_param.place])
+    {
+        let Terminator::Jump {
+            structural_arguments,
+            ..
+        } = &mut block.terminator
+        else {
+            unreachable!()
+        };
+        structural_arguments.push(StructuralArgument {
+            place: extra,
+            path: vec![],
+            access: second_root.access,
+        });
+    }
+    let forwarded = |original: &TerminalModule, lowered: &LegalizedScalarFunction| {
+        let mut inputs = vec![];
+        collect(
+            original,
+            lowered,
+            [&first_root, &second_root].into_iter(),
+            &mut inputs,
+        );
+        inputs
+    };
+    assert_eq!(forwarded(&module, &function).len(), 1);
+
+    // Cross-slot aliasing of slot 0's root or header parameter must fail closed.
+    for (block_index, aliased) in [(0, first_root.place), (1, first_param.place)] {
+        let mut changed = module.clone();
+        let Terminator::Jump {
+            structural_arguments,
+            ..
+        } = &mut changed.machines[0].blocks[block_index].terminator
+        else {
+            unreachable!()
+        };
+        structural_arguments[1].place = aliased;
+        assert!(forwarded(&changed, &function).is_empty());
+    }
+
+    // Retiring another parameter's copy keeps slot 0 valid, while discarding any root
+    // or retiring slot 0's own places fails closed.
+    let mut retired_other = module.clone();
+    let Terminator::Jump {
+        cleanup_actions, ..
+    } = &mut retired_other.machines[0].blocks[1].terminator
+    else {
+        unreachable!()
+    };
+    cleanup_actions.push(TerminalAffineCleanupAction::RetireHome(unrelated));
+    assert_eq!(forwarded(&retired_other, &function).len(), 1);
+    for forbidden in [
+        TerminalAffineCleanupAction::DiscardRoot(unrelated),
+        TerminalAffineCleanupAction::RetireHome(first_param.place),
+        TerminalAffineCleanupAction::RetireHome(first_root.place),
+    ] {
+        let mut changed = module.clone();
+        let Terminator::Jump {
+            cleanup_actions, ..
+        } = &mut changed.machines[0].blocks[1].terminator
+        else {
+            unreachable!()
+        };
+        cleanup_actions.push(forbidden);
+        assert!(forwarded(&changed, &function).is_empty());
+    }
 }

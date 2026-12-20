@@ -1,5 +1,6 @@
 // Verifies caller-to-callee operand bindings when an inlined exact arithmetic instruction reads a register supplied by an enclosing caller.
 
+use super::operands::canonical_forwarded_value;
 use super::{OperandDefinitions, entry_lengths, register_fields};
 use legalized_operations::{
     LegalizedOperationPlan, LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarFunction,
@@ -413,27 +414,6 @@ fn resolve_register_for_chain(
         }
     }
     None
-}
-
-fn canonical_forwarded_value(
-    definitions: &OperandDefinitions,
-    machine: MachineId,
-    mut value: ValueId,
-) -> ValueId {
-    for _ in 0..16 {
-        let key = (machine, value);
-        let position = definitions
-            .forwarded
-            .partition_point(|&(row_machine, from, _)| (row_machine, from) < key);
-        let Some(&(row_machine, from, next)) = definitions.forwarded.get(position) else {
-            break;
-        };
-        if row_machine != machine || from != value || next == value {
-            break;
-        }
-        value = next;
-    }
-    value
 }
 
 fn equivalent_values(
