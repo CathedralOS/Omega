@@ -170,7 +170,7 @@ public machine evaluate_execution_order_gate(
 
     ExecutionGateDecision {
         failure: gate_failure,
-        check_constraints: gate_failure.kind == FAILURE_NONE && (flags.check_entry_self_loops || flags.open_interface || flags.spawns_async_callbacks),
+        check_constraints: gate_failure.kind == FAILURE_NONE,
         check_protocols: gate_failure.kind == FAILURE_NONE && flags.check_entry_protocols && !flags.has_prepared_workers && has_protocol_events,
         filter_formal_events: flags.open_interface
     }
@@ -1044,10 +1044,23 @@ public machine bind_participant_constraints(
     combined: @mutable [OrderEdge],
     combined_len: u64,
     constraints: @[OrderEdge],
-    actuals: @[ActualBinding]
+    actuals: @[ActualBinding],
+    reached: @mutable [bool]
 ) -> PreemptionResult
     requires combined_len <= combined.length {
-    bind_participant_constraints_loop(combined, combined_len, constraints, actuals, 0u64)
+    let bound: PreemptionResult = bind_participant_constraints_loop(combined, combined_len, constraints, actuals, 0);
+    let count: u64 = bound.shared_edge_count;
+    transition {
+        bound.failure.kind != FAILURE_NONE -> bound,
+        count > combined.length || count > reached.length -> PreemptionResult {
+                failure: Failure { kind: FAILURE_UNPROVED, .. },
+                shared_edge_count: count
+            },
+        _ -> PreemptionResult {
+                failure: find_order_cycle(combined, count, reached),
+                shared_edge_count: count
+            }
+    }
 }
 
 machine bind_participant_constraints_loop(
@@ -1064,7 +1077,8 @@ machine bind_participant_constraints_loop(
         true -> PreemptionResult { failure: failure_none(), shared_edge_count: combined_len },
         false -> {
             let e: OrderEdge = constraints[idx];
-            match e.before.root_id < actuals.length && e.after.root_id < actuals.length && actuals[e.before.root_id].present && actuals[e.after.root_id].present {
+            match e.before.kind == SUBJECT_FORMAL && e.after.kind == SUBJECT_FORMAL && e.before.root_id < actuals.length && e.after.root_id < actuals.length
+                    && actuals[e.before.root_id].present && actuals[e.after.root_id].present {
                 true -> {
                     let b_base: LockKey = actuals[e.before.root_id].key;
                     let a_base: LockKey = actuals[e.after.root_id].key;

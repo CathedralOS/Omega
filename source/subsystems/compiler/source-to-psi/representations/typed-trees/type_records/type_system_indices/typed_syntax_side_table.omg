@@ -278,6 +278,7 @@ public data WaitingContract [copy] {
 // Aliases with the same parameter and result types share a pool entry.
 // Keep the original signature symbol when an alias is named on another page.
 public data CallableContract [copy] {
+    may_diverge: bool;
     signature: u32;
     service_reach_is_explicit: bool;
     // True only for the closed signature fragment with no additional
@@ -442,6 +443,7 @@ public data TypedSyntaxSideTable {
     // The byte view keeps its storage type. The selected field domain
     // belongs to the declaration, independent of the active source page.
     byte_field_domains: [u32; MAX_TYPED_SYMBOLS];
+    atomic_domains: [u32; MAX_TYPED_SYMBOLS];
     numeric_policy_modules: [bool; MAX_TYPED_SYMBOLS];
     // Indexed by the exact requirement symbol, including overloaded names.
     // Only ordinary, normally returning boundary signatures can use this lane.
@@ -2240,6 +2242,7 @@ public machine init_typed_side_table(
             typed.provider_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.direct_provider_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.byte_field_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.atomic_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
             typed.callable_contracts = zero_value::<[CallableContract; MAX_TYPED_SYMBOLS]>();
             typed.boundary_types.methods = zero_value::<[DeclaredBoundary; MAX_TYPED_SYMBOLS]>();

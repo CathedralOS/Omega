@@ -699,6 +699,34 @@ machine open_const_application(
     }
 }
 
+public machine unsigned_128(
+    pool: @|tside|::TypePool,
+    carrier: u32
+) -> bool {
+    |tside|::type_kind(pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(pool, carrier) == 0 && |tside|::type_data_b(pool, carrier) == 128
+        && |tside|::type_data_c(pool, carrier) == 0
+}
+
+machine atomic_element(
+    tables: @|trees|::SyntaxTreeTables,
+    argument: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let index: u64 = argument.arena_index as u64;
+    let carrier: u32 = get_type_ref_type(typed, argument);
+    transition {
+        index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        unsigned_128(@typed.pool, carrier) && (tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Constrained) -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, 0, carrier);
+            |tside|::TYPE_NONE
+        },
+        _ -> carrier
+    }
+}
+
 public machine boolean_family(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
@@ -1313,7 +1341,8 @@ public machine lower_type_or_application(
                                                                     false -> {
                                                                         let arg_idx: u64 = arguments.start.arena_index as u64;
                                                                         match arguments.count == 1u32 && arg_idx > 0u64 && arg_idx <= tables.type_references.arguments.length {
-                                                                            true -> get_type_ref_type(typed, tables.type_references.arguments[arg_idx - 1u64]),
+                                                                            true ->
+                                                                                atomic_element(tables, tables.type_references.arguments[arg_idx - 1u64], typed),
                                                                             false -> |tside|::TYPE_NONE
                                                                         }
                                                                     }
@@ -1397,6 +1426,7 @@ machine type_callable(
                     match |tside|::is_ok(typed) && (scope as u64) <= typed.callable_contracts.length {
                         true -> {
                             typed.callable_contracts[(scope - 1) as u64] = |tside|::CallableContract {
+                                may_diverge: !declaration.terminates_guarantee,
                                 signature: scope,
                                 service_reach_is_explicit: declaration.service_reach_is_explicit,
                                 // The explicit empty reach is itself one clause. Any
@@ -2156,6 +2186,7 @@ public machine type_data_definition(
                         let field_ty: u32 = lower_type_reference(tables, resolved, value.type_reference, typed);
                         let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_FIELD);
                         set_sym_type(typed, field_sym, field_ty);
+                        bind_atomic_domain(tables, resolved, value.type_reference, field_sym, typed);
                         bind_callable(resolved, value.type_reference, field_ty, field_sym, !value.is_erased, value.name.source_span.span, typed);
                         match field_sym > 0 && (field_sym as u64) <= typed.byte_field_domains.length {
                             true -> {
@@ -2230,6 +2261,7 @@ public machine type_data_definition(
                     let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, variant_sym, field_slot as u32, |rside|::KIND_FIELD);
                     match field_sym > variant_sym && ((field_sym - variant_sym) as u64) == offset + 1 {
                         true -> {
+                            bind_atomic_domain(tables, resolved, field.type_reference, field_sym, typed);
                             set_sym_type(typed, field_sym, field_ty);
                             bind_callable(resolved, field.type_reference, field_ty, field_sym, !field.is_erased, field.name.source_span.span, typed)
                         },
@@ -2779,11 +2811,14 @@ public machine bind_scalar_domain(
 ) {
     let index: u64 = reference.arena_index as u64;
     let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    let inner: u32 = |tside|::reference_carrier(@typed.pool, carrier);
     match symbol > 0 && (symbol as u64) <= typed.binding_domains.length && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
         true -> {
             let node: |types|::TypeReferenceNode = tables.type_references.nodes[index - 1];
             match node {
-                |types|::TypeReferenceNode::Constrained { .. } -> bind_constrained_scalar_ref(tables, resolved, reference, symbol, carrier, typed),
+                |types|::TypeReferenceNode::Constrained { .. } -> bind_constrained_scalar_ref(tables, resolved, reference, symbol, inner, typed),
+                |types|::TypeReferenceNode::Reference { referee,.. } if kind == |tside|::TY_KIND_REFERENCE ->
+                    bind_constrained_scalar_ref(tables, resolved, referee, symbol, inner, typed),
                 |types|::TypeReferenceNode::FixedArray { element_type,.. } if kind == |tside|::TY_KIND_ARRAY ->
                     bind_constrained_scalar_ref(tables, resolved, element_type, symbol, |tside|::type_data_a(@typed.pool, carrier), typed),
                 |types|::TypeReferenceNode::Slice { element_type } if kind == |tside|::TY_KIND_SLICE ->
@@ -2858,6 +2893,7 @@ machine lower_state_parameters(
                             },
                             false -> {}
                         };
+                        bind_atomic_domain(tables, resolved, parameter.type_reference, symbol, typed);
                         bind_scalar_domain(tables, resolved, parameter.type_reference, symbol, ty, typed);
                         bind_callable(
                             resolved,
@@ -3257,6 +3293,41 @@ public machine closed_extent_into(
                     }
                 }
             }
+        }
+    }
+}
+
+machine bind_atomic_domain(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    symbol: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = reference.arena_index as u64;
+    let target: u64 = symbol as u64;
+    transition index > 0 && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length && target > 0 && target <= typed.atomic_domains.length {
+        false -> {},
+        true -> {
+            let owner: u64 = resolved.type_syms[index - 1] as u64;
+            match tables.type_references.nodes[index - 1] {
+                |types|::TypeReferenceNode::Generic { arguments,.. } if owner > 0 && owner <= resolved.symbol_name.length && resolved.symbol_kind[owner - 1] == |rside|::KIND_BUILTIN_TYPE && |rside|::name_equals(@resolved.names, resolved.symbol_name[owner - 1], "Atomic") -> {
+                    let inner: u64 = domain_argument(@tables.type_references, arguments, 0);
+                    match inner > 0 && inner <= tables.type_references.nodes.length && inner <= resolved.type_syms.length && (tables.type_references.nodes[inner - 1] in |types|::TypeReferenceNode::Constrained) {
+                        true -> {
+                            let domain: u32 = resolved.type_syms[inner - 1];
+                            match lookup_symbol_kind(resolved, domain) == |rside|::KIND_DOMAIN {
+                                true -> {
+                                    typed.atomic_domains[target -1] = domain;
+                                },
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, 0, domain)
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
         }
     }
 }

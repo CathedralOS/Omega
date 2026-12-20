@@ -9,6 +9,9 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 
 public trait CheckLoweredTests {
+    machine primitive_contracts()
+        crashes? Trap;
+
     machine run()
         crashes? Trap;
 }
@@ -1430,6 +1433,7 @@ public machine test_closed_callable_refuses_an_aborting_target_at_assignment()
     typed.sym_types[1] = signature;
     typed.sym_types[2] = signature;
     typed.callable_contracts[2] = |tside|::CallableContract {
+        may_diverge: false,
         signature: 3,
         service_reach_is_explicit: true,
         plain_closed: true
@@ -5300,7 +5304,7 @@ public machine test_param_binding_domain_seeding()
 }
 
 public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fail_closed()
-    satisfies CheckLoweredTests::run
+    satisfies CheckLoweredTests::primitive_contracts
     crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
@@ -5382,6 +5386,26 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
 
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
+    // A forced high bit falsifies the resident bound. Clearing bits preserves it.
+    program.domain_bounds[0] = |lpir|::DomainBounds {
+        carrier: |tside|::TYPE_U64,
+        complete: true,
+        interval: |lpir|::EntryRange::Bounded { minimum: 0, maximum: 100 }
+    };
+    program.atomic_domains[2] = 1;
+    program.insts[1].imm_u64 = 128;
+    program.insts[2].type_id = |tside|::TYPE_U64;
+    program.insts[2].arg_a = |lpir|::ATOMIC_OP_FETCH_OR;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    program.insts[1].imm_u64 = 0;
+    program.insts[2].arg_a = |lpir|::ATOMIC_OP_FETCH_AND;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.atomic_domains[2] = 0;
+    program.insts[1].imm_u64 = 1;
+    program.insts[2].type_id = |tside|::TYPE_UNIT;
+    program.insts[2].arg_a = |lpir|::ATOMIC_OP_STORE;
 
     // Negative twin B1: OP_AUTHORED_ASSEMBLY with empty graph handle (arg_a == 0) refuses INVALID_SSA_USE.
     require_ok(asm_inst == 5u32);
@@ -5421,6 +5445,14 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
 
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
+    typed.callable_contracts[19].may_diverge = true;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING);
+    program.progress[0].may_diverge = true;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    typed.callable_contracts[19].may_diverge = false;
+    program.progress[0].may_diverge = false;
 
     // Negative twin C1: calling a non-machine SSA value refuses INVALID_CALL_TARGET.
     require_ok(icall == 3u32);
@@ -5636,7 +5668,7 @@ public machine test_mutable_window_borrowed_case_test_and_nested_zero_structural
 }
 
 public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
-    satisfies CheckLoweredTests::run
+    satisfies CheckLoweredTests::primitive_contracts
     crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
@@ -5713,6 +5745,20 @@ public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
     program.insts[3].imm_u64 = 6u64;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // The call owes only the domain, even with a narrower entry requirement.
+    program.insts[3].imm_u64 = 7;
+    program.deref_ensures[0] = |lpir|::DerefPostcondition { .. };
+    program.locals[0].restoration = |lpir|::EntryRange::Bounded { minimum: 7, maximum: 9 };
+    program.result_ranges[1] = program.locals[0].restoration;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.result_ranges[1] = program.locals[0].entry_range;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+    program.result_ranges[1] = program.locals[0].restoration;
+    program.insts[0].imm_u64 = 10;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
 
 public machine test_known_taken_branch_preserves_local_init_in_second_machine()

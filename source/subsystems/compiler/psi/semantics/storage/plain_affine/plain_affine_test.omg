@@ -116,6 +116,28 @@ public machine test_permissions_and_disposition()
     require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 1u64) == |pm|::DISP_TRUE);
     require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 2u64) == |pm|::DISP_FALSE);
     require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 3u64) == |pm|::DISP_TRUE);
+
+    mutable rows: [u32; 3];
+    require_true(|pm|::prepare_disposition_with_scratch(@ok_types[..], 3, @children[..], 3, @mutable rows[..]) == |pm|::DISP_TRUE);
+    let homes: [|pae|::CleanupHome; 4] = [
+        |pae|::CleanupHome { place: 4, structural_type: 1, named: true, .. },
+        |pae|::CleanupHome { place: 2, structural_type: 3, named: true, .. },
+        |pae|::CleanupHome {
+            place: 8,
+            structural_type: 3,
+            named: true,
+            explicitly_retired: true,
+            ..
+        },
+        |pae|::CleanupHome { place: 9, structural_type: 1, .. }
+    ];
+    mutable places: [u64; 4];
+    let next: |pae|::EdgeCleanup = |pae|::plan_edge_cleanup(@homes[..], 4, @rows[..], @mutable places[..]);
+    require_true(next.valid && next.count == 1 && places[0] == 9);
+    let exit: |pae|::EdgeCleanup = |pae|::plan_edge_cleanup(@homes[..], 0, @rows[..], @mutable places[..]);
+    require_true(exit.valid && exit.count == 3 && places[0] == 9 && places[1] == 2 && places[2] == 4);
+    let short: |pae|::EdgeCleanup = |pae|::plan_edge_cleanup(@homes[..], 0, @rows[..], @mutable places[..1]);
+    require_true(!short.valid);
 }
 
 public machine test_backward_liveness_and_borrowed_address()

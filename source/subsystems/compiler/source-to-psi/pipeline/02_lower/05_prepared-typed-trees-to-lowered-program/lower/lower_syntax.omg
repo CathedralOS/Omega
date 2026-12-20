@@ -121,6 +121,7 @@ data LowerWorkStack {
 }
 
 data ExprValueMap {
+    calls_open_callable: bool;
     owner_spec: u32;
     substitutions: |instance_types|::Substitution;
     bindings: [u32; |tside|::MAX_TYPED_SYMBOLS];
@@ -2876,7 +2877,7 @@ machine finish_lower_expr(
                                                                         val_map,
                                                                         program
                                                                     );
-                                                                    |lpir|::append_inst(
+                                                                    let operation: u32 = |lpir|::append_inst(
                                                                         program,
                                                                         block_id,
                                                                         |lpir|::OP_ATOMIC_OP,
@@ -2884,7 +2885,23 @@ machine finish_lower_expr(
                                                                         atomic_op,
                                                                         args_start,
                                                                         (value.arguments.count as u64) + 1u64
-                                                                    )
+                                                                    );
+                                                                    let receiver: u64 = recv_h.arena_index as u64;
+                                                                    let binding: u64 = match {
+                                                                        receiver == 0 -> 0,
+                                                                        receiver <= typed.member_fields.length && typed.member_fields[receiver - 1] != 0 ->
+                                                                            typed.member_fields[receiver - 1] as u64,
+                                                                        receiver <= resolved.expr_syms.length -> resolved.expr_syms[receiver - 1] as u64,
+                                                                        _ -> 0
+                                                                    };
+                                                                    match operation > 0 && (operation as u64) <= program.atomic_domains.length
+                                                                            && binding > 0 && binding <= typed.atomic_domains.length {
+                                                                        true -> {
+                                                                            program.atomic_domains[(operation as u64) - 1] = typed.atomic_domains[binding - 1];
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                    operation
                                                                 }
                                                             }
                                                         },
@@ -2917,6 +2934,12 @@ machine finish_lower_expr(
                                                                         typed,
                                                                         instance
                                                                     );
+                                                                    match target {
+                                                                        |pside|::CallTarget::Value { symbol,.. } if symbol > 0 && (symbol as u64) <= typed.callable_contracts.length -> {
+                                                                            val_map.calls_open_callable = val_map.calls_open_callable || typed.callable_contracts[(symbol as u64) - 1].may_diverge;
+                                                                        },
+                                                                        _ -> {}
+                                                                    };
                                                                     |lpir|::append_inst(
                                                                         program,
                                                                         block_id,
@@ -5362,6 +5385,12 @@ machine lower_instance(
                     };
                     program.impossible_return[mslot] = |record_storage|::uninhabited(@typed.pool, program, ret_ty);
                     program.progress[mslot] = |ranking_inputs|::progress(tables, resolved, typed, @declaration, program, local_start);
+                    match val_map.calls_open_callable {
+                        true -> {
+                            program.progress[mslot].derive_termination = false;
+                        },
+                        false -> {}
+                    };
                     _ = |lpir|::append_machine(
                         program,
                         |lpir|::LoweredMachine {
@@ -5596,9 +5625,24 @@ machine lower_instance(
                         match dom_sym > 0u32 && (dom_sym as u64) <= program.domain_bounds.length && local_id > 0u32 && (local_id as u64) <= program.locals.length {
                             true -> {
                                 let dbounds: |lpir|::DomainBounds = program.domain_bounds[(dom_sym - 1u32) as u64];
-                                match dbounds.carrier == param_ty && dbounds.interval in |lpir|::EntryRange::Bounded {
+                                let restore: bool = |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(
+                                    @typed.pool,
+                                    param_ty
+                                ) == |tside|::REF_ACCESS_MUTABLE;
+                                match (dbounds.carrier == param_ty || (restore && dbounds.carrier == |tside|::reference_carrier(@typed.pool, param_ty)))
+                                        && dbounds.interval in |lpir|::EntryRange::Bounded {
                                     true -> {
                                         program.locals[(local_id - 1u32) as u64].entry_range = dbounds.interval;
+                                        match restore {
+                                            true ->
+                                                match dbounds.complete {
+                                                    true -> {
+                                                        program.locals[(local_id - 1u32) as u64].restoration = dbounds.interval;
+                                                    },
+                                                    false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym)
+                                                },
+                                            false -> {}
+                                        };
                                     },
                                     false -> {}
                                 };
