@@ -1659,6 +1659,30 @@ machine resolve_selected_runs(
     }
 }
 
+public machine complete_deferred_bodies(
+    inputs: @Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> |resolver|::ModuleResult {
+    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
+    complete_deferred_runs(inputs, additional, @mutable slabs.additional_bindings, resolved)
+}
+
+machine complete_deferred_runs(
+    inputs: @Workspace,
+    additional: @[|batch|::ParsedSource],
+    bindings_run: @mutable |run|::Run<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> |resolver|::ModuleResult {
+    let used: u64 = inputs.prepared.byte_count;
+    let count: u64 = additional_count(inputs);
+    let additional_bindings: @mutable [|resolver|::ResolvedPage] = |run|::Run::as_mut_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(bindings_run);
+    transition {
+        used > inputs.pool.length || count > additional.length || count > additional_bindings.length -> |resolver|::ModuleResult::Capacity,
+        _ -> |resolver|::complete_deferred_bodies(@inputs.pool[..used], @additional[..count], additional_bindings, resolved)
+    }
+}
+
 public machine type_entry(
     roots: @|parser|::ParsedRootItems,
     inputs: @mutable Workspace,
