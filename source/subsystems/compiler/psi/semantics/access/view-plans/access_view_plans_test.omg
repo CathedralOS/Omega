@@ -5,6 +5,21 @@ public trait AccessViewPlansTests {
         crashes? Trap;
 }
 
+machine scalar_leaf(
+    result: |avp|::FieldLeafResult,
+    expected: u32,
+    expected_accessor: u64
+) -> bool {
+    match result {
+        |avp|::FieldLeafResult::Leaf { value, accessor } ->
+            match value {
+                |avp|::FieldType::Scalar { tag } -> tag == expected && accessor == expected_accessor,
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
 machine require_true(
     cond: bool
 )
@@ -148,25 +163,34 @@ public machine test_lifecycle_and_field_leaf()
     };
     let types: [|avp|::TypeDecl; 6] = [mut_t1, t2, t3, t4, t5, t6];
 
-    let r_ok: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], 6u64, false, 0u32, 2u64, 4u64);
-    require_true(r_ok.status == |avp|::LEAF_OK);
-    require_true(r_ok.is_scalar);
-    require_true(r_ok.scalar_tag == 7u32);
-    require_true(r_ok.accessor_leaf == 3u64);
+    mutable visited: [bool; 6];
+    let r_ok: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], |avp|::FieldType::Structural { id: 2u64 }, 4u64, @mutable visited[..]);
+    require_true(scalar_leaf(r_ok, 7, 3));
 
-    let r_mismatch: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], 6u64, false, 0u32, 2u64, 5u64);
-    require_true(r_mismatch.status == |avp|::LEAF_ERR_SCHEMA_MISMATCH);
+    let record: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], |avp|::FieldType::Structural { id: 3 }, 3, @mutable visited[..]);
+    require_true(
+        match record {
+            |avp|::FieldLeafResult::Leaf { value, accessor } ->
+                match value {
+                    |avp|::FieldType::Structural { id } -> id == 3 && accessor == 3,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    let r_mismatch: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], |avp|::FieldType::Structural { id: 2u64 }, 5u64, @mutable visited[..]);
+    require_true(r_mismatch in |avp|::FieldLeafResult::SchemaMismatch);
 
-    let r_cycle: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], 6u64, false, 0u32, 6u64, 6u64);
-    require_true(r_cycle.status == |avp|::LEAF_ERR_ACCESSOR_MISSING);
+    let r_cycle: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], |avp|::FieldType::Structural { id: 6u64 }, 6u64, @mutable visited[..]);
+    require_true(r_cycle in |avp|::FieldLeafResult::AccessorMissing);
 
-    require_true(|avp|::is_access_projection_shape(@types[..], 6u64, 4u64));
-    require_true(|avp|::is_access_projection_shape(@types[..], 6u64, 3u64));
-    require_true(!|avp|::is_access_projection_shape(@types[..], 6u64, 2u64));
-    require_true(!|avp|::is_access_projection_shape(@types[..], 6u64, 6u64));
+    require_true(|avp|::check_accessor_chain(@types[..], 4u64, |avp|::AccessorQuery::Projection));
+    require_true(|avp|::check_accessor_chain(@types[..], 3u64, |avp|::AccessorQuery::Projection));
+    require_true(!|avp|::check_accessor_chain(@types[..], 2u64, |avp|::AccessorQuery::Projection));
+    require_true(!|avp|::check_accessor_chain(@types[..], 6u64, |avp|::AccessorQuery::Projection));
 
-    require_true(|avp|::contains_accessor_leaf(@types[..], 6u64, 4u64, 3u64));
-    require_true(!|avp|::contains_accessor_leaf(@types[..], 6u64, 2u64, 3u64));
+    require_true(|avp|::check_accessor_chain(@types[..], 4u64, |avp|::AccessorQuery::Contains { leaf: 3u64 }));
+    require_true(!|avp|::check_accessor_chain(@types[..], 2u64, |avp|::AccessorQuery::Contains { leaf: 3u64 }));
 }
 
 public machine test_signatures_order_and_carrier_reach()
@@ -285,9 +309,9 @@ public machine test_signatures_order_and_carrier_reach()
         result_struct_mult: 0u32,
         result_quals_empty: true
     };
-    require_true(|avp|::accessor_signature_matches(@types[..], 6u64, scalar_read, |avp|::ACCESSOR_READ, true, 5u32, 0u64));
-    require_true(|avp|::accessor_signature_matches(@types[..], 6u64, scalar_write, |avp|::ACCESSOR_WRITE, true, 5u32, 0u64));
-    require_true(!|avp|::accessor_signature_matches(@types[..], 6u64, scalar_read, |avp|::ACCESSOR_WRITE, true, 5u32, 0u64));
+    require_true(|avp|::accessor_signature_matches(@types[..], scalar_read, |avp|::ACCESSOR_READ, |avp|::FieldType::Scalar { tag: 5u32 }));
+    require_true(|avp|::accessor_signature_matches(@types[..], scalar_write, |avp|::ACCESSOR_WRITE, |avp|::FieldType::Scalar { tag: 5u32 }));
+    require_true(!|avp|::accessor_signature_matches(@types[..], scalar_read, |avp|::ACCESSOR_WRITE, |avp|::FieldType::Scalar { tag: 5u32 }));
 
     // Structural Read requires copyable; Take allows non-copyable.
     let struct_read1: |avp|::BoundarySigDesc = |avp|::BoundarySigDesc {
@@ -326,9 +350,9 @@ public machine test_signatures_order_and_carrier_reach()
         result_struct_mult: 1u32,
         result_quals_empty: true
     };
-    require_true(|avp|::accessor_signature_matches(@types[..], 6u64, struct_read1, |avp|::ACCESSOR_READ, false, 0u32, 1u64));
-    require_true(!|avp|::accessor_signature_matches(@types[..], 6u64, struct_take2, |avp|::ACCESSOR_READ, false, 0u32, 2u64));
-    require_true(|avp|::accessor_signature_matches(@types[..], 6u64, struct_take2, |avp|::ACCESSOR_TAKE, false, 0u32, 2u64));
+    require_true(|avp|::accessor_signature_matches(@types[..], struct_read1, |avp|::ACCESSOR_READ, |avp|::FieldType::Structural { id: 1u64 }));
+    require_true(!|avp|::accessor_signature_matches(@types[..], struct_take2, |avp|::ACCESSOR_READ, |avp|::FieldType::Structural { id: 2u64 }));
+    require_true(|avp|::accessor_signature_matches(@types[..], struct_take2, |avp|::ACCESSOR_TAKE, |avp|::FieldType::Structural { id: 2u64 }));
 
     // Input canonical order validation.
     let ordered: [|avp|::AccessViewInputKey; 3] = [
@@ -344,21 +368,24 @@ public machine test_signatures_order_and_carrier_reach()
     require_true(!|avp|::validate_input_order(@dup[..]));
 
     // contains_access_carrier reachability.
-    require_true(!|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 1u64));
-    require_true(|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 3u64));
-    require_true(|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 4u64));
-    require_true(!|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 5u64));
-    require_true(|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 6u64));
+    mutable carriers: [bool; 6];
+    mutable stack: [u64; 6];
+    mutable visited: [bool; 6];
+    require_true(!|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 1u64, @mutable stack[..], @mutable visited[..]));
+    require_true(|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 3u64, @mutable stack[..], @mutable visited[..]));
+    require_true(|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 4u64, @mutable stack[..], @mutable visited[..]));
+    require_true(!|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 5u64, @mutable stack[..], @mutable visited[..]));
+    require_true(|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 6u64, @mutable stack[..], @mutable visited[..]));
     // Missing ID conservatively returns true.
-    require_true(|avp|::contains_access_carrier(@types[..], 6u64, @children[..], 0u64, 9u64));
+    require_true(|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 9u64, @mutable stack[..], @mutable visited[..]));
 
-    // Invalid/OOB type IDs in contains_accessor_leaf must return false even when cur == leaf.
-    require_true(!|avp|::contains_accessor_leaf(@types[..], 6u64, 0u64, 0u64));
-    require_true(!|avp|::contains_accessor_leaf(@types[..], 6u64, 9u64, 9u64));
+    // Invalid type IDs in accessor chains must return false even when cur == leaf.
+    require_true(!|avp|::check_accessor_chain(@types[..], 0u64, |avp|::AccessorQuery::Contains { leaf: 0u64 }));
+    require_true(!|avp|::check_accessor_chain(@types[..], 9u64, |avp|::AccessorQuery::Contains { leaf: 9u64 }));
 
     // Unknown accessor kind must be rejected by accessor_signature_matches.
-    require_true(!|avp|::accessor_signature_matches(@types[..], 6u64, scalar_read, 99u32, true, 5u32, 0u64));
-    require_true(!|avp|::accessor_signature_matches(@types[..], 6u64, struct_take2, 99u32, false, 0u32, 2u64));
+    require_true(!|avp|::accessor_signature_matches(@types[..], scalar_read, 99u32, |avp|::FieldType::Scalar { tag: 5u32 }));
+    require_true(!|avp|::accessor_signature_matches(@types[..], struct_take2, 99u32, |avp|::FieldType::Structural { id: 2u64 }));
 
     // OOB child span in contains_access_carrier must fail closed (return true).
     let oob_rec: |avp|::TypeDecl = |avp|::TypeDecl {
@@ -375,9 +402,19 @@ public machine test_signatures_order_and_carrier_reach()
         child_len: 5u64
     };
     let oob_types: [|avp|::TypeDecl; 1] = [oob_rec];
-    require_true(|avp|::contains_access_carrier(@oob_types[..], 1u64, @children[..], 0u64, 1u64));
+    require_true(|avp|::contains_access_carrier(@oob_types[..], @children[..], @carriers[..], 1u64, @mutable stack[..], @mutable visited[..]));
 
-    // Stack overflow (>64 children pushed) in contains_access_carrier must fail closed (return true).
+    // A self edge must leave room for the following child. Treat IDs outside
+    // the supplied declaration slice as missing even with larger scratch.
+    let cycle: [u64; 2] = [1, 2];
+    mutable graph: [|avp|::TypeDecl; 2] = [t4, t1];
+    graph[0].child_len = 2;
+    require_true(!|avp|::contains_access_carrier(@graph[..], @cycle[..], @carriers[..], 1, @mutable stack[..1], @mutable visited[..]));
+    require_true(|avp|::contains_access_carrier(@graph[..1], @cycle[..], @carriers[..], 1, @mutable stack[..1], @mutable visited[..]));
+    graph[1].storage = |avp|::STORAGE_ACCESSOR;
+    require_true(|avp|::contains_access_carrier(@graph[..], @cycle[..], @carriers[..], 1, @mutable stack[..1], @mutable visited[..]));
+
+    // Repeated edges to one plain child consume one pending slot.
     let wide_rec: |avp|::TypeDecl = |avp|::TypeDecl {
         shape: |avp|::SHAPE_RECORD,
         storage: |avp|::STORAGE_PLAIN,
@@ -394,7 +431,9 @@ public machine test_signatures_order_and_carrier_reach()
     let wide_types: [|avp|::TypeDecl; 2] = [t1, wide_rec];
     mutable wide_children: [u64; 65];
     fill_wide_children(@mutable wide_children[..], 0u64);
-    require_true(|avp|::contains_access_carrier(@wide_types[..], 2u64, @wide_children[..], 0u64, 2u64));
+    require_true(!|avp|::contains_access_carrier(@wide_types[..], @wide_children[..], @carriers[..], 2u64, @mutable stack[..1], @mutable visited[..]));
+    carriers[0] = true;
+    require_true(|avp|::contains_access_carrier(@wide_types[..], @wide_children[..], @carriers[..], 2u64, @mutable stack[..1], @mutable visited[..]));
 
     machine fill_wide_children(
         arr: @mutable [u64],
@@ -459,7 +498,7 @@ machine fill_sequential_children70(
 public machine test_unbounded_access_view_plans_past_64_types()
     satisfies AccessViewPlansTests::run
     crashes? Trap {
-    // 80-type catalog (> MAX_TYPES = 64).
+    // 80-type catalog.
     mutable types80: [|avp|::TypeDecl; 80];
     mutable plan_carriers80: [bool; 80];
     fill_unbounded_type_catalog80(@mutable types80[..], @mutable plan_carriers80[..], 0u64);
@@ -489,14 +528,14 @@ public machine test_unbounded_access_view_plans_past_64_types()
     types80[79u64].fields_empty = true;
 
     mutable visited80: [bool; 80];
-    let leaf: |avp|::FieldLeafResult = |avp|::access_field_leaf_with_scratch(@types80[..], 80u64, false, 0u32, 75u64, 78u64, @mutable visited80[..]);
-    require_true(leaf.status == |avp|::LEAF_OK && leaf.is_scalar && leaf.scalar_tag == 11u32 && leaf.accessor_leaf == 80u64);
-    require_true(|avp|::contains_accessor_leaf_with_scratch(@types80[..], 80u64, 78u64, 80u64, @mutable visited80[..]));
-    require_true(!|avp|::contains_accessor_leaf_with_scratch(@types80[..], 80u64, 78u64, 77u64, @mutable visited80[..]));
-    require_true(|avp|::is_access_projection_shape_with_scratch(@types80[..], 80u64, 78u64, @mutable visited80[..]));
-    require_true(!|avp|::is_access_projection_shape_with_scratch(@types80[..], 80u64, 75u64, @mutable visited80[..]));
+    let leaf: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types80[..], |avp|::FieldType::Structural { id: 75u64 }, 78u64, @mutable visited80[..]);
+    require_true(scalar_leaf(leaf, 11, 80));
+    require_true(|avp|::check_accessor_chain(@types80[..], 78u64, |avp|::AccessorQuery::Contains { leaf: 80u64 }));
+    require_true(!|avp|::check_accessor_chain(@types80[..], 78u64, |avp|::AccessorQuery::Contains { leaf: 77u64 }));
+    require_true(|avp|::check_accessor_chain(@types80[..], 78u64, |avp|::AccessorQuery::Projection));
+    require_true(!|avp|::check_accessor_chain(@types80[..], 75u64, |avp|::AccessorQuery::Projection));
 
-    // accessor_signature_matches past MAX_TYPES = 64 on structural type 74 (index 73).
+    // accessor_signature_matches on structural type 74 (index 73).
     types80[73u64].shape = |avp|::SHAPE_RECORD;
     types80[73u64].is_copyable = true;
     types80[73u64].multiplicity = 2u32;
@@ -518,9 +557,9 @@ public machine test_unbounded_access_view_plans_past_64_types()
         result_struct_mult: 2u32,
         result_quals_empty: true
     };
-    require_true(|avp|::accessor_signature_matches(@types80[..], 80u64, sig74, |avp|::ACCESSOR_READ, false, 0u32, 74u64));
+    require_true(|avp|::accessor_signature_matches(@types80[..], sig74, |avp|::ACCESSOR_READ, |avp|::FieldType::Structural { id: 74u64 }));
 
-    // contains_access_carrier_with_scratch on a wide plain record (type 72, index 71) with 70 distinct plain children (IDs 1..70).
+    // contains_access_carrier on a wide plain record (type 72, index 71) with 70 distinct plain children (IDs 1..70).
     mutable children70: [u64; 70];
     fill_sequential_children70(@mutable children70[..], 0u64);
     types80[71u64].shape = |avp|::SHAPE_RECORD;
@@ -530,50 +569,18 @@ public machine test_unbounded_access_view_plans_past_64_types()
     types80[71u64].child_len = 70u64;
 
     mutable stack80: [u64; 80];
-    require_true(!|avp|::contains_access_carrier_with_scratch(
-        @types80[..],
-        80u64,
-        @children70[..],
-        @plan_carriers80[..],
-        72u64,
-        @mutable stack80[..],
-        @mutable visited80[..]
-    ));
+    require_true(!|avp|::contains_access_carrier(@types80[..], @children70[..], @plan_carriers80[..], 72u64, @mutable stack80[..], @mutable visited80[..]));
 
     // Marking child 70 (index 69 > 63) as a plan carrier must now return true.
     plan_carriers80[69u64] = true;
-    require_true(|avp|::contains_access_carrier_with_scratch(
-        @types80[..],
-        80u64,
-        @children70[..],
-        @plan_carriers80[..],
-        72u64,
-        @mutable stack80[..],
-        @mutable visited80[..]
-    ));
+    require_true(|avp|::contains_access_carrier(@types80[..], @children70[..], @plan_carriers80[..], 72u64, @mutable stack80[..], @mutable visited80[..]));
     plan_carriers80[69u64] = false;
 
     // Negative twin: undersized stack (69 < 70 distinct children) fails closed (returns true).
     mutable stack69: [u64; 69];
-    require_true(|avp|::contains_access_carrier_with_scratch(
-        @types80[..],
-        80u64,
-        @children70[..],
-        @plan_carriers80[..],
-        72u64,
-        @mutable stack69[..],
-        @mutable visited80[..]
-    ));
+    require_true(|avp|::contains_access_carrier(@types80[..], @children70[..], @plan_carriers80[..], 72u64, @mutable stack69[..], @mutable visited80[..]));
 
     // Negative twin: undersized visited slice fails closed (returns true).
     mutable visited79: [bool; 79];
-    require_true(|avp|::contains_access_carrier_with_scratch(
-        @types80[..],
-        80u64,
-        @children70[..],
-        @plan_carriers80[..],
-        72u64,
-        @mutable stack80[..],
-        @mutable visited79[..]
-    ));
+    require_true(|avp|::contains_access_carrier(@types80[..], @children70[..], @plan_carriers80[..], 72u64, @mutable stack80[..], @mutable visited79[..]));
 }
