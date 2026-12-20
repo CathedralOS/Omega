@@ -74,6 +74,42 @@ public machine test_alias_application_and_binders()
             _ -> false
         }
     );
+    // Negative twin (#23958): `SomeOpening` occupying a non-`PackageWitness` parameter slot is refused.
+    let misplaced_opening_in_type_slot: [|declared_types|::TypeArgKind; 3] = [
+        |declared_types|::TypeArgKind::SomeOpening,
+        |declared_types|::TypeArgKind::OrdinaryType,
+        |declared_types|::TypeArgKind::ConstExpr
+    ];
+    assert_true(
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @misplaced_opening_in_type_slot[..], 30u64, @active[..]) {
+            |declared_types|::AliasCheckOutcome::InvalidSomeOpeningSlot -> true,
+            _ -> false
+        }
+    );
+    let misplaced_opening_in_const_slot: [|declared_types|::TypeArgKind; 3] = [
+        |declared_types|::TypeArgKind::OrdinaryType,
+        |declared_types|::TypeArgKind::OrdinaryType,
+        |declared_types|::TypeArgKind::SomeOpening
+    ];
+    assert_true(
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @misplaced_opening_in_const_slot[..], 30u64, @active[..]) {
+            |declared_types|::AliasCheckOutcome::InvalidSomeOpeningSlot -> true,
+            _ -> false
+        }
+    );
+    // Negative twin (#23958): opening application exceeding declared parameter count is refused.
+    let overflowing_opening_arguments: [|declared_types|::TypeArgKind; 4] = [
+        |declared_types|::TypeArgKind::OrdinaryType,
+        |declared_types|::TypeArgKind::SomeOpening,
+        |declared_types|::TypeArgKind::ConstExpr,
+        |declared_types|::TypeArgKind::OrdinaryType
+    ];
+    assert_true(
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @overflowing_opening_arguments[..], 30u64, @active[..]) {
+            |declared_types|::AliasCheckOutcome::PackageArgCountMismatch -> true,
+            _ -> false
+        }
+    );
     assert_true(
         match |declared_types|::validate_alias_application(2u64, 1u64, @roles[..], @public_arguments[..], 30u64, @active[..]) {
             |declared_types|::AliasCheckOutcome::IncompleteTelescope -> true,

@@ -26,6 +26,7 @@ public data AliasCheckOutcome [copy] {
     case IncompleteTelescope;
     case RecursiveCycle;
     case PackageArgCountMismatch;
+    case InvalidSomeOpeningSlot;
 }
 
 public data ContractKind [copy] {
@@ -282,9 +283,46 @@ machine count_non_opening_args_step(
     }
 }
 
+machine some_openings_match_witness_slots_step(
+    roles: @[GenericParamRole],
+    args: @[TypeArgKind],
+    argument_index: u64
+) -> bool
+    requires argument_index <= args.length
+    terminates by args.length - argument_index {
+    match argument_index >= args.length {
+        true -> true,
+        false -> {
+            let arg_kind: TypeArgKind = args[argument_index];
+            let is_opening: bool = match arg_kind {
+                TypeArgKind::SomeOpening -> true,
+                _ -> false
+            };
+            match is_opening {
+                false -> some_openings_match_witness_slots_step(roles, args, argument_index + 1u64),
+                true ->
+                    match argument_index < roles.length {
+                        false -> false,
+                        true -> {
+                            let occupies_witness: bool = match roles[argument_index] {
+                                GenericParamRole::PackageWitness -> true,
+                                _ -> false
+                            };
+                            match occupies_witness {
+                                false -> false,
+                                true -> some_openings_match_witness_slots_step(roles, args, argument_index + 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 /*
-    Validates package witness rules, telescope arity, and recursive cycle
-    guards before instantiating a transparent type alias.
+    Validates package witness rules, telescope arity, `some` opening slot
+    alignment (`#23958`), and recursive cycle guards before instantiating a
+    transparent type alias.
 */
 public machine validate_alias_application(
     declared_lifetimes: u64,
@@ -301,8 +339,10 @@ public machine validate_alias_application(
         true -> count_non_opening_args_step(args, 0u64, 0u64),
         false -> args.length
     };
+    let opening_overflow: bool = has_opening && (args.length > roles.length);
+    let opening_slot_mismatch: bool = has_opening && !opening_overflow && !some_openings_match_witness_slots_step(roles, args, 0u64);
     let witness_mismatch: bool = match has_opening {
-        true -> false,
+        true -> opening_overflow,
         false -> {
             match has_witness {
                 true -> args.length != public_count,
@@ -313,15 +353,20 @@ public machine validate_alias_application(
     match witness_mismatch {
         true -> AliasCheckOutcome::PackageArgCountMismatch,
         false -> {
-            match declared_lifetimes != supplied_lifetimes {
-                true -> AliasCheckOutcome::IncompleteTelescope,
+            match opening_slot_mismatch {
+                true -> AliasCheckOutcome::InvalidSomeOpeningSlot,
                 false -> {
-                    match effective_arg_count != public_count {
+                    match declared_lifetimes != supplied_lifetimes {
                         true -> AliasCheckOutcome::IncompleteTelescope,
                         false -> {
-                            match contains_u64(active_decls, declaration_id) {
-                                true -> AliasCheckOutcome::RecursiveCycle,
-                                false -> AliasCheckOutcome::Valid
+                            match effective_arg_count != public_count {
+                                true -> AliasCheckOutcome::IncompleteTelescope,
+                                false -> {
+                                    match contains_u64(active_decls, declaration_id) {
+                                        true -> AliasCheckOutcome::RecursiveCycle,
+                                        false -> AliasCheckOutcome::Valid
+                                    }
+                                }
                             }
                         }
                     }

@@ -696,6 +696,7 @@ public const ACCESS_OP_ERR_UNEXPORTED: u64 = 5u64;
 public const ACCESS_OP_ERR_MISSING_FIELD: u64 = 6u64;
 public const ACCESS_OP_ERR_INVALID_BORROW: u64 = 7u64;
 public const ACCESS_OP_ERR_INVALID_POLICY: u64 = 8u64;
+public const ACCESS_OP_ERR_INVALID_PLACEMENT: u64 = 9u64;
 
 public data LayoutFieldOffsetRow [copy] {
     field_id: u64;
@@ -725,10 +726,14 @@ public data ViewResidentInput [copy] {
     is_mut: bool;
     runtime_arg_count: u64;
     arg_is_borrow: bool;
+    arg_is_reference_value: bool;
     borrow_access: u8;
     expected_is_record: bool;
     expected_carrier: u64;
     static_arg_count: u64;
+    placement_is_qualified: bool;
+    placement_carrier_matches_source: bool;
+    extent_resident_matches_placement: bool;
     source_path_len: u64;
     source_has_application: bool;
     view_resolves_to_expected: bool;
@@ -919,6 +924,10 @@ public machine authorize_direct_access_view_field_op(
 }
 
 // Validates `|access|::view_resident` (shared) and `|access|::view_resident_mut` (mutable).
+// Mirrors `#23827` `side_table_lowering/views.rs`: accepts both explicit `@expr` /
+// `@mutable expr` borrow syntax and already-borrowed `@Extent` / `@mutable Extent`
+// reference values, and validates placement-index qualification and lent-extent
+// `Extent::Resident<P, T>` matching before view-policy checks.
 public machine validate_view_resident_call(
     input: ViewResidentInput
 ) -> ViewResidentOutcome {
@@ -926,7 +935,9 @@ public machine validate_view_resident_call(
         true -> BORROW_MUTABLE,
         false -> BORROW_SHARED
     };
-    let borrow_ok: bool = input.runtime_arg_count == 1u64 && input.arg_is_borrow && input.borrow_access == required_borrow;
+    let explicit_borrow_ok: bool = input.arg_is_borrow && input.borrow_access == required_borrow;
+    let reference_value_ok: bool = input.arg_is_reference_value && (!input.is_mut || input.borrow_access == BORROW_MUTABLE);
+    let borrow_ok: bool = input.runtime_arg_count == 1u64 && (explicit_borrow_ok || reference_value_ok);
     match !borrow_ok {
         true -> ViewResidentOutcome {
                 status: ACCESS_OP_ERR_INVALID_BORROW,
@@ -934,19 +945,30 @@ public machine validate_view_resident_call(
                 is_mutable_view: false
             },
         false -> {
-            let static_ok: bool = input.expected_is_record && input.static_arg_count == 3u64 && input.source_path_len == 1u64 && !input.source_has_application
-                && input.view_resolves_to_expected && input.view_carrier_found && input.domain_target_matches_source;
-            match static_ok {
+            let placement_ok: bool = input.static_arg_count == 3u64 && input.placement_is_qualified && input.placement_carrier_matches_source
+                && input.extent_resident_matches_placement;
+            match !placement_ok {
                 true -> ViewResidentOutcome {
-                        status: ACCESS_OP_OK,
-                        carrier_id: input.expected_carrier,
-                        is_mutable_view: input.is_mut
-                    },
-                false -> ViewResidentOutcome {
-                        status: ACCESS_OP_ERR_INVALID_POLICY,
+                        status: ACCESS_OP_ERR_INVALID_PLACEMENT,
                         carrier_id: 0u64,
                         is_mutable_view: false
+                    },
+                false -> {
+                    let static_ok: bool = input.expected_is_record && input.source_path_len == 1u64 && !input.source_has_application && input.view_resolves_to_expected
+                        && input.view_carrier_found && input.domain_target_matches_source;
+                    match static_ok {
+                        true -> ViewResidentOutcome {
+                                status: ACCESS_OP_OK,
+                                carrier_id: input.expected_carrier,
+                                is_mutable_view: input.is_mut
+                            },
+                        false -> ViewResidentOutcome {
+                                status: ACCESS_OP_ERR_INVALID_POLICY,
+                                carrier_id: 0u64,
+                                is_mutable_view: false
+                            }
                     }
+                }
             }
         }
     }

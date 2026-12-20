@@ -394,15 +394,19 @@ public machine test_external_access_views_layout_ops_and_view_resident_twins()
     unexported.exposure = |av|::EXPOSURE_INTERNAL;
     assert_true(|av|::authorize_direct_access_view_field_op(@layout_entries[..], 10u64, unexported, false).status == |av|::ACCESS_OP_ERR_UNEXPORTED);
 
-    // `|access|::view_resident` and `|access|::view_resident_mut` positive/negative twins.
+    // `|access|::view_resident` and `|access|::view_resident_mut` positive/negative twins (#23827).
     let vr_mut_ok: |av|::ViewResidentInput = |av|::ViewResidentInput {
         is_mut: true,
         runtime_arg_count: 1u64,
         arg_is_borrow: true,
+        arg_is_reference_value: false,
         borrow_access: |av|::BORROW_MUTABLE,
         expected_is_record: true,
         expected_carrier: 42u64,
         static_arg_count: 3u64,
+        placement_is_qualified: true,
+        placement_carrier_matches_source: true,
+        extent_resident_matches_placement: true,
         source_path_len: 1u64,
         source_has_application: false,
         view_resolves_to_expected: true,
@@ -412,9 +416,51 @@ public machine test_external_access_views_layout_ops_and_view_resident_twins()
     let vr_res: |av|::ViewResidentOutcome = |av|::validate_view_resident_call(vr_mut_ok);
     assert_true(vr_res.status == |av|::ACCESS_OP_OK && vr_res.carrier_id == 42u64 && vr_res.is_mutable_view);
 
+    // Positive twins (#23827): already-borrowed `@Extent` / `@mutable Extent` values.
+    mutable vr_ref_shared_ok: |av|::ViewResidentInput = vr_mut_ok;
+    vr_ref_shared_ok.is_mut = false;
+    vr_ref_shared_ok.arg_is_borrow = false;
+    vr_ref_shared_ok.arg_is_reference_value = true;
+    vr_ref_shared_ok.borrow_access = |av|::BORROW_SHARED;
+    let vr_ref_shared_res: |av|::ViewResidentOutcome = |av|::validate_view_resident_call(vr_ref_shared_ok);
+    assert_true(vr_ref_shared_res.status == |av|::ACCESS_OP_OK && !vr_ref_shared_res.is_mutable_view);
+
+    mutable vr_ref_mut_into_shared_ok: |av|::ViewResidentInput = vr_ref_shared_ok;
+    vr_ref_mut_into_shared_ok.borrow_access = |av|::BORROW_MUTABLE;
+    assert_true(|av|::validate_view_resident_call(vr_ref_mut_into_shared_ok).status == |av|::ACCESS_OP_OK);
+
+    mutable vr_ref_mut_ok: |av|::ViewResidentInput = vr_mut_ok;
+    vr_ref_mut_ok.arg_is_borrow = false;
+    vr_ref_mut_ok.arg_is_reference_value = true;
+    vr_ref_mut_ok.borrow_access = |av|::BORROW_MUTABLE;
+    assert_true(|av|::validate_view_resident_call(vr_ref_mut_ok).status == |av|::ACCESS_OP_OK);
+
+    // Negative twin: shared borrow or shared reference value passed to `view_resident_mut`.
     mutable vr_bad_borrow: |av|::ViewResidentInput = vr_mut_ok;
     vr_bad_borrow.borrow_access = |av|::BORROW_SHARED;
     assert_true(|av|::validate_view_resident_call(vr_bad_borrow).status == |av|::ACCESS_OP_ERR_INVALID_BORROW);
+
+    mutable vr_bad_ref_access: |av|::ViewResidentInput = vr_ref_mut_ok;
+    vr_bad_ref_access.borrow_access = |av|::BORROW_SHARED;
+    assert_true(|av|::validate_view_resident_call(vr_bad_ref_access).status == |av|::ACCESS_OP_ERR_INVALID_BORROW);
+
+    mutable vr_non_borrow: |av|::ViewResidentInput = vr_mut_ok;
+    vr_non_borrow.arg_is_borrow = false;
+    vr_non_borrow.arg_is_reference_value = false;
+    assert_true(|av|::validate_view_resident_call(vr_non_borrow).status == |av|::ACCESS_OP_ERR_INVALID_BORROW);
+
+    // Negative twins (#23827): unqualified placement, carrier mismatch, or lent-extent mismatch.
+    mutable vr_unqualified_placement: |av|::ViewResidentInput = vr_mut_ok;
+    vr_unqualified_placement.placement_is_qualified = false;
+    assert_true(|av|::validate_view_resident_call(vr_unqualified_placement).status == |av|::ACCESS_OP_ERR_INVALID_PLACEMENT);
+
+    mutable vr_carrier_mismatch: |av|::ViewResidentInput = vr_mut_ok;
+    vr_carrier_mismatch.placement_carrier_matches_source = false;
+    assert_true(|av|::validate_view_resident_call(vr_carrier_mismatch).status == |av|::ACCESS_OP_ERR_INVALID_PLACEMENT);
+
+    mutable vr_extent_mismatch: |av|::ViewResidentInput = vr_mut_ok;
+    vr_extent_mismatch.extent_resident_matches_placement = false;
+    assert_true(|av|::validate_view_resident_call(vr_extent_mismatch).status == |av|::ACCESS_OP_ERR_INVALID_PLACEMENT);
 
     mutable vr_bad_target: |av|::ViewResidentInput = vr_mut_ok;
     vr_bad_target.domain_target_matches_source = false;
