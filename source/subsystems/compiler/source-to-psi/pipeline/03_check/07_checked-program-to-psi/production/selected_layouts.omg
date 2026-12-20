@@ -1,0 +1,437 @@
+// Convert a retained plain-record plan into an ABI 4 application. Structural
+// fields and required storage follow declaration order. Schema arguments
+// follow member identity order. Targets are keyed by spelling, not pool ID.
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+use {psi_artifact_codec}/publication/target_records.omg as layouts;
+use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as writer;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
+use production/storage_types.omg as storage;
+
+const OK: u8 = 0;
+const INVALID: u8 = 1;
+const FULL: u8 = 2;
+
+public machine schema(
+    plans: @|plans|::Plans,
+    ty: u32
+) -> u32 {
+    transition {
+        plans.count == 0 -> 0,
+        plans.count > plans.entries.length -> 4294967295u32,
+        _ -> find(@plans.entries[..plans.count], ty, 0)
+    }
+
+    machine find(
+        entries: @[|plans|::Plan],
+        ty: u32,
+        index: u64
+    ) -> u32
+        requires index <= entries.length
+        terminates by entries.length - index {
+        transition {
+            index == entries.length -> 0,
+            entries[index].application.record_type != ty -> find(entries, ty, index + 1),
+            entries[index].application.schema_type == 0 -> 4294967295u32,
+            _ -> entries[index].application.schema_type
+        }
+    }
+}
+
+public machine declare(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    plans: @|plans|::Plans,
+    ty: u32,
+    schema_id: u64,
+    input: @mutable |canon|::CanonicalPublishInput
+) -> |storage|::Declaration {
+    let slot: u64 = input.structural_type_count;
+    let first: u64 = input.structural_field_count;
+    let app: u64 = input.layouts.count;
+    let targets: u64 = input.layouts.target_count;
+    let fields: u64 = input.layouts.field_count;
+    let retired: u64 = input.layouts.retired_count;
+    let fragments: u64 = input.layouts.fragment_count;
+    let names: u64 = input.name_len;
+    transition {
+        schema_id == 0 || schema_id > slot || schema_id > input.structural_types.length || plans.count > plans.entries.length ->
+            |storage|::Declaration::Unsupported,
+        slot >= input.structural_types.length || app >= input.layouts.records.length -> |storage|::Declaration::Full,
+        _ -> {
+            mutable spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[schema_id - 1];
+            let count: u64 = spec.field_count;
+            transition {
+                spec.id != schema_id || spec.shape_tag != |wire|::TAG_RECORD_PACKED || spec.first_field > first || count > first - spec.first_field ->
+                    |storage|::Declaration::Unsupported,
+                first > input.structural_fields.length || count > input.structural_fields.length - first -> |storage|::Declaration::Full,
+                _ -> {
+                    let result: |storage|::Declaration = collect(resolved, plans, ty, schema_id - 1, @mutable spec, input, 0, targets);
+                    transition result {
+                        |storage|::Declaration::Ready { id } -> {
+                            copy_fields(@mutable input.structural_fields[..], spec.first_field, first, count, 0);
+                            spec.id = slot + 1;
+                            spec.first_field = first;
+                            spec.shape_tag = |wire|::TAG_RECORD_TARGET_LAYOUT;
+                            input.structural_types[slot] = spec;
+                            input.structural_type_count = slot + 1;
+                            input.structural_field_count = first + count;
+                            input.layouts.records[app].target_count = input.layouts.target_count -| targets;
+                            input.layouts.count = app + 1;
+                            |storage|::Declaration::Ready { id: slot + 1 }
+                        },
+                        _ -> {
+                            // No partially appended target can satisfy a retry.
+                            input.name_len = names;
+                            input.layouts.target_count = targets;
+                            input.layouts.field_count = fields;
+                            input.layouts.retired_count = retired;
+                            input.layouts.fragment_count = fragments;
+                            result
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_fields(
+    fields: @mutable [|canon|::PublishedStructuralField],
+    source: u64,
+    first: u64,
+    count: u64,
+    index: u64
+)
+    requires index <= count
+    terminates by count - index {
+    let from: u64 = source +| index;
+    let to: u64 = first +| index;
+    transition index < count && from < fields.length && to < fields.length {
+        false -> {},
+        true -> {
+            fields[to] = fields[from];
+            fields[to].id = to +| 1;
+            copy_fields(fields, source, first, count, index + 1)
+        }
+    }
+}
+
+machine collect(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    plans: @|plans|::Plans,
+    ty: u32,
+    schema_slot: u64,
+    spec: @mutable |canon|::PublishedStructuralTypeSpec,
+    input: @mutable |canon|::CanonicalPublishInput,
+    index: u64,
+    first: u64
+) -> |storage|::Declaration
+    requires index <= plans.count
+    terminates by plans.count - index {
+    let slot: u64 = input.layouts.count;
+    transition {
+        index == plans.count && first == input.layouts.target_count -> |storage|::Declaration::Unsupported,
+        index == plans.count -> |storage|::Declaration::Ready { id: input.structural_type_count +| 1 },
+        index >= plans.entries.length || slot >= input.layouts.records.length -> |storage|::Declaration::Full,
+        plans.entries[index].application.record_type != ty -> collect(resolved, plans, ty, schema_slot, spec, input, index + 1, first),
+        _ -> {
+            let plan: |plans|::Plan = plans.entries[index];
+            let app: |plans|::Application = plan.application;
+            let header: u8 = match input.layouts.target_count == first {
+                true -> {
+                    let name: |storage|::Name = |storage|::push_interned(resolved, app.record_name, "", input);
+                    let policy: |storage|::Name = |storage|::push_interned(resolved, app.policy_name, "", input);
+                    let method: |storage|::Name = |storage|::push_interned(resolved, app.plan_name, "", input);
+                    input.layouts.records[slot] = |layouts|::Record {
+                        record_slot: input.structural_type_count,
+                        schema_slot: schema_slot,
+                        policy_start: policy.start,
+                        policy_len: policy.len,
+                        plan_start: method.start,
+                        plan_len: method.len,
+                        first_target: first,
+                        ..
+                    };
+                    spec.name_start = name.start;
+                    spec.name_len = name.len;
+                    spec.has_type_coordinate = false;
+                    match {
+                        name.full || policy.full || method.full -> FULL,
+                        name.len == 0 || policy.len == 0 || method.len == 0 -> INVALID,
+                        _ -> 0
+                    }
+                },
+                false -> 0
+            };
+            let target: |storage|::Name = |storage|::push_interned(resolved, plan.target.name, "", input);
+            transition {
+                header == FULL || target.full -> |storage|::Declaration::Full,
+                header != OK || target.len == 0 || plan.field_count != spec.field_count -> |storage|::Declaration::Unsupported,
+                !room(@input.layouts, plan) -> |storage|::Declaration::Full,
+                _ -> {
+                    let status: u8 = append(plans, plan, target, spec.first_field, first, input);
+                    transition {
+                        status == FULL -> |storage|::Declaration::Full,
+                        status != OK -> |storage|::Declaration::Unsupported,
+                        _ -> collect(resolved, plans, ty, schema_slot, spec, input, index + 1, first)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine room(
+    out: @|layouts|::Layouts,
+    plan: |plans|::Plan
+) -> bool {
+    out.target_count < out.targets.length && out.field_count <= out.schema_fields.length && out.field_count <= out.storage.length && plan.field_count <= out.schema_fields.length - out.field_count
+        && plan.field_count <= out.storage.length - out.field_count && out.retired_count <= out.retired.length && plan.retired_count <= out.retired.length - out.retired_count
+}
+
+machine append(
+    plans: @|plans|::Plans,
+    plan: |plans|::Plan,
+    target: |storage|::Name,
+    schema_start: u64,
+    first_target: u64,
+    input: @mutable |canon|::CanonicalPublishInput
+) -> u8 {
+    let at: u64 = input.layouts.target_count;
+    let fields: u64 = input.layouts.field_count;
+    let retired: u64 = input.layouts.retired_count;
+    let row: |writer|::RecordRealization = |writer|::RecordRealization {
+        target_start: target.start,
+        target_len: target.len,
+        pointer_size: plan.target.pointer_size,
+        pointer_alignment: plan.target.pointer_alignment,
+        case_tag_size: plan.target.case_tag_size,
+        case_tag_alignment: plan.target.case_tag_alignment,
+        little_endian: plan.target.little_endian,
+        byte_size: plan.byte_size,
+        byte_alignment: plan.byte_alignment,
+        first_field: fields,
+        first_storage: fields,
+        field_count: plan.field_count,
+        first_retired: retired,
+        retired_count: plan.retired_count
+    };
+    transition {
+        plan.first_field > plans.field_count || plan.field_count > plans.field_count - plan.first_field -> INVALID,
+        plan.first_retired > plans.retired_count || plan.retired_count > plans.retired_count - plan.first_retired -> INVALID,
+        at >= input.layouts.targets.length || first_target > at || input.name_len > input.name_pool.length -> INVALID,
+        !insert(@mutable input.layouts.targets[first_target..at + 1], @input.name_pool[..input.name_len], row, at - first_target) -> INVALID,
+        !copy_retired(plans, plan, @mutable input.layouts, 0) -> INVALID,
+        _ -> {
+            let result: u8 = write_fields(plans, plan, schema_start, input, 0);
+            input.layouts.target_count = at + 1;
+            input.layouts.field_count = fields +| plan.field_count;
+            input.layouts.retired_count = retired +| plan.retired_count;
+            result
+        }
+    }
+}
+
+machine copy_retired(
+    plans: @|plans|::Plans,
+    plan: |plans|::Plan,
+    out: @mutable |layouts|::Layouts,
+    index: u64
+) -> bool
+    requires index <= plan.retired_count
+    terminates by plan.retired_count - index {
+    let source: u64 = plan.first_retired +| index;
+    let dest: u64 = out.retired_count +| index;
+    transition {
+        index == plan.retired_count -> true,
+        source >= plans.retired.length || dest >= out.retired.length -> false,
+        _ -> {
+            out.retired[dest] = plans.retired[source];
+            copy_retired(plans, plan, out, index + 1)
+        }
+    }
+}
+
+machine write_fields(
+    plans: @|plans|::Plans,
+    plan: |plans|::Plan,
+    schema_start: u64,
+    input: @mutable |canon|::CanonicalPublishInput,
+    position: u64
+) -> u8
+    requires position <= plan.field_count
+    terminates by plan.field_count - position {
+    let index: u64 = plan.first_field +| position;
+    let schema: u64 = schema_start +| position;
+    let dest: u64 = input.layouts.field_count +| position;
+    let record: u64 = input.structural_field_count +| position;
+    transition {
+        position == plan.field_count -> OK,
+        index >= plans.declaration_order.length || schema >= input.structural_fields.length || record >= input.structural_fields.length || dest >= input.layouts.storage.length ->
+            INVALID,
+        _ -> {
+            let ordinal: u64 = plans.declaration_order[index];
+            let source: u64 = plan.first_field +| ordinal;
+            let arg: u64 = input.layouts.field_count +| ordinal;
+            transition {
+                ordinal >= plan.field_count || source >= plans.fields.length || arg >= input.layouts.schema_fields.length -> INVALID,
+                _ -> {
+                    let field: |plans|::Field = plans.fields[source];
+                    input.layouts.schema_fields[arg] = |writer|::SchemaField {
+                        record_field: record + 1,
+                        schema_field: input.structural_fields[schema].id,
+                        key: field.key,
+                        has_identity: field.has_identity,
+                        identity: field.identity,
+                        byte_size: field.byte_size,
+                        byte_alignment: field.byte_alignment,
+                        kind: field.kind,
+                        layout_source: field.layout_source
+                    };
+                    let start: u64 = field.first_placement;
+                    let count: u64 = field.placement_count;
+                    transition {
+                        (field.declaration_position as u64) != position || count == 0 || start >= plans.placement_count || count > plans.placement_count - start ->
+                            INVALID,
+                        start >= plans.placements.length || count > plans.placements.length - start -> INVALID,
+                        _ -> {
+                            let status: u8 = write_storage(@plans.placements[start..start + count], record + 1, dest, @mutable input.layouts);
+                            transition status == OK {
+                                true -> write_fields(plans, plan, schema_start, input, position + 1),
+                                false -> status
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_storage(
+    placements: @[|plans|::Placement],
+    field: u64,
+    dest: u64,
+    out: @mutable |layouts|::Layouts
+) -> u8 {
+    let start: u64 = out.fragment_count;
+    transition {
+        placements.length == 0 || dest >= out.storage.length -> INVALID,
+        _ -> {
+            let placement: |plans|::Placement = placements[0];
+            transition placement {
+                |plans|::Placement::Direct { byte_offset } -> {
+                    out.storage[dest] = |writer|::RequiredStorage {
+                        field: field,
+                        tag: |wire|::FIELD_STORAGE_DIRECT,
+                        byte_offset: byte_offset,
+                        ..
+                    };
+                    match placements.length == 1 {
+                        true -> OK,
+                        false -> INVALID
+                    }
+                },
+                _ -> {
+                    transition {
+                        start > out.fragments.length || placements.length > out.fragments.length - start -> FULL,
+                        !fragments(placements, @mutable out.fragments[start..start + placements.length], 0) -> INVALID,
+                        _ -> {
+                            out.storage[dest] = |writer|::RequiredStorage {
+                                field: field,
+                                tag: |wire|::FIELD_STORAGE_FRAGMENTED,
+                                first_fragment: start,
+                                fragment_count: placements.length,
+                                ..
+                            };
+                            out.fragment_count = start + placements.length;
+                            OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fragments(
+    placements: @[|plans|::Placement],
+    output: @mutable [|wire|::BitFragmentRec],
+    index: u64
+) -> bool
+    requires index <= placements.length
+    terminates by placements.length - index {
+    transition {
+        index == placements.length -> true,
+        index >= output.length -> false,
+        _ -> {
+            let placement: |plans|::Placement = placements[index];
+            transition placement {
+                |plans|::Placement::Bits { container, container_width, destination_lsb, source_lsb, width } -> {
+                    output[index] = |wire|::BitFragmentRec {
+                        container_byte_offset: container,
+                        container_width_bits: container_width,
+                        destination_lsb: destination_lsb,
+                        source_lsb: source_lsb,
+                        width: width
+                    };
+                    fragments(placements, output, index + 1)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Shift only descriptors. Each descriptor still owns its original
+// schema, storage and retired ranges in the publication pages.
+machine insert(
+    rows: @mutable [|writer|::RecordRealization],
+    names: @[u8],
+    row: |writer|::RecordRealization,
+    index: u64
+) -> bool
+    terminates by index {
+    transition {
+        index >= rows.length -> false,
+        index == 0 -> {
+            rows[0] = row;
+            true
+        },
+        _ -> {
+            let before: |writer|::RecordRealization = rows[index - 1];
+            transition compare(names, before, row, 0) {
+                0 -> false,
+                1 -> {
+                    rows[index] = row;
+                    true
+                },
+                _ -> {
+                    rows[index] = before;
+                    insert(rows, names, row, index - 1)
+                }
+            }
+        }
+    }
+}
+
+machine compare(
+    names: @[u8],
+    a: |writer|::RecordRealization,
+    b: |writer|::RecordRealization,
+    index: u64
+) -> u8
+    terminates by a.target_len -| index {
+    let left: u64 = a.target_start +| index;
+    let right: u64 = b.target_start +| index;
+    transition {
+        index == a.target_len && index == b.target_len -> 0,
+        index >= a.target_len -> 1,
+        index >= b.target_len -> 2,
+        left >= names.length || right >= names.length -> 0,
+        names[left] < names[right] -> 1,
+        names[left] > names[right] -> 2,
+        _ -> compare(names, a, b, index + 1)
+    }
+}

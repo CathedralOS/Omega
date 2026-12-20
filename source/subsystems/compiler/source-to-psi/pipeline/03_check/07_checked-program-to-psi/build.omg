@@ -7,6 +7,7 @@ use boundary_identity_test.omg as identity_tests;
 use production/providers/provider_candidates_test.omg as candidate_tests;
 use cleanup_test.omg as cleanup_tests;
 use constant_storage_test.omg as constant_tests;
+use selected_layouts_test.omg as selected_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -56,6 +57,7 @@ machine build(
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::nested_arrays_and_borrows>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::array_carriers>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::array_layout>();
+    _ = builder.tests.group::<|selected_tests|::SelectedLayoutTests::run>();
     _ = builder.tests.group::<|query_tests|::ProductQueryTests::run>();
     _ = builder.tests.group::<|identity_tests|::BoundaryIdentityTests::run>();
     _ = builder.tests.group::<|candidate_tests|::StaticCandidateTests::run>();

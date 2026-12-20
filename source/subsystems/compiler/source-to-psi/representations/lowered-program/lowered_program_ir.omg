@@ -3,7 +3,7 @@
 // Shared across Stage 05 (writer) and Stage 06/07 (immutable readers) via the
 // `lowered_program_names` representation package so numbered pipeline stages
 // never import each other (`check-boundary`).
-use {compiler_compile_time_fixed_layouts_schema}/record_layouts.omg;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 
 // Keep dense machine IDs and flat reader slices across bounded pages.
 // Derive the active page from machine_count so direct producers and index

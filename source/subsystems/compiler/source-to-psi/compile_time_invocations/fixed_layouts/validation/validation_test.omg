@@ -1,5 +1,5 @@
 use record_plans.omg as retain;
-use {compiler_compile_time_fixed_layouts_schema}/record_layouts.omg as records;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as records;
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as checked_schema;
 use validation.omg as fv;
 use {psi_layouts_geometry}/overlay.omg as ov;

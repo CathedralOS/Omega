@@ -11,6 +11,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use production/stored_views.omg as views;
+use production/selected_layouts.omg as selected;
 use production/boundary_identity.omg as identities;
 use applied_storage.omg as applications;
 use constant_storage.omg as constants;
@@ -385,7 +386,7 @@ public machine push_name(
     }
 }
 
-machine push_interned(
+public machine push_interned(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     name_id: u32,
     prefix: @[u8],
@@ -604,6 +605,7 @@ public data Frame [copy] {
 // An array or a borrowed slice depends on its nominal element layout.
 // A bare slice is not an owned field or result.
 machine needs_layout(
+    program: @|lowered_ir|::LoweredProgram,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32,
@@ -614,8 +616,8 @@ machine needs_layout(
         true -> |typed_table|::type_data_a(@typed.pool, ty),
         false -> ty
     };
-    |applications|::is_record(resolved, typed, element) || ((kind == |typed_table|::TY_KIND_ARRAY || (reference && kind == |typed_table|::TY_KIND_SLICE))
-        && |typed_table|::type_kind(@typed.pool, element) == |typed_table|::TY_KIND_ARRAY)
+    |selected|::schema(@program.record_plans, element) != 0 || |applications|::is_record(resolved, typed, element) || ((kind == |typed_table|::TY_KIND_ARRAY
+        || (reference && kind == |typed_table|::TY_KIND_SLICE)) && |typed_table|::type_kind(@typed.pool, element) == |typed_table|::TY_KIND_ARRAY)
 }
 
 // Scalar values are inline. Borrows need a storage declaration even for a
@@ -630,7 +632,7 @@ public machine declare(
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
     transition {
-        !needs_layout(resolved, typed, ty, reference) -> {
+        !needs_layout(program, resolved, typed, ty, reference) -> {
             let result: Declaration = leaf(typed, ty, reference, input);
             match result {
                 Declaration::Ready { id } -> {
@@ -749,6 +751,7 @@ machine visit(
             let frame: Frame = map.pending[depth - 1];
             let ty: u64 = frame.ty as u64;
             let kind: u8 = |typed_table|::type_kind(@typed.pool, frame.ty);
+            let schema: u32 = |selected|::schema(@program.record_plans, frame.ty);
             let slice: bool = kind == |typed_table|::TY_KIND_SLICE;
             let sequence: bool = slice || kind == |typed_table|::TY_KIND_ARRAY;
             let owner: u32 = |typed_table|::type_data_a(@typed.pool, frame.ty);
@@ -765,6 +768,39 @@ machine visit(
             transition {
                 ty == 0 || ty > map.ids.length -> Declaration::Unsupported,
                 map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },
+                schema != 0 -> {
+                    // The selected type and the plain schema occupy separate
+                    // rows. Resolve the schema on the same bounded worklist.
+                    let key: u64 = (schema as u64) -| 1;
+                    transition {
+                        frame.ty > typed.pool.count || (kind != |typed_table|::TY_KIND_DATA && kind != |typed_table|::TY_KIND_GENERIC_INSTANCE) ->
+                            Declaration::Unsupported,
+                        key >= map.ids.length || schema > typed.pool.count || !|applications|::is_record(resolved, typed, schema) || |selected|::schema(@program.record_plans, schema) != 0 ->
+                            Declaration::Unsupported,
+                        map.ids[key] == 0 -> {
+                            transition depth < map.pending.length {
+                                false -> Declaration::Full,
+                                true -> {
+                                    map.pending[depth] = Frame { ty: schema, next: 0 };
+                                    visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
+                                }
+                            }
+                        },
+                        _ -> {
+                            let result: Declaration = |selected|::declare(resolved, @program.record_plans, frame.ty, map.ids[key], input);
+                            transition result {
+                                Declaration::Ready { id } -> {
+                                    map.ids[ty - 1] = id;
+                                    transition depth == 1 {
+                                        true -> result,
+                                        false -> visit(resolved, typed, program, map, input, depth - 1, fuel - 1)
+                                    }
+                                },
+                                _ -> result
+                            }
+                        }
+                    }
+                },
                 sequence -> {
                     // For a sequence, the first type operand names an element type, not a symbol.
                     let extent: |typed_table|::FixedArrayLength = |typed_table|::array_length(@typed.pool, frame.ty);
@@ -775,7 +811,7 @@ machine visit(
                     transition {
                         (!slice && !(extent in |typed_table|::FixedArrayLength::Literal)) || owner == 0 || index >= map.ids.length -> Declaration::Unsupported,
                         map.ids[index] == 0 -> {
-                            transition needs_layout(resolved, typed, owner, false) {
+                            transition needs_layout(program, resolved, typed, owner, false) {
                                 true -> {
                                     transition depth < map.pending.length {
                                         false -> Declaration::Full,
@@ -833,7 +869,7 @@ machine visit(
                             map.pending[depth - 1].next = frame.next +| 1;
                             visit(resolved, typed, program, map, input, depth, fuel - 1)
                         },
-                        needs_layout(resolved, typed, child, false) -> {
+                        needs_layout(program, resolved, typed, child, false) -> {
                             transition depth < map.pending.length {
                                 false -> Declaration::Full,
                                 true -> {
@@ -869,7 +905,7 @@ machine visit(
                                             let ref_access: u8 = borrow_access(|typed_table|::type_data_b(@typed.pool, child));
                                             transition {
                                                 referent == 0 || ref_key >= map.ids.length || ref_access == 0u8 -> Declaration::Unsupported,
-                                                map.ids[ref_key] == 0 && needs_layout(resolved, typed, referent, false) ->
+                                                map.ids[ref_key] == 0 && needs_layout(program, resolved, typed, referent, false) ->
                                                     match depth < map.pending.length {
                                                         false -> Declaration::Full,
                                                         true -> {
