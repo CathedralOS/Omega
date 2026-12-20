@@ -206,6 +206,27 @@ pub(crate) fn lower_record_requires_facts(
     Ok(lowered)
 }
 
+/// Publication has the closed type arguments of the domain instance, not
+/// the syntax or specialization scope of any one use of that instance.
+pub(in super::super) fn applied_record_predicate(
+    context: &SideTableContext<'_>,
+    machine: MachineId,
+    definition: &DomainDefinition,
+    record: StructuralTypeId,
+    carrier: ValueType,
+    arguments: &[u32],
+) -> Checked<Proposition> {
+    let mut scope = ClauseScope::for_data_record(machine, arguments, record);
+    scope.type_param_bindings =
+        type_param_bindings_from_type_params(context, definition.type_parameters, arguments);
+    if scope.type_param_bindings.len() != arguments.len() {
+        return Err(super::super::access::unsupported(machine));
+    }
+    let mut clauses = Vec::new();
+    lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
+    crate::canonical::conjunction(clauses, machine)
+}
+
 pub(in super::super) fn domain_predicate(
     context: &SideTableContext<'_>,
     machine: MachineId,
