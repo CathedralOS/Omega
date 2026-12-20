@@ -48,6 +48,12 @@ public data QuotientConformanceValidation [copy] {
     failing_index: u64;
 }
 
+public machine is_integer_family_sign(
+    sign: u8
+) -> bool {
+    sign == INTEGER_SIGN_SIGNED || sign == INTEGER_SIGN_UNSIGNED
+}
+
 // Mirrors `integer_families::prepare_from` cheap-first filter order:
 // check Generic tag, zero lifetimes, and single type argument before
 // inspecting the symbol's integer-family sign.
@@ -58,7 +64,7 @@ public machine is_integer_family_site(
         row.kind != TYPE_REF_GENERIC -> false,
         row.lifetime_count != 0u64 -> false,
         row.argument_count != 1u64 -> false,
-        _ -> row.integer_family_sign != INTEGER_SIGN_NONE
+        _ -> is_integer_family_sign(row.integer_family_sign)
     }
 }
 
