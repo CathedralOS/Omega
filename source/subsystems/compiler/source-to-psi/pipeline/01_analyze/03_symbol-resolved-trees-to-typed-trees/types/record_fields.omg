@@ -129,7 +129,6 @@ machine field_type(
 machine check_field_coverage(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
-    seen: @[bool],
     zero_omitted: bool,
     start: u64,
     end: u64,
@@ -137,16 +136,15 @@ machine check_field_coverage(
     limit: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= seen.length {
+    requires slot <= limit && limit <= |rside|::MAX_SYMBOLS {
     transition slot == 0u64 && |rside|::child_list_ready(resolved) {
-        true -> walk_children(resolved, |rside|::first_child_symbol(resolved, owner), seen, zero_omitted, start, end, limit, limit, typed),
-        false -> scan(resolved, owner, seen, zero_omitted, start, end, slot, limit, typed)
+        true -> walk_children(resolved, |rside|::first_child_symbol(resolved, owner), zero_omitted, start, end, limit, limit, typed),
+        false -> scan(resolved, owner, zero_omitted, start, end, slot, limit, typed)
     }
 
     machine walk_children(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         cursor: u32,
-        seen: @[bool],
         zero_omitted: bool,
         start: u64,
         end: u64,
@@ -154,7 +152,7 @@ machine check_field_coverage(
         fuel: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires limit <= |rside|::MAX_SYMBOLS && limit <= seen.length
+        requires limit <= |rside|::MAX_SYMBOLS
         terminates by fuel {
         transition cursor == |rside|::SYMBOL_NONE || fuel == 0u64 {
             true -> {},
@@ -166,20 +164,9 @@ machine check_field_coverage(
                         let kind: u8 = resolved.symbol_kind[child_slot];
                         transition {
                             kind == |rside|::KIND_VARIANT -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0),
-                            kind == |rside|::KIND_FIELD && !seen[child_slot] && !zero_omitted ->
+                            kind == |rside|::KIND_FIELD && !|tside|::field_selected(@typed.selected_fields, child_slot) && !zero_omitted ->
                                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, start, end, 0, 0),
-                            _ ->
-                                walk_children(
-                                    resolved,
-                                    |rside|::next_sibling_symbol(resolved, cursor),
-                                    seen,
-                                    zero_omitted,
-                                    start,
-                                    end,
-                                    limit,
-                                    fuel - 1u64,
-                                    typed
-                                )
+                            _ -> walk_children(resolved, |rside|::next_sibling_symbol(resolved, cursor), zero_omitted, start, end, limit, fuel - 1u64, typed)
                         }
                     }
                 }
@@ -190,7 +177,6 @@ machine check_field_coverage(
     machine scan(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         owner: u32,
-        seen: @[bool],
         zero_omitted: bool,
         start: u64,
         end: u64,
@@ -198,7 +184,7 @@ machine check_field_coverage(
         limit: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= seen.length
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
         terminates by limit - slot {
         transition slot < limit {
             false -> {},
@@ -207,9 +193,9 @@ machine check_field_coverage(
                 transition {
                     child && resolved.symbol_kind[slot] == |rside|::KIND_VARIANT ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0),
-                    child && resolved.symbol_kind[slot] == |rside|::KIND_FIELD && !seen[slot] && !zero_omitted ->
+                    child && resolved.symbol_kind[slot] == |rside|::KIND_FIELD && !|tside|::field_selected(@typed.selected_fields, slot) && !zero_omitted ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, start, end, 0, 0),
-                    _ -> scan(resolved, owner, seen, zero_omitted, start, end, slot + 1, limit, typed)
+                    _ -> scan(resolved, owner, zero_omitted, start, end, slot + 1, limit, typed)
                 }
             }
         }
@@ -228,7 +214,6 @@ machine check_struct_literal_fields(
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    mutable seen: [bool; |rside|::MAX_SYMBOLS] = zero_value::<[bool; |rside|::MAX_SYMBOLS]>();
     mutable fields: [u32; |exprs|::STRUCT_FIELD_CAPACITY];
     mutable arguments: |constructors|::Arguments;
     |constructors|::begin(resolved, typed, receiver, @mutable arguments);
@@ -247,8 +232,9 @@ machine check_struct_literal_fields(
             receiver
         },
         false -> {
+            |tside|::begin_field_selection(@mutable typed.selected_fields);
             match valid {
-                true -> collect(source, tables, resolved, owner, base, 0, count, @mutable seen[..], @mutable fields[..], @mutable arguments, typed),
+                true -> collect(source, tables, resolved, owner, base, 0, count, @mutable fields[..], @mutable arguments, typed),
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
             };
             let applied: u32 = |constructors|::finish(resolved, typed, @mutable arguments, receiver, start, end);
@@ -260,7 +246,7 @@ machine check_struct_literal_fields(
             match {
                 !|tside|::is_ok(typed) || |tside|::is_variant(typed, owner) -> {},
                 limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
-                _ -> check_field_coverage(resolved, owner, @seen[..], zero_omitted, start, end, 0, limit, typed)
+                _ -> check_field_coverage(resolved, owner, zero_omitted, start, end, 0, limit, typed)
             };
             applied
         }
@@ -335,7 +321,6 @@ machine check_struct_literal_fields(
         base: u64,
         offset: u64,
         count: u64,
-        seen: @mutable [bool],
         fields: @mutable [u32],
         arguments: @mutable |constructors|::Arguments,
         typed: @mutable |tside|::TypedSyntaxSideTable
@@ -346,8 +331,7 @@ machine check_struct_literal_fields(
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
                 let field_sym: u32 = literal_field(source, tables, resolved, owner, field_init);
-                let field_slot: u64 = field_sym as u64;
-                match field_slot == 0 || field_slot > seen.length || seen[field_slot - 1] || (field_init.qualifier.kind != |ids|::IDENT_KIND_MISSING
+                match !|tside|::select_field_once(@mutable typed.selected_fields, field_sym) || (field_init.qualifier.kind != |ids|::IDENT_KIND_MISSING
                         && |tside|::is_variant(typed, owner)) {
                     true ->
                         |tside|::record_refusal(
@@ -359,12 +343,11 @@ machine check_struct_literal_fields(
                             0u32
                         ),
                     false -> {
-                        seen[field_slot - 1] = true;
                         fields[offset] = field_sym;
                         |constructors|::pair(resolved, @tables.expressions, typed, arguments, field_sym, field_init.value);
                     }
                 };
-                collect(source, tables, resolved, owner, base, offset + 1u64, count, seen, fields, arguments, typed)
+                collect(source, tables, resolved, owner, base, offset + 1u64, count, fields, arguments, typed)
             },
             false -> {}
         }
