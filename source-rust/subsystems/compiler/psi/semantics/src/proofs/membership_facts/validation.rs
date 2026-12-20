@@ -129,12 +129,17 @@ pub(super) fn validate_predicates<'a>(
                         .ok_or_else(|| {
                             unavailable(machine, "membership contract lost its scalar domain")
                         })?;
-                    domain.predicate.as_ref().map(|predicate| {
-                        crate::substitution::substitute_proposition_values_with(
-                            &predicate.proposition,
-                            &|id| (id == predicate.subject).then_some(subject),
-                        )
-                    })
+                    domain
+                        .predicate
+                        .as_ref()
+                        .map(|predicate| {
+                            crate::substitution::substitute_proposition_values_with(
+                                &predicate.proposition,
+                                &|id| (id == predicate.subject).then_some(subject),
+                            )
+                        })
+                        .transpose()
+                        .map_err(|detail| unavailable(machine, detail))?
                 }
                 (
                     RuntimeDomainMembership::Structural { root, path, .. },

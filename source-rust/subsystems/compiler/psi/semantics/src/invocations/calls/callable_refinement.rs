@@ -729,7 +729,7 @@ pub fn contract_refinement_goals(
                     .binary_search_by_key(&id, |(source, _)| *source)
                     .ok()
                     .map(|position| &values[position].1)
-            }),
+            })?,
             &|place| {
                 places
                     .binary_search_by_key(&place, |(source, _)| *source)

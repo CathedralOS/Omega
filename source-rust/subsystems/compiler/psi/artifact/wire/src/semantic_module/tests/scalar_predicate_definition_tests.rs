@@ -68,7 +68,10 @@ fn scalar_predicate_definition_roundtrip_retains_body_and_formal_scope() {
     else {
         unreachable!()
     };
-    body.remap_value_ids(|_| ValueId::new(2).unwrap());
+    *body = body
+        .clone()
+        .remapped_value_ids(|_| ValueId::new(2).unwrap())
+        .unwrap();
     assert!(matches!(
         decode_module(&encode_module(&capture).unwrap()),
         Err(CodecError::MalformedProposition(_))

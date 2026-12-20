@@ -412,6 +412,50 @@ mod meaning_template_tests {
     }
 
     #[test]
+    fn failed_source_mapping_rejects_the_enclosing_proposition() {
+        use crate::substitution::{
+            substitute_proposition_structural_places_with, substitute_proposition_values_with,
+        };
+        let scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+        let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar);
+        let mut original = equation(value(2));
+        let wrong = ScalarTerm::boolean(false);
+        assert!(substitute_proposition_values_with(&original, &|_| Some(&wrong)).is_err());
+
+        // Aliased actuals must still be interned together, preserving the equation.
+        let actual = value(9);
+        let mapped = substitute_proposition_values_with(&original, &|_| Some(&actual)).unwrap();
+        let Proposition::DeclarationIdentity(mapped) = &mapped else {
+            unreachable!()
+        };
+        mapped.validate_float_meaning().unwrap();
+        assert_eq!(mapped.float_sources().collect::<Vec<_>>(), vec![&actual]);
+
+        let Proposition::DeclarationIdentity(clause) = &mut original else {
+            unreachable!()
+        };
+        let semantic_vocabulary::FloatMeaningClauseValue::Projection { contract, .. } =
+            clause.float_meaning_row_mut(0).unwrap()
+        else {
+            unreachable!()
+        };
+        contract.commitment[0] ^= 1;
+        let invalid = Proposition::Implication {
+            premise: Box::new(Proposition::Truth),
+            conclusion: Box::new(Proposition::Conjunction(vec![original])),
+        };
+        let error = substitute_proposition_values_with(&invalid, &|_| None).unwrap_err();
+        assert_eq!(
+            error,
+            "float meaning projection lost its exact catalog contract"
+        );
+        assert_eq!(
+            substitute_proposition_structural_places_with(&invalid, &|_| None).unwrap_err(),
+            error
+        );
+    }
+
+    #[test]
     fn float_meaning_templates_substitute_actuals_results_and_saved_field_versions() {
         let scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
         let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar);

@@ -359,7 +359,7 @@ fn renaming_preserves_local_storage_subjects_and_swaps_values_simultaneously() {
         ),
         membership.clone(),
     ]);
-    let renamed = rename(&predicate, &[(from, to), (to, from)]);
+    let renamed = rename(predicate.clone(), &[(from, to), (to, from)]).unwrap();
     assert_eq!(
         renamed,
         Proposition::Conjunction(vec![

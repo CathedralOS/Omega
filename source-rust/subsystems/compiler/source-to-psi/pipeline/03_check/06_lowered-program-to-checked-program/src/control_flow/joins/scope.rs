@@ -679,26 +679,21 @@ pub(crate) fn project(
     }
 }
 
-/// Rename scalar identities in place within the same machine.
-pub(super) fn rename_in_place(proposition: &mut Proposition, renaming: &[(ValueId, ValueId)]) {
+/// Rename scalar identities simultaneously. Storage observations retain
+/// their subject and are resolved at the actual arrival point.
+pub(super) fn rename(
+    proposition: Proposition,
+    renaming: &[(ValueId, ValueId)],
+) -> Result<Proposition, &'static str> {
     if renaming.is_empty() {
-        return;
+        return Ok(proposition);
     }
-    proposition.remap_value_ids(|value| {
+    proposition.remapped_value_ids(|value| {
         renaming
             .iter()
             .find(|(from, _)| *from == value)
             .map_or(value, |(_, to)| *to)
-    });
-}
-
-/// Rename scalar identities simultaneously within the same machine. Storage
-/// observations keep their full subject and are resolved separately at the
-/// actual arrival point; renaming cannot decide a case or an extent.
-pub(super) fn rename(proposition: &Proposition, renaming: &[(ValueId, ValueId)]) -> Proposition {
-    let mut renamed = proposition.clone();
-    rename_in_place(&mut renamed, renaming);
-    renamed
+    })
 }
 
 /// Rename `proposition` only when it actually names a value that `renaming`
@@ -707,9 +702,9 @@ pub(super) fn rename(proposition: &Proposition, renaming: &[(ValueId, ValueId)])
 pub(super) fn rename_if_changed(
     proposition: &Proposition,
     renaming: &[(ValueId, ValueId)],
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, &'static str> {
     if renaming.is_empty() {
-        return None;
+        return Ok(None);
     }
     let hits = proposition.any_value_id(|value| {
         renaming
@@ -717,8 +712,8 @@ pub(super) fn rename_if_changed(
             .any(|&(from, to)| from == value && from != to)
     });
     if !hits {
-        return None;
+        return Ok(None);
     }
-    let renamed = rename(proposition, renaming);
-    (renamed != *proposition).then_some(renamed)
+    let renamed = rename(proposition.clone(), renaming)?;
+    Ok((renamed != *proposition).then_some(renamed))
 }

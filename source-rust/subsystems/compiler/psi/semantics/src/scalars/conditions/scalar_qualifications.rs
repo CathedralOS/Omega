@@ -1155,8 +1155,11 @@ fn validate_predicate_binding<'a>(
                 "scalar signature lost its same-carrier domain",
             ))?;
         if let Some(predicate) = &domain.predicate {
-            let mut expected = predicate.proposition.clone();
-            expected.remap_value_ids(|_| value.id);
+            let expected = predicate
+                .proposition
+                .clone()
+                .remapped_value_ids(|_| value.id)
+                .map_err(ScalarQualificationError::MalformedStructuralFoundation)?;
             if !retains_predicate(&expected, clauses.clone()) {
                 return malformed("scalar signature lost its declared domain predicate");
             }
@@ -2340,8 +2343,11 @@ fn validate_bodies_into(
                 );
             }
             if let Some(predicate) = &domain.predicate {
-                let mut expected = predicate.proposition.clone();
-                expected.remap_value_ids(|_| destination.id);
+                let expected = predicate
+                    .proposition
+                    .clone()
+                    .remapped_value_ids(|_| destination.id)
+                    .map_err(ScalarQualificationError::MalformedStructuralFoundation)?;
                 if !header_retains_predicate(
                     &mut invariants_by_header,
                     machine.id,
@@ -2457,8 +2463,11 @@ fn validate_bodies_into(
         if let Some(predicate) = &domain.predicate
             && returned.site == ScalarReturnSite::NormalExit
         {
-            let mut expected = predicate.proposition.clone();
-            expected.remap_value_ids(|_| result.id);
+            let expected = predicate
+                .proposition
+                .clone()
+                .remapped_value_ids(|_| result.id)
+                .map_err(ScalarQualificationError::MalformedStructuralFoundation)?;
             let complete = retains_predicate(
                 &expected,
                 machine
@@ -2474,8 +2483,11 @@ fn validate_bodies_into(
         if let Some(predicate) = &domain.predicate
             && matches!(returned.site, ScalarReturnSite::Completion { .. })
         {
-            let mut expected = predicate.proposition.clone();
-            expected.remap_value_ids(|_| result.id);
+            let expected = predicate
+                .proposition
+                .clone()
+                .remapped_value_ids(|_| result.id)
+                .map_err(ScalarQualificationError::MalformedStructuralFoundation)?;
             if !view
                 .blocks_owning_param(result.id)
                 .iter()

@@ -459,7 +459,7 @@ fn validate_provider_scalar_contract(
         let values = terminal_semantics::substitution::substitute_proposition_values(
             row,
             substitutions.as_slice(),
-        );
+        )?;
         terminal_semantics::substitution::substitute_proposition_structural_places(
             &values,
             places.as_slice(),

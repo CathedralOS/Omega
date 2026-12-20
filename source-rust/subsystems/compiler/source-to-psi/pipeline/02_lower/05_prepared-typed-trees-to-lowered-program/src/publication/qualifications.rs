@@ -1606,8 +1606,11 @@ impl Qualifications {
             if let Some(domain) = self.scalar_domain_row(domain_id)
                 && let Some(predicate) = &domain.predicate
             {
-                let mut expected = predicate.proposition.clone();
-                expected.remap_value_ids(|_| destination);
+                let expected = predicate
+                    .proposition
+                    .clone()
+                    .remapped_value_ids(|_| destination)
+                    .map_err(|detail| identity(machine, detail))?;
                 predicates.push(expected);
             }
         }

@@ -18,8 +18,8 @@ fn compound_mathematical_predicates_keep_their_operators_and_literals() {
         ScalarRefinement::new(ScalarType::Integer(integer), predicate.clone()).unwrap();
     let value = ValueId::new(7).unwrap();
     let instantiated = refinement.instantiate(value);
-    let mut expected = predicate;
-    expected.remap_value_ids(|_| value);
+    let expected = predicate;
+    let expected = expected.remapped_value_ids(|_| value).unwrap();
     assert_eq!(instantiated, expected);
     let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Multiply(left, right), literal) =
         &instantiated

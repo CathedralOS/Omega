@@ -578,7 +578,5 @@ pub(crate) fn scalar_call_guarantees<'function>(
         signature.value,
         semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),
     ));
-    Some(kernel::instantiate_payload_scalar_guarantees(
-        contract, &bindings,
-    ))
+    kernel::instantiate_payload_scalar_guarantees(contract, &bindings)
 }

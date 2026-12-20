@@ -58,11 +58,13 @@ fn arrival_keeps_unrelated_rows_and_substitutes_rebound_values() {
     let retired = table.intern(condition(3));
     let actual = ValueId::new(2).unwrap();
     let formal = ValueId::new(20).unwrap();
-    let arrived = table.arrival_requirements(
-        &[unrelated.clone(), rebound, retired],
-        &[(formal, ScalarTerm::value(actual, ScalarType::Boolean))],
-        &[ValueId::new(3).unwrap(), formal],
-    );
+    let arrived = table
+        .arrival_requirements(
+            &[unrelated.clone(), rebound, retired],
+            &[(formal, ScalarTerm::value(actual, ScalarType::Boolean))],
+            &[ValueId::new(3).unwrap(), formal],
+        )
+        .unwrap();
     assert!(arrived[0] == unrelated);
     assert_eq!(arrived[1].as_ref(), &condition(20));
     assert_eq!(

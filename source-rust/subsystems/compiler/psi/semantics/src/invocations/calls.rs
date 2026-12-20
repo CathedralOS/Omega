@@ -874,8 +874,8 @@ fn dependent_requirements_match(
             {
                 return false;
             }
-            *actual
-                == crate::substitution::substitute_proposition_values_with(&expected, &substitute)
+            crate::substitution::substitute_proposition_values_with(&expected, &substitute)
+                .is_ok_and(|mapped| *actual == mapped)
         })
 }
 

@@ -65,11 +65,12 @@ impl ScalarRefinement {
     }
 
     pub fn instantiate(&self, value: ValueId) -> Proposition {
-        let mut predicate = self.predicate.clone();
         // Safe to overwrite every `ValueId` unconditionally: `new` rejected any
         // predicate containing a value other than `Self::SUBJECT`.
-        predicate.remap_value_ids(|_| value);
-        predicate
+        self.predicate
+            .clone()
+            .remapped_value_ids(|_| value)
+            .expect("validated single-subject refinement preserves its carrier under renaming")
     }
 }
 

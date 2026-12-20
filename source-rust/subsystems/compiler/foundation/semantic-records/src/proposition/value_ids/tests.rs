@@ -201,15 +201,17 @@ fn renaming_float_comparison_operands_preserves_canonical_form_and_direction() {
         Kind::NotLessThan,
         Kind::NotLessOrEqual,
     ] {
-        let mut proposition = comparison(kind, 1, 2);
+        let proposition = comparison(kind, 1, 2);
         // A join gives the first operand a later identity than the second.
-        proposition.remap_value_ids(|value| {
-            if value == identifier(1) {
-                identifier(3)
-            } else {
-                value
-            }
-        });
+        let proposition = proposition
+            .remapped_value_ids(|value| {
+                if value == identifier(1) {
+                    identifier(3)
+                } else {
+                    value
+                }
+            })
+            .unwrap();
         let expected = if kind.is_symmetric() {
             comparison(kind, 2, 3)
         } else {
@@ -265,10 +267,12 @@ fn remap_value_ids_and_scalar_visit_handle_shallow_and_deep_trees_in_order() {
     }
 
     let mut remapped_order = Vec::new();
-    proposition.remap_value_ids(|id| {
-        remapped_order.push(id);
-        identifier(id.get() + 100)
-    });
+    let proposition = proposition
+        .remapped_value_ids(|id| {
+            remapped_order.push(id);
+            identifier(id.get() + 100)
+        })
+        .unwrap();
     assert_eq!(remapped_order.first().copied(), Some(identifier(1)));
     assert_eq!(remapped_order.last().copied(), Some(identifier(4)));
     assert_eq!(remapped_order.len(), 81 + 45 + 1);

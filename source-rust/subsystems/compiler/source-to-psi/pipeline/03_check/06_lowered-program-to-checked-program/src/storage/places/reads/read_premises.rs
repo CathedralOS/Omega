@@ -965,8 +965,11 @@ impl<'a> Storage<'a> {
                 let Some(predicate) = &domain.predicate else {
                     continue;
                 };
-                let mut proposition = predicate.proposition.clone();
-                proposition.remap_value_ids(|_| result.id);
+                let proposition = predicate
+                    .proposition
+                    .clone()
+                    .remapped_value_ids(|_| result.id)
+                    .map_err(|detail| self.foreign(concerns, detail))?;
                 if !premises.contains(&proposition) {
                     premises.push(proposition);
                 }

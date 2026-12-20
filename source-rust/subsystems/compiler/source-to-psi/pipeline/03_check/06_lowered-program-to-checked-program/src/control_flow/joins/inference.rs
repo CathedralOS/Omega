@@ -2564,7 +2564,9 @@ pub(crate) fn arrival_goal<'a>(
                 .collect();
             let incoming =
                 terminal_semantics::substitution::substitute_proposition_structural_places(
-                    &rename(&original.predicate, &renaming),
+                    &rename(original.predicate.clone(), &renaming).map_err(|detail| {
+                        refusal(RefusalReason::ForeignIdentity, id, concerns, detail)
+                    })?,
                     roots.as_slice(),
                 )
                 .map_err(|detail| refusal(RefusalReason::ForeignIdentity, id, concerns, detail))?;

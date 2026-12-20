@@ -12,9 +12,7 @@ use terminal_check_tables::{
 };
 use terminal_psi::TerminalMachine;
 
-use super::scope::{
-    available_value, connective, in_scope, project, rename_if_changed, rename_in_place,
-};
+use super::scope::{available_value, connective, in_scope, project, rename, rename_if_changed};
 use crate::graph::Graph;
 use crate::refusal;
 
@@ -344,6 +342,14 @@ pub(super) fn describe(
     entry_reads: &[ValueId],
     bounds: Vec<Proposition>,
 ) -> Checked<Proposition> {
+    let rename_error = |detail| {
+        refusal(
+            RefusalReason::ForeignIdentity,
+            id,
+            Construct::Block(join.id),
+            detail,
+        )
+    };
     let entry = ProgramPoint::BlockEntry(join.id);
     let in_binding_scope = |proposition: &Proposition| {
         in_scope(
@@ -640,7 +646,7 @@ pub(super) fn describe(
         // inferred predicate; no storage observation is re-read here.
         let mut renamed_pushed = false;
         let mut renamed_out_of_scope = false;
-        if let Some(stated) = rename_if_changed(proposition, &renaming) {
+        if let Some(stated) = rename_if_changed(proposition, &renaming).map_err(rename_error)? {
             if in_scope(&stated) {
                 parts.push(stated);
                 renamed_pushed = true;
@@ -658,9 +664,9 @@ pub(super) fn describe(
             if matches!(justification, Justification::BlockInvariant { .. })
                 && names_fixed(proposition)
                 && let Some(definitions) = fixed_definitions.as_ref()
-                && let Ok(mut denotation) = definitions.denotation(proposition)
+                && let Ok(denotation) = definitions.denotation(proposition)
             {
-                rename_in_place(&mut denotation, &renaming);
+                let denotation = rename(denotation, &renaming).map_err(rename_error)?;
                 parts.push(project(&denotation, &mut |atom| {
                     in_scope(atom).then(|| atom.clone())
                 }));
@@ -677,14 +683,14 @@ pub(super) fn describe(
             parts.push(proposition.clone());
             continue;
         }
-        let mut denotation = definitions
+        let denotation = definitions
             .as_ref()
             .and_then(|definitions| definitions.denotation(proposition).ok())
             .unwrap_or_else(|| (*proposition).clone());
         // A preceding join's result becomes this join's formal on this
         // exact edge. Its predicate follows that identity too, rather than
         // being discarded for naming the preceding result.
-        rename_in_place(&mut denotation, &renaming);
+        let denotation = rename(denotation, &renaming).map_err(rename_error)?;
         parts.push(project(&denotation, &mut |atom| {
             in_scope(atom).then(|| atom.clone())
         }));
@@ -786,11 +792,11 @@ pub(super) fn describe(
             | Proposition::PortWritten { .. }
             | Proposition::ModelSpecificWritten { .. } => continue,
         };
-        let mut denotation = definitions
+        let denotation = definitions
             .as_ref()
             .and_then(|definitions| definitions.denotation(&conclusion).ok())
             .unwrap_or(conclusion);
-        rename_in_place(&mut denotation, &renaming);
+        let denotation = rename(denotation, &renaming).map_err(rename_error)?;
         parts.push(project(&denotation, &mut |atom| {
             in_scope(atom).then(|| atom.clone())
         }));
