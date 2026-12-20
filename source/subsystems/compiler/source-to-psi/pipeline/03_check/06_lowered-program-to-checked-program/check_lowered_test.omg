@@ -9435,6 +9435,94 @@ public machine test_const_byte_array_init_qualification_twins()
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[4] == 0u32);
 }
 
+public trait ByteFieldSubsliceQualificationTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_byte_field_subslice_qualification_twins()
+    satisfies ByteFieldSubsliceQualificationTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let rec_sym: u32 = 1u32;
+    let field_sym: u32 = 2u32;
+    let src_dom: u32 = 3u32;
+    let dst_dom: u32 = 4u32;
+    let rec_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, rec_sym, 0u32, 0u32);
+    let shared_rec: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, rec_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+    let mut_rec: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, rec_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 32u64 });
+    let shared_arr: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+    let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let shared_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+    typed.sym_types[1] = arr_ty;
+    typed.sym_types[2] = arr_ty;
+    typed.sym_types[3] = slice_ty;
+    typed.byte_field_domains[1] = src_dom;
+    typed.domain_predicates[2].byte_mask = 4u8;
+    typed.domain_predicates[3].byte_mask = 4u8;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    program.records[0] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    program.fields[0] = |lpir|::SourceField { symbol: field_sym, type_id: arr_ty, .. };
+    program.field_count = 1u64;
+    program.locals[0] = |lpir|::LoweredLocal { type_id: shared_rec, is_param: true, .. };
+    program.locals[1] = |lpir|::LoweredLocal { type_id: shared_slice, is_param: false, is_mutable: false, .. };
+    program.local_count = 2u32;
+
+    let block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, block);
+    let p0: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_PARAM, shared_rec, 1u32, 0u32, 0u64);
+    let fld: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_READ, arr_ty, p0, 0u32, 0u64);
+    let brw: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_BORROW, shared_arr, fld, |tside|::REF_ACCESS_SHARED, 0u64);
+    let win: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_COLLECTION_WINDOW, shared_slice, brw, 0u32, 0u64);
+    let st: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_UNIT, 2u32, win, 0u64);
+    let ld: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, shared_slice, 2u32, 0u32, 0u64);
+    let cast: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, shared_slice, ld, 0u32, dst_dom as u64);
+    require_ok(p0 == 1u32 && fld == 2u32 && brw == 3u32 && win == 4u32 && st == 5u32 && ld == 6u32 && cast == 7u32);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, cast, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: shared_slice,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        entry_block: block,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Positive twin: prefix window of shared @Record.storage in Ascii re-qualifies as Ascii.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[6] == dst_dom);
+
+    // Negative twin 1: ValidUtf8 (1) is not preserved by arbitrary sub-slicing.
+    typed.domain_predicates[2].byte_mask = 1u8;
+    typed.domain_predicates[3].byte_mask = 1u8;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[6] == 0u32);
+
+    // Negative twin 2: NonEmpty (8) is not preserved by arbitrary sub-slicing.
+    typed.domain_predicates[2].byte_mask = 8u8;
+    typed.domain_predicates[3].byte_mask = 8u8;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[6] == 0u32);
+
+    // Negative twin 3: @mutable record borrow fails closed.
+    typed.domain_predicates[2].byte_mask = 4u8;
+    typed.domain_predicates[3].byte_mask = 4u8;
+    program.locals[0].type_id = mut_rec;
+    program.insts[0].type_id = mut_rec;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[6] == 0u32);
+}
+
 public trait PolicyFieldProjectionTests {
     machine run()
         crashes? Trap;

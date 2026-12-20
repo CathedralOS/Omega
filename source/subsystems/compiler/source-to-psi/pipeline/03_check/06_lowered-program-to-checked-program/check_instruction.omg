@@ -1051,7 +1051,7 @@ machine check_instruction(
                                         false -> {}
                                     };
                                 },
-                                inst.imm_u64 <= 4294967295u64 && |instruction_shapes|::literal_qualification(program, typed, inst, inst_slot) -> {
+                                inst.imm_u64 <= 4294967295u64 && (|instruction_shapes|::literal_qualification(program, typed, inst, inst_slot) || |instruction_shapes|::byte_field_qualification(program, typed, block_idx, inst, inst_slot)) -> {
                                     verdict.literal_domain[inst_slot] = inst.imm_u64 as u32;
                                     let source: u64 = inst.arg_a as u64;
                                     match source > 0 && source <= workspace.collection_lengths.length {
