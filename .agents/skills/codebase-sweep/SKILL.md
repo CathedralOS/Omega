@@ -22,7 +22,8 @@ avoids repeated downstream recompiles and CI round-trips.
 In a clean worktree synced to latest `origin/main`, run the bundled scanner:
 
 ```bash
-python3 .agents/skills/codebase-sweep/scripts/deep_scan.py < /dev/null
+omega build --build-dir build/deep_scan .agents/skills/codebase-sweep/scripts/deep_scan/build.omg < /dev/null
+build/deep_scan/omega-program < /dev/null
 ```
 
 Optional filters:

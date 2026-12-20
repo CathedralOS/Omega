@@ -1,5 +1,5 @@
 // Single-file Wave 6 lexer microbenchmark (`bench_wave6 <path>`), paired with
-// `compare.py` for head-to-head comparison against the Rust scanner.
+// `compare/build.omg` for head-to-head comparison against the Rust scanner.
 // We read the target file into a 384 KiB stack buffer before starting the
 // clock, run one untimed warmup scan over `src[0..len-1]` (one byte short so
 // warmup exercises the scanner without matching the timed slice length), then
