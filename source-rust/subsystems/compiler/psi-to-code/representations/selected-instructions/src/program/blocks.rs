@@ -7,6 +7,7 @@ use crate::{
     SelectedBlock, SelectedInstruction, SelectedInstructionId, SelectedTerminator,
     VirtualRegisterId,
 };
+use register_model::RegisterMask;
 use register_model::RegisterOperandAccess::{Use, UseDef};
 use register_model::RegisterUnitId;
 use std::fmt;
@@ -337,10 +338,10 @@ struct BlockLookup {
     maximum_instruction: SelectedInstructionId,
     operand_count: Option<usize>,
     transport_count: Option<usize>,
-    implicit_use_mask: u128,
-    upward_unit_uses_mask: u128,
-    unit_kills_mask: u128,
-    fixed_views_mask: u128,
+    implicit_use_mask: RegisterMask,
+    upward_unit_uses_mask: RegisterMask,
+    unit_kills_mask: RegisterMask,
+    fixed_views_mask: RegisterMask,
     has_high_units: bool,
     has_high_views: bool,
     implicit_use_units: Vec<RegisterUnitId>,
@@ -384,10 +385,10 @@ impl BlockEntry {
         self.lookup.get_or_init(|| {
             let mut fixed_definition_bits = BitSetBuilder::default();
             let mut materialize_definition_bits = BitSetBuilder::default();
-            let mut implicit_use_mask = 0u128;
-            let mut upward_unit_uses_mask = 0u128;
-            let mut unit_kills_mask = 0u128;
-            let mut fixed_views_mask = 0u128;
+            let mut implicit_use_mask = RegisterMask::EMPTY;
+            let mut upward_unit_uses_mask = RegisterMask::EMPTY;
+            let mut unit_kills_mask = RegisterMask::EMPTY;
+            let mut fixed_views_mask = RegisterMask::EMPTY;
             let mut implicit_use_units = Vec::new();
             let mut upward_unit_uses = Vec::new();
             let mut unit_kills = Vec::new();
@@ -411,11 +412,11 @@ impl BlockEntry {
                 instruction_bits.set(instruction.id.0);
                 instruction_ids.push(instruction.id.0);
                 for &unit in &instruction.implicit_uses {
-                    if (unit.0 as usize) < 128 {
-                        let bit = 1u128 << unit.0;
-                        implicit_use_mask |= bit;
-                        if (unit_kills_mask & bit) == 0 {
-                            upward_unit_uses_mask |= bit;
+                    if (unit.0 as usize) < RegisterMask::CAPACITY {
+                        let index = usize::from(unit.0);
+                        implicit_use_mask.set(index);
+                        if !unit_kills_mask.contains(index) {
+                            upward_unit_uses_mask.set(index);
                         }
                     } else {
                         implicit_use_units.push(unit);
@@ -429,8 +430,8 @@ impl BlockEntry {
                     .iter()
                     .chain(&instruction.clobbers)
                 {
-                    if (unit.0 as usize) < 128 {
-                        unit_kills_mask |= 1u128 << unit.0;
+                    if (unit.0 as usize) < RegisterMask::CAPACITY {
+                        unit_kills_mask.set(usize::from(unit.0));
                     } else if !unit_kills.contains(&unit) {
                         unit_kills.push(unit);
                     }
@@ -522,8 +523,8 @@ impl BlockEntry {
                     }
                     referenced_register_bits.set_register(operand.virtual_register);
                     if let Some(view) = operand.fixed_view {
-                        if (view.0 as usize) < 128 {
-                            fixed_views_mask |= 1u128 << view.0;
+                        if (view.0 as usize) < RegisterMask::CAPACITY {
+                            fixed_views_mask.set(usize::from(view.0));
                         } else {
                             fixed_views.push(view);
                         }
@@ -542,11 +543,11 @@ impl BlockEntry {
                 }
             }
             for &unit in &terminator.implicit_uses {
-                if (unit.0 as usize) < 128 {
-                    let bit = 1u128 << unit.0;
-                    implicit_use_mask |= bit;
-                    if (unit_kills_mask & bit) == 0 {
-                        upward_unit_uses_mask |= bit;
+                if (unit.0 as usize) < RegisterMask::CAPACITY {
+                    let index = usize::from(unit.0);
+                    implicit_use_mask.set(index);
+                    if !unit_kills_mask.contains(index) {
+                        upward_unit_uses_mask.set(index);
                     }
                 } else {
                     implicit_use_units.push(unit);
@@ -556,8 +557,8 @@ impl BlockEntry {
                 }
             }
             for &unit in terminator.implicit_defs.iter().chain(&terminator.clobbers) {
-                if (unit.0 as usize) < 128 {
-                    unit_kills_mask |= 1u128 << unit.0;
+                if (unit.0 as usize) < RegisterMask::CAPACITY {
+                    unit_kills_mask.set(usize::from(unit.0));
                 } else if !unit_kills.contains(&unit) {
                     unit_kills.push(unit);
                 }
@@ -573,8 +574,8 @@ impl BlockEntry {
                 }
                 referenced_register_bits.set_register(operand.virtual_register);
                 if let Some(view) = operand.fixed_view {
-                    if (view.0 as usize) < 128 {
-                        fixed_views_mask |= 1u128 << view.0;
+                    if (view.0 as usize) < RegisterMask::CAPACITY {
+                        fixed_views_mask.set(usize::from(view.0));
                     } else {
                         fixed_views.push(view);
                     }
@@ -667,12 +668,7 @@ impl BlockEntry {
             if copy_affinities.len() > 1 && !copy_affinities.is_sorted() {
                 copy_affinities.sort_unstable();
             }
-            let mut m = implicit_use_mask;
-            while m != 0 {
-                let bit = m.trailing_zeros() as u16;
-                m &= m - 1;
-                implicit_use_units.push(RegisterUnitId(bit));
-            }
+            implicit_use_units.extend(implicit_use_mask.iter_ones().map(RegisterUnitId));
             if implicit_use_units.len() > implicit_use_mask.count_ones() as usize
                 && !implicit_use_units.windows(2).all(|pair| pair[0] < pair[1])
             {
@@ -681,24 +677,13 @@ impl BlockEntry {
                 }
                 implicit_use_units.dedup();
             }
-            let mut m = upward_unit_uses_mask;
-            while m != 0 {
-                let bit = m.trailing_zeros() as u16;
-                m &= m - 1;
-                upward_unit_uses.push(RegisterUnitId(bit));
-            }
-            let mut m = unit_kills_mask;
-            while m != 0 {
-                let bit = m.trailing_zeros() as u16;
-                m &= m - 1;
-                unit_kills.push(RegisterUnitId(bit));
-            }
-            let mut m = fixed_views_mask;
-            while m != 0 {
-                let bit = m.trailing_zeros() as u16;
-                m &= m - 1;
-                fixed_views.push(register_model::RegisterViewId(bit));
-            }
+            upward_unit_uses.extend(upward_unit_uses_mask.iter_ones().map(RegisterUnitId));
+            unit_kills.extend(unit_kills_mask.iter_ones().map(RegisterUnitId));
+            fixed_views.extend(
+                fixed_views_mask
+                    .iter_ones()
+                    .map(register_model::RegisterViewId),
+            );
             if fixed_views.len() > fixed_views_mask.count_ones() as usize
                 && !fixed_views.windows(2).all(|pair| pair[0] < pair[1])
             {
@@ -1131,7 +1116,14 @@ impl SelectedBlocks {
     pub fn block_unit_masks(
         &self,
         block_index: usize,
-    ) -> Option<(u128, u128, u128, u128, bool, bool)> {
+    ) -> Option<(
+        RegisterMask,
+        RegisterMask,
+        RegisterMask,
+        RegisterMask,
+        bool,
+        bool,
+    )> {
         let lookup = self.0.get(block_index)?.lookup();
         Some((
             lookup.implicit_use_mask,
@@ -1736,6 +1728,28 @@ mod span_tests {
             },
         }]
         .into();
+
+        for index in [63, 64, 65, 127, 128, 129, 163, 164, 169, 255, 256, 257] {
+            let mut changed = blocks.clone();
+            let unit = RegisterUnitId(index);
+            let view = register_model::RegisterViewId(index);
+            let block = &mut changed[0];
+            block.instructions[0].implicit_defs.push(unit);
+            block.instructions[0].operands[0].fixed_view = Some(view);
+            let terminator = crate::terminator_instruction_mut(&mut block.terminator);
+            terminator.implicit_uses.extend([unit, unit]);
+            terminator.operands[0].fixed_view = Some(view);
+            let (uses, upward, kills, views, high_units, high_views) =
+                changed.block_unit_masks(0).unwrap();
+            assert_eq!((high_units, high_views), (index >= 256, index >= 256));
+            assert_eq!(uses.contains(usize::from(index)), index < 256);
+            assert_eq!(kills, uses);
+            assert_eq!(views, uses);
+            assert_eq!(upward, RegisterMask::EMPTY);
+            let (units, fixed) = changed.block_implicit_units_and_fixed_views(0).unwrap();
+            assert_eq!(units, [unit]);
+            assert_eq!(fixed, [view]);
+        }
 
         // Borrowed structural-case dispatch pointer must be recorded as a non-load register use.
         let summary = blocks.block_slot_summary(0).unwrap();

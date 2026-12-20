@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use register_model::{
-    RegisterClass, RegisterClassId, RegisterView, RegisterViewId, ValidatedPhysicalRegisterModel,
-    ValidatedRegisterReservationProfile,
+    RegisterClass, RegisterClassId, RegisterMask, RegisterView, RegisterViewId,
+    ValidatedPhysicalRegisterModel, ValidatedRegisterReservationProfile,
 };
 use selected_instructions::SelectedBlockId;
 
@@ -31,8 +31,8 @@ pub(super) struct CandidateViews<'a> {
     physical: &'a ValidatedPhysicalRegisterModel,
     reservations: &'a ValidatedRegisterReservationProfile,
     base_views_by_class: Vec<Arc<[RegisterViewId]>>, // Unconstrained, unreserved allocatable views per class id.
-    base_view_mask_spans: Vec<Option<(usize, usize)>>, // `Some` slice into `base_view_masks` when class touches <= 64 active arch units; `None` falls back to `unconstrained()`.
-    base_view_masks: Vec<(RegisterViewId, u64, u64)>, // `(view_id, read_unit_mask, write_unit_mask)` over `class_arch_units` bit positions.
+    base_view_mask_spans: Vec<Option<(usize, usize)>>, // `Some` slice into `base_view_masks` when class touches at most RegisterMask::CAPACITY active units; `None` falls back to `unconstrained()`.
+    base_view_masks: Vec<(RegisterViewId, RegisterMask, RegisterMask)>, // `(view_id, read_unit_mask, write_unit_mask)` over `class_arch_units` bit positions.
     has_extra_write_units_by_class: Vec<bool>, // True if any view in the class has `write_units` not already in `units`.
     arch_unit_spans: Vec<(usize, usize)>,      // Per-class slices into `arch_units`.
     arch_units: Vec<usize>, // Indices into `function.architectural_units` relevant to each class.
@@ -147,22 +147,20 @@ impl<'a> CandidateViews<'a> {
             }
             let boundary_end = boundaries.len();
             let class_arch_units = &arch_units[arch_start..arch_end];
-            // When a class touches at most 64 active architectural units in this
-            // function, pack each base view's read/write unit overlap into u64
-            // bitmasks so per-cell filtering is a single `(mask & active_mask) == 0`.
-            if class_arch_units.len() <= 64 {
+            // Bit positions are class-local ordinals, independent of physical unit IDs.
+            if class_arch_units.len() <= RegisterMask::CAPACITY {
                 let mask_start = base_view_masks.len();
                 for &view_id in &base_views {
                     let view = &model.views[usize::from(view_id.0)];
-                    let mut read_mask = 0u64;
-                    let mut write_mask = 0u64;
+                    let mut read_mask = RegisterMask::EMPTY;
+                    let mut write_mask = RegisterMask::EMPTY;
                     for (bit, &unit_idx) in class_arch_units.iter().enumerate() {
                         let arch_unit = function.architectural_units[unit_idx].unit;
                         if view.units.contains(&arch_unit) {
-                            read_mask |= 1u64 << bit;
-                            write_mask |= 1u64 << bit;
+                            read_mask.set(bit);
+                            write_mask.set(bit);
                         } else if view.write_units.contains(&arch_unit) {
-                            write_mask |= 1u64 << bit;
+                            write_mask.set(bit);
                         }
                     }
                     base_view_masks.push((view_id, read_mask, write_mask));
@@ -379,17 +377,17 @@ impl<'a> CandidateViews<'a> {
     ) -> Arc<[RegisterViewId]> {
         if let Some((mask_start, mask_end)) = self.base_view_mask_spans[class_idx] {
             let (arch_start, arch_end) = self.arch_unit_spans[class_idx];
-            let mut active_mask = 0u64;
+            let mut active_mask = RegisterMask::EMPTY;
             for (bit, &unit_idx) in self.arch_units[arch_start..arch_end].iter().enumerate() {
                 if unit_active_in_block_at_point(
                     &self.function.architectural_units[unit_idx],
                     block,
                     point,
                 ) {
-                    active_mask |= 1u64 << bit;
+                    active_mask.set(bit);
                 }
             }
-            if active_mask == 0 {
+            if active_mask == RegisterMask::EMPTY {
                 Arc::clone(&self.base_views_by_class[class_idx])
             } else {
                 self.base_view_masks[mask_start..mask_end]
@@ -400,7 +398,7 @@ impl<'a> CandidateViews<'a> {
                         } else {
                             read_mask
                         };
-                        ((mask & active_mask) == 0).then_some(view_id)
+                        (!mask.intersects(active_mask)).then_some(view_id)
                     })
                     .collect::<Vec<_>>()
                     .into()
@@ -559,4 +557,96 @@ fn conflicts(
     };
     view.units.iter().any(unit_conflicts)
         || (check_write_units && view.write_units.iter().any(unit_conflicts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_environment::baseline_target_register_environment;
+    use register_homes::AllocatorAvailabilityPolicy;
+    use selected_instructions::LiveRangeFragment;
+    use semantic_vocabulary::MachineId;
+    use target::NativeTarget;
+
+    #[test]
+    fn production_class_masks_match_full_scan_for_reads_and_writes() {
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let physical = environment.physical();
+            let model = physical.model();
+            assert!(model.units.len() <= RegisterMask::CAPACITY);
+            assert!(model.views.len() <= RegisterMask::CAPACITY);
+            let reservations = environment.reservations();
+            let availability = crate::materialize_allocator_availability(
+                environment.identity(),
+                environment.target(),
+                physical,
+                environment.constraints(),
+                reservations,
+                &environment.allocation_constraint_keys(),
+                AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+            )
+            .unwrap();
+            let block = SelectedBlockId(0);
+            let function = FunctionLiveRanges {
+                machine: MachineId::new(1).unwrap(),
+                block_domains: Vec::new(),
+                virtual_registers: Vec::new(),
+                architectural_units: model
+                    .units
+                    .iter()
+                    .map(|unit| ArchitecturalUnitLiveRange {
+                        unit: unit.id,
+                        fragments: vec![LiveRangeFragment {
+                            block,
+                            start: LiveRangePoint(0),
+                            end: LiveRangePoint(1 + u32::from(unit.id.0)),
+                        }],
+                        edge_connectors: Vec::new(),
+                        actions: Vec::new(),
+                    })
+                    .collect(),
+                tied_pairs: Vec::new(),
+                edge_transfers: Vec::new(),
+                copy_affinities: Vec::new(),
+                consecutive_tuples: Vec::new(),
+                early_clobbers: Vec::new(),
+                interference: Default::default(),
+            };
+            let candidates =
+                CandidateViews::new(&function, &availability, physical, reservations, true);
+            if target == NativeTarget::linux_x64() {
+                let class = model.view_named("zmm0").unwrap().class;
+                let (start, end) = candidates.arch_unit_spans[usize::from(class.0)];
+                assert_eq!(end - start, 96);
+                assert!(!candidates.base_views_by_class[usize::from(class.0)].is_empty());
+            }
+            for class in &model.classes {
+                let index = usize::from(class.id.0);
+                assert!(candidates.base_view_mask_spans[index].is_some());
+                for &point in candidates.boundaries_for(class.id) {
+                    for write in [false, true] {
+                        let actual =
+                            candidates.compute_cell_candidates(index, class, block, point, write);
+                        let expected = unconstrained(
+                            class,
+                            &candidates.base_views_by_class[index],
+                            block,
+                            point,
+                            &function,
+                            physical,
+                            reservations,
+                            write,
+                        );
+                        assert_eq!(
+                            actual.as_ref(),
+                            expected,
+                            "{target:?} {:?} {point:?} write={write}",
+                            class.id
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

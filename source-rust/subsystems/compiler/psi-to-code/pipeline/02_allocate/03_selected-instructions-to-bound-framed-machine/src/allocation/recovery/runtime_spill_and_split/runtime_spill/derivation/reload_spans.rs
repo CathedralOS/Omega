@@ -95,8 +95,8 @@ pub(super) fn plan_reload_spans(
                 && !has_high_units
                 && !has_high_views
             {
-                block_units_mask |= RegisterMask::from_low(implicit_mask);
-                block_views_mask |= RegisterMask::from_low(fixed_mask);
+                block_units_mask |= implicit_mask;
+                block_views_mask |= fixed_mask;
             } else if let Some((units, views)) = function
                 .blocks
                 .block_implicit_units_and_fixed_views(block_index)

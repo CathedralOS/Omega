@@ -1,14 +1,15 @@
 // Computes `FunctionLiveRanges` directly from compact `FunctionFlow` bitsets and `SelectedFunction`, bypassing full `FunctionLiveness` materialization.
 
+use super::architectural_units::ensure_unit;
 use super::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
     BlockPointDomain, DistinctUseDefTie, EarlyClobberConstraint, EarlyClobberUse,
     FunctionLiveRanges, LiveRangeEdgeConnector, LiveRangeError, LiveRangeFragment, LiveRangePoint,
-    LivenessPosition, RegisterOperandAccess, RegisterUnitId, VirtualFixedConstraint,
-    VirtualFixedConstraintSite, VirtualLiveRange, VirtualOccurrence, after_point, before_point,
-    operand_point,
+    LivenessPosition, RegisterOperandAccess, VirtualFixedConstraint, VirtualFixedConstraintSite,
+    VirtualLiveRange, VirtualOccurrence, after_point, before_point, operand_point,
 };
 use crate::liveness::compute::FunctionFlow;
+use register_model::RegisterMask;
 use selected_instructions::{
     EdgeRegisterTransfer, SelectedBlock, SelectedFunction, SelectedInstruction, VirtualRegisterId,
     terminator_instruction, terminator_successors,
@@ -912,46 +913,12 @@ fn architectural_units_from_flow(
     block_first_pos: &[u32],
     block_domains: &[BlockPointDomain],
 ) -> Result<Vec<ArchitecturalUnitLiveRange>, LiveRangeError> {
-    let mut fast_unit_indices = [u32::MAX; 128];
+    let mut fast_unit_indices = [u32::MAX; RegisterMask::CAPACITY];
     let mut high_unit_indices = Vec::<u32>::new();
     let mut rows = Vec::<ArchitecturalUnitLiveRange>::new();
     let mut open_unit_end = Vec::<u32>::new();
     let mut touched_units = Vec::<(usize, usize)>::new();
     let mut unit_effect_indices = Vec::<usize>::new();
-
-    #[inline]
-    fn ensure_unit(
-        unit: RegisterUnitId,
-        fast_unit_indices: &mut [u32; 128],
-        high_unit_indices: &mut Vec<u32>,
-        rows: &mut Vec<ArchitecturalUnitLiveRange>,
-        open_unit_end: &mut Vec<u32>,
-    ) -> usize {
-        let idx = usize::from(unit.0);
-        let slot = if idx < 128 {
-            &mut fast_unit_indices[idx]
-        } else {
-            let high_idx = idx - 128;
-            if high_idx >= high_unit_indices.len() {
-                high_unit_indices.resize(high_idx + 1, u32::MAX);
-            }
-            &mut high_unit_indices[high_idx]
-        };
-        if *slot == u32::MAX {
-            let new_slot = rows.len();
-            *slot = new_slot as u32;
-            rows.push(ArchitecturalUnitLiveRange {
-                unit,
-                actions: Vec::new(),
-                fragments: Vec::new(),
-                edge_connectors: Vec::new(),
-            });
-            open_unit_end.push(u32::MAX);
-            new_slot
-        } else {
-            *slot as usize
-        }
-    }
 
     for (block_index, block) in selected.blocks.iter().enumerate() {
         let state = &flow.blocks[block_index];
@@ -990,7 +957,7 @@ fn architectural_units_from_flow(
             unit_effect_indices.push(inst_idx);
             let after = (first_pos + inst_idx as u32) * 2 + 1;
             let (unit_uses_mask, unit_uses_has_high) = if unit_uses.is_empty() {
-                (0u128, false)
+                (RegisterMask::EMPTY, false)
             } else {
                 super::architectural_units::unit_set_low_mask(unit_uses)
             };
@@ -1091,7 +1058,7 @@ fn architectural_units_from_flow(
                     after,
                 ),
             ] {
-                let mut seen_low_mask = 0u128;
+                let mut seen_low_mask = RegisterMask::EMPTY;
                 for (idx, &unit) in values.iter().enumerate() {
                     if !super::architectural_units::record_unit_seen(
                         unit,

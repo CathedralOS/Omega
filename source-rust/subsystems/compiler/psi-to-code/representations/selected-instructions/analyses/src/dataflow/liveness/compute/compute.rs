@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use crate::liveness::LivenessError;
-use register_model::{RegisterOperandAccess, RegisterUnitId};
+use register_model::{RegisterMask, RegisterOperandAccess, RegisterUnitId, UnitBitSet};
 use selected_instructions::{
     BlockLiveness, EntryDefinition, FunctionLiveness, InstructionLiveness, LivenessPlan,
     LivenessPosition, OperandPosition, SelectedBlock, SelectedFunction, SelectedInstruction,
@@ -68,16 +68,9 @@ pub fn compute_function_units_filtered(
     unit_filter: &[RegisterUnitId],
     needed_blocks: &[bool],
 ) -> Result<UnitFunctionLiveness, LivenessError> {
-    let flow = flow::FunctionFlow::compute_units_filtered(function_index, function, unit_filter)?;
-    let mut filter_mask = 0u128;
-    let mut can_use_mask = true;
-    for &u in unit_filter {
-        if (u.0 as usize) < 128 {
-            filter_mask |= 1u128 << u.0;
-        } else {
-            can_use_mask = false;
-        }
-    }
+    let filter = UnitBitSet::from_units(unit_filter);
+    let flow = flow::FunctionFlow::compute_units_filtered(function_index, function, &filter)?;
+    let filter_mask = filter.inline();
     let blocks = function
         .blocks
         .iter()
@@ -90,17 +83,16 @@ pub fn compute_function_units_filtered(
                 };
             }
             let state = &flow.blocks[index];
-            let mask_info = function.blocks.block_unit_masks(index);
-            let block_use_mask = can_use_mask
-                && mask_info.is_some_and(|(_, _, _, _, has_high_units, _)| !has_high_units);
-            let has_local_unit_use = if block_use_mask {
-                let (implicit_mask, _, _, _, _, _) = mask_info.unwrap();
-                (implicit_mask & filter_mask) != 0
+            let has_local_unit_use = if flow.can_use_unit_masks {
+                function
+                    .blocks
+                    .block_unit_masks(index)
+                    .is_some_and(|(uses, ..)| uses.intersects(filter_mask))
             } else {
                 function
                     .blocks
                     .block_implicit_units_and_fixed_views(index)
-                    .is_some_and(|(units, _)| units.iter().any(|u| unit_filter.contains(u)))
+                    .is_some_and(|(units, _)| units.iter().any(|u| filter.contains(*u)))
             };
             if state.unit_exit.is_empty() && !has_local_unit_use {
                 return UnitBlockLiveness {
@@ -109,7 +101,7 @@ pub fn compute_function_units_filtered(
                 };
             }
             let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
-            if block_use_mask {
+            if flow.can_use_unit_masks {
                 let mut live_mask = state.unit_exit_mask;
                 for instruction in block_instructions(block).rev() {
                     let unit_live_out = flow::mask_to_units(live_mask);
@@ -118,15 +110,13 @@ pub fn compute_function_units_filtered(
                         .iter()
                         .chain(&instruction.clobbers)
                     {
-                        let bit = 1u128 << killed.0;
-                        if (filter_mask & bit) != 0 {
-                            live_mask &= !bit;
+                        if filter_mask.contains(usize::from(killed.0)) {
+                            live_mask &= !RegisterMask::bit(usize::from(killed.0));
                         }
                     }
                     for used in &instruction.implicit_uses {
-                        let bit = 1u128 << used.0;
-                        if (filter_mask & bit) != 0 {
-                            live_mask |= bit;
+                        if filter_mask.contains(usize::from(used.0)) {
+                            live_mask.set(usize::from(used.0));
                         }
                     }
                     instructions.push(UnitInstructionLiveness {
@@ -136,7 +126,7 @@ pub fn compute_function_units_filtered(
                     });
                 }
             } else {
-                let mut live = UnitLiveSet::from_sorted_slice(&state.unit_exit);
+                let mut live = UnitBitSet::from_units(&state.unit_exit);
                 for instruction in block_instructions(block).rev() {
                     let unit_live_out = live.to_sorted_vec();
                     for killed in instruction
@@ -144,12 +134,12 @@ pub fn compute_function_units_filtered(
                         .iter()
                         .chain(&instruction.clobbers)
                     {
-                        if unit_filter.contains(killed) {
+                        if filter.contains(*killed) {
                             live.remove(*killed);
                         }
                     }
                     for used in &instruction.implicit_uses {
-                        if unit_filter.contains(used) {
+                        if filter.contains(*used) {
                             live.insert(*used);
                         }
                     }
@@ -545,63 +535,13 @@ fn block_instructions(
     ))
 }
 
-/// Multi-word bitset for `RegisterUnitId` (`u16`) liveness when register unit
-/// IDs exceed the single-`u128` fast path (`>= 128`).
-#[derive(Default)]
-struct UnitLiveSet {
-    dense_words: Vec<u64>, // Bit `unit.0 & 63` in word `unit.0 >> 6`; grown lazily on insert.
-}
-
-impl UnitLiveSet {
-    fn from_sorted_slice(units: &[RegisterUnitId]) -> Self {
-        let mut set = Self::default();
-        if let Some(&max_unit) = units.last() {
-            set.dense_words
-                .resize((usize::from(max_unit.0) >> 6) + 1, 0);
-        }
-        for &unit in units {
-            set.insert(unit);
-        }
-        set
-    }
-
-    fn insert(&mut self, unit: RegisterUnitId) {
-        let word_index = usize::from(unit.0) >> 6;
-        if word_index >= self.dense_words.len() {
-            self.dense_words.resize(word_index + 1, 0);
-        }
-        self.dense_words[word_index] |= 1u64 << (unit.0 & 63);
-    }
-
-    fn remove(&mut self, unit: RegisterUnitId) {
-        let word_index = usize::from(unit.0) >> 6;
-        if let Some(word) = self.dense_words.get_mut(word_index) {
-            *word &= !(1u64 << (unit.0 & 63));
-        }
-    }
-
-    fn to_sorted_vec(&self) -> Vec<RegisterUnitId> {
-        let mut out = Vec::new();
-        for (word_index, &word) in self.dense_words.iter().enumerate() {
-            let mut remaining = word;
-            let base = (word_index as u16) << 6;
-            while remaining != 0 {
-                let bit = remaining.trailing_zeros() as u16;
-                out.push(RegisterUnitId(base + bit));
-                remaining &= remaining - 1;
-            }
-        }
-        out
-    }
-}
-
 #[cfg(test)]
 mod unit_live_set_tests {
     use super::*;
 
     #[test]
     fn unit_live_set_handles_low_high_and_max_u16_units_in_order() {
-        let mut set = UnitLiveSet::from_sorted_slice(&[
+        let mut set = UnitBitSet::from_units(&[
             RegisterUnitId(3),
             RegisterUnitId(130),
             RegisterUnitId(u16::MAX),

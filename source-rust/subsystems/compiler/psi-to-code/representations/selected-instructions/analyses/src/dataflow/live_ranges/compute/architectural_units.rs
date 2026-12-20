@@ -5,15 +5,16 @@ use super::{
     LiveRangeFragment, LiveRangePoint, RegisterUnitId,
 };
 use super::{LiveRangeError, after_point, before_point, connector};
+use register_model::RegisterMask;
 
-// Physical unit IDs below 128 fit in a single `u128` bitmask; higher IDs fall back to linear slice scans.
+// Only units beyond the inline mask require slice scans.
 #[inline]
-pub(super) fn unit_set_low_mask(units: &[RegisterUnitId]) -> (u128, bool) {
-    let mut low_mask = 0u128;
+pub(super) fn unit_set_low_mask(units: &[RegisterUnitId]) -> (RegisterMask, bool) {
+    let mut low_mask = RegisterMask::EMPTY;
     let mut has_high = false;
     for &unit in units {
-        if usize::from(unit.0) < 128 {
-            low_mask |= 1u128 << unit.0;
+        if usize::from(unit.0) < RegisterMask::CAPACITY {
+            low_mask.set(usize::from(unit.0));
         } else {
             has_high = true;
         }
@@ -25,11 +26,11 @@ pub(super) fn unit_set_low_mask(units: &[RegisterUnitId]) -> (u128, bool) {
 pub(super) fn unit_in_set(
     unit: RegisterUnitId,
     units: &[RegisterUnitId],
-    low_mask: u128,
+    low_mask: RegisterMask,
     has_high: bool,
 ) -> bool {
-    if usize::from(unit.0) < 128 {
-        (low_mask & (1u128 << unit.0)) != 0
+    if usize::from(unit.0) < RegisterMask::CAPACITY {
+        low_mask.contains(usize::from(unit.0))
     } else {
         has_high && units.contains(&unit)
     }
@@ -39,17 +40,49 @@ pub(super) fn unit_in_set(
 pub(super) fn record_unit_seen(
     unit: RegisterUnitId,
     prefix: &[RegisterUnitId],
-    seen_low_mask: &mut u128,
+    seen_low_mask: &mut RegisterMask,
 ) -> bool {
-    if usize::from(unit.0) < 128 {
-        let bit = 1u128 << unit.0;
-        if (*seen_low_mask & bit) != 0 {
-            return false;
-        }
-        *seen_low_mask |= bit;
-        true
+    if usize::from(unit.0) < RegisterMask::CAPACITY {
+        let index = usize::from(unit.0);
+        let fresh = !seen_low_mask.contains(index);
+        seen_low_mask.set(index);
+        fresh
     } else {
         !prefix.contains(&unit)
+    }
+}
+
+#[inline]
+pub(super) fn ensure_unit(
+    unit: RegisterUnitId,
+    fast_unit_indices: &mut [u32; RegisterMask::CAPACITY],
+    high_unit_indices: &mut Vec<u32>,
+    rows: &mut Vec<ArchitecturalUnitLiveRange>,
+    open_unit_end: &mut Vec<u32>,
+) -> usize {
+    let idx = usize::from(unit.0);
+    let slot = if idx < RegisterMask::CAPACITY {
+        &mut fast_unit_indices[idx]
+    } else {
+        let high_idx = idx - RegisterMask::CAPACITY;
+        if high_idx >= high_unit_indices.len() {
+            high_unit_indices.resize(high_idx + 1, u32::MAX);
+        }
+        &mut high_unit_indices[high_idx]
+    };
+    if *slot == u32::MAX {
+        let new_slot = rows.len();
+        *slot = new_slot as u32;
+        rows.push(ArchitecturalUnitLiveRange {
+            unit,
+            actions: Vec::new(),
+            fragments: Vec::new(),
+            edge_connectors: Vec::new(),
+        });
+        open_unit_end.push(u32::MAX);
+        new_slot
+    } else {
+        *slot as usize
     }
 }
 
@@ -58,46 +91,12 @@ pub(super) fn architectural_units(
     selected: &selected_instructions::SelectedFunction,
     liveness: &selected_instructions::FunctionLiveness,
 ) -> Result<Vec<ArchitecturalUnitLiveRange>, LiveRangeError> {
-    let mut fast_unit_indices = [u32::MAX; 128];
+    let mut fast_unit_indices = [u32::MAX; RegisterMask::CAPACITY];
     let mut high_unit_indices = Vec::<u32>::new();
     let mut rows = Vec::<ArchitecturalUnitLiveRange>::new();
     let mut open_unit_end = Vec::<u32>::new();
     let mut touched_units = Vec::<(usize, usize)>::new();
     let mut unit_effect_indices = Vec::<usize>::new();
-
-    #[inline]
-    fn ensure_unit(
-        unit: RegisterUnitId,
-        fast_unit_indices: &mut [u32; 128],
-        high_unit_indices: &mut Vec<u32>,
-        rows: &mut Vec<ArchitecturalUnitLiveRange>,
-        open_unit_end: &mut Vec<u32>,
-    ) -> usize {
-        let idx = usize::from(unit.0);
-        let slot = if idx < 128 {
-            &mut fast_unit_indices[idx]
-        } else {
-            let high_idx = idx - 128;
-            if high_idx >= high_unit_indices.len() {
-                high_unit_indices.resize(high_idx + 1, u32::MAX);
-            }
-            &mut high_unit_indices[high_idx]
-        };
-        if *slot == u32::MAX {
-            let new_slot = rows.len();
-            *slot = new_slot as u32;
-            rows.push(ArchitecturalUnitLiveRange {
-                unit,
-                actions: Vec::new(),
-                fragments: Vec::new(),
-                edge_connectors: Vec::new(),
-            });
-            open_unit_end.push(u32::MAX);
-            new_slot
-        } else {
-            *slot as usize
-        }
-    }
 
     for (block_index, block) in liveness.blocks.iter().enumerate() {
         for &unit in block.unit_live_in.iter().chain(&block.unit_live_out) {
@@ -151,7 +150,7 @@ pub(super) fn architectural_units(
                         unit_effect_indices.push(inst_idx);
                         let after = (first_pos + inst_idx as u32) * 2 + 1;
                         let (unit_uses_mask, unit_uses_has_high) = if unit_uses.is_empty() {
-                            (0u128, false)
+                            (RegisterMask::EMPTY, false)
                         } else {
                             unit_set_low_mask(unit_uses)
                         };
@@ -252,7 +251,7 @@ pub(super) fn architectural_units(
                             after,
                         ),
                     ] {
-                        let mut seen_low_mask = 0u128;
+                        let mut seen_low_mask = RegisterMask::EMPTY;
                         for (idx, &unit) in values.iter().enumerate() {
                             if !record_unit_seen(unit, &values[..idx], &mut seen_low_mask) {
                                 continue;
@@ -297,7 +296,7 @@ pub(super) fn architectural_units(
                     let _before = before_point(function_index, instruction.position)?.0;
                     let after = after_point(function_index, instruction.position)?.0;
                     let (unit_uses_mask, unit_uses_has_high) = if unit_uses.is_empty() {
-                        (0u128, false)
+                        (RegisterMask::EMPTY, false)
                     } else {
                         unit_set_low_mask(unit_uses)
                     };
@@ -386,7 +385,7 @@ pub(super) fn architectural_units(
                         (ArchitecturalUnitActionKind::Def, unit_defs, after),
                         (ArchitecturalUnitActionKind::Clobber, unit_clobbers, after),
                     ] {
-                        let mut seen_low_mask = 0u128;
+                        let mut seen_low_mask = RegisterMask::EMPTY;
                         for (idx, &unit) in values.iter().enumerate() {
                             if !record_unit_seen(unit, &values[..idx], &mut seen_low_mask) {
                                 continue;
@@ -411,7 +410,7 @@ pub(super) fn architectural_units(
             }
         }
         for edge in &block.successors {
-            let mut seen_low_mask = 0u128;
+            let mut seen_low_mask = RegisterMask::EMPTY;
             for (idx, &unit) in edge.unit_live.iter().enumerate() {
                 if !record_unit_seen(unit, &edge.unit_live[..idx], &mut seen_low_mask) {
                     continue;
@@ -433,4 +432,44 @@ pub(super) fn architectural_units(
         rows.sort_unstable_by_key(|row| row.unit);
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_range_slots_and_membership_spill_only_beyond_the_inline_domain() {
+        let mut units =
+            [63, 64, 65, 127, 128, 129, 163, 164, 169, 255, 256, 257].map(RegisterUnitId);
+        for _ in 0..units.len() {
+            units.rotate_left(1);
+            let mut slots = [u32::MAX; RegisterMask::CAPACITY];
+            let mut overflow = Vec::new();
+            let mut rows = Vec::new();
+            let mut ends = Vec::new();
+            let mut seen = RegisterMask::EMPTY;
+            for (position, &unit) in units.iter().enumerate() {
+                let prefix = &units[..=position];
+                let (mask, high) = unit_set_low_mask(prefix);
+                assert_eq!(high, prefix.iter().any(|unit| unit.0 >= 256));
+                for &candidate in &units {
+                    assert_eq!(
+                        unit_in_set(candidate, prefix, mask, high),
+                        prefix.contains(&candidate)
+                    );
+                }
+                assert!(record_unit_seen(unit, &units[..position], &mut seen));
+                assert!(!record_unit_seen(unit, prefix, &mut seen));
+                assert_eq!(seen, mask);
+                for _ in 0..2 {
+                    assert_eq!(
+                        ensure_unit(unit, &mut slots, &mut overflow, &mut rows, &mut ends),
+                        position
+                    );
+                }
+                assert_eq!(overflow.capacity() == 0, !high);
+            }
+        }
+    }
 }

@@ -97,12 +97,12 @@ fn preserve_live_units_inner(
     clobbers.extend_slice(reload_clobbers);
     clobbers.extend_slice(store_clobbers);
     let any_clobber_used = (0..function.blocks.len()).any(|block_index| {
-        // Block summaries cache only the low word. Consult the full list for
+        // Block masks cover the inline units. Consult the full list for
         // high IDs only when the clobber set could also reach them.
         if let Some((implicit_mask, _, _, _, has_high_units, _)) =
             function.blocks.block_unit_masks(block_index)
         {
-            if clobbers.intersects_low(implicit_mask) {
+            if clobbers.inline().intersects(implicit_mask) {
                 return true;
             }
             if !has_high_units || !clobbers.has_high_units() {
