@@ -36,11 +36,41 @@ class FixedPointTests(unittest.TestCase):
             self.assertEqual(self.gate.fixed_point_request(path, sha256(request).hexdigest()), request)
             with self.assertRaises(SystemExit):
                 self.gate.fixed_point_request(path, "0" * 64)
-            for malformed in (request[:15], bytes(131073), request + b"extra", request.replace(b"source", b"change"),
+            for malformed in (request[:15], request[:-1], request + b"extra", request.replace(b"source", b"change"),
                               request.replace(b"alpha_bootstrap", b"wrong_bootstrap")):
                 path.write_bytes(malformed)
                 with self.assertRaises(SystemExit):
                     self.gate.fixed_point_request(path, sha256(malformed).hexdigest())
+
+    def test_alpha_capture_crosses_both_old_limits_and_preserves_builds(self):
+        from independent.construct import alpha_request
+        packages = [('application', 'app', 0), ('core', 'library/core', 1)]
+        sources = [(0, f'src/file{index}.omg', bytes([index]) * 2048) for index in range(65)]
+        builds = [(0, 'build.omg', b'authored Build'), (1, 'defaults/build.omg', b'core default')]
+        request = alpha_request(packages, [(0, 1, 'core')], sources, builds)
+        self.assertGreater(len(request), 131072)
+        self.assertIn(b'authored Build', request)
+        self.assertIn(b'src/file64.omg', request)
+        self.assertEqual(request, alpha_request(packages, [(0, 1, 'core')], sources[::-1], builds))
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / 'capture.ocreq'
+            path.write_bytes(request)
+            self.assertEqual(self.gate.fixed_point_request(path, sha256(request).hexdigest()), request)
+            for invalid in (request[:-1], request[:65536], request + b'!'):
+                path.write_bytes(invalid)
+                with self.assertRaisesRegex(SystemExit, 'Truncated|trailing'):
+                    self.gate.fixed_point_request(path, sha256(invalid).hexdigest())
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            alpha_request(packages, [], sources + sources[:1], builds)
+
+    def test_oversized_sections_fail_before_body_read(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / 'oversized.ocreq'
+            for sizes in ((201326593, 0), (0, 1048577), (0xffffffff, 0xffffffff)):
+                header = b'OCREQ\x01\x00\x00' + struct.pack('<II', *sizes)
+                path.write_bytes(header)
+                with self.assertRaisesRegex(SystemExit, 'capacity'):
+                    self.gate.fixed_point_request(path, sha256(header).hexdigest())
 
     @patch.dict(os.environ, ALPHA_SEED="seed", ALPHA_SEED_SHA256="a" * 64)
     def test_fixed_point_executes_each_generation_and_publishes_together(self):

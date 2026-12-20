@@ -353,7 +353,7 @@ The scalar-resource table assigns one `Incomplete` code per named private provis
 
 | Code | Resource | Limit | Space | Coordinate |
 | --- | --- | --- | --- | --- |
-| 1 | `request_subject_bytes` | 67,108,864 | 1 request | subject length field, request offset 8 |
+| 1 | `request_subject_bytes` | 201,326,592 | 1 request | subject length field, request offset 8 |
 | 2 | `request_invocation_bytes` | 1,048,576 | 1 request | invocation length field, request offset 12 |
 | 3 | `parser_roots` | 4,096 | 4 canonical source | first byte of the refused root |
 | 4 | `parser_states` | 4,096 | 4 canonical source | first byte of the refused state |
@@ -378,7 +378,7 @@ The scalar-resource table assigns one `Incomplete` code per named private provis
 | 23 | `coverage_transition_forms` | 0 | 4 canonical source | first byte of the refused transition row |
 | 24 | `coverage_empty_subject` | 0 | 0 none | zero |
 | 25 | `coverage_request_semantics` | 0 | 0 none | zero |
-| 26 | `request_staging_bytes` | 65,536 | 1 request | first request byte the entry could not stage |
+| 26 | `request_staging_bytes` | 202,375,184 | 1 request | first request byte the entry could not stage |
 | 27 | `proof_search_roster_rounds` | 128 | 3 internal row | identity of the obligation left unproved |
 | 28 | `proof_search_candidate_work` | 65,536 | 3 internal row | identity of the obligation left unproved |
 | 29 | `proof_search_cyclic_guarantee_work` | 4,096 | 3 internal row | identity of the obligation left unproved |
@@ -413,7 +413,7 @@ The request-extent provisions cap declared subject and invocation lengths in the
 
 Codes 15–25 are coverage provisions (limit 0) naming valid Omega constructs unavailable under the compiler's provision. Their requested amount is 1 (one refused construct), or 0 for `coverage_empty_subject` (no compilable root declaration). `coverage_source_forms` covers parser gaps; the rest cover checking gaps: non-machine roots, machine headers, entry and authored-state signatures, non-call statements, call shapes (explicit value and static arguments), expression forms (unsupported operators and literal spellings), and transition forms (subjectless coverage needing proof beyond a wildcard or `true`, guard/subject class mismatches, post-block statements, and mixed subjects in one block). `coverage_request_semantics` covers unavailable request-boundary semantic phases—package-key recomputation, canonical ordering, graph resolution, snapshot materialization, admission checks, and commitment—on a request passing phases 0, 1, 2, and 6 well-formed; it carries zero coordinate and zero requested amount because it applies to the whole request rather than one field.
 
-`request_staging_bytes` is the OCREQ entry's private staging buffer cap (65,536 bytes): a longer request yields `Incomplete` anchored in request space at offset 65,536 with `requested` equal to the observed length. This is an entry implementation provision; `request_subject_bytes` and `request_invocation_bytes` still cap the declared sections.
+`request_staging_bytes` is the OCREQ entry's private staging buffer cap (16 header bytes plus both section limits): a longer request yields `Incomplete` anchored in request space at offset 202,375,184 with `requested` equal to the observed length (202,375,185 after the first excess byte). This is an entry implementation provision; `request_subject_bytes` and `request_invocation_bytes` still cap the declared sections.
 
 Both implementations share the resource names, limits, and coordinate rules in this table. Add any new private capacity by extending the table, never by reusing another resource's code.
 
