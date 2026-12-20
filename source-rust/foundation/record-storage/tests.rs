@@ -1058,3 +1058,149 @@ fn encode_beside_canonical_map_keys_preserve_external_identity_without_serializi
     ]);
     assert!(encode_beside(&rogue_map, &external, limits).is_err());
 }
+
+#[test]
+fn non_canonical_overlong_varints_are_rejected_across_all_widths() {
+    use crate::RecordReader;
+
+    let limits = RecordLimits::default();
+    let overlong_cases: &[(&[u8], usize)] = &[
+        (&[0x80, 0x00], 2),
+        (&[0x81, 0x00], 2),
+        (&[0xff, 0x00], 2),
+        (&[0x80, 0x80, 0x00], 3),
+        (&[0x81, 0x80, 0x00], 3),
+        (
+            &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00],
+            10,
+        ),
+    ];
+    for &(encoded, expected_position) in overlong_cases {
+        let mut reader = RecordReader::<()>::new(encoded, limits).unwrap();
+        let error = reader
+            .read_var_u64()
+            .expect_err("overlong varint must be rejected");
+        assert_eq!(error.position, expected_position);
+        assert!(
+            error.to_string().contains("non-canonical varint"),
+            "{error}"
+        );
+        assert!(decode::<usize>(encoded, limits).is_err());
+    }
+
+    // Minimal 10-byte encoding for 2^63 must still decode cleanly.
+    let min_ten_byte = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
+    let mut reader = RecordReader::<()>::new(&min_ten_byte, limits).unwrap();
+    assert_eq!(reader.read_var_u64().unwrap(), 1u64 << 63);
+    reader.finish().unwrap();
+}
+
+#[test]
+fn decode_beside_rejects_inline_definitions_of_the_external_type() {
+    use crate::{decode_beside, encode_beside};
+
+    #[derive(Debug, PartialEq, Eq, Record)]
+    struct Holder {
+        first: Arc<String>,
+        second: Arc<String>,
+    }
+
+    let limits = RecordLimits::default();
+    let external = Arc::new("external".to_owned());
+    let valid_bytes = encode_beside(
+        &Holder {
+            first: Arc::clone(&external),
+            second: Arc::clone(&external),
+        },
+        &external,
+        limits,
+    )
+    .unwrap();
+    let restored: Holder = decode_beside(&valid_bytes, Arc::clone(&external), limits).unwrap();
+    assert!(Arc::ptr_eq(&restored.first, &external));
+    assert!(Arc::ptr_eq(&restored.second, &external));
+
+    // Forge a stream that references external identity 1 for `first`, then defines
+    // a second inline `Arc<String>` at identity 2 for `second`.
+    let mut forged = Vec::new();
+    forged.extend_from_slice(&1u64.to_le_bytes());
+    forged.push(0); // back-reference to external identity 1
+    forged.extend_from_slice(&2u64.to_le_bytes());
+    forged.push(1); // inline definition of identity 2
+    forged.push(3); // string length 3
+    forged.extend_from_slice(b"rog");
+    let error = decode_beside::<Holder, String>(&forged, external, limits)
+        .expect_err("decode_beside must reject inline definitions of the external type");
+    assert!(
+        error
+            .to_string()
+            .contains("a second value of the externally supplied type"),
+        "{error}"
+    );
+}
+
+#[test]
+fn map_and_set_containers_enforce_symmetric_depth_and_scratch_budgets() {
+    use crate::RecordWriter;
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+    let zero_depth = RecordLimits {
+        depth: 0,
+        ..RecordLimits::default()
+    };
+    let one_depth = RecordLimits {
+        depth: 1,
+        ..RecordLimits::default()
+    };
+
+    let bmap: BTreeMap<u32, u32> = BTreeMap::from([(1, 10), (2, 20)]);
+    let bset: BTreeSet<u32> = BTreeSet::from([1, 2]);
+    let hmap: HashMap<u32, u32> = HashMap::from([(1, 10), (2, 20)]);
+    let hset: HashSet<u32> = HashSet::from([1, 2]);
+
+    assert!(encode(&bmap, zero_depth).is_err());
+    assert!(encode(&bset, zero_depth).is_err());
+    assert!(encode(&hmap, zero_depth).is_err());
+    assert!(encode(&hset, zero_depth).is_err());
+
+    let encoded_bmap = encode(&bmap, one_depth).unwrap();
+    let encoded_bset = encode(&bset, one_depth).unwrap();
+    let encoded_hmap = encode(&hmap, one_depth).unwrap();
+    let encoded_hset = encode(&hset, one_depth).unwrap();
+
+    assert!(decode::<BTreeMap<u32, u32>>(&encoded_bmap, zero_depth).is_err());
+    assert!(decode::<BTreeSet<u32>>(&encoded_bset, zero_depth).is_err());
+    assert!(decode::<HashMap<u32, u32>>(&encoded_hmap, zero_depth).is_err());
+    assert!(decode::<HashSet<u32>>(&encoded_hset, zero_depth).is_err());
+
+    assert_eq!(
+        decode::<BTreeMap<u32, u32>>(&encoded_bmap, one_depth).unwrap(),
+        bmap
+    );
+    assert_eq!(
+        decode::<BTreeSet<u32>>(&encoded_bset, one_depth).unwrap(),
+        bset
+    );
+    assert_eq!(
+        decode::<HashMap<u32, u32>>(&encoded_hmap, one_depth).unwrap(),
+        hmap
+    );
+    assert_eq!(
+        decode::<HashSet<u32>>(&encoded_hset, one_depth).unwrap(),
+        hset
+    );
+
+    // Scratch writers inherit remaining byte and element budgets from their parent writer.
+    let mut parent = RecordWriter::new(RecordLimits {
+        bytes: 6,
+        elements: 3,
+        ..RecordLimits::default()
+    });
+    parent.extend(&[1, 2, 3, 4]).unwrap();
+    parent.sequence(2).unwrap();
+    let mut scratch = parent.scratch();
+    assert!(scratch.extend(&[0, 0]).is_err());
+    let mut scratch_elements = parent.scratch();
+    assert!(scratch_elements.sequence(2).is_err());
+    assert!(scratch_elements.sequence(1).is_ok());
+}

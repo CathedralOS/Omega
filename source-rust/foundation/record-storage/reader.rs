@@ -27,7 +27,9 @@ pub fn decode_beside<T: Record, External: Send + Sync + 'static>(
 ) -> Result<T, RecordError> {
     let mut reader = RecordReader::<()>::new(bytes, limits)?;
     // Pre-populate shared identity 1 with the caller-supplied external Arc so
-    // back-references resolve without an inline definition in the byte stream.
+    // back-references resolve without an inline definition in the byte stream,
+    // and reject any inline definition of that external type.
+    reader.external_type = Some(TypeId::of::<std::sync::Arc<External>>());
     reader.shared_values.push(Some(Box::new(external)));
     let value = T::read(&mut reader)?;
     reader.finish()?;
@@ -52,6 +54,7 @@ pub struct RecordReader<'bytes, Context = ()> {
     remaining_depth: usize,    // Decremented on entering `record(...)` and restored on exit.
     pub context: Context,      // Caller-supplied decode context (defaults to `()`).
     shared_values: Vec<Option<Box<dyn Any>>>, // 1-based identity maps to index `identity - 1`; `None` while decoding payload to reject cycles.
+    external_type: Option<TypeId>, // `TypeId` of `Arc<External>` when decoding beside an external object.
     generation_remappings: Vec<GenerationRemappingDomain>, // Registered per remapped domain so ordinary handles skip TypeId hashing.
 }
 
@@ -75,6 +78,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             remaining_depth: limits.depth,
             context,
             shared_values: Vec::new(),
+            external_type: None,
             generation_remappings: Vec::new(),
         })
     }
@@ -112,8 +116,9 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         Ok(())
     }
 
-    // Unsigned LEB128: 1- and 2-byte values decode inline, while longer values
-    // spill to the cold loop where the 10th byte may carry only bit 63.
+    // Canonical unsigned LEB128: 1- and 2-byte values decode inline, while
+    // longer values spill to the cold loop where the 10th byte may carry only
+    // bit 63. Multi-byte encodings ending in a zero payload byte are rejected.
     #[inline]
     pub fn read_var_u64(&mut self) -> Result<u64, RecordError> {
         let first_byte = self.take_byte()?;
@@ -123,6 +128,9 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         let second_byte = self.take_byte()?;
         let low_14 = u64::from(first_byte & 0x7f) | (u64::from(second_byte & 0x7f) << 7);
         if second_byte < 0x80 {
+            if second_byte == 0 {
+                return Err(self.error("non-canonical varint"));
+            }
             return Ok(low_14);
         }
         self.read_var_u64_slow(low_14)
@@ -135,6 +143,9 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         for (offset, &encoded_byte) in remaining.iter().enumerate() {
             if bit_shift == 63 {
                 self.position += offset + 1;
+                if encoded_byte == 0 {
+                    return Err(self.error("non-canonical varint"));
+                }
                 if encoded_byte > 1 {
                     return Err(self.error("varint overflow"));
                 }
@@ -143,6 +154,9 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             decoded_value |= u64::from(encoded_byte & 0x7f) << bit_shift;
             if encoded_byte < 0x80 {
                 self.position += offset + 1;
+                if encoded_byte == 0 {
+                    return Err(self.error("non-canonical varint"));
+                }
                 return Ok(decoded_value);
             }
             bit_shift += 7;
@@ -232,6 +246,13 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         }
     }
 
+    pub(crate) fn reject_external_definition<T: 'static>(&self) -> Result<(), RecordError> {
+        if self.external_type == Some(TypeId::of::<T>()) {
+            return Err(self.error("a second value of the externally supplied type"));
+        }
+        Ok(())
+    }
+
     pub fn begin_shared(&mut self, identity: u64) -> Result<(), RecordError> {
         if identity != self.shared_values.len() as u64 + 1 {
             return Err(self.error("shared object definitions are not in publication order"));
@@ -250,6 +271,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         identity: u64,
         value: T,
     ) -> Result<T, RecordError> {
+        self.reject_external_definition::<T>()?;
         let shared_value_index = usize::try_from(identity)
             .ok()
             .and_then(|identity| identity.checked_sub(1))

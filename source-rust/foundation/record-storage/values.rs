@@ -440,6 +440,7 @@ impl<T: Record + 'static> Record for Arc<T> {
             if !bool::read(input)? {
                 return input.shared::<Self>(identity);
             }
+            input.reject_external_definition::<Self>()?;
             input.begin_shared(identity)?;
             let allocation = crate::shared_allocation_bytes(std::alloc::Layout::new::<T>())
                 .ok_or_else(|| input.error("shared allocation layout overflow"))?;
@@ -466,6 +467,7 @@ impl Record for Arc<str> {
         if !bool::read(input)? {
             return input.shared::<Self>(identity);
         }
+        input.reject_external_definition::<Self>()?;
         input.begin_shared(identity)?;
         let length = input.sequence::<u8>()?;
         let text =
@@ -497,6 +499,7 @@ impl<T: Record + 'static> Record for Arc<[T]> {
         if !bool::read(input)? {
             return input.shared::<Self>(identity);
         }
+        input.reject_external_definition::<Self>()?;
         input.begin_shared(identity)?;
         let values = input.record(|input| {
             let length = input.sequence::<T>()?;
@@ -534,57 +537,65 @@ tuple!(A:0,B:1,C:2,D:3,E:4,F:5,G:6,H:7);
 // renumbering the collection's `Ord` already gives a stable order.
 impl<K: Record + Ord, V: Record> Record for BTreeMap<K, V> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        output.sequence(self.len())?;
-        if output.is_renumbering() && self.len() > 1 {
-            return write_in_canonical_key_order(self.iter(), output, |key, value, output| {
+        output.record(|output| {
+            output.sequence(self.len())?;
+            if output.is_renumbering() && self.len() > 1 {
+                return write_in_canonical_key_order(self.iter(), output, |key, value, output| {
+                    key.write(output)?;
+                    value.write(output)
+                });
+            }
+            for (key, value) in self {
                 key.write(output)?;
-                value.write(output)
-            });
-        }
-        for (key, value) in self {
-            key.write(output)?;
-            value.write(output)?;
-        }
-        Ok(())
+                value.write(output)?;
+            }
+            Ok(())
+        })
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
-        let length = input.sequence::<(K, V)>()?;
-        let mut values = Self::new();
-        for _ in 0..length {
-            let key = K::read(input)?;
-            let value = V::read(input)?;
-            if values.insert(key, value).is_some() {
-                return Err(input.error("duplicate map key"));
+        input.record(|input| {
+            let length = input.sequence::<(K, V)>()?;
+            let mut values = Self::new();
+            for _ in 0..length {
+                let key = K::read(input)?;
+                let value = V::read(input)?;
+                if values.insert(key, value).is_some() {
+                    return Err(input.error("duplicate map key"));
+                }
             }
-        }
-        Ok(values)
+            Ok(values)
+        })
     }
 }
 
 impl<T: Record + Ord> Record for BTreeSet<T> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        output.sequence(self.len())?;
-        if output.is_renumbering() && self.len() > 1 {
-            return write_in_canonical_key_order(
-                self.iter().map(|value| (value, ())),
-                output,
-                |value, (), output| value.write(output),
-            );
-        }
-        for value in self {
-            value.write(output)?;
-        }
-        Ok(())
+        output.record(|output| {
+            output.sequence(self.len())?;
+            if output.is_renumbering() && self.len() > 1 {
+                return write_in_canonical_key_order(
+                    self.iter().map(|value| (value, ())),
+                    output,
+                    |value, (), output| value.write(output),
+                );
+            }
+            for value in self {
+                value.write(output)?;
+            }
+            Ok(())
+        })
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
-        let length = input.sequence::<T>()?;
-        let mut values = Self::new();
-        for _ in 0..length {
-            if !values.insert(T::read(input)?) {
-                return Err(input.error("duplicate set entry"));
+        input.record(|input| {
+            let length = input.sequence::<T>()?;
+            let mut values = Self::new();
+            for _ in 0..length {
+                if !values.insert(T::read(input)?) {
+                    return Err(input.error("duplicate set entry"));
+                }
             }
-        }
-        Ok(values)
+            Ok(values)
+        })
     }
 }
 
@@ -632,67 +643,75 @@ fn write_in_canonical_key_order<'value, K: Record + 'value, Entry>(
 
 impl<K: Record + Hash + Eq, V: Record, S: BuildHasher + Default> Record for HashMap<K, V, S> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        output.sequence(self.len())?;
-        if self.len() > 1 {
-            return write_in_canonical_key_order(self.iter(), output, |key, value, output| {
+        output.record(|output| {
+            output.sequence(self.len())?;
+            if self.len() > 1 {
+                return write_in_canonical_key_order(self.iter(), output, |key, value, output| {
+                    key.write(output)?;
+                    value.write(output)
+                });
+            }
+            for (key, value) in self {
                 key.write(output)?;
-                value.write(output)
-            });
-        }
-        for (key, value) in self {
-            key.write(output)?;
-            value.write(output)?;
-        }
-        Ok(())
+                value.write(output)?;
+            }
+            Ok(())
+        })
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
-        let length = input.sequence::<(K, V)>()?;
-        let initial_capacity = if std::mem::size_of::<K>() == 0 {
-            length.min(1)
-        } else {
-            length.min(input.remaining_bytes())
-        };
-        let mut values = Self::with_capacity_and_hasher(initial_capacity, S::default());
-        for _ in 0..length {
-            let key = K::read(input)?;
-            let value = V::read(input)?;
-            if values.insert(key, value).is_some() {
-                return Err(input.error("duplicate map key"));
+        input.record(|input| {
+            let length = input.sequence::<(K, V)>()?;
+            let initial_capacity = if std::mem::size_of::<K>() == 0 {
+                length.min(1)
+            } else {
+                length.min(input.remaining_bytes())
+            };
+            let mut values = Self::with_capacity_and_hasher(initial_capacity, S::default());
+            for _ in 0..length {
+                let key = K::read(input)?;
+                let value = V::read(input)?;
+                if values.insert(key, value).is_some() {
+                    return Err(input.error("duplicate map key"));
+                }
             }
-        }
-        Ok(values)
+            Ok(values)
+        })
     }
 }
 
 impl<T: Record + Hash + Eq, S: BuildHasher + Default> Record for HashSet<T, S> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        output.sequence(self.len())?;
-        if self.len() > 1 {
-            return write_in_canonical_key_order(
-                self.iter().map(|value| (value, ())),
-                output,
-                |value, (), output| value.write(output),
-            );
-        }
-        for value in self {
-            value.write(output)?;
-        }
-        Ok(())
+        output.record(|output| {
+            output.sequence(self.len())?;
+            if self.len() > 1 {
+                return write_in_canonical_key_order(
+                    self.iter().map(|value| (value, ())),
+                    output,
+                    |value, (), output| value.write(output),
+                );
+            }
+            for value in self {
+                value.write(output)?;
+            }
+            Ok(())
+        })
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
-        let length = input.sequence::<T>()?;
-        let initial_capacity = if std::mem::size_of::<T>() == 0 {
-            length.min(1)
-        } else {
-            length.min(input.remaining_bytes())
-        };
-        let mut values = Self::with_capacity_and_hasher(initial_capacity, S::default());
-        for _ in 0..length {
-            if !values.insert(T::read(input)?) {
-                return Err(input.error("duplicate set entry"));
+        input.record(|input| {
+            let length = input.sequence::<T>()?;
+            let initial_capacity = if std::mem::size_of::<T>() == 0 {
+                length.min(1)
+            } else {
+                length.min(input.remaining_bytes())
+            };
+            let mut values = Self::with_capacity_and_hasher(initial_capacity, S::default());
+            for _ in 0..length {
+                if !values.insert(T::read(input)?) {
+                    return Err(input.error("duplicate set entry"));
+                }
             }
-        }
-        Ok(values)
+            Ok(values)
+        })
     }
 }
 
