@@ -150,6 +150,84 @@ public machine test_mathematical_integer_signatures()
     require_ok(|tside|::type_data_c(@typed.pool, signature) == signed);
 }
 
+public machine test_package_openings_do_not_add_public_arguments()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let root: u32 = |rside|::ROOT_SYMBOL;
+    let reader: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, root, 0, false, 0, 0, 0);
+    let tagged: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, root, 0, false, 1, 0, 0);
+    let state: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, root, 0, false, |rside|::NO_ROOT_DECLARATION, 0, 0);
+    let payload: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, root, 0, false, |rside|::NO_ROOT_DECLARATION, 0, 0);
+    let tag: u32 = |rside|::lookup_lexical(@resolved, root, |rside|::lookup_name_id(@resolved.names, "u32"), |rside|::NS_TYPE);
+    require_ok(reader != 0 && tagged != 0 && state != 0 && payload != 0 && tag != 0);
+    let reader_parameters: |rel|::PageHandleSpan = make_span(0, 1);
+    let tagged_parameters: |rel|::PageHandleSpan = make_span(1, 2);
+    match reader > 0 && tagged > 0 && (reader as u64) <= |rside|::MAX_SYMBOLS && (tagged as u64) <= |rside|::MAX_SYMBOLS {
+        true -> {
+            resolved.type_parameters[(reader - 1) as u64] = reader_parameters;
+            resolved.type_parameters[(tagged - 1) as u64] = tagged_parameters;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.generics.types[0] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::SomeType, .. };
+    tables.generics.types[1] = tables.generics.types[0];
+    tables.generics.types[2] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Type, .. };
+    tables.generics.type_count = 3;
+    // Reader<some State> and Tagged<some Payload, u32> share their
+    // public identity with Reader and Tagged<u32>, respectively.
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::SomeOpening { .. };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::SomeOpening { .. };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Generic { arguments: make_span(0, 1), .. };
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Generic { arguments: make_span(1, 2), .. };
+    tables.type_references.nodes[5] = |types|::TypeReferenceNode::Generic { arguments: make_span(2, 1), .. };
+    tables.type_references.count = 6;
+    tables.type_references.arguments[0] = make_handle(0);
+    tables.type_references.arguments[1] = make_handle(1);
+    tables.type_references.arguments[2] = make_handle(2);
+    tables.type_references.argument_count = 3;
+    resolved.type_syms[0] = state;
+    resolved.type_syms[1] = payload;
+    resolved.type_syms[2] = tag;
+    resolved.type_syms[3] = reader;
+    resolved.type_syms[4] = tagged;
+    resolved.type_syms[5] = tagged;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let definition: |decl|::DataDefinition = |decl|::DataDefinition {
+        generics: |decl|::GenericParameters { type_parameters: tagged_parameters, .. },
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, definition, tagged, @mutable typed);
+    let start: u32 = typed.pool.args_count;
+    let opened: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(3), @mutable typed);
+    require_ok(opened != 0 && opened == |type_declarations|::get_sym_type(@typed, reader));
+    require_ok(typed.type_ref_types[0] == |type_declarations|::get_sym_type(@typed, state) && typed.pool.args_count == start);
+    let named: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(4), @mutable typed);
+    let plain: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(5), @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && named != 0 && named == plain && named != opened);
+    require_ok(typed.type_ref_types[1] == |type_declarations|::get_sym_type(@typed, payload) && typed.type_ref_types[1] != typed.type_ref_types[0]);
+    let public_types: [u32; 1] = [|tside|::TYPE_U32];
+    require_ok(named == |tside|::find_generic_instance(@typed.pool, tagged, @public_types[..]));
+    require_ok(|tside|::valid_data_application(@typed, named));
+    require_ok(typed.pool.args_count -| start == 1);
+
+    // An opening does not fill the required Tag parameter.
+    tables.type_references.nodes[6] = |types|::TypeReferenceNode::Generic { arguments: make_span(1, 1), .. };
+    tables.type_references.count = 7;
+    resolved.type_syms[6] = tagged;
+    require_ok(|type_declarations|::lower_type_reference(@tables, @resolved, make_handle(6), @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+}
+
 public machine test_init_builtins_and_type_reference_lowering()
     satisfies TypeSyntaxTests::run
     crashes? Trap {

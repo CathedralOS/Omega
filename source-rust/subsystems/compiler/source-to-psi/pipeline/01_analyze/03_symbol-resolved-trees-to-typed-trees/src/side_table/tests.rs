@@ -2475,6 +2475,70 @@ fn enforces_blocks_false_trait_refinement_and_types_atomics_and_const_trait_para
 }
 
 #[test]
+fn named_openings_keep_the_package_type_and_bind_the_witness_separately() {
+    use syntax_trees::types::TypeReferenceNode;
+
+    let program = parse_resolve_and_type(
+        r#"
+        data Reader<'source, some Storage> { state: @'source Storage; }
+        data Tagged<'source, some Storage, Tag> { state: @'source Storage; tag: Tag; }
+        machine inspect(
+            plain: @Reader, opened: @Reader<some State>,
+            tagged: @Tagged<u32>, named: @Tagged<some Payload, u32>
+        ) {}
+        "#,
+    );
+    assert!(
+        program.is_ok(),
+        "resolution={:?}, typing={:?}",
+        program.resolved.refusals(),
+        program.refusals()
+    );
+    let references = &program.ast.type_references;
+    let items = &program.ast.items;
+    let Item::Machine(inspect) = program
+        .ast
+        .root_item(*program.ast.roots.items.last().unwrap())
+    else {
+        panic!("expected inspect");
+    };
+    let entry = items.state(items.state_handles(inspect.states)[0]);
+    let &[plain, opened, tagged, named] = items.state_parameters(entry.parameters) else {
+        panic!("expected two pairs of parameters");
+    };
+    let parameter_type = |parameter| {
+        program
+            .type_reference_type(items.state_parameter(parameter).type_reference)
+            .unwrap()
+    };
+    assert_eq!(parameter_type(plain), parameter_type(opened));
+    assert_eq!(parameter_type(tagged), parameter_type(named));
+    assert_ne!(parameter_type(plain), parameter_type(tagged));
+    let mut witnesses = references
+        .iter_type_references()
+        .filter_map(|(handle, node)| {
+            matches!(node, TypeReferenceNode::SomeOpening(_))
+                .then(|| program.type_reference_type(handle).unwrap())
+        });
+    assert_ne!(witnesses.next().unwrap(), witnesses.next().unwrap());
+    assert_eq!(witnesses.next(), None);
+
+    let missing_tag = parse_resolve_and_type(
+        r#"
+        data Tagged<'source, some Storage, Tag> { state: @'source Storage; tag: Tag; }
+        machine inspect(reader: @Tagged<some Payload>) {}
+        "#,
+    );
+    assert!(missing_tag.resolved.refusals().is_empty());
+    assert!(
+        missing_tag
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ArityMismatch)
+    );
+}
+
+#[test]
 fn types_generic_atomic_callable_alias_and_inherited_default_and_refuses_mismatched_generic_args() {
     let valid = "
         data Counter [copy] { value: u32; }
