@@ -240,6 +240,19 @@ impl PartialEq for Owner {
 }
 impl Eq for Owner {}
 
+impl Owner {
+    /// Order by captured storage and the declaration's clause identity.
+    /// The source alias in DefaultRequirement is deliberately absent.
+    pub(crate) fn key(&self) -> impl Ord + '_ {
+        (
+            &self.place,
+            self.requirement.carrier,
+            self.requirement.domain(),
+            self.requirement.type_clause_index(),
+        )
+    }
+}
+
 /// A mutable literal must be complete when released. A temporary used to
 /// initialize a destination transfers this responsibility at the named store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,15 +270,16 @@ pub(crate) enum WindowOrigin {
 /// invariant window is compiler-derived proof debt, not a source `relax`
 /// mode, runtime poison flag, or mutable truth bit."
 #[derive(Debug, Clone)]
-pub(crate) struct Window {
+pub(crate) struct Window<'writes> {
     pub(crate) obligation: ObligationId,
     /// The store or zero establishment that opened it.
     pub(crate) opened_by: OperationId,
     pub(crate) owner: Owner,
     pub(crate) backing: Backing,
     pub(crate) origin: WindowOrigin,
-    /// The stores that proved this clause of this place where they wrote.
-    pub(crate) restored: Vec<OperationId>,
+    /// Sorted stores that proved this clause of this place, shared by all
+    /// windows with the same captured owner.
+    pub(crate) restored: &'writes [OperationId],
 }
 
 /// One consumption point that an open window reaches, with the window's

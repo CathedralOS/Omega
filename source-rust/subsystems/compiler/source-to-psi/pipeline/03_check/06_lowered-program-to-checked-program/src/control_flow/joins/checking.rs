@@ -10,7 +10,9 @@ const PARALLEL_JOIN_THRESHOLD: usize = 4;
 const NESTED_PARALLEL_JOIN_THRESHOLD: usize = 32;
 
 use super::inference::prepare;
+use super::scope::block_position;
 use super::{BlockPredicates, CheckedJoinFacts, Machine, SavedJoinVerdict};
+use crate::storage::places::InlineBitset;
 use crate::{Discharged, goal, refusal};
 
 /// Admits the declared join predicates and infers the others (`prepare`),
@@ -136,7 +138,10 @@ pub(crate) fn check<'a>(
             &mut predicates,
         )?;
     }
-    let mut slot_proved = crate::storage::places::InlineBitset::new();
+    let mut slot_proved = InlineBitset::new();
+    let mut failed_targets = InlineBitset::new();
+    let mut will_weaken = InlineBitset::new();
+    let mut group_by_target = Vec::new();
     let mut weakened = Vec::new();
     let mut changed_since = 0;
     let save_verdicts = reuse && decided.is_none();
@@ -211,7 +216,8 @@ pub(crate) fn check<'a>(
         // O(MAX_JOIN_CHUNKS) `KnowledgeIndex` instances instead of O(arrivals).
         let changes = &weakened[changed_since..];
         let mut failed = Vec::new();
-        let mut will_weaken: Vec<BlockId> = Vec::new();
+        failed_targets.clear_dirty();
+        will_weaken.clear_dirty();
         let want_diagnose = decided.is_some();
 
         struct PendingArrival {
@@ -310,7 +316,7 @@ pub(crate) fn check<'a>(
                                   target: BlockId,
                                   target_can_weaken: bool,
                                   verdict: Checked<JoinVerdict>,
-                                  will_weaken: &mut Vec<BlockId>|
+                                  will_weaken: &mut InlineBitset|
          -> Checked<()> {
             let refuse = |detail: &str| {
                 refusal(
@@ -323,10 +329,11 @@ pub(crate) fn check<'a>(
             slot_proved.set(slot, verdict.is_ok());
             if verdict.is_err()
                 && let Some(row) = predicates.row(target)
-                && !failed.contains(&(target, row))
+                // Each target has one stable row throughout the wave.
+                && failed_targets.insert(block_position(target))
             {
                 if target_can_weaken {
-                    will_weaken.push(target);
+                    will_weaken.insert(block_position(target));
                 }
                 failed.push((target, row));
             }
@@ -366,12 +373,16 @@ pub(crate) fn check<'a>(
             // scheduling; non-weakenable items stay 1-per-unit without
             // allocating an inner Vec.
             let mut work_units: Vec<JoinWorkUnit<_>> = Vec::with_capacity(parallel_items.len());
-            let mut weakenable_group: Vec<(BlockId, usize)> = Vec::new();
+            if any_weakenable {
+                group_by_target.resize(block_count, usize::MAX);
+                group_by_target.fill(usize::MAX);
+            }
             for item in parallel_items {
                 if item.target_can_weaken {
-                    if let Some(&(_, unit_idx)) =
-                        weakenable_group.iter().find(|&&(t, _)| t == item.target)
-                    {
+                    // can_weaken requires a row in the dense block table.
+                    let group = &mut group_by_target[block_position(item.target)];
+                    let unit_idx = *group;
+                    if unit_idx != usize::MAX {
                         match &mut work_units[unit_idx] {
                             JoinWorkUnit::Group(group) => group.push(item),
                             slot @ JoinWorkUnit::Single(_) => {
@@ -384,8 +395,7 @@ pub(crate) fn check<'a>(
                             }
                         }
                     } else {
-                        let unit_idx = work_units.len();
-                        weakenable_group.push((item.target, unit_idx));
+                        *group = work_units.len();
                         work_units.push(JoinWorkUnit::Single(item));
                     }
                 } else {
@@ -519,7 +529,7 @@ pub(crate) fn check<'a>(
         let mut sequential_knowledge: Option<crate::KnowledgeIndex> = None;
         if !sequential_items.is_empty() {
             for item in sequential_items {
-                if will_weaken.contains(&item.target) {
+                if item.target_can_weaken && will_weaken.contains(block_position(item.target)) {
                     continue;
                 }
                 let mut local_activity = item.target_can_weaken.then(|| activity.continuation());

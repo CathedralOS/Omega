@@ -54,7 +54,7 @@ struct BlockPredicate<'a> {
     authored: Option<&'a ScalarBlockInvariant>, // First authored invariant row for this block, if any.
 }
 
-fn block_position(block: BlockId) -> usize {
+pub(super) fn block_position(block: BlockId) -> usize {
     usize::try_from(block.get() - 1).unwrap_or(usize::MAX)
 }
 
