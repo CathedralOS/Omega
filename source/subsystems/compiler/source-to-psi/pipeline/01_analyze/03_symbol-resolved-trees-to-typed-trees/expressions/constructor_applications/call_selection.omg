@@ -185,6 +185,20 @@ machine candidate_excluded_by_operand(
     }
 }
 
+// Both the header selector and direct calls over the type pool use the same
+// identity and literal rules. A direct call only materializes the current pair.
+public machine match_call_argument(
+    formal: FormalParamRow,
+    argument: CallArgumentRow
+) -> CompatibilityCheck {
+    let anonymous: bool = argument.has_anonymous_numeric_results && formal.is_numeric_scalar_destination;
+    let compatible: bool = match argument.is_contextual_truth {
+        true -> formal.is_boolean_destination,
+        false -> anonymous || (argument.inferred_type_identity != CALL_SEL_ABSENT && argument.inferred_type_identity == formal.type_identity)
+    };
+    CompatibilityCheck { compatible: compatible, used_anonymous: anonymous }
+}
+
 machine scan_candidate_compatibility(
     formals: @[FormalParamRow],
     arguments: @[CallArgumentRow],
@@ -202,16 +216,9 @@ machine scan_candidate_compatibility(
             transition cursor >= remaining {
                 true -> CompatibilityCheck { compatible: false, used_anonymous: used_anonymous },
                 false -> {
-                    let formal_idx: u64 = formal_start + cursor;
-                    let formal: FormalParamRow = formals[formal_idx];
-                    let arg: CallArgumentRow = arguments[cursor];
-                    let anon_lands: bool = arg.has_anonymous_numeric_results && formal.is_numeric_scalar_destination;
-                    let compatible: bool = match arg.is_contextual_truth {
-                        true -> formal.is_boolean_destination,
-                        false -> anon_lands || (arg.inferred_type_identity != CALL_SEL_ABSENT && arg.inferred_type_identity == formal.type_identity)
-                    };
-                    transition compatible {
-                        true -> scan_candidate_compatibility(formals, arguments, formal_start, cursor + 1u64, used_anonymous || anon_lands),
+                    let check: CompatibilityCheck = match_call_argument(formals[formal_start + cursor], arguments[cursor]);
+                    transition check.compatible {
+                        true -> scan_candidate_compatibility(formals, arguments, formal_start, cursor + 1u64, used_anonymous || check.used_anonymous),
                         false -> CompatibilityCheck { compatible: false, used_anonymous: used_anonymous }
                     }
                 }
@@ -241,7 +248,7 @@ data OverloadRequest [copy] {
     is_trait_receiver: bool;
 }
 
-data OverloadScan [copy] {
+public data OverloadScan [copy] {
     selection: OverloadSelectionResult;
     used_anonymous: bool;
     generic_requirement: u32;
@@ -277,7 +284,16 @@ machine finish_selection(
     }
 }
 
-machine consider_concrete(
+public machine begin_selection(
+) -> OverloadScan {
+    OverloadScan {
+        selection: no_selection(OVERLOAD_STATUS_NONE),
+        generic_requirement: CALL_SEL_ABSENT,
+        ..
+    }
+}
+
+public machine consider_concrete(
     scan: OverloadScan,
     symbol: u32,
     check: CompatibilityCheck
@@ -375,12 +391,7 @@ public machine select_call_overload(
         explicit_arity: explicit_arity,
         is_trait_receiver: is_trait_receiver
     };
-    let initial: OverloadScan = OverloadScan {
-        selection: no_selection(OVERLOAD_STATUS_NONE),
-        generic_requirement: CALL_SEL_ABSENT,
-        ..
-    };
-    scan_overload_headers(candidates, formals, arguments, request, 0, initial)
+    scan_overload_headers(candidates, formals, arguments, request, 0, begin_selection())
 }
 
 machine scan_bucket_identity(
