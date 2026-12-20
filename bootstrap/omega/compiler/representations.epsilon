@@ -1644,11 +1644,13 @@ data OmegaDeferredExpressionMark {
     unary_expression_count: i32;
     call_expression_count: i32;
     call_argument_count: i32;
+    pending_argument_count: i32;
     indexed_expression_count: i32;
     range_expression_count: i32;
     cast_expression_count: i32;
     struct_literal_count: i32;
     struct_literal_field_count: i32;
+    pending_struct_field_count: i32;
     match_arm_count: i32;
 }
 
