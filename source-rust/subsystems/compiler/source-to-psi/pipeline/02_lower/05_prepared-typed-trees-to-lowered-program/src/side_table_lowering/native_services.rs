@@ -1034,6 +1034,33 @@ pub fn native_calling_policy(
     Ok(Some(spec.policy_member_symbol))
 }
 
+fn ensure_boundary_scalar_storage(
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    scalar: semantic_vocabulary::ScalarType,
+    missing_error: &'static str,
+) -> Result<semantic_vocabulary::StructuralTypeId, &'static str> {
+    let scalar_name = match scalar {
+        semantic_vocabulary::ScalarType::Callable(contract_id) => {
+            let identity = module
+                .execution
+                .callables
+                .contract(contract_id)
+                .ok_or(missing_error)?
+                .identity;
+            identities.text(identity).ok_or(missing_error)?.to_owned()
+        }
+        _ => terminal_semantics::calls::owned_activation::scalar_identity(scalar)
+            .ok_or(missing_error)?,
+    };
+    Ok(ensure_side_table_structural_scalar(
+        module,
+        identities,
+        scalar,
+        &scalar_name,
+    ))
+}
+
 pub(super) fn build_calling_abi_storage_from_boundary(
     module: &mut terminal_psi::TerminalModule,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
@@ -1059,11 +1086,12 @@ pub(super) fn build_calling_abi_storage_from_boundary(
                 let Some(scalar) = scalar_iter.next() else {
                     return Err("native requirement lost ABI storage");
                 };
-                let scalar_name =
-                    terminal_semantics::calls::owned_activation::scalar_identity(scalar)
-                        .ok_or("missing native scalar type")?;
-                let structural_type =
-                    ensure_side_table_structural_scalar(module, identities, scalar, &scalar_name);
+                let structural_type = ensure_boundary_scalar_storage(
+                    module,
+                    identities,
+                    scalar,
+                    "missing native scalar type",
+                )?;
                 abi_parameters.push(CallingAbiParameter {
                     structural_type,
                     callback_backing: Some(structural_type),
@@ -1092,17 +1120,12 @@ pub(super) fn build_calling_abi_storage_from_boundary(
     }
     let abi_result = match result {
         BoundaryMachineResult::Unit => None,
-        BoundaryMachineResult::Scalar(qualified) => {
-            let scalar_name =
-                terminal_semantics::calls::owned_activation::scalar_identity(qualified.scalar_type)
-                    .ok_or("missing native scalar result")?;
-            Some(ensure_side_table_structural_scalar(
-                module,
-                identities,
-                qualified.scalar_type,
-                &scalar_name,
-            ))
-        }
+        BoundaryMachineResult::Scalar(qualified) => Some(ensure_boundary_scalar_storage(
+            module,
+            identities,
+            qualified.scalar_type,
+            "missing native scalar result",
+        )?),
         BoundaryMachineResult::Structural(structural) => Some(structural.structural_type),
     };
     Ok(CallingAbiStorage {
@@ -1588,15 +1611,12 @@ pub fn attach_native_services(
                         let Some(scalar) = scalar_iter.next() else {
                             return Err("native requirement lost ABI storage");
                         };
-                        let scalar_name =
-                            terminal_semantics::calls::owned_activation::scalar_identity(scalar)
-                                .ok_or("missing native scalar type")?;
-                        let structural_type = ensure_side_table_structural_scalar(
+                        let structural_type = ensure_boundary_scalar_storage(
                             module,
                             &mut identities,
                             scalar,
-                            &scalar_name,
-                        );
+                            "missing native scalar type",
+                        )?;
                         abi_parameters.push(CallingAbiParameter {
                             structural_type,
                             callback_backing: Some(structural_type),
@@ -1628,18 +1648,12 @@ pub fn attach_native_services(
             }
             let abi_result = match result {
                 BoundaryMachineResult::Unit => None,
-                BoundaryMachineResult::Scalar(qualified) => {
-                    let scalar_name = terminal_semantics::calls::owned_activation::scalar_identity(
-                        qualified.scalar_type,
-                    )
-                    .ok_or("missing native scalar result")?;
-                    Some(ensure_side_table_structural_scalar(
-                        module,
-                        &mut identities,
-                        qualified.scalar_type,
-                        &scalar_name,
-                    ))
-                }
+                BoundaryMachineResult::Scalar(qualified) => Some(ensure_boundary_scalar_storage(
+                    module,
+                    &mut identities,
+                    qualified.scalar_type,
+                    "missing native scalar result",
+                )?),
                 BoundaryMachineResult::Structural(structural) => Some(structural.structural_type),
             };
             let requirement_identity = identities.intern(&abi_requirement_text);
