@@ -475,6 +475,7 @@ machine decode_x86_64_two_byte_0f(
     payload_index: u64,
     has_66: bool,
     has_rex: bool,
+    op_size: u8,
     rex_r: u8,
     rex_x: u8,
     rex_b: u8
@@ -522,7 +523,7 @@ machine decode_x86_64_two_byte_0f(
                                                         true,
                                                         3u16
                                                     ),
-                                                false -> load_x86_insn(m, gpr_bit_u16(m.reg_code) | m.mem_reads_gpr, gpr_bit_u16(m.reg_code), true, 8u8)
+                                                false -> load_x86_insn(m, gpr_bit_u16(m.reg_code) | m.mem_reads_gpr, gpr_bit_u16(m.reg_code), true, op_size)
                                             }
                                     }
                                 },
@@ -643,13 +644,17 @@ machine decode_x86_64_extended_one_byte(
                                         true -> 4u64,
                                         false -> 1u64
                                     };
+                                    let op_size: u8 = match rex_w {
+                                        true -> 8u8,
+                                        false -> 4u8
+                                    };
                                     let m: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
                                     match m.valid && m.end_index <= bytes.length && bytes.length - m.end_index == imm_len {
                                         false -> barrier_x86_insn(),
                                         true ->
                                             match m.is_reg_operand {
                                                 true -> pure_x86_insn(gpr_bit_u16(m.rm_reg_code), gpr_bit_u16(m.reg_code), false, true, 3u16),
-                                                false -> load_x86_insn(m, m.mem_reads_gpr, gpr_bit_u16(m.reg_code), true, 8u8)
+                                                false -> load_x86_insn(m, m.mem_reads_gpr, gpr_bit_u16(m.reg_code), true, op_size)
                                             }
                                     }
                                 }
@@ -714,7 +719,7 @@ public machine decode_x86_64_insn(
                                         },
                                         false ->
                                             match op == 0x0fu8 {
-                                                true -> decode_x86_64_two_byte_0f(bytes, payload_index, has_66, has_rex, rex_r, rex_x, rex_b),
+                                                true -> decode_x86_64_two_byte_0f(bytes, payload_index, has_66, has_rex, op_size, rex_r, rex_x, rex_b),
                                                 false ->
                                                     match op == 0x89u8 || op == 0x8bu8 || op == 0x8du8 {
                                                         true -> {

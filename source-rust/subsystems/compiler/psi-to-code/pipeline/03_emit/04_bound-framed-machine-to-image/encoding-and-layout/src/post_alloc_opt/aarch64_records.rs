@@ -6,6 +6,7 @@ use super::aarch64_decode::{
 };
 use super::aarch64_ramp::registers;
 use super::spill_reload::SuccessorGraph;
+use super::{ForeignSiteSet, has_instruction_boundary};
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence as Branch, FunctionTargetFrameLayout,
 };
@@ -387,6 +388,7 @@ pub(super) fn lower(
     // enregistered stack values so a backedge cannot supply a stale copy.
     let mut tags: [usize; 32] = std::array::from_fn(|i| i);
     let mut next = 32;
+    let sites = ForeignSiteSet::default();
     let mut seeds = Vec::new();
     let mut h = 0;
     while let &[to] = edges.of(h) {
@@ -399,6 +401,19 @@ pub(super) fn lower(
             return None;
         }
         for row in &f.blocks[h].instructions {
+            if row.branch.is_some() {
+                if !row.bytes.is_empty()
+                    || row.internal_machine_fixup.is_some()
+                    || row.normalized_foreign_call_fixup.is_some()
+                    || row.image_address_fixup.is_some()
+                {
+                    return None;
+                }
+                continue;
+            }
+            if has_instruction_boundary(row, &sites) {
+                return None;
+            }
             if row.bytes.is_empty() {
                 continue;
             }
@@ -435,16 +450,23 @@ pub(super) fn lower(
     }
     let mut live = decode_aarch64(cmp).reads;
     for row in &f.blocks[exit as usize].instructions {
-        if row.bytes.is_empty() {
-            continue;
-        }
         if matches!(
             row.control,
             machine_code::FunctionFragmentControlProvenance::Return { .. }
         ) {
-            if read_u32_le(&row.bytes) != Some(0xd65f_03c0) {
+            if read_u32_le(&row.bytes) != Some(0xd65f_03c0)
+                || row.internal_machine_fixup.is_some()
+                || row.normalized_foreign_call_fixup.is_some()
+                || row.image_address_fixup.is_some()
+            {
                 return None;
             }
+            continue;
+        }
+        if has_instruction_boundary(row, &sites) {
+            return None;
+        }
+        if row.bytes.is_empty() {
             continue;
         }
         let (reads, writes) = registers(read_u32_le(&row.bytes)?)?;
@@ -472,7 +494,17 @@ pub(super) fn lower(
         }
         for (i, row) in block.instructions.iter().enumerate() {
             if row.branch.is_some() {
+                if i + 1 != block.instructions.len()
+                    || row.internal_machine_fixup.is_some()
+                    || row.normalized_foreign_call_fixup.is_some()
+                    || row.image_address_fixup.is_some()
+                {
+                    return None;
+                }
                 continue;
+            }
+            if has_instruction_boundary(row, &sites) || row.bytes.len() % 4 != 0 {
+                return None;
             }
             for &bytes in row.bytes.as_chunks::<4>().0 {
                 let w = u32::from_le_bytes(bytes);
@@ -786,5 +818,204 @@ mod tests {
         assert!(advance(&mut original.clone(), cmp, 5, 8).is_none());
         assert!(advance(&mut original.clone(), 0xf102001f, 1, 8).is_none());
         assert!(advance(&mut original.clone(), cmp + 1024, 1, 8).is_none());
+    }
+
+    #[test]
+    fn lower_rejects_loop_body_fixup_or_misaligned_bytes_and_accepts_clean_loop() {
+        use crate::post_alloc_opt::tests::make_row;
+        use machine_code::{
+            FrameUnwindPlan, FunctionFragmentBlockSpan, FunctionFragmentConditionalBranchEvidence,
+            FunctionFragmentConditionalBranchPredicate, FunctionFragmentControlProvenance,
+            FunctionFragmentImageAddressFixup, ImageAddressFields, OutgoingAbiFrameArea,
+            ResolvedJumpEvidence, ReturnAddressFrameCustody, StackProbePlan,
+        };
+        use register_model::RegisterViewId;
+        use selected_instructions::{
+            MachineEncodedEffects, SelectedBlockId, SelectedImageAddressReference,
+        };
+        use semantic_vocabulary::{EdgeId, MachineId};
+
+        let empty_effects = || MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new());
+
+        let build_loop = |attach_fixup: bool, add_trailing_byte: bool| {
+            let mut next_inst = 0u32;
+            let mut row = |bytes: Vec<u8>,
+                           branch: Option<Branch>,
+                           control: FunctionFragmentControlProvenance| {
+                let mut r = make_row(next_inst, 0, bytes, control);
+                r.branch = branch.map(Box::new);
+                next_inst += 1;
+                r
+            };
+            let jump_to = |src: u32, dst: u32| {
+                Some(Branch::Jump(ResolvedJumpEvidence {
+                    source_block: SelectedBlockId(src),
+                    target_edge: None,
+                    target_block: SelectedBlockId(dst),
+                    target_offset: 0,
+                    byte_displacement: 0,
+                    decoded_effects: empty_effects(),
+                }))
+            };
+            let cond = Some(Branch::Conditional(
+                FunctionFragmentConditionalBranchEvidence {
+                    predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1,
+                    source_block: SelectedBlockId(1),
+                    when_taken_edge: None,
+                    when_taken_block: SelectedBlockId(3),
+                    when_taken_offset: 0,
+                    when_fallthrough_edge: None,
+                    when_fallthrough_block: SelectedBlockId(2),
+                    when_fallthrough_offset: 0,
+                    byte_displacement: 0,
+                    decoded_register_reads: Vec::new(),
+                    decoded_effects: empty_effects(),
+                },
+            ));
+            // b[0]: preheader (elided fallthrough jump to b[1])
+            // b[1]: CMP X0, #16; B.HS b[3]
+            // b[2]: LDR Q0, [X1, #0]; STR Q0, [SP, #0]; LDR X2, [SP, #0];
+            //       ADD X3, X2, #1; STR X3, [SP, #0]; LDR Q0, [SP, #0]; STR Q0, [X1, #0];
+            //       ADD X0, X0, #1; B b[1]
+            // b[3]: RET
+            let cmp = 0xf100_401fu32.to_le_bytes().to_vec(); // CMP X0, #16
+            let b_hs = 0x5400_0002u32.to_le_bytes().to_vec(); // B.HS
+            let ldr_q0_x1 = 0x3dc0_0020u32.to_le_bytes().to_vec(); // LDR Q0, [X1, #0]
+            let str_q0_sp = 0x3d80_03e0u32.to_le_bytes().to_vec(); // STR Q0, [SP, #0]
+            let ldr_x2_sp = 0xf940_03e2u32.to_le_bytes().to_vec(); // LDR X2, [SP, #0]
+            let mut add_x3 = 0x9100_0443u32.to_le_bytes().to_vec(); // ADD X3, X2, #1
+            if add_trailing_byte {
+                add_x3.push(0x00);
+            }
+            let str_x3_sp = 0xf900_03e3u32.to_le_bytes().to_vec(); // STR X3, [SP, #0]
+            let ldr_q0_sp = 0x3dc0_03e0u32.to_le_bytes().to_vec(); // LDR Q0, [SP, #0]
+            let str_q0_x1 = 0x3d80_0020u32.to_le_bytes().to_vec(); // STR Q0, [X1, #0]
+            let add_x0 = 0x9100_0400u32.to_le_bytes().to_vec(); // ADD X0, X0, #1
+            let b_loop = 0x1400_0000u32.to_le_bytes().to_vec();
+            let ret = 0xd65f_03c0u32.to_le_bytes().to_vec();
+
+            let mut add_x3_row = row(add_x3, None, FunctionFragmentControlProvenance::None);
+            if attach_fixup {
+                add_x3_row.image_address_fixup =
+                    Some(Box::new(FunctionFragmentImageAddressFixup {
+                        reference: SelectedImageAddressReference::RetainedEntryStorageStart,
+                        fields: ImageAddressFields::Aarch64PageAddress {
+                            page_patch_offset: 0,
+                            page_offset_patch_offset: 0,
+                        },
+                    }));
+            }
+
+            let blocks = vec![
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(0),
+                    offset: 0,
+                    byte_count: 0,
+                    instructions: vec![row(
+                        Vec::new(),
+                        jump_to(0, 1),
+                        FunctionFragmentControlProvenance::None,
+                    )],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(1),
+                    offset: 0,
+                    byte_count: 8,
+                    instructions: vec![
+                        row(cmp, None, FunctionFragmentControlProvenance::None),
+                        row(b_hs, cond, FunctionFragmentControlProvenance::None),
+                    ],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(2),
+                    offset: 8,
+                    byte_count: 36,
+                    instructions: vec![
+                        row(ldr_q0_x1, None, FunctionFragmentControlProvenance::None),
+                        row(str_q0_sp, None, FunctionFragmentControlProvenance::None),
+                        row(ldr_x2_sp, None, FunctionFragmentControlProvenance::None),
+                        add_x3_row,
+                        row(str_x3_sp, None, FunctionFragmentControlProvenance::None),
+                        row(ldr_q0_sp, None, FunctionFragmentControlProvenance::None),
+                        row(str_q0_x1, None, FunctionFragmentControlProvenance::None),
+                        row(add_x0, None, FunctionFragmentControlProvenance::None),
+                        row(
+                            b_loop,
+                            jump_to(2, 1),
+                            FunctionFragmentControlProvenance::None,
+                        ),
+                    ],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(3),
+                    offset: 44,
+                    byte_count: 4,
+                    instructions: vec![row(
+                        ret,
+                        None,
+                        FunctionFragmentControlProvenance::Return {
+                            psi_return_edge: EdgeId::new(1).unwrap(),
+                        },
+                    )],
+                },
+            ];
+            FunctionFragment {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                byte_count: 48,
+                bytes: Vec::new(),
+                blocks,
+            }
+        };
+
+        let frame = FunctionTargetFrameLayout {
+            machine: MachineId::new(1).unwrap(),
+            contains_call: false,
+            stack_pointer: RegisterViewId(0),
+            pre_call_stack_alignment: 16,
+            frame_size_bytes: 32,
+            abi_stack_alignment_bytes: 16,
+            red_zone_resident_bytes: 0,
+            outgoing_abi_area: OutgoingAbiFrameArea {
+                byte_size: 0,
+                shadow_bytes: 0,
+            },
+            local_storage_slots: Vec::new(),
+            stable_address_loans: Vec::new(),
+            callee_save_slots: Vec::new(),
+            return_address: ReturnAddressFrameCustody::CallerActivationStack {
+                post_prologue_offset_bytes: 32,
+                size_bytes: 8,
+            },
+            stack_probe: StackProbePlan {
+                interval_bytes: 4096,
+                touches: 0,
+            },
+            unwind: FrameUnwindPlan {
+                restores: Vec::new(),
+                released_bytes: 32,
+                return_address: ReturnAddressFrameCustody::CallerActivationStack {
+                    post_prologue_offset_bytes: 32,
+                    size_bytes: 8,
+                },
+            },
+            use_vex_xmm_saves: false,
+        };
+        let edges = SuccessorGraph::from_edges(&[&[1], &[3, 2], &[1], &[]]);
+        let gprs = 0x0000_ffff;
+        let vectors = 0x0000_00ff;
+
+        // Positive control: clean local-record loop lowers successfully.
+        let mut clean = build_loop(false, false);
+        assert!(lower(&mut clean, &edges, &frame, gprs, vectors, gprs).is_some());
+
+        // Negative: image_address_fixup on a loop-body instruction must block lowering.
+        let mut with_fixup = build_loop(true, false);
+        assert!(lower(&mut with_fixup, &edges, &frame, gprs, vectors, gprs).is_none());
+
+        // Negative: non-4-byte-aligned instruction bytes must block lowering.
+        let mut misaligned = build_loop(false, true);
+        assert!(lower(&mut misaligned, &edges, &frame, gprs, vectors, gprs).is_none());
     }
 }

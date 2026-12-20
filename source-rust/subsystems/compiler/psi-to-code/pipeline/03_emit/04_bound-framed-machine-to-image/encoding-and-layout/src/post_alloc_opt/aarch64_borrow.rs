@@ -605,7 +605,11 @@ fn diamond(
         return None;
     }
     let &[join] = edges.of(fall) else { return None };
-    if edges.of(taken) != [join] {
+    if edges.of(taken) != [join]
+        || join as usize == taken
+        || join as usize == fall
+        || join as usize == i
+    {
         return None;
     }
     let mut ops = Vec::new();
@@ -785,5 +789,138 @@ mod tests {
             let loads = transfers(true, 3, &fields).unwrap();
             assert!(!valid_resident(3, &fields, &loads, 1 << 9));
         }
+    }
+
+    #[test]
+    fn diamond_rejects_self_loop_taken_arm_and_accepts_distinct_join() {
+        use crate::post_alloc_opt::tests::make_row;
+        use machine_code::{
+            FunctionFragmentBlockSpan, FunctionFragmentConditionalBranchEvidence,
+            FunctionFragmentConditionalBranchPredicate, ResolvedJumpEvidence,
+        };
+        use selected_instructions::{MachineEncodedEffects, SelectedBlockId};
+        use semantic_vocabulary::{EdgeId, MachineId};
+
+        let empty_effects = || MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new());
+
+        let make_fragment = |taken_target: u32| {
+            // b[0] (pre): empty
+            // b[1] (guard): B.EQ b[3] (fallthrough b[2])
+            // b[2] (fall): 2 pure ALU ops + B taken_target
+            // b[3] (taken): 2 pure ALU ops + B taken_target
+            // b[4] (join): RET
+            let mut next_inst = 0u32;
+            let mut row = |bytes: Vec<u8>, branch: Option<Branch>, control: Control| {
+                let mut r = make_row(next_inst, 0, bytes, control);
+                r.branch = branch.map(Box::new);
+                next_inst += 1;
+                r
+            };
+            let b_eq = 0x5400_0000u32.to_le_bytes().to_vec();
+            let b_uncond = 0x1400_0000u32.to_le_bytes().to_vec();
+            // ADD X1, X1, #1; ADD X1, X1, #2
+            let add1 = 0x9100_0421u32.to_le_bytes().to_vec();
+            let add2 = 0x9100_0821u32.to_le_bytes().to_vec();
+            // ADD X1, X1, #3; ADD X1, X1, #4
+            let add3 = 0x9100_0c21u32.to_le_bytes().to_vec();
+            let add4 = 0x9100_1021u32.to_le_bytes().to_vec();
+            let ret = 0xd65f_03c0u32.to_le_bytes().to_vec();
+
+            let jump_to = |src: u32, dst: u32| {
+                Some(Branch::Jump(ResolvedJumpEvidence {
+                    source_block: SelectedBlockId(src),
+                    target_edge: None,
+                    target_block: SelectedBlockId(dst),
+                    target_offset: 0,
+                    byte_displacement: 0,
+                    decoded_effects: empty_effects(),
+                }))
+            };
+            let cond = Some(Branch::Conditional(
+                FunctionFragmentConditionalBranchEvidence {
+                    predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                    source_block: SelectedBlockId(1),
+                    when_taken_edge: None,
+                    when_taken_block: SelectedBlockId(3),
+                    when_taken_offset: 0,
+                    when_fallthrough_edge: None,
+                    when_fallthrough_block: SelectedBlockId(2),
+                    when_fallthrough_offset: 0,
+                    byte_displacement: 0,
+                    decoded_register_reads: Vec::new(),
+                    decoded_effects: empty_effects(),
+                },
+            ));
+
+            let blocks = vec![
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(0),
+                    offset: 0,
+                    byte_count: 0,
+                    instructions: vec![row(Vec::new(), jump_to(0, 1), Control::None)],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(1),
+                    offset: 0,
+                    byte_count: 4,
+                    instructions: vec![row(b_eq, cond, Control::None)],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(2),
+                    offset: 4,
+                    byte_count: 12,
+                    instructions: vec![
+                        row(add1, None, Control::None),
+                        row(add2, None, Control::None),
+                        row(b_uncond.clone(), jump_to(2, taken_target), Control::None),
+                    ],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(3),
+                    offset: 16,
+                    byte_count: 12,
+                    instructions: vec![
+                        row(add3, None, Control::None),
+                        row(add4, None, Control::None),
+                        row(b_uncond, jump_to(3, taken_target), Control::None),
+                    ],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(4),
+                    offset: 28,
+                    byte_count: 4,
+                    instructions: vec![row(
+                        ret,
+                        None,
+                        Control::Return {
+                            psi_return_edge: EdgeId::new(1).unwrap(),
+                        },
+                    )],
+                },
+            ];
+            FunctionFragment {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                byte_count: 32,
+                bytes: Vec::new(),
+                blocks,
+            }
+        };
+
+        let mut live = [0u32; 64];
+        live[3] = 1 << 1;
+        live[4] = 1 << 1;
+        let volatile = (1 << 1) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12);
+
+        // Negative: taken == join == 3 (self-loop on taken arm) must be rejected.
+        let self_loop = make_fragment(3);
+        let self_loop_edges = SuccessorGraph::from_edges(&[&[1], &[3, 2], &[3], &[3], &[]]);
+        assert!(diamond(&self_loop, &self_loop_edges, 1, &live, 1 << 1, volatile, 0).is_none());
+
+        // Positive control: distinct join block 4 is still accepted.
+        let true_diamond = make_fragment(4);
+        let diamond_edges = SuccessorGraph::from_edges(&[&[1], &[3, 2], &[4], &[4], &[]]);
+        assert!(diamond(&true_diamond, &diamond_edges, 1, &live, 1 << 1, volatile, 0).is_some());
     }
 }

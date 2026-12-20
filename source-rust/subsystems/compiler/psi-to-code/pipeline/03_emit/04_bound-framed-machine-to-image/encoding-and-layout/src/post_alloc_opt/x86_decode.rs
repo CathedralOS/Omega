@@ -119,7 +119,8 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         }
         // `imul r, r/m` (`0x0f 0xaf /r`)
         if op2 == 0xaf {
-            let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 8) else {
+            let size = if (rex & 0x08) != 0 { 8 } else { 4 };
+            let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, size) else {
                 return DecodedInsn::BARRIER;
             };
             if end != bytes.len() {
@@ -367,7 +368,8 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
     // `imul r, r/m, imm8/imm32` (`0x6b` / `0x69`)
     if matches!(op, 0x69 | 0x6b) {
         let imm_len = if op == 0x69 { 4 } else { 1 };
-        let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 8) else {
+        let size = if (rex & 0x08) != 0 { 8 } else { 4 };
+        let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, size) else {
             return DecodedInsn::BARRIER;
         };
         if end + imm_len != bytes.len() {
