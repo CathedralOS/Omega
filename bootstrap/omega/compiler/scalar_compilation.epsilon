@@ -2198,7 +2198,7 @@ machine OmegaScalarCompiler::expression_type(
     }
     machine io_call_type(call: OmegaCallExpressionSyntax) {
         transition call.has_receiver {
-            0 -> io_call_id(self.io_intrinsic_id(source, call.target.start, call.target.end))
+            0 -> io_call_id(self.io_intrinsic_id(source, call.target.start, call.target.end), call.target)
             _ -> console_call_receiver(call, self.parser.expressions[call.receiver])
         }
     }
@@ -2229,14 +2229,17 @@ machine OmegaScalarCompiler::expression_type(
             _ -> -1
         }
     }
-    machine io_call_id(id: i32) {
+    machine io_call_id(id: i32, name: OmegaRelativeSpan) {
         transition id {
             1 -> 64
             2 -> 64
             3 -> 8
             4 -> 8
-            _ -> -1
+            _ -> stream_type(name)
         }
+    }
+    machine stream_type(name: OmegaRelativeSpan) {
+        transition self.alpha_stream_call(source, 0, 0, name) { 1 -> 33 _ -> -1 }
     }
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
@@ -3265,6 +3268,12 @@ machine OmegaScalarCompiler::check_value(
         let io_id: i32 = self.io_intrinsic_id(source, call.target.start, call.target.end);
         transition io_id > 0 {
             true -> io_intrinsic_call(call, io_id)
+            _ -> stream_call(call)
+        }
+    }
+    machine stream_call(call: OmegaCallExpressionSyntax) {
+        transition self.alpha_stream_call(source, 0, 0, call.target) {
+            1 -> stream_input(call)
             _ -> bare_terminal_call(call)
         }
     }
@@ -3318,6 +3327,18 @@ machine OmegaScalarCompiler::check_value(
             5 -> console_write_stdout_bytes_call(call)
             3 -> unsupported(self.service_boundary_start(self.console_service))
             _ -> named_terminal_receiver(call, receiver)
+        }
+    }
+    machine stream_input(call: OmegaCallExpressionSyntax) {
+        transition (call.argument_count == 0) && (call.acknowledgements == 1) && (expected == 33) {
+            true -> stream_effect(call)
+            _ -> rejected(call.start)
+        }
+    }
+    machine stream_effect(call: OmegaCallExpressionSyntax) {
+        transition self.use_alpha_stream(state_index, call.start, 1) {
+            1 -> retain(OmegaCheckedValueKind::IoIntrinsic, 9 * 16384)
+            _ -> 0
         }
     }
     machine console_read_call(call: OmegaCallExpressionSyntax) {
@@ -7754,6 +7775,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition effect {
             1 -> seed_effect(2, 0, 0)
             2 -> seed_effect(4, 0, 0)
+            4 -> seed_effect(8, 0, 0)
             _ -> check_state_bounds(0)
         }
     }
@@ -7848,6 +7870,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine checked_graph() {
+        let entry_state: i32 = self.parser.machine_items[self.selected_machine].first_state;
+        transition ((self.state_effects[entry_state] & 8) != 0) &&
+            ((self.process_entry.end == 0) || (self.build.console_installed == 0)) {
+            true -> incomplete(4, self.parser.machine_items[self.selected_machine].start)
+            _ -> authorized_graph()
+        }
+    }
+    machine authorized_graph() {
         transition self.construction.active {
             1 -> finalize()
             _ -> labels(0)
@@ -15275,6 +15305,7 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, expression: i32, p
             self.parser.call_arguments[self.parser.call_expressions[self.parser.expressions[expression].payload0].first_argument])
         8 -> emit_console_write_stdout_bytes(expression,
             self.parser.call_arguments[self.parser.call_expressions[self.parser.expressions[expression].payload0].first_argument])
+        9 -> self.tape.emit_r(17, 0)
         _ -> emit_legacy_io(kind, self.parser.call_expressions[call_idx])
     }
     machine emit_legacy_io(kind: i32, call: OmegaCallExpressionSyntax) {

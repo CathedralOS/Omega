@@ -1,0 +1,132 @@
+// Resolve sealed stream operations by declaration. Spelling alone cannot
+// turn an application operation or an ordinary provider into a primitive.
+machine OmegaScalarCompiler::alpha_stream_kind(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
+    transition self.core_file_name(source, name, "alpha_primitives.omg", "AlphaConsoleReadBytePrimitive") {
+        1 -> 1
+        _ -> output()
+    }
+    machine output() {
+        transition self.core_file_name(source, name, "alpha_primitives.omg", "AlphaConsoleWriteBytePrimitive") {
+            1 -> 2
+            _ -> 0
+        }
+    }
+}
+
+// Check the declaration in its own unit, before switching back to a caller.
+// READ returns the signed stream word, including EOF. WRITE consumes a u8.
+machine OmegaScalarCompiler::alpha_stream_contract(@mutable self, source: @[u8],
+    item: OmegaMachineSyntax, kind: i32) -> i32 {
+    transition (item.is_public == 1) && (item.is_boundary == 1) && (item.is_bodyless == 1) &&
+        (item.has_target == 0) && (item.path_member_count == 1) && (item.state_count == 1) {
+        true -> signature(self.parser.machine_states[item.first_state])
+        _ -> 0
+    }
+    machine signature(row: OmegaMachineStateSyntax) {
+        transition (row.static_parameter_count == 0) && (row.requirement_count == 0) {
+            true -> operation(row)
+            _ -> 0
+        }
+    }
+    machine operation(row: OmegaMachineStateSyntax) {
+        transition kind { 1 -> input(row) _ -> output(row) }
+    }
+    machine input(row: OmegaMachineStateSyntax) {
+        transition (row.parameter_count == 0) && (row.has_return_type == 1) && (item.clause_count == 2) {
+            true -> read_type(row.return_type)
+            _ -> 0
+        }
+    }
+    machine read_type(index: i32) {
+        return (self.alpha_stream_word(source, self.parser.type_references[index]) == 33) && (self.stdin_service >= 0) &&
+            (self.stream_reach(source, item, self.stdin_service) == 1);
+    }
+    machine output(row: OmegaMachineStateSyntax) {
+        transition (row.parameter_count == 1) && (row.has_return_type == 0) && (item.clause_count == 1) {
+            true -> byte(self.parser.machine_parameters[self.parameter_syntax_row(row.first_parameter)])
+            _ -> 0
+        }
+    }
+    machine byte(row: OmegaMachineParameterSyntax) {
+        return (row.is_const == 0) && (row.is_mutable == 0) && (self.alpha_stream_word(source, self.parser.type_references[row.type_reference]) == 8) &&
+            (self.stdout_service >= 0) && (self.stream_reach(source, item, self.stdout_service) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::alpha_stream_word(@mutable self, source: @[u8], row: OmegaTypeReferenceSyntax) -> i32 {
+    transition row.kind {
+        OmegaTypeReferenceKind::Named -> self.scalar_name(source, row.payload0, row.payload1)
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::stream_reach(@mutable self, source: @[u8], item: OmegaMachineSyntax, service: i32) -> i32 {
+    transition true { true -> find(0, 0) }
+    machine find(offset: i32, seen: i32) {
+        transition offset < item.clause_count {
+            true -> clause(offset, seen, self.parser.machine_clauses[item.first_clause + offset])
+            _ -> seen == 1
+        }
+    }
+    machine clause(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
+        transition row.kind {
+            OmegaMachineClauseKind::Reaches -> operand(offset, seen, row)
+            OmegaMachineClauseKind::Blocks -> blocking(offset, seen, row)
+            _ -> 0
+        }
+    }
+    machine blocking(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
+        transition self.optional_effect(source, row) { 1 -> find(offset + 1, seen) _ -> 0 }
+    }
+    machine operand(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
+        transition (seen == 0) && (self.parser.single_named_reach(row) == 1) {
+            true -> resolved(offset, self.parser.reach_operands[row.first_reach_operand].name)
+            _ -> 0
+        }
+    }
+    machine resolved(offset: i32, name: OmegaRelativeSpan) {
+        transition self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service) == service {
+            true -> find(offset + 1, 1)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::alpha_stream_call(@mutable self, source: @[u8],
+    first: i32, count: i32, name: OmegaRelativeSpan) -> i32 {
+    transition self.parser.boundary_machine_count > 0 {
+        true -> reference()
+        _ -> 0
+    }
+    machine reference() {
+        transition count > 0 {
+            true -> path(self.parser.members[first].start)
+            _ -> path(name.start)
+        }
+    }
+    machine path(start: i32) {
+        transition true { true -> found(self.resolve_declaration(source, start, name.end, OmegaDeclarationKind::BoundaryMachine)) }
+    }
+    machine found(index: i32) {
+        transition index >= 0 {
+            true -> self.alpha_stream_kind(source, self.declaration_name(OmegaDeclarationKind::BoundaryMachine, index))
+            _ -> 0
+        }
+    }
+}
+
+// Check every supplied body. Bit 8 propagates the need for a stream domain
+// along ordinary invocations so an unused provider grants nothing to entry.
+machine OmegaScalarCompiler::use_alpha_stream(@mutable self, state: i32, site: i32, kind: i32) -> i32 {
+    self.state_effects[state] = self.state_effects[state] | 8;
+    transition kind { 1 -> input() _ -> output() }
+    machine input() {
+        self.state_effects[state] = self.state_effects[state] | 1;
+        transition self.stdin_calls[state] < 0 { true -> read_site() _ -> 1 }
+    }
+    machine read_site() { self.stdin_calls[state] = site; return 1; }
+    machine output() {
+        transition self.stdout_calls[state] < 0 { true -> write_site() _ -> 1 }
+    }
+    machine write_site() { self.stdout_calls[state] = site; return 1; }
+}

@@ -11,6 +11,7 @@ from services.build_dependencies import deployments as dependency_deployments
 from services.build_designators import deployments as designator_deployments
 from services.fixture_satisfactions import deployments as fixture_deployments
 from services.ordinary_test_requirements import deployments as conformance_deployments
+from services.stream_primitives import deployments as stream_deployments
 from services.terminal_provider_selection import deployments as terminal_deployments
 from services.service_reach import (ROOT, add_invocation_budget, epsilon_request, execute,
                            pack, rooted_application_cases, stamp)
@@ -54,7 +55,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     deployments = chain(dependency_deployments(), designator_deployments(), terminal_deployments(),
-                        conformance_deployments(), fixture_deployments())
+                        conformance_deployments(), fixture_deployments(), stream_deployments())
     standalone = {name: (wire, roots, status) for name, wire, roots, status in deployments}
     parser.add_argument('--deployment', choices=[*DEPLOYMENTS, *standalone], default='selected')
     route = parser.add_mutually_exclusive_group()
@@ -104,11 +105,14 @@ def main():
         seed = work / 'exit'
         stamp(tape, seed)
         observe = runpy.run_path(str(ROOT / 'tests/bootstrap/interpreted/alpha/reference/alpha_ref.py'))['observe']
-        alpha_status = outcome & 0xffffffff
-        linux_status = outcome & 0xff
-        if observe(observed[5:], b'') != (alpha_status, b'') or execute(seed, timeout=args.seconds) != (linux_status, b''):
-            raise SystemExit(f'expected Alpha status {alpha_status:#x} and Linux exit {linux_status}, both with empty output')
-        print(f'deployment: Alpha HALT {alpha_status:#x}, Linux exit {linux_status}', flush=True)
+        examples = [(b'', outcome, b'')] if isinstance(outcome, int) else outcome
+        for data, status, output in examples:
+            alpha = observe(observed[5:], data)
+            linux = execute(seed, data, timeout=args.seconds)
+            if alpha != (status & 0xffffffff, output) or linux != (status & 0xff, output):
+                raise SystemExit(f'{name} input {data!r} expected status {status}, output {output!r}, '
+                                 f'got Alpha {alpha!r}, Linux {linux!r}')
+            print(f'{name}: Alpha HALT {alpha[0]:#x}, Linux exit {linux[0]}, output {output!r}', flush=True)
 
 
 if __name__ == '__main__':

@@ -36,6 +36,8 @@ def check_refusal(label, observation):
     # Epsilon wraps the exit status in five bytes. Unassigned compiler
     # diagnostics have no wire code and must leave the output empty.
     assert observation[:5] in (b"\x00\x01\x00\x00\x00", b"\x00\x02\x00\x00\x00"), label
+    if label == "installed-stream-without-grant":
+        assert observation == b"\0\1\0\0\0", (label, observation[:40].hex())
     frame = observation[5:]
     if label.startswith("refuse-local-build-"):
         assert frame, label
@@ -59,7 +61,7 @@ def installed_controls(closure, evaluator):
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         library = root / "source/library"
-        for name in ("core/defaults/build.omg", "core/types/never.omg", "core/authority/process_authority.omg",
+        for name in ("core/defaults/build.omg", "core/alpha_primitives.omg", "core/types/never.omg", "core/authority/process_authority.omg",
                      "core/process/process_exit.omg", "core/process/process_exit_native.omg",
                      "system/arguments/arguments.omg", "system/process_exit/process_exit.omg"):
             dest = library / name
@@ -71,17 +73,30 @@ def installed_controls(closure, evaluator):
             b'public boundary trait Clock{machine now()->u8 reaches none;machine reset() reaches none;}'
             b'public First satisfies Clock{machine reset() reaches none{}machine now()->u8 reaches none{43}}'
             b'public machine read()->u8 reaches none{Clock::now()}')
+        # Check stream operations even when the entry uses only the clock.
+        (library / "system/streams.omg").write_bytes(
+            b'use {omega}/language/core/authority/process_authority.omg as process;'
+            b'use {omega}/language/core/alpha_primitives.omg as alpha;'
+            b'public boundary trait Streams {'
+            b'machine read()->i32 reaches |process|::StandardInput blocks?;'
+            b'machine write(byte:u8) reaches |process|::StandardOutput;}'
+            b'public Native satisfies Streams {'
+            b'machine read()->i32 reaches |process|::StandardInput blocks? {'
+            b'blocks? |alpha|::AlphaConsoleReadBytePrimitive()}'
+            b'machine write(byte:u8) reaches |process|::StandardOutput {'
+            b'|alpha|::AlphaConsoleWriteBytePrimitive(byte);}}')
         supplier = library / "system/build.omg"
         # Only the provider imports the core primitive. The Build selects
         # its implementation without pulling in that private dependency.
         supplier.write_bytes(
-            b'use clock.omg;use arguments/arguments.omg;'
+            b'use clock.omg;use streams.omg;use arguments/arguments.omg;'
             b'use {omega}/language/core/process/process_exit.omg as slot;'
             b'use process_exit/process_exit.omg as native;'
             b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"system"};'
             b'Build::select_provider::<|arguments|::CommandLine,|arguments|::EmptyCommandLine>(builder,alpha_bootstrap);'
             b'Build::select_provider::<|arguments|::ProcessEnvironmentReader,'
             b'|arguments|::UnsupportedProcessEnvironment>(builder,alpha_bootstrap);'
+            b'Build::select_provider::<|streams|::Streams,|streams|::Native>(builder,alpha_bootstrap);'
             b'Build::select_provider::<|clock|::Clock,|clock|::First>(builder,alpha_bootstrap);'
             b'Build::select_provider::<|slot|::ProcessExit,|native|::NativeProcessExit>(builder,alpha_bootstrap);}')
         driver, image = deploy(entry, root)
@@ -109,6 +124,10 @@ def installed_controls(closure, evaluator):
         caller = b'use {system}/clock.omg;public machine entry_start()->u8 reaches none{|clock|::read()}'
         yield "installed-provider-call", capture(caller), 43
         yield "installed-selection-without-domain", capture(effect), None
+        writer = (b'use {system}/streams.omg;use {omega}/language/core/authority/process_authority.omg as process;'
+                  b'public machine entry_start() reaches |process|::StandardOutput {relay();}'
+                  b'machine relay() reaches |process|::StandardOutput {|streams|::Streams::write(65u8);}')
+        yield "installed-stream-without-grant", capture(writer), None
         # Recapture a valid subject while leaving the embedding unchanged.
         supplier.write_bytes(supplier.read_bytes() + b" ")
         yield "unrecognized-system-row", capture(pure), None
