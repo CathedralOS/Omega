@@ -560,10 +560,11 @@ public machine admit_byte_sequence_subslice(
     let valid_access: bool = spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || mutable_borrow;
     let prev_ok: bool = spec.prev_slot_kind == BSO_PREV_SLOT_EMPTY || ((spec.prev_slot_kind == BSO_PREV_SLOT_MINTED_IMMUTABLE || spec.prev_slot_kind == BSO_PREV_SLOT_MINTED_REPRESENTATION)
         && spec.prev_slot_home_matches);
+    let valid_result_mult: bool = spec.result_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || spec.result_multiplicity == |bsb|::BSB_MULT_AFFINE;
     let ok: bool = spec.has_structural_result && valid_access && spec.result_slot_matches_op && spec.result_is_borrowed_byte_view && spec.claimed_length == spec.source_length
         && spec.start <= spec.end && spec.end <= spec.claimed_length && spec.descriptor_reborrow_matches && (!mutable_borrow || spec.source_qualifications_empty)
-        && spec.result_multiplicity != |bsb|::BSB_MULT_LINEAR && spec.result_qualifications_empty && spec.result_projected_empty && spec.result_establishments_empty
-        && spec.result_claims_empty && !spec.source_is_claimed && !spec.result_is_claimed && !spec.result_has_live_affine_discard && prev_ok;
+        && valid_result_mult && spec.result_qualifications_empty && spec.result_projected_empty && spec.result_establishments_empty && spec.result_claims_empty
+        && !spec.source_is_claimed && !spec.result_is_claimed && !spec.result_has_live_affine_discard && prev_ok;
     match ok {
         true -> BSO_OK,
         false -> BSO_ERR_MALFORMED
@@ -861,21 +862,27 @@ public machine admit_write_retained_byte(
                 false -> fail
             },
         binding_kind == |bsb|::BSB_BINDING_MUTABLE_OWNER ->
-            WriteRetainedOutcome {
-                status: BSO_OK,
-                storage_kind: BSO_MUT_STORAGE_OWNED,
-                resolved_index: byte_index,
-                invalidates_provenance: false
+            match byte_index < length {
+                true -> WriteRetainedOutcome {
+                        status: BSO_OK,
+                        storage_kind: BSO_MUT_STORAGE_OWNED,
+                        resolved_index: byte_index,
+                        invalidates_provenance: false
+                    },
+                false -> fail
             },
         binding_kind == |bsb|::BSB_BINDING_MUTABLE_FIELD ->
-            WriteRetainedOutcome {
-                status: BSO_OK,
-                storage_kind: BSO_MUT_STORAGE_FIELD,
-                resolved_index: byte_index,
-                invalidates_provenance: true
+            match byte_index < length {
+                true -> WriteRetainedOutcome {
+                        status: BSO_OK,
+                        storage_kind: BSO_MUT_STORAGE_FIELD,
+                        resolved_index: byte_index,
+                        invalidates_provenance: true
+                    },
+                false -> fail
             },
         binding_kind == |bsb|::BSB_BINDING_REPRESENTATION ->
-            match representation_access == |bsb|::BSB_ACCESS_MUTABLE_BORROW {
+            match representation_access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && byte_index < length {
                 true ->
                     WriteRetainedOutcome {
                         status: BSO_OK,
@@ -1075,8 +1082,8 @@ public machine resolve_byte_field_carrier_admit(
                             },
                         false -> fail
                     },
-                _ -> {
-                    // Read or Release: BoundedOwned, BorrowedView(None|Shared|Mutable), BoundedView(!WriteOnly).
+                purpose == BSO_FIELD_ACCESS_READ || purpose == BSO_FIELD_ACCESS_RELEASE -> {
+                    // Read or Release: BoundedOwned, BorrowedView(None|Shared|Mutable), BoundedView(None|Owned|Shared|Mutable).
                     transition {
                         ckind == BSO_CARRIER_BOUNDED_OWNED -> ByteFieldCarrierOutcome {
                                 status: BSO_OK,
@@ -1089,7 +1096,8 @@ public machine resolve_byte_field_carrier_admit(
                                 false -> fail
                             },
                         ckind == BSO_CARRIER_BOUNDED_VIEW ->
-                            match spec.carrier_access != |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW {
+                            match spec.carrier_access == |bsb|::BSB_ACCESS_NONE || spec.carrier_access == |bsb|::BSB_ACCESS_OWNED || spec.carrier_access == |bsb|::BSB_ACCESS_SHARED_BORROW
+                                    || spec.carrier_access == |bsb|::BSB_ACCESS_MUTABLE_BORROW {
                                 true -> ByteFieldCarrierOutcome {
                                         status: BSO_OK,
                                         has_capacity: true,
@@ -1099,7 +1107,8 @@ public machine resolve_byte_field_carrier_admit(
                             },
                         _ -> fail
                     }
-                }
+                },
+                _ -> fail
             }
         }
     }
