@@ -5,7 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_ownership_and_sync_verifier" };
-    // Pillar 1: Affine ownership, move/cleanup & partial-affine canonical subpackages (10).
+    // Affine ownership, move/cleanup & partial-affine.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain_affine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain_affine/fences-permissions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain_affine/liveness-transferred" }));
@@ -16,7 +16,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/owned-structure-claims" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/nominal-cleanup-and-carriers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain_affine/affine-schedule-and-prepared-owner" }));
-    // Pillar 2: Lock-order deadlock-freedom canonical subpackages (8).
+    // Lock-order deadlock-freedom.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/types" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/checks" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/transfer" }));
@@ -25,7 +25,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/analyzer-helpers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/execution-and-preemption" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/orchestration" }));
-    // Pillar 3: Synchronization, suspension loans, native borrows, escape & shared-mutation subpackages (10).
+    // Synchronization, suspension, native borrows, escape and shared mutation.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/adapter" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/model" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/progress-and-reachability" }));

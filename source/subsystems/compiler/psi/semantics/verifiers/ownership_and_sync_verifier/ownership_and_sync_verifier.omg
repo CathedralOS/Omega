@@ -1,17 +1,5 @@
-// Canonical entry point for `psi_ownership_and_sync_verifier`.
-//
-// Composes 28 canonical `psi/semantics/` subpackages across three fail-closed
-// semantic verification pillars into a unified admission gate:
-//   1. Affine ownership, move/cleanup & partial-affine verification (10 subpackages)
-//   2. Lock-order deadlock-freedom verification (8 subpackages)
-//   3. Synchronization admission, suspension loans, native borrows, returned-address
-//      escape & shared-mutation verification (10 subpackages)
-//
-// Directory map:
-// - `ownership_and_sync_verifier.omg` -- package entry point, unified admission gate, and pillar facade wrappers
-// - `refusals.omg`                    -- semantic refusal kinds, pillar outcomes, and numeric refusal codes
-// - `pillars/`                        -- `affine_verifier.omg`, `lock_order_verifier.omg`, `sync_and_borrows_verifier.omg`
-
+// Ownership, lock order and synchronization checks consume resolved rows
+// and caller-provided scratch for the domain under review.
 use {lock_order_checks}/lock_order_checks.omg;
 use {lock_order_orchestration}/lock_order_orchestration.omg as lock_orchestration;
 use {lock_order_transfer}/lock_order_transfer.omg;
@@ -33,90 +21,13 @@ use {psi_semantics_sync_facts_and_async_workers}/async_worker_mutations.omg as a
 use {psi_semantics_sync_progress_and_reachability}/spin_reachability_and_boundaries.omg as sync_reach;
 use {suspension_loans}/suspension_loans.omg;
 use {sync_model}/sync_model.omg;
+use {sync_model}/token_wait.omg;
 use {synchronization}/kernel.omg as sync_kernel;
 use {synchronization}/masked_cycles.omg as sync_masked;
 use pillars/affine_verifier.omg;
 use pillars/lock_order_verifier.omg;
 use pillars/sync_and_borrows_verifier.omg;
 use refusals.omg;
-
-public const TOTAL_VERIFIED_SUBPACKAGES: u64 = |affine_verifier|::AFFINE_SUBPACKAGE_COUNT + |lock_order_verifier|::LOCK_ORDER_SUBPACKAGE_COUNT + |sync_and_borrows_verifier|::SYNC_AND_BORROWS_SUBPACKAGE_COUNT;
-
-public data OwnershipAndSyncBundle {
-    affine: |affine_verifier|::AffineVerificationInput;
-    lock_order: |lock_order_verifier|::LockOrderVerificationInput;
-    sync_and_borrows: |sync_and_borrows_verifier|::SyncAndBorrowsVerificationInput;
-    returned_sources: |returned_addresses|::ReturnSources;
-    returned_catalog: |returned_addresses|::BodyCatalog;
-}
-
-machine verify_lock_and_sync_pillars(
-    bundle: @mutable OwnershipAndSyncBundle,
-    affine_count: u64
-) -> |refusals|::SemanticVerifyOutcome
-    requires affine_count <= 64u64 {
-    match |lock_order_verifier|::verify_lock_order_deadlock_freedom(@bundle.lock_order) {
-        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::SemanticVerifyOutcome::Refused { reason: reason },
-        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
-            match verified_subpackages <= 64u64 {
-                true -> verify_sync_pillar(bundle, affine_count, verified_subpackages),
-                false -> |refusals|::SemanticVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::LockResourceConflict
-                    }
-            }
-    }
-}
-
-machine verify_sync_pillar(
-    bundle: @mutable OwnershipAndSyncBundle,
-    affine_count: u64,
-    lock_count: u64
-) -> |refusals|::SemanticVerifyOutcome
-    requires affine_count <= 64u64
-    requires lock_count <= 64u64 {
-    match |sync_and_borrows_verifier|::verify_sync_suspension_and_borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) {
-        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::SemanticVerifyOutcome::Refused { reason: reason },
-        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
-            match verified_subpackages <= 64u64 {
-                true ->
-                    |refusals|::SemanticVerifyOutcome::Admitted {
-                        summary: |refusals|::SemanticVerifySummary {
-                            affine_subpackages_verified: affine_count,
-                            lock_order_subpackages_verified: lock_count,
-                            sync_and_borrows_subpackages_verified: verified_subpackages,
-                            total_subpackages_verified: affine_count + lock_count + verified_subpackages
-                        }
-                    },
-                false -> |refusals|::SemanticVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: 3u32 }
-                    }
-            }
-    }
-}
-
-// Unified fail-closed semantic verification gate. Admits a program unit only
-// when all three canonical pillars prove every obligation across all 28
-// composed `psi/semantics/` subpackages.
-public machine verify_ownership_lock_order_and_sync(
-    bundle: @mutable OwnershipAndSyncBundle
-) -> |refusals|::SemanticVerifyOutcome {
-    match |affine_verifier|::verify_affine_ownership_and_cleanup(@bundle.affine) {
-        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::SemanticVerifyOutcome::Refused { reason: reason },
-        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
-            match verified_subpackages <= 64u64 {
-                true -> verify_lock_and_sync_pillars(bundle, verified_subpackages),
-                false -> |refusals|::SemanticVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::AffineFenceViolation { fence_code: 0u64 }
-                    }
-            }
-    }
-}
-
-public machine verifier_verify_affine_ownership_and_cleanup(
-    input: @|affine_verifier|::AffineVerificationInput
-) -> |refusals|::PillarVerifyOutcome {
-    |affine_verifier|::verify_affine_ownership_and_cleanup(input)
-}
 
 public machine verifier_verify_affine_fences_and_permissions_slices(
     config: @|affine_verifier|::AffineFencesAndPermissionsScalarConfig,
@@ -200,12 +111,6 @@ public machine verifier_verify_affine_cleanup_and_schedule_slices(
     |affine_verifier|::verify_affine_cleanup_and_schedule_slices(config, schedule_actions, schedule_expected)
 }
 
-public machine verifier_verify_lock_order_deadlock_freedom(
-    input: @|lock_order_verifier|::LockOrderVerificationInput
-) -> |refusals|::PillarVerifyOutcome {
-    |lock_order_verifier|::verify_lock_order_deadlock_freedom(input)
-}
-
 public machine verifier_verify_lock_resources_slices(
     config: @|lock_order_verifier|::LockResourceScalarConfig,
     base_path: @[|lock_order_types|::PathSeg],
@@ -271,16 +176,12 @@ public machine verifier_verify_global_lock_order_slices(
     |lock_order_verifier|::verify_global_lock_order_slices(config, order_edges, reached_edges_scratch, waiter_events, writer_events)
 }
 
-public machine verifier_verify_sync_suspension_and_borrows(
-    input: @|sync_and_borrows_verifier|::SyncAndBorrowsVerificationInput,
-    returned_sources: @mutable |returned_addresses|::ReturnSources,
-    returned_catalog: @|returned_addresses|::BodyCatalog
-) -> |refusals|::PillarVerifyOutcome {
-    |sync_and_borrows_verifier|::verify_sync_suspension_and_borrows(input, returned_sources, returned_catalog)
-}
-
 public machine verifier_verify_sync_kernel_slices(
     config: @|sync_and_borrows_verifier|::SyncKernelScalarConfig,
+    live_tokens: @[|token_wait|::LiveToken],
+    projections: @[|token_wait|::Projection],
+    interrupt_locks: @[|token_wait|::PlacePath],
+    wait_edges: @mutable [|token_wait|::WaitEdge],
     kernel_conflict_offsets: @[u64],
     kernel_conflict_nodes: @[u64],
     kernel_edges: @[|sync_kernel|::LockEdge],
@@ -303,6 +204,10 @@ public machine verifier_verify_sync_kernel_slices(
 ) -> |refusals|::PillarVerifyOutcome {
     |sync_and_borrows_verifier|::verify_sync_kernel_slices(
         config,
+        live_tokens,
+        projections,
+        interrupt_locks,
+        wait_edges,
         kernel_conflict_offsets,
         kernel_conflict_nodes,
         kernel_edges,
@@ -435,10 +340,4 @@ public machine verifier_pillar_refusal_code(
     outcome: |refusals|::PillarVerifyOutcome
 ) -> u8 {
     |refusals|::pillar_refusal_code(outcome)
-}
-
-public machine verifier_semantic_refusal_code(
-    outcome: |refusals|::SemanticVerifyOutcome
-) -> u8 {
-    |refusals|::semantic_refusal_code(outcome)
 }

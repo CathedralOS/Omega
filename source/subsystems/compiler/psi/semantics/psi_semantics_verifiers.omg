@@ -5,8 +5,6 @@ use {psi_callables_packages_and_content_verifier}/pillars/callables_verifier.omg
 use {psi_callables_packages_and_content_verifier}/pillars/packages_and_supply_verifier.omg as cpc_packages;
 use {psi_callables_packages_and_content_verifier}/pillars/membership_and_content_verifier.omg as cpc_content;
 use {psi_callables_packages_and_content_verifier}/refusals.omg as cpc_refusals;
-use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as osv;
-use {psi_ownership_and_sync_verifier}/refusals.omg as os_refusals;
 
 public machine verify_psi_dataflow_private_cells_and_spin(
     request: @|dcv|::DataflowCellsSpinRequest
@@ -21,10 +19,4 @@ public machine verify_psi_callables_packages_and_content(
     scratch: @mutable |cpc_refusals|::VerifierScratch
 ) -> |cpc_refusals|::CombinedVerifyOutcome {
     |cpcv|::verify_callables_packages_and_content(callable_bundle, package_bundle, content_bundle, scratch)
-}
-
-public machine verify_psi_ownership_lock_order_and_sync(
-    bundle: @mutable |osv|::OwnershipAndSyncBundle
-) -> |os_refusals|::SemanticVerifyOutcome {
-    |osv|::verify_ownership_lock_order_and_sync(bundle)
 }

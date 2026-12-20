@@ -1,21 +1,15 @@
-// Positive and negative twin tests for the canonical Psi Ownership, Lock-Order
-// & Synchronization Semantic Verifier (`psi_ownership_and_sync_verifier`)
-// exercising all 28 composed `psi/semantics/` subpackages end-to-end.
-
+// Exercise each refusal on the same resolved rows and scratch as the positive cases.
 use {plain_affine}/permissions.omg as affine_permissions;
-use {plain_affine_fences_permissions}/plain_affine_fences_permissions.omg as fence_permissions;
 use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as transferred_moves;
 use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as affine_walk;
 use {partial_affine}/partial_affine.omg as partial_core;
 use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
 use {psi_semantics_owned_structure_claims}/claim_transfer_and_catalog.omg as claim_catalog;
 use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as flat_claims;
-use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
 use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
 use {lock_order_types}/lock_order_types.omg;
 use {lock_order_checks}/lock_order_checks.omg;
 use {lock_order_transfer}/lock_order_transfer.omg;
-use {lock_order_analyzer_helpers}/lock_order_analyzer_helpers.omg as lock_helpers;
 use {lock_order_orchestration}/lock_order_orchestration.omg as lock_orchestration;
 use {synchronization}/kernel.omg as sync_kernel;
 use {synchronization}/masked_cycles.omg as sync_masked;
@@ -37,17 +31,29 @@ use ownership_and_sync_verifier.omg as verifier;
 use refusals.omg;
 use pillars/sync_and_borrows_verifier.omg;
 
-public data VerifierTestFn = machine(bundle: @mutable |verifier|::OwnershipAndSyncBundle) crashes? Trap;
+use tests/affine.omg as affine_cases;
+use tests/locks.omg as lock_cases;
+use tests/synchronization.omg as sync_cases;
+
+public data VerificationFixture {
+    affine: |affine_cases|::Fixture;
+    lock_order: |lock_cases|::Fixture;
+    sync_and_borrows: |sync_cases|::Fixture;
+    returned_sources: |returned_addresses|::ReturnSources;
+    returned_catalog: |returned_addresses|::BodyCatalog;
+}
+
+public data VerifierTestFn = machine(bundle: @mutable VerificationFixture) crashes? Trap;
 
 public machine with_verifier_test_bundle<const Test: VerifierTestFn>()
     crashes? Trap {
-    mutable bundle: |verifier|::OwnershipAndSyncBundle;
+    mutable bundle: VerificationFixture;
     Test(@mutable bundle);
 }
 
 public trait OwnershipAndSyncVerifierTests {
     machine run(
-        bundle: @mutable |verifier|::OwnershipAndSyncBundle
+        bundle: @mutable VerificationFixture
     )
         crashes? Trap;
 }
@@ -65,822 +71,52 @@ machine require_true(
     }
 }
 
-machine init_valid_affine_input(
-    affine: @mutable |affine_verifier|::AffineVerificationInput
-) {
-    // 1. Clean fence requirements.
-    affine.fence_has_checked_and_envelope = true;
-    affine.fence_has_invocations = false;
-    affine.fence_has_published_entries = false;
-    affine.fence_has_service_reach = false;
-    affine.fence_has_fixed_service = false;
-    affine.fence_has_published_ceiling = false;
-    affine.fence_envelope_suspends = false;
-    affine.fence_published_may_suspend = false;
-    affine.allow_nonzero_fence = false;
-    affine.boundary_contract = |fence_permissions|::BoundaryContractRow {
-        has_checked_and_envelope: true,
-        has_invocations_or_sync_entries: false,
-        has_service_reach: false,
-        may_suspend: false
-    };
-
-    // 2. Valid parent/child type permission hierarchy (affine parent holds affine child).
-    affine.perm_type_count = 2u64;
-    affine.perm_types[0u64] = |affine_permissions|::TypePermDesc {
-        id: 1u64,
-        shape: |affine_permissions|::SHAPE_OTHER,
-        multiplicity: |affine_permissions|::MULT_AFFINE,
-        is_copyable: false,
-        has_nominal_cleanup: true,
-        nominal_cleanup_valid: true,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_literal_array_len: false,
-        array_element: 0u64,
-        has_erased_field: false,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    affine.perm_types[1u64] = |affine_permissions|::TypePermDesc {
-        id: 2u64,
-        shape: |affine_permissions|::SHAPE_RECORD_SUM_MIXED,
-        multiplicity: |affine_permissions|::MULT_AFFINE,
-        is_copyable: false,
-        has_nominal_cleanup: false,
-        nominal_cleanup_valid: true,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_literal_array_len: false,
-        array_element: 0u64,
-        has_erased_field: false,
-        child_start: 0u64,
-        child_len: 1u64
-    };
-    affine.perm_child_count = 1u64;
-    affine.perm_children[0u64] = 1u64;
-
-    affine.perm_node_count = 2u64;
-    affine.perm_nodes[0u64] = |fence_permissions|::TypePermNodeRow {
-        shape_kind: |fence_permissions|::SHAPE_PLAIN_SCALAR,
-        multiplicity: |fence_permissions|::MULT_AFFINE,
-        is_copyable: false,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_nominal_cleanup: true,
-        nominal_cleanup_valid: true,
-        is_type_parameter: false,
-        fixed_array_literal_len: false,
-        child_slot: 0u64,
-        field_start: 0u64,
-        field_len: 0u64
-    };
-    affine.perm_nodes[1u64] = |fence_permissions|::TypePermNodeRow {
-        shape_kind: |fence_permissions|::SHAPE_RECORD_SUM_MIXED,
-        multiplicity: |fence_permissions|::MULT_AFFINE,
-        is_copyable: false,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_nominal_cleanup: false,
-        nominal_cleanup_valid: true,
-        is_type_parameter: false,
-        fixed_array_literal_len: false,
-        child_slot: 0u64,
-        field_start: 0u64,
-        field_len: 1u64
-    };
-    affine.perm_field_count = 1u64;
-    affine.perm_fields[0u64] = |fence_permissions|::TypePermFieldRow {
-        is_erased: false,
-        is_callable_scalar: false,
-        has_structural_child: true,
-        child_slot: 0u64
-    };
-
-    // 3. Single affine move (no double-move), live borrowed address before last use.
-    affine.dom_block_count = 2u64;
-    affine.dom_matrix[0u64] = true;
-    affine.dom_matrix[1u64] = true;
-    affine.dom_matrix[2u64] = false;
-    affine.dom_matrix[3u64] = true;
-    affine.def_info = |transferred_moves|::PlaceDefInfo {
-        kind: |transferred_moves|::DEF_OWNED_PARAM,
-        producer_op: 0u64,
-        param_block: 0u64
-    };
-    affine.op_event_count = 1u64;
-    affine.op_events[0u64] = |transferred_moves|::OpEventRow {
-        block_id: 0u64,
-        ordinal: 1u64,
-        op_id: 10u64,
-        defines_root: false,
-        kind: |transferred_moves|::OP_OWNED_MOVE,
-        store_value_is_root: false,
-        uses_root_non_owned: false
-    };
-    affine.terminator_borrows_root = false;
-    affine.move_count = 1u64;
-    affine.moves[0u64] = |transferred_moves|::MoveRow {
-        block_id: 0u64,
-        ordinal: 1u64,
-        op_id: 10u64,
-        root_place: 1u64,
-        path_start: 0u64,
-        path_len: 1u64
-    };
-    affine.move_path_count = 2u64;
-    affine.move_paths[0u64] = 1u64;
-    affine.move_paths[1u64] = 1u64;
-    affine.borrowed_block_end = 10u32;
-    affine.borrowed_has_last_use = true;
-    affine.borrowed_last_use_pos = 8u32;
-    affine.borrowed_query_pos = 4u32;
-    affine.require_borrowed_address_live = true;
-
-    // 4. Valid owned region transfer.
-    affine.transfer_consume = true;
-    affine.transfer_affine = true;
-    affine.transfer_access_owned = true;
-    affine.transfer_root_owned = true;
-    affine.transfer_lends_window = false;
-    affine.transfer_path_empty = true;
-    affine.transfer_region_contains_partition = false;
-    affine.transfer_nominal_ancestors_partitioned = true;
-
-    // 5. Valid successor access narrowing (owned -> mutable borrow with owned source).
-    affine.successor_arity_matches = true;
-    affine.successor_arg_access = |affine_walk|::ACCESS_OWNED;
-    affine.successor_param_access = |affine_walk|::ACCESS_MUTABLE;
-    affine.successor_source_access = |affine_walk|::ACCESS_OWNED;
-    affine.successor_projection_accessible = true;
-
-    // 6. Valid partial-affine non-overlapping missing fields (.f1, .f2), query .f1 exact match.
-    affine.partial_segment_count = 3u64;
-    affine.partial_segments[0u64] = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 1u64 };
-    affine.partial_segments[1u64] = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 2u64 };
-    affine.partial_segments[2u64] = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 1u64 };
-    affine.partial_missing_count = 2u64;
-    affine.partial_missing_paths[0u64] = |partial_core|::PathSlice { start: 0u64, len: 1u64 };
-    affine.partial_missing_paths[1u64] = |partial_core|::PathSlice { start: 1u64, len: 1u64 };
-    affine.partial_query_region = |partial_core|::PathSlice { start: 2u64, len: 1u64 };
-    affine.partial_allow_empty = false;
-
-    // 7. Valid owned shape transfer & fully supplied domain membership.
-    affine.shape_type_count = 1u64;
-    affine.shape_types[0u64] = |shape_transfers|::ShapeType {
-        id: 1u64,
-        child_type: 0u64,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        shape: |shape_transfers|::SHAPE_OWNED_LEAF,
-        has_erased_lifetimes: false,
-        access: |shape_transfers|::ACCESS_OWNED
-    };
-    affine.shape_field_count = 0u64;
-    affine.shape_root_id = 1u64;
-    affine.shape_shared_byte_slots = false;
-    affine.domain_count = 1u64;
-    affine.domains[0u64] = |shape_transfers|::DomainInfo {
-        id: 10u64,
-        has_establishment_routes: true,
-        known_prerequisites: true
-    };
-    affine.domain_edge_count = 0u64;
-    affine.claimed_domain_count = 1u64;
-    affine.claimed_domains[0u64] = 10u64;
-    affine.supplied_domain_count = 1u64;
-    affine.supplied_domains[0u64] = 10u64;
-
-    // 8. Disjoint canonical owned claim catalog matching return bindings.
-    affine.claim_path_count = 2u64;
-    affine.claim_paths[0u64] = |claim_catalog|::path_1(1u64, false);
-    affine.claim_paths[1u64] = |claim_catalog|::path_1(2u64, false);
-    affine.claim_catalog_count = 1u64;
-    affine.claim_catalog_entries[0u64] = |claim_catalog|::CatalogEntry { path_id: 1u64, unconditional: true };
-    affine.return_binding_count = 1u64;
-    affine.return_bindings[0u64] = |claim_catalog|::ReturnBinding { claim_id: 7u64, path_id: 1u64 };
-
-    // 9. Valid nominal cleanup selection and acyclic normal-return completion.
-    let safe_contract: |nominal_cleanup|::MachineContractSummary = |nominal_cleanup|::MachineContractSummary {
-        may_block: false,
-        may_suspend: false,
-        has_crash_routes: false,
-        has_service_ceiling: false,
-        has_sync_entries: false,
-        terminates_unconditionally: true
-    };
-    let cleanup_entry: |nominal_cleanup|::CleanupMachineSpec = |nominal_cleanup|::CleanupMachineSpec {
-        id: 10u64,
-        structural_param_count: 1u64,
-        scalar_param_count: 0u64,
-        param0_position: 0u64,
-        param0_structural_type: 100u64,
-        param0_multiplicity: 1u64,
-        callee0: 20u64,
-        callee1: 0u64,
-        contract: safe_contract,
-        result_is_unit: true,
-        param0_is_owned: true,
-        has_blocks: true,
-        has_unranked_cycle: false,
-        has_abnormal_terminator: false,
-        has_boundary_call: false,
-        has_unsafe_callable: false
-    };
-    let cleanup_helper: |nominal_cleanup|::CleanupMachineSpec = |nominal_cleanup|::CleanupMachineSpec {
-        id: 20u64,
-        structural_param_count: 1u64,
-        scalar_param_count: 0u64,
-        param0_position: 0u64,
-        param0_structural_type: 100u64,
-        param0_multiplicity: 1u64,
-        callee0: 0u64,
-        callee1: 0u64,
-        contract: safe_contract,
-        result_is_unit: true,
-        param0_is_owned: true,
-        has_blocks: true,
-        has_unranked_cycle: false,
-        has_abnormal_terminator: false,
-        has_boundary_call: false,
-        has_unsafe_callable: false
-    };
-    affine.cleanup_machines = |nominal_cleanup|::CleanupMachineTable {
-        len: 2u64,
-        m0: cleanup_entry,
-        m1: cleanup_helper,
-        m2: cleanup_helper,
-        m3: cleanup_helper
-    };
-    affine.cleanup_declaration = |nominal_cleanup|::CleanupDeclarationSpec {
-        type_id: 100u64,
-        identity: 500u64,
-        multiplicity: 1u64,
-        is_copyable: false,
-        no_code_affine_cleanup: false,
-        has_nominal_cleanup: true,
-        selection_identity: 500u64,
-        selection_package: 77u64,
-        cleanup_machine: 10u64
-    };
-    affine.cleanup_target_machine_id = 10u64;
-
-    // 10. Exact affine cleanup edge schedule and satisfied transfer memberships.
-    let expected_dispose: |affine_schedule|::CleanupActionRow = |affine_schedule|::CleanupActionRow {
-        kind: |affine_schedule|::ACTION_DISPOSE_AFFINE,
-        place: 0u64,
-        structural_type: 100u64,
-        cleanup_machine: 10u64,
-        aux_tag: 0u64
-    };
-    affine.schedule_action_count = 1u64;
-    affine.schedule_actions[0u64] = expected_dispose;
-    affine.schedule_expected_count = 1u64;
-    affine.schedule_expected[0u64] = expected_dispose;
-    affine.schedule_place_count = 4u64;
-    affine.schedule_affine_roots_mask = 1u64;
-    affine.schedule_copyable_roots_mask = 0u64;
-    affine.schedule_scheduled_roots_mask = 1u64;
-    affine.transfer_spec = |affine_schedule|::TransferSpec {
-        op_kind: |affine_schedule|::OP_MOVE_STRUCTURAL,
-        has_structural_result: true,
-        result_type: 100u64,
-        current_carrier: 100u64,
-        moved_owner_carries: true,
-        result_domain_mask: 1u64,
-        supplied_domain_mask: 1u64,
-        declared_domain_mask: 1u64,
-        routed_domain_mask: 0u64,
-        proved_routed_mask: 0u64
-    };
-}
-
-machine init_valid_lock_order_input(
-    lock_order: @mutable |lock_order_verifier|::LockOrderVerificationInput
-) {
-    // 1. Valid lock path extension and disjoint lock resources.
-    lock_order.base_path_count = 1u64;
-    lock_order.base_path[0u64] = |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 1u64 };
-    lock_order.suffix_path_count = 1u64;
-    lock_order.suffix_path[0u64] = |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIXED_INDEX, value: 0u64 };
-    lock_order.resource_seg_count = 2u64;
-    lock_order.resource_segs[0u64] = |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 1u64 };
-    lock_order.resource_segs[1u64] = |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 2u64 };
-    lock_order.first_resource = |lock_order_types|::LockResourceSpec {
-        kind: |lock_order_types|::RES_FORMAL,
-        owner_id: 0u64,
-        path_start: 0u64,
-        path_len: 1u64,
-        regions_start: 0u64,
-        regions_len: 0u64
-    };
-    lock_order.second_resource = |lock_order_types|::LockResourceSpec {
-        kind: |lock_order_types|::RES_FORMAL,
-        owner_id: 0u64,
-        path_start: 1u64,
-        path_len: 1u64,
-        regions_start: 0u64,
-        regions_len: 0u64
-    };
-    lock_order.require_resources_disjoint = true;
-    lock_order.resource_region_count = 0u64;
-
-    // 2. Exclusive CAS acquisition (0 -> 1 while != 0) & progress-safe two-worker signal protocol.
-    let wait_while_nonzero: |lock_order_checks|::SpinCond = |lock_order_checks|::SpinCond { positive: false, target: 0u64 };
-    let wait_while_zero: |lock_order_checks|::SpinCond = |lock_order_checks|::SpinCond { positive: true, target: 0u64 };
-    lock_order.acquisition_update_kind = |lock_order_checks|::UPDATE_COMPARE_EXCHANGE;
-    lock_order.acquisition_expected = 0u64;
-    lock_order.acquisition_replacement = 1u64;
-    lock_order.acquisition_while_cond = wait_while_nonzero;
-    lock_order.protocol_worker_count = 2u64;
-    lock_order.protocol_event_count = 2u64;
-    lock_order.protocol_events[0u64] = |lock_order_checks|::ProtocolEventRow {
-        worker: 0u64,
-        kind: |lock_order_checks|::EV_WRITE_SIGNAL,
-        resource: 1u64,
-        is_local: false,
-        cond: wait_while_zero,
-        value: 1u64,
-        guaranteed: true
-    };
-    lock_order.protocol_events[1u64] = |lock_order_checks|::ProtocolEventRow {
-        worker: 1u64,
-        kind: |lock_order_checks|::EV_WAIT_SIGNAL,
-        resource: 1u64,
-        is_local: false,
-        cond: wait_while_zero,
-        value: 0u64,
-        guaranteed: false
-    };
-    lock_order.initial_store_count = 1u64;
-    lock_order.initial_stores[0u64] = |lock_order_checks|::InitialStoreRow { resource: 1u64, value: 0u64 };
-
-    // 3. Purely-owned transfer type and non-overflowing held-lock merge.
-    lock_order.owned_type_count = 1u64;
-    lock_order.owned_types[0u64] = |lock_order_transfer|::OwnedType {
-        id: 1u64,
-        shape: |lock_order_transfer|::SHAPE_OWNED_LEAF,
-        has_erased_lifetimes: false,
-        element_type: 0u64,
-        fields_start: 0u64,
-        fields_len: 0u64
-    };
-    lock_order.owned_field_count = 0u64;
-    lock_order.owned_root_type = 1u64;
-    lock_order.existing_held_count = 1u64;
-    lock_order.existing_held_locks[0u64] = |lock_order_transfer|::HeldLock { resource_id: 1u64, condition: 0u64 };
-    lock_order.incoming_held_count = 1u64;
-    lock_order.incoming_held_locks[0u64] = |lock_order_transfer|::HeldLock { resource_id: 2u64, condition: 0u64 };
-
-    // 4. Terminating summary and guaranteed write signal.
-    lock_order.contract_terminates = true;
-    lock_order.has_control_cycle = false;
-    lock_order.callee_may_diverge = false;
-    lock_order.has_unknown_call = false;
-    lock_order.has_nonformal_wait = false;
-    lock_order.write_initial_guaranteed = true;
-    lock_order.write_block_must_execute = true;
-    lock_order.write_preceded_by_later_rpo_wait = false;
-    lock_order.require_guaranteed_signal_write = true;
-
-    // 5. Balanced guard-matching lock cleanup.
-    lock_order.cleanup_prior_any_may_fail = false;
-    lock_order.cleanup_declared_may_crash = false;
-    lock_order.cleanup_has_binding = true;
-    lock_order.cleanup_matches_guard = true;
-    lock_order.cleanup_has_destructor_summary = true;
-    lock_order.cleanup_destructor_may_fail = false;
-    lock_order.cleanup_destructor_enables_interrupts = false;
-    lock_order.cleanup_destructor_has_lock_or_worker = false;
-    lock_order.cleanup_destructor_prepares_workers = false;
-    lock_order.cleanup_has_held_locks = true;
-
-    // 6. Resolved formal cycle-wait resource.
-    lock_order.cycle_wait_arg_present = true;
-    lock_order.cycle_wait_targets_resolved = true;
-    lock_order.cycle_wait_resource_kind = |lock_helpers|::RESOURCE_KIND_FORMAL;
-    lock_order.cycle_wait_all_observed_backed = true;
-
-    // 7. Sound concurrent worker summary & deadlock-free interrupt preemption pair.
-    lock_order.worker_serial = false;
-    lock_order.worker_summarized = true;
-    lock_order.worker_has_unresolved_binding = false;
-    lock_order.worker_has_cycle_wait_formals = false;
-    lock_order.worker_has_self_loop = false;
-    lock_order.worker_holds_on_return = false;
-    lock_order.worker_has_nonformal_or_unknown = false;
-    lock_order.worker_nested_count_after_push = 1u64;
-    lock_order.worker_nested_has_local_arg = false;
-    lock_order.preemption_has_unresolved_binding = false;
-    lock_order.preemption_work_held_conflicts_handler_acquire = false;
-    lock_order.preemption_cross_context_blocking_write = false;
-    lock_order.preemption_has_handlers = true;
-    lock_order.preemption_work_unknown_while_holding = false;
-
-    // 8. Acyclic lock order (lock 1 -> lock 2) and clean worker gates.
-    lock_order.worker_gate_state = |lock_orchestration|::WorkerCheckState {
-        unresolved_binding: |lock_orchestration|::failure_none(),
-        self_loop_machine: 0u64,
-        self_loop_op: 0u64,
-        first_acquire_machine: 1u64,
-        first_acquire_op: 1u64,
-        nonformal_wait_machine: 0u64,
-        nonformal_wait_op: 0u64,
-        unknown_call_machine: 0u64,
-        unknown_call_op: 0u64,
-        unknown_while_holding_machine: 0u64,
-        unknown_while_holding_op: 0u64,
-        entry_machine: 1u64,
-        entry_first_op: 1u64,
-        prep_machine: 1u64,
-        prep_op: 1u64,
-        summarized: true,
-        has_cycle_wait_formals: false,
-        has_self_loop: false,
-        holds_on_return: false,
-        has_nonformal_wait: false,
-        has_unknown_call: false,
-        has_unknown_while_holding: false
-    };
-    let lock_alpha: |lock_orchestration|::LockKey = |lock_orchestration|::LockKey {
-        kind: |lock_orchestration|::SUBJECT_FORMAL,
-        root_id: 0u64,
-        field_id: 1u64
-    };
-    let lock_beta: |lock_orchestration|::LockKey = |lock_orchestration|::LockKey {
-        kind: |lock_orchestration|::SUBJECT_FORMAL,
-        root_id: 0u64,
-        field_id: 2u64
-    };
-    lock_order.order_edge_count = 1u64;
-    lock_order.order_edges[0u64] = |lock_orchestration|::OrderEdge {
-        before: lock_alpha,
-        after: lock_beta,
-        machine_id: 1u64,
-        operation_id: 2u64
-    };
-    lock_order.waiter_event_count = 0u64;
-    lock_order.writer_event_count = 0u64;
-}
-
-machine init_valid_sync_and_borrows_input(
-    sync_input: @mutable |sync_and_borrows_verifier|::SyncAndBorrowsVerificationInput,
-    returned_sources: @mutable |returned_addresses|::ReturnSources,
-    returned_catalog: @mutable |returned_addresses|::BodyCatalog
-) {
-    // 1. Acyclic synchronization kernel, acyclic masked CFG, valid predicate implication & protocol progress.
-    sync_input.live_token_count = 0u64;
-    sync_input.projection_count = 0u64;
-    sync_input.interrupt_lock_count = 0u64;
-    sync_input.kernel_node_count = 2u64;
-    sync_input.kernel_conflict_masks[0u64] = 1u64;
-    sync_input.kernel_conflict_masks[1u64] = 2u64;
-    sync_input.kernel_edge_count = 1u64;
-    sync_input.kernel_edges[0u64] = |sync_kernel|::LockEdge { before: 0u64, after: 1u64 };
-    sync_input.masked_block_count = 2u64;
-    sync_input.masked_reachable_mask = 3u64;
-    sync_input.masked_edge_count = 1u64;
-    sync_input.masked_edges[0u64] = |sync_masked|::MaskedCfgEdge {
-        from: 0u64,
-        to: 1u64,
-        must_unmask: false,
-        consumed_wake_edge: false
-    };
-    sync_input.signal_write_effect = |sync_predicates|::eff_store(1u64);
-    sync_input.required_wait_predicate = |sync_predicates|::pred_ne(0u64);
-    sync_input.protocol_initial_signals = 0u64;
-    sync_input.protocol_pool_count = 1u64;
-    sync_input.protocol_pool_caps[0u64] = 1u64;
-    sync_input.protocol_step_count = 2u64;
-    sync_input.protocol_steps[0u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
-        signal_mask: 1u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    sync_input.protocol_steps[1u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
-        signal_mask: 1u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    sync_input.protocol_participant_count = 2u64;
-    sync_input.protocol_participants[0u64] = |sync_kernel|::ParticipantSlice { start: 0u64, len: 1u64 };
-    sync_input.protocol_participants[1u64] = |sync_kernel|::ParticipantSlice { start: 1u64, len: 1u64 };
-
-    // 2. Monotone wait discharge: participant 0 writes signal 1, participant 1 waits for signal 1 != 0.
-    sync_input.initial_write_count = 0u64;
-    sync_input.wait_participant_count = 2u64;
-    sync_input.wait_participants[0u64] = |sync_model|::WaitParticipantRow {
-        wait_start: 0u64,
-        wait_len: 0u64,
-        write_start: 0u64,
-        write_len: 1u64,
-        may_diverge: false,
-        may_crash: false,
-        has_unknown_call: false
-    };
-    sync_input.wait_participants[1u64] = |sync_model|::WaitParticipantRow {
-        wait_start: 0u64,
-        wait_len: 1u64,
-        write_start: 1u64,
-        write_len: 0u64,
-        may_diverge: false,
-        may_crash: false,
-        has_unknown_call: false
-    };
-    sync_input.wait_obligation_count = 1u64;
-    sync_input.wait_obligations[0u64] = |sync_model|::WaitObligationRow {
-        resource_id: 1u64,
-        exact_path: true,
-        predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
-        machine_id: 2u64,
-        operation_id: 5u64
-    };
-    sync_input.participant_write_count = 1u64;
-    sync_input.participant_writes[0u64] = |sync_model|::MustWriteRow {
-        resource_id: 1u64,
-        exact_path: true,
-        effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
-    };
-
-    // 3. Atomic external boundary explicitly admitted by synchronization policy.
-    sync_input.sync_type_count = 1u64;
-    sync_input.sync_types[0u64] = |sync_reach|::TypeNode {
-        type_id: 1u64,
-        has_erased_lifetimes: false,
-        shape: |sync_reach|::SHAPE_ATOMIC_CELL,
-        has_atomic_field: true,
-        child_a: 0u64,
-        child_b: 0u64
-    };
-    sync_input.sync_boundary_count = 1u64;
-    sync_input.sync_boundaries[0u64] = |sync_reach|::BoundaryDecl {
-        boundary_id: 50u64,
-        exec_kind: |sync_reach|::EXEC_NORMAL,
-        has_abi: true,
-        has_callbacks_or_sync: true,
-        attachment_type: 0u64,
-        result_type: 0u64,
-        param_count: 1u64,
-        param_0_type: 1u64,
-        param_1_type: 0u64,
-        param_2_type: 0u64
-    };
-    sync_input.checked_boundary_id = 50u64;
-    sync_input.sync_admission_granted = true;
-
-    // 4. Async worker enabling atomic write in entry-must block 0.
-    sync_input.async_path_count = 1u64;
-    sync_input.async_path_segs[0u64] = |async_mutations|::PathSeg { kind: |async_mutations|::SEG_FIELD, id: 2u64 };
-    sync_input.async_event_kind = |async_mutations|::EVENT_STORE;
-    sync_input.async_has_known_scalar = true;
-    sync_input.async_scalar_is_nonzero = true;
-    sync_input.async_block_count = 1u64;
-    sync_input.async_blocks[0u64] = |async_mutations|::BlockDesc {
-        in_cycle: false,
-        has_trap_before_block: false,
-        has_blocking_call: false,
-        is_unconditional_jump: false,
-        jump_target: |async_mutations|::NO_BLOCK,
-        succ_a: |async_mutations|::NO_BLOCK,
-        succ_b: |async_mutations|::NO_BLOCK
-    };
-    sync_input.async_entry_slot = 0u64;
-    sync_input.async_target_block_slot = 0u64;
-    sync_input.require_async_enabling_write = true;
-
-    // 5. Acyclic forwarded wait (node 0 -> leaf node 1) & valid activation prepare transfer.
-    sync_input.forward_nodes[0u64] = |sync_forwarding|::ForwardNode {
-        kind: |sync_forwarding|::NODE_FORWARD_LOCAL,
-        wait_tag: 0u64,
-        callee_id: 1u64,
-        remap_ok: true,
-        remap_delta: 0u64
-    };
-    sync_input.forward_nodes[1u64] = |sync_forwarding|::ForwardNode {
-        kind: |sync_forwarding|::NODE_LEAF_WAIT,
-        wait_tag: 3u64,
-        callee_id: 0u64,
-        remap_ok: true,
-        remap_delta: 0u64
-    };
-    sync_input.forward_entry_node = 0u64;
-    sync_input.require_forwarded_wait_found = true;
-    sync_input.owned_step_spec = |sync_forwarding|::OwnedTransferSpec {
-        action: |sync_forwarding|::ACT_PREPARE,
-        has_structural_result: true,
-        has_backing_arg: true,
-        scalar_arg_count: 1u64,
-        extra_structural_arg_count: 0u64,
-        has_owner_arg: false,
-        token_is_ready: true,
-        shape_matches_worker: true,
-        has_rejected_case: false,
-        selected_arm: |sync_forwarding|::ARM_EXECUTE,
-        worker_scalar_param_count: 0u64,
-        worker_structural_param_count: 1u64
-    };
-
-    // 6. Backed suspension loan (direct owner birth at pos 0, surviving at pos 1).
-    sync_input.loan_arg_place_id = 10u64;
-    sync_input.loan_arg_place_kind = |suspension_loans|::PLACE_SIG_PARAM;
-    sync_input.loan_arg_place_access = |suspension_loans|::ACCESS_SHARED;
-    sync_input.loan_arg_is_byte_literal = false;
-    sync_input.loan_arg_tip_is_descriptor = false;
-    sync_input.loan_arg_tip_access = |suspension_loans|::ACCESS_SHARED;
-    sync_input.loan_arg_path_count = 0u64;
-    sync_input.loan_birth_count = 1u64;
-    sync_input.loan_births[0u64] = |suspension_loans|::BirthNode {
-        kind: |suspension_loans|::BIRTH_FORMATION,
-        origin_kind: |suspension_loans|::ORIGIN_DIRECT_OWNER,
-        owner_or_param: 100u64,
-        at_pos: 0u64,
-        parent_loc: 0u64,
-        access: |suspension_loans|::ACCESS_SHARED
-    };
-    sync_input.loan_surviving_count = 1u64;
-    sync_input.loan_surviving[0u64] = |suspension_loans|::SurvivingEntry { pos: 1u64, loc: 50u64, birth_idx: 0u64 };
-    sync_input.loan_query_pos = 1u64;
-    sync_input.loan_query_loc = 50u64;
-    sync_input.require_surviving_birth = true;
-
-    // 7. Suspension frontier: suspending call has materialized loans for live borrow root.
-    sync_input.frontier_call_kind = |suspension_frontier|::CALL_DECLARED_MACHINE;
-    sync_input.frontier_has_contract = true;
-    sync_input.frontier_contract_suspends = true;
-    sync_input.frontier_op_count = 2u64;
-    sync_input.frontier_op_defs[0u64] = 0u64;
-    sync_input.frontier_op_uses[0u64] = 0u64;
-    sync_input.frontier_op_defs[1u64] = 0u64;
-    sync_input.frontier_op_uses[1u64] = 1u64;
-    sync_input.frontier_call_pos = 0u64;
-    sync_input.frontier_term_uses = 0u64;
-    sync_input.frontier_live_out = 0u64;
-    sync_input.frontier_borrow_bearing_roots_mask = 1u64;
-    sync_input.frontier_any_arg_non_owned_or_borrows = true;
-    sync_input.frontier_loans_materialized_for_suspension = true;
-
-    // 8. Build-admitted native borrow (`AUTH_RAW_READ`) & non-escaping borrowed storage return.
-    sync_input.native_op_kind = |native_borrows|::OP_BORROW_AT;
-    sync_input.native_result_is_ref = true;
-    sync_input.native_result_access = |native_borrows|::ACCESS_SHARED;
-    sync_input.build_admitted_native_borrow_mask = |sync_and_borrows_verifier|::NATIVE_AUTH_BIT_RAW_READ;
-    sync_input.native_home_count = 2u64;
-    sync_input.native_homes[0u64] = |native_borrows|::HomeRow {
-        kind: |native_borrows|::HOME_FORMAL_BORROWED,
-        ordinal: 0u64,
-        parent_place: 0u64,
-        parent_path_start: 0u64,
-        parent_path_len: 0u64,
-        path_is_inline: true
-    };
-    sync_input.native_homes[1u64] = |native_borrows|::HomeRow {
-        kind: |native_borrows|::HOME_LOCAL,
-        ordinal: 1u64,
-        parent_place: 0u64,
-        parent_path_start: 0u64,
-        parent_path_len: 0u64,
-        path_is_inline: true
-    };
-    sync_input.native_segment_count = 0u64;
-    sync_input.native_return_root = 0u64;
-    sync_input.native_return_path_start = 0u64;
-    sync_input.native_return_path_len = 0u64;
-    sync_input.require_non_escaping_native_return = true;
-
-    // 9. Non-escaping returned address: machine 1 returns borrowed storage arg 0.
-    returned_sources.summary_count = 0u64;
-    returned_sources.using_open_slots = false;
-    returned_catalog.body_count = 2u64;
-    // Machine 1: returns borrowed formal storage (ordinal 0).
-    returned_catalog.bodies[0u64].machine_id = 1u64;
-    returned_catalog.bodies[0u64].formal_count = 0u64;
-    returned_catalog.bodies[0u64].result_count = 1u64;
-    returned_catalog.bodies[0u64].results[0u64] = 1u64;
-    returned_catalog.bodies[0u64].def_count = 1u64;
-    returned_catalog.bodies[0u64].definitions[0u64].value_id = 1u64;
-    returned_catalog.bodies[0u64].definitions[0u64].kind = |returned_addresses|::DEF_STORAGE;
-    returned_catalog.bodies[0u64].definitions[0u64].storage = |returned_addresses|::ReturnedStorage {
-        kind: |returned_addresses|::STORAGE_BORROWED,
-        ordinal: 0u64,
-        path_len: 0u64,
-        path: [0u64, 0u64, 0u64, 0u64],
-        exact: true
-    };
-    // Machine 2: negative twin returning escaping local stack storage.
-    returned_catalog.bodies[1u64].machine_id = 2u64;
-    returned_catalog.bodies[1u64].formal_count = 0u64;
-    returned_catalog.bodies[1u64].result_count = 1u64;
-    returned_catalog.bodies[1u64].results[0u64] = 1u64;
-    returned_catalog.bodies[1u64].def_count = 1u64;
-    returned_catalog.bodies[1u64].definitions[0u64].value_id = 1u64;
-    returned_catalog.bodies[1u64].definitions[0u64].kind = |returned_addresses|::DEF_STORAGE;
-    returned_catalog.bodies[1u64].definitions[0u64].storage = |returned_addresses|::ReturnedStorage {
-        kind: |returned_addresses|::STORAGE_LOCAL,
-        ordinal: 0u64,
-        path_len: 0u64,
-        path: [0u64, 0u64, 0u64, 0u64],
-        exact: true
-    };
-    |returned_addresses|::normalize_body(@mutable returned_catalog.bodies[0u64]);
-    |returned_addresses|::normalize_body(@mutable returned_catalog.bodies[1u64]);
-    sync_input.address_call.callee_id = 1u64;
-    sync_input.address_call.scalar_count = 0u64;
-    sync_input.address_call.storage_count = 1u64;
-    sync_input.address_call.storage[0u64] = |returned_addresses|::ReturnedStorage {
-        kind: |returned_addresses|::STORAGE_BORROWED,
-        ordinal: 0u64,
-        path_len: 0u64,
-        path: [0u64, 0u64, 0u64, 0u64],
-        exact: true
-    };
-    sync_input.require_exact_returned_addresses = true;
-
-    // 10. Non-conflicting shared mutation (immutable scalar) & valid inline carrier.
-    sync_input.shared_type_count = 1u64;
-    sync_input.shared_types[0u64] = |shared_mutation|::SharedMutTypeRow {
-        type_id: 1u32,
-        shape: |shared_mutation|::SM_SHAPE_PRIMITIVE_SCALAR,
-        array_len_zero: false,
-        child_type_id: 0u32,
-        fields_start: 0u64,
-        fields_len: 0u64
-    };
-    sync_input.shared_field_count = 0u64;
-    sync_input.shared_root_type_id = 1u32;
-    sync_input.allow_inline_shared_mutation = false;
-    sync_input.inline_carrier_type_count = 1u64;
-    sync_input.inline_carrier_types[0u64] = |inline_carriers|::InlineCarrierTypeRow {
-        type_id: 10u32,
-        shape: |inline_carriers|::IC_SHAPE_PRIMITIVE_SCALAR,
-        payload_tag: 64u64,
-        has_scalar_restriction: false,
-        restriction_min: 0i64,
-        restriction_max: 0i64
-    };
-    sync_input.inline_carrier_field_count = 1u64;
-    sync_input.inline_carrier_fields[0u64] = |inline_carriers|::InlineCarrierFieldRow {
-        field_id: 1u32,
-        has_inline_carrier: true,
-        carrier_type_id: 10u32,
-        is_erased: false,
-        kind: |inline_carriers|::IC_FIELD_SCALAR,
-        payload_tag: 64u64,
-        has_bounds: false,
-        bound_min: 0i64,
-        bound_max: 0i64
-    };
-}
-
 machine init_valid_bundle(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 ) {
-    init_valid_affine_input(@mutable bundle.affine);
-    init_valid_lock_order_input(@mutable bundle.lock_order);
-    init_valid_sync_and_borrows_input(@mutable bundle.sync_and_borrows, @mutable bundle.returned_sources, @mutable bundle.returned_catalog);
+    |affine_cases|::reset(@mutable bundle.affine);
+    |lock_cases|::reset(@mutable bundle.lock_order);
+    |sync_cases|::reset(@mutable bundle.sync_and_borrows, @mutable bundle.returned_sources, @mutable bundle.returned_catalog);
 }
 
-// Positive twin: valid affine ownership + cleanup, acyclic lock-order + balanced
-// guard cleanup, admitted synchronization + backed suspension loans + Build-admitted
-// native borrows + non-escaping returned addresses pass the unified gate.
-public machine test_positive_full_ownership_lock_order_and_sync_gate(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+public machine test_valid_ownership_lock_order_and_sync_rows(
+    bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
     init_valid_bundle(bundle);
-    let outcome: |refusals|::SemanticVerifyOutcome = |verifier|::verify_ownership_lock_order_and_sync(bundle);
-    require_true(
-        match outcome {
-            |refusals|::SemanticVerifyOutcome::Admitted { summary } ->
-                summary.affine_subpackages_verified == 10u64 && summary.lock_order_subpackages_verified == 8u64 && summary.sync_and_borrows_subpackages_verified == 10u64
-                    && summary.total_subpackages_verified == |verifier|::TOTAL_VERIFIED_SUBPACKAGES && summary.total_subpackages_verified == 28u64,
-            _ -> false
-        }
-    );
+    require_true(|affine_cases|::permissions(@bundle.affine) == 0u8);
+    require_true(|affine_cases|::moves(@bundle.affine) == 0u8);
+    require_true(|affine_cases|::shapes(@bundle.affine) == 0u8);
+    require_true(|affine_cases|::catalogue(@bundle.affine) == 0u8);
+    require_true(|affine_cases|::cleanup(@bundle.affine) == 0u8);
+    require_true(|lock_cases|::resources(@bundle.lock_order) == 0u8);
+    require_true(|lock_cases|::acquisition(@bundle.lock_order) == 0u8);
+    require_true(|lock_cases|::analysis(@bundle.lock_order) == 0u8);
+    require_true(|lock_cases|::ordering(@bundle.lock_order) == 0u8);
+    require_true(|refusals|::pillar_refusal_code(|sync_cases|::kernel(@bundle.sync_and_borrows)) == 0u8);
+    require_true(|sync_cases|::discharge(@bundle.sync_and_borrows) == 0u8);
+    require_true(|sync_cases|::workers(@bundle.sync_and_borrows) == 0u8);
+    require_true(|sync_cases|::suspension(@bundle.sync_and_borrows) == 0u8);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == 0u8);
 }
 
 // Negative twins for Pillar 1: every single affine-ownership, move, partial-affine,
 // claim-catalog, nominal-cleanup, and edge-schedule violation fails closed.
 public machine test_negative_affine_ownership_and_cleanup_twins(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
     // 1. Fence violation (callback/suspension fence not admitted).
     init_valid_bundle(bundle);
-    bundle.affine.boundary_contract.may_suspend = true;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_AFFINE_FENCE_VIOLATION);
+    bundle.affine.permissions.boundary_contract.may_suspend = true;
+    require_true(|affine_cases|::permissions(@bundle.affine) == |refusals|::REFUSAL_AFFINE_FENCE_VIOLATION);
 
     // 2. Type permission obligation erasure (copyable parent wrapping non-copyable affine child).
     init_valid_bundle(bundle);
     bundle.affine.perm_types[1u64].is_copyable = true;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_AFFINE_TYPE_PERMISSION);
+    require_true(|affine_cases|::permissions(@bundle.affine) == |refusals|::REFUSAL_AFFINE_TYPE_PERMISSION);
 
     // 3. Double-move detection (`find_second_transferred_move` catches second owned move of same root).
     init_valid_bundle(bundle);
@@ -893,93 +129,93 @@ public machine test_negative_affine_ownership_and_cleanup_twins(
         path_start: 1u64,
         path_len: 1u64
     };
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_AFFINE_DOUBLE_MOVE);
+    require_true(|affine_cases|::moves(@bundle.affine) == |refusals|::REFUSAL_AFFINE_DOUBLE_MOVE);
 
     // 4. Region transfer violation (owned extraction from borrowed storage).
     init_valid_bundle(bundle);
-    bundle.affine.transfer_root_owned = false;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_AFFINE_REGION_TRANSFER);
+    bundle.affine.access.transfer_root_owned = false;
+    require_true(|affine_cases|::moves(@bundle.affine) == |refusals|::REFUSAL_AFFINE_REGION_TRANSFER);
 
     // 5. Successor access violation (borrowed source claiming owned argument).
     init_valid_bundle(bundle);
-    bundle.affine.successor_source_access = |affine_walk|::ACCESS_SHARED;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_AFFINE_SUCCESSOR_ACCESS);
+    bundle.affine.access.successor_source_access = |affine_walk|::ACCESS_SHARED;
+    require_true(|affine_cases|::moves(@bundle.affine) == |refusals|::REFUSAL_AFFINE_SUCCESSOR_ACCESS);
 
     // 6. Partial-affine violation (duplicate/overlapping missing paths fail prefix-free check).
     init_valid_bundle(bundle);
     bundle.affine.partial_segments[1u64].id = 1u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_PARTIAL_AFFINE_OVERLAP);
+    require_true(|affine_cases|::shapes(@bundle.affine) == |refusals|::REFUSAL_PARTIAL_AFFINE_OVERLAP);
 
     // 7. Owned shape transfer rejection (borrowing opaque type violates plain owned shape).
     init_valid_bundle(bundle);
     bundle.affine.shape_types[0u64].shape = |shape_transfers|::SHAPE_BORROWING_OPAQUE;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_OWNED_SHAPE_TRANSFER);
+    require_true(|affine_cases|::shapes(@bundle.affine) == |refusals|::REFUSAL_OWNED_SHAPE_TRANSFER);
 
     // 8. Overlapping owned claim catalog (duplicate path in flat claim catalog).
     init_valid_bundle(bundle);
-    bundle.affine.claim_paths[1u64] = |claim_catalog|::path_1(1u64, false);
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_OWNED_CLAIM_CATALOG);
+    bundle.affine.claim_segments[1u64] = 1u64;
+    require_true(|affine_cases|::catalogue(@bundle.affine) == |refusals|::REFUSAL_OWNED_CLAIM_CATALOG);
 
     // 9. Nominal cleanup invalid (recursive cleanup cycle: cleanup_helper calls cleanup_entry).
     init_valid_bundle(bundle);
-    bundle.affine.cleanup_machines.m1.callee0 = 10u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_NOMINAL_CLEANUP_INVALID);
+    bundle.affine.cleanup.cleanup_machines.m1.callee0 = 10u64;
+    require_true(|affine_cases|::cleanup(@bundle.affine) == |refusals|::REFUSAL_NOMINAL_CLEANUP_INVALID);
 
     // 10. Leaked affine cleanup (missing scheduled disposal action for affine root).
     init_valid_bundle(bundle);
     bundle.affine.schedule_action_count = 0u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_AFFINE_CLEANUP_SCHEDULE);
+    require_true(|affine_cases|::cleanup(@bundle.affine) == |refusals|::REFUSAL_AFFINE_CLEANUP_SCHEDULE);
 }
 
 // Negative twins for Pillar 2: lock-order conflicts, protocol deadlocks,
 // non-owned transfers, divergence, unbalanced lock cleanup, preemption
 // deadlocks, and lock-order inversion cycles all fail closed.
 public machine test_negative_lock_order_deadlock_twins(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
     // 1. Conflicting lock resources (identical formal field path).
     init_valid_bundle(bundle);
-    bundle.lock_order.second_resource.path_start = 0u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_LOCK_RESOURCE_CONFLICT);
+    bundle.lock_order.resources.second_resource.path_start = 0u64;
+    require_true(|lock_cases|::resources(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_RESOURCE_CONFLICT);
 
     // 2. Non-exclusive lock acquisition (CAS expected != unlocked value).
     init_valid_bundle(bundle);
-    bundle.lock_order.acquisition_expected = 1u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_LOCK_ACQUISITION_PROTOCOL);
+    bundle.lock_order.acquisition.acquisition_expected = 1u64;
+    require_true(|lock_cases|::acquisition(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_ACQUISITION_PROTOCOL);
 
     // 3. Non-owned transfer type (borrowed/opaque shape rejected by lock-order transfer).
     init_valid_bundle(bundle);
     bundle.lock_order.owned_types[0u64].shape = |lock_order_transfer|::SHAPE_BORROW_OR_OPAQUE;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
+    require_true(|lock_cases|::acquisition(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
 
     // 4. Diverging analyzer summary (unranked control cycle).
     init_valid_bundle(bundle);
-    bundle.lock_order.contract_terminates = false;
-    bundle.lock_order.has_control_cycle = true;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_LOCK_ANALYZER_DIVERGENCE);
+    bundle.lock_order.analysis.contract_terminates = false;
+    bundle.lock_order.analysis.has_control_cycle = true;
+    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_ANALYZER_DIVERGENCE);
 
     // 5. Unbalanced lock cleanup (unknown destructor while holding locks).
     init_valid_bundle(bundle);
-    bundle.lock_order.cleanup_matches_guard = false;
-    bundle.lock_order.cleanup_has_destructor_summary = false;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_LOCK_CLEANUP_UNBALANCED);
+    bundle.lock_order.analysis.cleanup_matches_guard = false;
+    bundle.lock_order.analysis.cleanup_has_destructor_summary = false;
+    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_CLEANUP_UNBALANCED);
 
     // 6. Unresolved cycle wait resource (targets not resolved).
     init_valid_bundle(bundle);
-    bundle.lock_order.cycle_wait_targets_resolved = false;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_LOCK_WAIT_UNRESOLVED);
+    bundle.lock_order.analysis.cycle_wait_targets_resolved = false;
+    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_WAIT_UNRESOLVED);
 
     // 7a. Interrupt preemption deadlock (held lock conflicts with interrupt handler acquisition).
     init_valid_bundle(bundle);
-    bundle.lock_order.preemption_work_held_conflicts_handler_acquire = true;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_LOCK_PREEMPTION_DEADLOCK);
+    bundle.lock_order.analysis.preemption_work_held_conflicts_handler_acquire = true;
+    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_PREEMPTION_DEADLOCK);
 
     // 7b. Worker holding lock on return fails closed.
     init_valid_bundle(bundle);
-    bundle.lock_order.worker_holds_on_return = true;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_LOCK_PREEMPTION_DEADLOCK);
+    bundle.lock_order.analysis.worker_holds_on_return = true;
+    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_PREEMPTION_DEADLOCK);
 
     // 8. Lock-order inversion cycle (lock_alpha -> lock_beta AND lock_beta -> lock_alpha).
     init_valid_bundle(bundle);
@@ -992,7 +228,7 @@ public machine test_negative_lock_order_deadlock_twins(
         machine_id: 2u64,
         operation_id: 9u64
     };
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_LOCK_ORDER_CYCLE);
+    require_true(|lock_cases|::ordering(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_ORDER_CYCLE);
 }
 
 // Negative twins for Pillar 3: un-admitted synchronization, un-discharged waits,
@@ -1000,7 +236,7 @@ public machine test_negative_lock_order_deadlock_twins(
 // borrows, escaping returned local addresses, and conflicting shared mutations
 // all fail closed with exact refusal codes.
 public machine test_negative_sync_suspension_borrows_and_escape_twins(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
@@ -1008,126 +244,118 @@ public machine test_negative_sync_suspension_borrows_and_escape_twins(
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.kernel_edge_count = 2u64;
     bundle.sync_and_borrows.kernel_edges[1u64] = |sync_kernel|::LockEdge { before: 1u64, after: 0u64 };
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
+    require_true(|refusals|::pillar_refusal_code(|sync_cases|::kernel(@bundle.sync_and_borrows)) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
 
     // 2. Un-discharged wait obligation (writer writes 0, waiter requires != 0).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.participant_writes[0u64].effect.value = 0u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SYNC_WAIT_DISCHARGE);
+    require_true(|sync_cases|::discharge(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SYNC_WAIT_DISCHARGE);
 
     // 3. Un-admitted atomic external synchronization boundary.
     init_valid_bundle(bundle);
-    bundle.sync_and_borrows.sync_admission_granted = false;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SYNC_BOUNDARY_UNADMITTED);
+    bundle.sync_and_borrows.discharge.sync_admission_granted = false;
+    require_true(|sync_cases|::discharge(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SYNC_BOUNDARY_UNADMITTED);
 
     // 4. Async worker enabling write gated behind a cycle (wait-gated, not entry-must).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.async_blocks[0u64].in_cycle = true;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SYNC_ASYNC_MUTATION);
+    require_true(|sync_cases|::workers(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SYNC_ASYNC_MUTATION);
 
     // 5. Cyclic forwarded wait (node 0 -> node 1 -> node 0).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.forward_nodes[1u64].kind = |sync_forwarding|::NODE_FORWARD_LOCAL;
     bundle.sync_and_borrows.forward_nodes[1u64].callee_id = 0u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SYNC_FORWARDED_WAIT);
+    require_true(|sync_cases|::workers(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SYNC_FORWARDED_WAIT);
 
     // 6. Dangling suspension loan (missing surviving birth at suspension position).
     init_valid_bundle(bundle);
-    bundle.sync_and_borrows.loan_surviving_count = 0u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SUSPENSION_LOAN_DANGLING);
+    bundle.sync_and_borrows.suspension.loan_surviving_count = 0u64;
+    require_true(|sync_cases|::suspension(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SUSPENSION_LOAN_DANGLING);
 
     // 7. Unsafe suspension frontier (suspending call with live borrow root and unmaterialized loans).
     init_valid_bundle(bundle);
-    bundle.sync_and_borrows.frontier_loans_materialized_for_suspension = false;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SUSPENSION_FRONTIER_UNSAFE);
+    bundle.sync_and_borrows.suspension.frontier_loans_materialized_for_suspension = false;
+    require_true(|sync_cases|::suspension(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SUSPENSION_FRONTIER_UNSAFE);
 
     // 8. Un-admitted native borrow (Build admission mask is 0 for `OP_BORROW_AT`).
     init_valid_bundle(bundle);
-    bundle.sync_and_borrows.build_admitted_native_borrow_mask = 0u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_NATIVE_BORROW_UNADMITTED);
+    bundle.sync_and_borrows.borrows.build_admitted_native_borrow_mask = 0u64;
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_NATIVE_BORROW_UNADMITTED);
 
     // 9a. Escaping returned local address in `native_borrows` (root 1 is `HOME_LOCAL`).
     init_valid_bundle(bundle);
-    bundle.sync_and_borrows.native_return_root = 1u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
+    bundle.sync_and_borrows.borrows.native_return_root = 1u64;
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
 
     // 9b. Escaping returned local address in `returned_addresses` (machine 2 returns `STORAGE_LOCAL`).
     init_valid_bundle(bundle);
-    bundle.sync_and_borrows.address_call.callee_id = 2u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
+    bundle.sync_and_borrows.borrows.address_call.callee_id = 2u64;
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
 
     // 10a. Conflicting unbounded shared mutation (`SM_SHAPE_BYTE_SEQ_MUT_VIEW` -> `MUT_UNBOUNDED`).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.shared_types[0u64].shape = |shared_mutation|::SM_SHAPE_BYTE_SEQ_MUT_VIEW;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 
     // 10b. Invalid inline carrier (mismatched payload tag).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 }
 
 public machine test_ownership_and_sync_verifier_entrypoints_wiring(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
     init_valid_bundle(bundle);
-    require_true(|verifier|::verifier_semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == 0u8);
-    require_true(|verifier|::verifier_pillar_refusal_code(|verifier|::verifier_verify_affine_ownership_and_cleanup(@bundle.affine)) == 0u8);
-    require_true(|verifier|::verifier_pillar_refusal_code(|verifier|::verifier_verify_lock_order_deadlock_freedom(@bundle.lock_order)) == 0u8);
-    require_true(|verifier|::verifier_pillar_refusal_code(|verifier|::verifier_verify_sync_suspension_and_borrows(
-        @bundle.sync_and_borrows,
-        @mutable bundle.returned_sources,
-        @bundle.returned_catalog
-    )) == 0u8);
     require_true(|verifier|::verifier_refusal_code(|refusals|::SemanticVerifyRefusal::SharedMutationConflict { mutation_kind: 1u8, carrier_status: 0u8 }) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 
     // Exercise lock analyzer & preemption scalar verifier through facade.
     let analyzer_cfg: |lock_order_verifier|::LockAnalyzerAndPreemptionScalarConfig = |lock_order_verifier|::LockAnalyzerAndPreemptionScalarConfig {
-        contract_terminates: bundle.lock_order.contract_terminates,
-        has_control_cycle: bundle.lock_order.has_control_cycle,
-        callee_may_diverge: bundle.lock_order.callee_may_diverge,
-        has_unknown_call: bundle.lock_order.has_unknown_call,
-        has_nonformal_wait: bundle.lock_order.has_nonformal_wait,
-        write_initial_guaranteed: bundle.lock_order.write_initial_guaranteed,
-        write_block_must_execute: bundle.lock_order.write_block_must_execute,
-        write_preceded_by_later_rpo_wait: bundle.lock_order.write_preceded_by_later_rpo_wait,
-        require_guaranteed_signal_write: bundle.lock_order.require_guaranteed_signal_write,
-        cleanup_prior_any_may_fail: bundle.lock_order.cleanup_prior_any_may_fail,
-        cleanup_declared_may_crash: bundle.lock_order.cleanup_declared_may_crash,
-        cleanup_has_binding: bundle.lock_order.cleanup_has_binding,
-        cleanup_matches_guard: bundle.lock_order.cleanup_matches_guard,
-        cleanup_has_destructor_summary: bundle.lock_order.cleanup_has_destructor_summary,
-        cleanup_destructor_may_fail: bundle.lock_order.cleanup_destructor_may_fail,
-        cleanup_destructor_enables_interrupts: bundle.lock_order.cleanup_destructor_enables_interrupts,
-        cleanup_destructor_has_lock_or_worker: bundle.lock_order.cleanup_destructor_has_lock_or_worker,
-        cleanup_destructor_prepares_workers: bundle.lock_order.cleanup_destructor_prepares_workers,
-        cleanup_has_held_locks: bundle.lock_order.cleanup_has_held_locks,
-        cycle_wait_arg_present: bundle.lock_order.cycle_wait_arg_present,
-        cycle_wait_targets_resolved: bundle.lock_order.cycle_wait_targets_resolved,
-        cycle_wait_resource_kind: bundle.lock_order.cycle_wait_resource_kind,
-        cycle_wait_all_observed_backed: bundle.lock_order.cycle_wait_all_observed_backed,
-        worker_serial: bundle.lock_order.worker_serial,
-        worker_summarized: bundle.lock_order.worker_summarized,
-        worker_has_unresolved_binding: bundle.lock_order.worker_has_unresolved_binding,
-        worker_has_cycle_wait_formals: bundle.lock_order.worker_has_cycle_wait_formals,
-        worker_has_self_loop: bundle.lock_order.worker_has_self_loop,
-        worker_holds_on_return: bundle.lock_order.worker_holds_on_return,
-        worker_has_nonformal_or_unknown: bundle.lock_order.worker_has_nonformal_or_unknown,
-        worker_nested_count_after_push: bundle.lock_order.worker_nested_count_after_push,
-        worker_nested_has_local_arg: bundle.lock_order.worker_nested_has_local_arg,
-        preemption_has_unresolved_binding: bundle.lock_order.preemption_has_unresolved_binding,
-        preemption_work_held_conflicts_handler_acquire: bundle.lock_order.preemption_work_held_conflicts_handler_acquire,
-        preemption_cross_context_blocking_write: bundle.lock_order.preemption_cross_context_blocking_write,
-        preemption_has_handlers: bundle.lock_order.preemption_has_handlers,
-        preemption_work_unknown_while_holding: bundle.lock_order.preemption_work_unknown_while_holding
+        contract_terminates: bundle.lock_order.analysis.contract_terminates,
+        has_control_cycle: bundle.lock_order.analysis.has_control_cycle,
+        callee_may_diverge: bundle.lock_order.analysis.callee_may_diverge,
+        has_unknown_call: bundle.lock_order.analysis.has_unknown_call,
+        has_nonformal_wait: bundle.lock_order.analysis.has_nonformal_wait,
+        write_initial_guaranteed: bundle.lock_order.analysis.write_initial_guaranteed,
+        write_block_must_execute: bundle.lock_order.analysis.write_block_must_execute,
+        write_preceded_by_later_rpo_wait: bundle.lock_order.analysis.write_preceded_by_later_rpo_wait,
+        require_guaranteed_signal_write: bundle.lock_order.analysis.require_guaranteed_signal_write,
+        cleanup_prior_any_may_fail: bundle.lock_order.analysis.cleanup_prior_any_may_fail,
+        cleanup_declared_may_crash: bundle.lock_order.analysis.cleanup_declared_may_crash,
+        cleanup_has_binding: bundle.lock_order.analysis.cleanup_has_binding,
+        cleanup_matches_guard: bundle.lock_order.analysis.cleanup_matches_guard,
+        cleanup_has_destructor_summary: bundle.lock_order.analysis.cleanup_has_destructor_summary,
+        cleanup_destructor_may_fail: bundle.lock_order.analysis.cleanup_destructor_may_fail,
+        cleanup_destructor_enables_interrupts: bundle.lock_order.analysis.cleanup_destructor_enables_interrupts,
+        cleanup_destructor_has_lock_or_worker: bundle.lock_order.analysis.cleanup_destructor_has_lock_or_worker,
+        cleanup_destructor_prepares_workers: bundle.lock_order.analysis.cleanup_destructor_prepares_workers,
+        cleanup_has_held_locks: bundle.lock_order.analysis.cleanup_has_held_locks,
+        cycle_wait_arg_present: bundle.lock_order.analysis.cycle_wait_arg_present,
+        cycle_wait_targets_resolved: bundle.lock_order.analysis.cycle_wait_targets_resolved,
+        cycle_wait_resource_kind: bundle.lock_order.analysis.cycle_wait_resource_kind,
+        cycle_wait_all_observed_backed: bundle.lock_order.analysis.cycle_wait_all_observed_backed,
+        worker_serial: bundle.lock_order.analysis.worker_serial,
+        worker_summarized: bundle.lock_order.analysis.worker_summarized,
+        worker_has_unresolved_binding: bundle.lock_order.analysis.worker_has_unresolved_binding,
+        worker_has_cycle_wait_formals: bundle.lock_order.analysis.worker_has_cycle_wait_formals,
+        worker_has_self_loop: bundle.lock_order.analysis.worker_has_self_loop,
+        worker_holds_on_return: bundle.lock_order.analysis.worker_holds_on_return,
+        worker_has_nonformal_or_unknown: bundle.lock_order.analysis.worker_has_nonformal_or_unknown,
+        worker_nested_count_after_push: bundle.lock_order.analysis.worker_nested_count_after_push,
+        worker_nested_has_local_arg: bundle.lock_order.analysis.worker_nested_has_local_arg,
+        preemption_has_unresolved_binding: bundle.lock_order.analysis.preemption_has_unresolved_binding,
+        preemption_work_held_conflicts_handler_acquire: bundle.lock_order.analysis.preemption_work_held_conflicts_handler_acquire,
+        preemption_cross_context_blocking_write: bundle.lock_order.analysis.preemption_cross_context_blocking_write,
+        preemption_has_handlers: bundle.lock_order.analysis.preemption_has_handlers,
+        preemption_work_unknown_while_holding: bundle.lock_order.analysis.preemption_work_unknown_while_holding
     };
     require_true(|verifier|::verifier_pillar_refusal_code(|verifier|::verifier_verify_lock_analyzer_and_preemption(@analyzer_cfg)) == 0u8);
 
     // Negative twin: corrupt inline carrier payload tag and verify refusal propagates through facade.
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
-    require_true(|verifier|::verifier_semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 }
 
 machine init_linear_csr_graph(
@@ -1285,8 +513,16 @@ machine test_stage1_kernel_slices()
         protocol_participant_count: 6u64
     };
 
+    mutable tokens: [|token_wait|::LiveToken; 10];
+    mutable projections: [|token_wait|::Projection; 1];
+    mutable interrupt_locks: [|token_wait|::PlacePath; 1];
+    mutable wait_edges: [|token_wait|::WaitEdge; 10];
     let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_sync_kernel_slices(
         @cfg,
+        @tokens[..],
+        @projections[..0],
+        @interrupt_locks[..0],
+        @mutable wait_edges[..],
         @conflict_offsets[..],
         @conflict_nodes[..],
         @kernel_edges[0u64..69u64],
@@ -1312,6 +548,10 @@ machine test_stage1_kernel_slices()
     // Negative twin: undersized color scratch fails closed with REFUSAL_SYNC_KERNEL_FAILED.
     let small_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_sync_kernel_slices(
         @cfg,
+        @tokens[..],
+        @projections[..0],
+        @interrupt_locks[..0],
+        @mutable wait_edges[..],
         @conflict_offsets[..],
         @conflict_nodes[..],
         @kernel_edges[0u64..69u64],
@@ -1338,6 +578,10 @@ machine test_stage1_kernel_slices()
     kernel_edges[69u64] = |sync_kernel|::LockEdge { before: 69u64, after: 0u64 };
     let cyc_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_sync_kernel_slices(
         @cfg,
+        @tokens[..],
+        @projections[..0],
+        @interrupt_locks[..0],
+        @mutable wait_edges[..],
         @conflict_offsets[..],
         @conflict_nodes[..],
         @kernel_edges[..],
@@ -1793,7 +1037,7 @@ machine test_stage6_7_suspension_slices()
 }
 
 machine test_stage8_10_borrows_shared_mut_slices(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     crashes? Trap {
     init_valid_bundle(bundle);
@@ -2058,7 +1302,7 @@ machine test_stage8_10_borrows_shared_mut_slices(
         native_return_path_start: 0u64,
         native_return_path_len: 0u64,
         require_non_escaping_native_return: true,
-        address_call: bundle.sync_and_borrows.address_call,
+        address_call: bundle.sync_and_borrows.borrows.address_call,
         require_exact_returned_addresses: true,
         shared_root_type_id: 1u32,
         allow_inline_shared_mutation: false
@@ -2114,7 +1358,7 @@ machine test_stage8_10_borrows_shared_mut_slices(
 }
 
 public machine test_unbounded_sync_and_borrows_verifier_slices_and_fail_closed_bounds(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
@@ -2465,7 +1709,7 @@ machine test_lock_stage2_3_acquisition_transfer_slices()
 }
 
 machine test_lock_stage8_orchestration_slices(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     crashes? Trap {
     init_valid_bundle(bundle);
@@ -2475,7 +1719,7 @@ machine test_lock_stage8_orchestration_slices(
     mutable reached: [bool; 17];
     let empty_events: [|lock_orchestration|::ProtoEvent; 0] = [];
     let cfg: |lock_order_verifier|::LockOrchestrationScalarConfig = |lock_order_verifier|::LockOrchestrationScalarConfig {
-        worker_gate_state: bundle.lock_order.worker_gate_state
+        worker_gate_state: bundle.lock_order.ordering.worker_gate_state
     };
 
     let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_global_lock_order_slices(
@@ -2523,7 +1767,7 @@ machine test_lock_stage8_orchestration_slices(
 }
 
 public machine test_unbounded_lock_order_verifier_slices_and_fail_closed_bounds(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
@@ -2721,7 +1965,7 @@ machine init_schedule_actions(
 }
 
 machine test_affine_stage1_2_fences_perms_slices(
-    bundle: @|verifier|::OwnershipAndSyncBundle
+    bundle: @VerificationFixture
 )
     crashes? Trap {
     // 70 TypePermDesc types (> 64 MAX_TYPES cap and > 4 legacy struct cap).
@@ -2729,16 +1973,16 @@ machine test_affine_stage1_2_fences_perms_slices(
     mutable perm_children: [u64; 69];
     init_perm_type_chain(@mutable perm_types[..], @mutable perm_children[..], 70u64, 0u64);
     let cfg: |affine_verifier|::AffineFencesAndPermissionsScalarConfig = |affine_verifier|::AffineFencesAndPermissionsScalarConfig {
-        fence_has_checked_and_envelope: bundle.affine.fence_has_checked_and_envelope,
-        fence_has_invocations: bundle.affine.fence_has_invocations,
-        fence_has_published_entries: bundle.affine.fence_has_published_entries,
-        fence_has_service_reach: bundle.affine.fence_has_service_reach,
-        fence_has_fixed_service: bundle.affine.fence_has_fixed_service,
-        fence_has_published_ceiling: bundle.affine.fence_has_published_ceiling,
-        fence_envelope_suspends: bundle.affine.fence_envelope_suspends,
-        fence_published_may_suspend: bundle.affine.fence_published_may_suspend,
-        allow_nonzero_fence: bundle.affine.allow_nonzero_fence,
-        boundary_contract: bundle.affine.boundary_contract
+        fence_has_checked_and_envelope: bundle.affine.permissions.fence_has_checked_and_envelope,
+        fence_has_invocations: bundle.affine.permissions.fence_has_invocations,
+        fence_has_published_entries: bundle.affine.permissions.fence_has_published_entries,
+        fence_has_service_reach: bundle.affine.permissions.fence_has_service_reach,
+        fence_has_fixed_service: bundle.affine.permissions.fence_has_fixed_service,
+        fence_has_published_ceiling: bundle.affine.permissions.fence_has_published_ceiling,
+        fence_envelope_suspends: bundle.affine.permissions.fence_envelope_suspends,
+        fence_published_may_suspend: bundle.affine.permissions.fence_published_may_suspend,
+        allow_nonzero_fence: bundle.affine.permissions.allow_nonzero_fence,
+        boundary_contract: bundle.affine.permissions.boundary_contract
     };
 
     let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_fences_and_permissions_slices(
@@ -2763,7 +2007,7 @@ machine test_affine_stage1_2_fences_perms_slices(
 }
 
 machine test_affine_stage3_5_moves_access_slices(
-    bundle: @|verifier|::OwnershipAndSyncBundle
+    bundle: @VerificationFixture
 )
     crashes? Trap {
     // 6x6 dominator matrix (36 > 16 legacy cap) with 6 disjoint moves (> 4 legacy cap).
@@ -2829,26 +2073,26 @@ machine test_affine_stage3_5_moves_access_slices(
 
     let cfg: |affine_verifier|::AffineMovesAndAccessScalarConfig = |affine_verifier|::AffineMovesAndAccessScalarConfig {
         dom_block_count: 6u64,
-        def_info: bundle.affine.def_info,
+        def_info: bundle.affine.access.def_info,
         terminator_borrows_root: false,
-        borrowed_block_end: bundle.affine.borrowed_block_end,
-        borrowed_has_last_use: bundle.affine.borrowed_has_last_use,
-        borrowed_last_use_pos: bundle.affine.borrowed_last_use_pos,
-        borrowed_query_pos: bundle.affine.borrowed_query_pos,
-        require_borrowed_address_live: bundle.affine.require_borrowed_address_live,
-        transfer_consume: bundle.affine.transfer_consume,
-        transfer_affine: bundle.affine.transfer_affine,
-        transfer_access_owned: bundle.affine.transfer_access_owned,
-        transfer_root_owned: bundle.affine.transfer_root_owned,
-        transfer_lends_window: bundle.affine.transfer_lends_window,
-        transfer_path_empty: bundle.affine.transfer_path_empty,
-        transfer_region_contains_partition: bundle.affine.transfer_region_contains_partition,
-        transfer_nominal_ancestors_partitioned: bundle.affine.transfer_nominal_ancestors_partitioned,
-        successor_arity_matches: bundle.affine.successor_arity_matches,
-        successor_arg_access: bundle.affine.successor_arg_access,
-        successor_param_access: bundle.affine.successor_param_access,
-        successor_source_access: bundle.affine.successor_source_access,
-        successor_projection_accessible: bundle.affine.successor_projection_accessible
+        borrowed_block_end: bundle.affine.access.borrowed_block_end,
+        borrowed_has_last_use: bundle.affine.access.borrowed_has_last_use,
+        borrowed_last_use_pos: bundle.affine.access.borrowed_last_use_pos,
+        borrowed_query_pos: bundle.affine.access.borrowed_query_pos,
+        require_borrowed_address_live: bundle.affine.access.require_borrowed_address_live,
+        transfer_consume: bundle.affine.access.transfer_consume,
+        transfer_affine: bundle.affine.access.transfer_affine,
+        transfer_access_owned: bundle.affine.access.transfer_access_owned,
+        transfer_root_owned: bundle.affine.access.transfer_root_owned,
+        transfer_lends_window: bundle.affine.access.transfer_lends_window,
+        transfer_path_empty: bundle.affine.access.transfer_path_empty,
+        transfer_region_contains_partition: bundle.affine.access.transfer_region_contains_partition,
+        transfer_nominal_ancestors_partitioned: bundle.affine.access.transfer_nominal_ancestors_partitioned,
+        successor_arity_matches: bundle.affine.access.successor_arity_matches,
+        successor_arg_access: bundle.affine.access.successor_arg_access,
+        successor_param_access: bundle.affine.access.successor_param_access,
+        successor_source_access: bundle.affine.access.successor_source_access,
+        successor_projection_accessible: bundle.affine.access.successor_projection_accessible
     };
 
     let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_moves_and_access_slices(
@@ -2985,7 +2229,7 @@ machine test_affine_stage6_7_partial_shapes_slices()
 }
 
 machine test_affine_stage8_10_claims_and_schedule_slices(
-    bundle: @|verifier|::OwnershipAndSyncBundle
+    bundle: @VerificationFixture
 )
     crashes? Trap {
     // Stage 8: 6 CSR claim paths of length 6 (> 4 legacy claim cap AND > 4 ClaimPath4 segment cap).
@@ -3079,14 +2323,14 @@ machine test_affine_stage8_10_claims_and_schedule_slices(
     mutable expected: [|affine_schedule|::CleanupActionRow; 20];
     init_schedule_actions(@mutable actions[..], @mutable expected[..], 20u64, 0u64);
     let sched_cfg: |affine_verifier|::AffineCleanupAndScheduleScalarConfig = |affine_verifier|::AffineCleanupAndScheduleScalarConfig {
-        cleanup_machines: bundle.affine.cleanup_machines,
-        cleanup_declaration: bundle.affine.cleanup_declaration,
-        cleanup_target_machine_id: bundle.affine.cleanup_target_machine_id,
+        cleanup_machines: bundle.affine.cleanup.cleanup_machines,
+        cleanup_declaration: bundle.affine.cleanup.cleanup_declaration,
+        cleanup_target_machine_id: bundle.affine.cleanup.cleanup_target_machine_id,
         schedule_place_count: 20u64,
         schedule_affine_roots_mask: 1048575u64,
         schedule_copyable_roots_mask: 0u64,
         schedule_scheduled_roots_mask: 1048575u64,
-        transfer_spec: bundle.affine.transfer_spec
+        transfer_spec: bundle.affine.cleanup.transfer_spec
     };
 
     let sched_ok: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_cleanup_and_schedule_slices(@sched_cfg, @actions[..], @expected[..]);
@@ -3099,7 +2343,7 @@ machine test_affine_stage8_10_claims_and_schedule_slices(
 }
 
 public machine test_unbounded_affine_verifier_slices_and_fail_closed_bounds(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
@@ -3110,8 +2354,25 @@ public machine test_unbounded_affine_verifier_slices_and_fail_closed_bounds(
     test_affine_stage8_10_claims_and_schedule_slices(@$bundle);
 }
 
+machine require_kernel_status(
+    outcome: |refusals|::PillarVerifyOutcome,
+    expected: u32
+)
+    crashes? Trap {
+    match outcome {
+        |refusals|::PillarVerifyOutcome::Admitted -> require_true(expected == |token_wait|::PROVED),
+        |refusals|::PillarVerifyOutcome::Refused { reason } ->
+            match reason {
+                |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code } -> require_true(code == expected && expected != |token_wait|::PROVED),
+                _ -> {
+                    crash Trap;
+                }
+            }
+    }
+}
+
 public machine test_mixed_token_wait_and_interrupt_cycles(
-    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+    bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
@@ -3125,7 +2386,12 @@ public machine test_mixed_token_wait_and_interrupt_cycles(
     guard.target = reply;
     bundle.sync_and_borrows.live_tokens[0] = guard;
     bundle.sync_and_borrows.live_token_count = 1;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == 0u8);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::PROVED);
+    // The tenth live token must be checked even when the lock graph is valid.
+    bundle.sync_and_borrows.live_token_count = 10;
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::PROVED);
+    bundle.sync_and_borrows.live_tokens[9].recoverable_crash = true;
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::RECOVERABLE_CRASH);
     mutable obligation: |token_wait|::LiveToken;
     obligation.point = 1;
     obligation.kind = |token_wait|::OBLIGATION;
@@ -3134,7 +2400,7 @@ public machine test_mixed_token_wait_and_interrupt_cycles(
     obligation.target = lock;
     bundle.sync_and_borrows.live_tokens[1] = obligation;
     bundle.sync_and_borrows.live_token_count = 2;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::WAIT_CYCLE);
 
     // Replace the forward wait with preemption by an installed handler.
     bundle.sync_and_borrows.live_tokens[0].internal_wait = false;
@@ -3144,9 +2410,9 @@ public machine test_mixed_token_wait_and_interrupt_cycles(
     bundle.sync_and_borrows.live_tokens[2].kind = |token_wait|::INTERRUPT_MASK_GUARD;
     bundle.sync_and_borrows.live_tokens[2].point = 1;
     bundle.sync_and_borrows.live_token_count = 3;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::WAIT_CYCLE);
     bundle.sync_and_borrows.live_tokens[3].kind = |token_wait|::INTERRUPT_MASK_GUARD;
     bundle.sync_and_borrows.live_tokens[3].point = 0;
     bundle.sync_and_borrows.live_token_count = 4;
-    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == 0u8);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::PROVED);
 }

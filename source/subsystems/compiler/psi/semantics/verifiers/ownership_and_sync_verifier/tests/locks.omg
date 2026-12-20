@@ -1,0 +1,266 @@
+// Test rows and scratch for the locks checks.
+use {lock_order_types}/lock_order_types.omg;
+use {lock_order_checks}/lock_order_checks.omg;
+use {lock_order_transfer}/lock_order_transfer.omg;
+use {lock_order_analyzer_helpers}/lock_order_analyzer_helpers.omg as lock_helpers;
+use {lock_order_orchestration}/lock_order_orchestration.omg as lock_orchestration;
+use pillars/lock_order_verifier.omg;
+use ownership_and_sync_verifier.omg as verifier;
+use refusals.omg;
+
+public data Fixture {
+    resources: |lock_order_verifier|::LockResourceScalarConfig;
+    acquisition: |lock_order_verifier|::LockAcquisitionAndTransferScalarConfig;
+    analysis: |lock_order_verifier|::LockAnalyzerAndPreemptionScalarConfig;
+    ordering: |lock_order_verifier|::LockOrchestrationScalarConfig;
+
+    base_path: [|lock_order_types|::PathSeg; 1];
+    suffix_path: [|lock_order_types|::PathSeg; 1];
+    resource_regions: [|lock_order_types|::LockResourceSpec; 4];
+    resource_segs: [|lock_order_types|::PathSeg; 2];
+
+    protocol_events: [|lock_order_checks|::ProtocolEventRow; 2];
+    initial_stores: [|lock_order_checks|::InitialStoreRow; 1];
+
+    owned_types: [|lock_order_transfer|::OwnedType; 1];
+    owned_fields: [|lock_order_transfer|::OwnedField; 8];
+    existing_held_locks: [|lock_order_transfer|::HeldLock; 1];
+    incoming_held_locks: [|lock_order_transfer|::HeldLock; 1];
+
+    order_edge_count: u64;
+    order_edges: [|lock_orchestration|::OrderEdge; 8];
+    waiter_events: [|lock_orchestration|::ProtoEvent; 4];
+    writer_events: [|lock_orchestration|::ProtoEvent; 4];
+}
+
+public machine reset(
+    lock_order: @mutable Fixture
+) {
+    // 1. Valid lock path extension and disjoint lock resources.
+    lock_order.base_path[0u64] = |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 1u64 };
+    lock_order.suffix_path[0u64] = |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIXED_INDEX, value: 0u64 };
+    lock_order.resource_segs[0u64] = |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 1u64 };
+    lock_order.resource_segs[1u64] = |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 2u64 };
+    lock_order.resources.first_resource = |lock_order_types|::LockResourceSpec {
+        kind: |lock_order_types|::RES_FORMAL,
+        owner_id: 0u64,
+        path_start: 0u64,
+        path_len: 1u64,
+        regions_start: 0u64,
+        regions_len: 0u64
+    };
+    lock_order.resources.second_resource = |lock_order_types|::LockResourceSpec {
+        kind: |lock_order_types|::RES_FORMAL,
+        owner_id: 0u64,
+        path_start: 1u64,
+        path_len: 1u64,
+        regions_start: 0u64,
+        regions_len: 0u64
+    };
+    lock_order.resources.require_resources_disjoint = true;
+
+    // 2. Exclusive CAS acquisition (0 -> 1 while != 0) & progress-safe two-worker signal protocol.
+    let wait_while_nonzero: |lock_order_checks|::SpinCond = |lock_order_checks|::SpinCond { positive: false, target: 0u64 };
+    let wait_while_zero: |lock_order_checks|::SpinCond = |lock_order_checks|::SpinCond { positive: true, target: 0u64 };
+    lock_order.acquisition.acquisition_update_kind = |lock_order_checks|::UPDATE_COMPARE_EXCHANGE;
+    lock_order.acquisition.acquisition_expected = 0u64;
+    lock_order.acquisition.acquisition_replacement = 1u64;
+    lock_order.acquisition.acquisition_while_cond = wait_while_nonzero;
+    lock_order.acquisition.protocol_worker_count = 2u64;
+    lock_order.protocol_events[0u64] = |lock_order_checks|::ProtocolEventRow {
+        worker: 0u64,
+        kind: |lock_order_checks|::EV_WRITE_SIGNAL,
+        resource: 1u64,
+        is_local: false,
+        cond: wait_while_zero,
+        value: 1u64,
+        guaranteed: true
+    };
+    lock_order.protocol_events[1u64] = |lock_order_checks|::ProtocolEventRow {
+        worker: 1u64,
+        kind: |lock_order_checks|::EV_WAIT_SIGNAL,
+        resource: 1u64,
+        is_local: false,
+        cond: wait_while_zero,
+        value: 0u64,
+        guaranteed: false
+    };
+    lock_order.initial_stores[0u64] = |lock_order_checks|::InitialStoreRow { resource: 1u64, value: 0u64 };
+
+    // 3. Purely-owned transfer type and non-overflowing held-lock merge.
+    lock_order.owned_types[0u64] = |lock_order_transfer|::OwnedType {
+        id: 1u64,
+        shape: |lock_order_transfer|::SHAPE_OWNED_LEAF,
+        has_erased_lifetimes: false,
+        element_type: 0u64,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    lock_order.acquisition.owned_root_type = 1u64;
+    lock_order.existing_held_locks[0u64] = |lock_order_transfer|::HeldLock { resource_id: 1u64, condition: 0u64 };
+    lock_order.incoming_held_locks[0u64] = |lock_order_transfer|::HeldLock { resource_id: 2u64, condition: 0u64 };
+
+    // 4. Terminating summary and guaranteed write signal.
+    lock_order.analysis.contract_terminates = true;
+    lock_order.analysis.has_control_cycle = false;
+    lock_order.analysis.callee_may_diverge = false;
+    lock_order.analysis.has_unknown_call = false;
+    lock_order.analysis.has_nonformal_wait = false;
+    lock_order.analysis.write_initial_guaranteed = true;
+    lock_order.analysis.write_block_must_execute = true;
+    lock_order.analysis.write_preceded_by_later_rpo_wait = false;
+    lock_order.analysis.require_guaranteed_signal_write = true;
+
+    // 5. Balanced guard-matching lock cleanup.
+    lock_order.analysis.cleanup_prior_any_may_fail = false;
+    lock_order.analysis.cleanup_declared_may_crash = false;
+    lock_order.analysis.cleanup_has_binding = true;
+    lock_order.analysis.cleanup_matches_guard = true;
+    lock_order.analysis.cleanup_has_destructor_summary = true;
+    lock_order.analysis.cleanup_destructor_may_fail = false;
+    lock_order.analysis.cleanup_destructor_enables_interrupts = false;
+    lock_order.analysis.cleanup_destructor_has_lock_or_worker = false;
+    lock_order.analysis.cleanup_destructor_prepares_workers = false;
+    lock_order.analysis.cleanup_has_held_locks = true;
+
+    // 6. Resolved formal cycle-wait resource.
+    lock_order.analysis.cycle_wait_arg_present = true;
+    lock_order.analysis.cycle_wait_targets_resolved = true;
+    lock_order.analysis.cycle_wait_resource_kind = |lock_helpers|::RESOURCE_KIND_FORMAL;
+    lock_order.analysis.cycle_wait_all_observed_backed = true;
+
+    // 7. Sound concurrent worker summary & deadlock-free interrupt preemption pair.
+    lock_order.analysis.worker_serial = false;
+    lock_order.analysis.worker_summarized = true;
+    lock_order.analysis.worker_has_unresolved_binding = false;
+    lock_order.analysis.worker_has_cycle_wait_formals = false;
+    lock_order.analysis.worker_has_self_loop = false;
+    lock_order.analysis.worker_holds_on_return = false;
+    lock_order.analysis.worker_has_nonformal_or_unknown = false;
+    lock_order.analysis.worker_nested_count_after_push = 1u64;
+    lock_order.analysis.worker_nested_has_local_arg = false;
+    lock_order.analysis.preemption_has_unresolved_binding = false;
+    lock_order.analysis.preemption_work_held_conflicts_handler_acquire = false;
+    lock_order.analysis.preemption_cross_context_blocking_write = false;
+    lock_order.analysis.preemption_has_handlers = true;
+    lock_order.analysis.preemption_work_unknown_while_holding = false;
+
+    // 8. Acyclic lock order (lock 1 -> lock 2) and clean worker gates.
+    lock_order.ordering.worker_gate_state = |lock_orchestration|::WorkerCheckState {
+        unresolved_binding: |lock_orchestration|::failure_none(),
+        self_loop_machine: 0u64,
+        self_loop_op: 0u64,
+        first_acquire_machine: 1u64,
+        first_acquire_op: 1u64,
+        nonformal_wait_machine: 0u64,
+        nonformal_wait_op: 0u64,
+        unknown_call_machine: 0u64,
+        unknown_call_op: 0u64,
+        unknown_while_holding_machine: 0u64,
+        unknown_while_holding_op: 0u64,
+        entry_machine: 1u64,
+        entry_first_op: 1u64,
+        prep_machine: 1u64,
+        prep_op: 1u64,
+        summarized: true,
+        has_cycle_wait_formals: false,
+        has_self_loop: false,
+        holds_on_return: false,
+        has_nonformal_wait: false,
+        has_unknown_call: false,
+        has_unknown_while_holding: false
+    };
+    let lock_alpha: |lock_orchestration|::LockKey = |lock_orchestration|::LockKey {
+        kind: |lock_orchestration|::SUBJECT_FORMAL,
+        root_id: 0u64,
+        field_id: 1u64
+    };
+    let lock_beta: |lock_orchestration|::LockKey = |lock_orchestration|::LockKey {
+        kind: |lock_orchestration|::SUBJECT_FORMAL,
+        root_id: 0u64,
+        field_id: 2u64
+    };
+    lock_order.order_edge_count = 1u64;
+    lock_order.order_edges[0u64] = |lock_orchestration|::OrderEdge {
+        before: lock_alpha,
+        after: lock_beta,
+        machine_id: 1u64,
+        operation_id: 2u64
+    };
+}
+
+public machine resources(
+    input: @Fixture
+) -> u8
+    crashes? Trap {
+    mutable extended_buffer: [|lock_order_types|::PathSeg; 8];
+    |refusals|::pillar_refusal_code(|verifier|::verifier_verify_lock_resources_slices(
+        @input.resources,
+        @input.base_path[..],
+        @input.suffix_path[..],
+        @mutable extended_buffer[..],
+        @input.resource_regions[..0u64],
+        @input.resource_segs[..]
+    ))
+}
+
+public machine acquisition(
+    input: @Fixture
+) -> u8
+    crashes? Trap {
+    mutable signals: [|lock_order_checks|::ResourceEntry; 16];
+    mutable locks: [|lock_order_checks|::ResourceEntry; 16];
+    mutable signal_flags: [u8; 16];
+    mutable lock_owner: [u64; 16];
+    mutable held_locks: [bool; 16];
+    mutable cursors: [u64; 8];
+    mutable owned_seen: [bool; 4];
+    mutable owned_stack: [u64; 4];
+    mutable merged_held_locks: [|lock_order_transfer|::HeldLock; 8];
+    |refusals|::pillar_refusal_code(|verifier|::verifier_verify_lock_acquisition_and_transfer_slices(
+        @input.acquisition,
+        @input.protocol_events[..],
+        @input.initial_stores[..],
+        @mutable signals[..],
+        @mutable locks[..],
+        @mutable signal_flags[..],
+        @mutable lock_owner[..],
+        @mutable held_locks[..],
+        @mutable cursors[..],
+        @input.owned_types[..],
+        @input.owned_fields[..0u64],
+        @mutable owned_seen[..],
+        @mutable owned_stack[..],
+        @input.existing_held_locks[..],
+        @input.incoming_held_locks[..],
+        @mutable merged_held_locks[..]
+    ))
+}
+
+public machine analysis(
+    input: @Fixture
+) -> u8
+    crashes? Trap {
+    |refusals|::pillar_refusal_code(|verifier|::verifier_verify_lock_analyzer_and_preemption(@input.analysis))
+}
+
+public machine ordering(
+    input: @Fixture
+) -> u8
+    crashes? Trap {
+    mutable reached_edges: [bool; 8];
+    transition input.order_edge_count > input.order_edges.length {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            |refusals|::pillar_refusal_code(|verifier|::verifier_verify_global_lock_order_slices(
+                @input.ordering,
+                @input.order_edges[0u64..input.order_edge_count],
+                @mutable reached_edges[..],
+                @input.waiter_events[..0u64],
+                @input.writer_events[..0u64]
+            ))
+        }
+    }
+}

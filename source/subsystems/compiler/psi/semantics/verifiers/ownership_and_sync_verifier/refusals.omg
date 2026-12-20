@@ -70,19 +70,7 @@ public data SemanticVerifyRefusal [copy] {
 }
 
 public data PillarVerifyOutcome [copy] {
-    case Admitted(verified_subpackages: u64);
-    case Refused(reason: SemanticVerifyRefusal);
-}
-
-public data SemanticVerifySummary [copy] {
-    affine_subpackages_verified: u64;
-    lock_order_subpackages_verified: u64;
-    sync_and_borrows_subpackages_verified: u64;
-    total_subpackages_verified: u64;
-}
-
-public data SemanticVerifyOutcome [copy] {
-    case Admitted(summary: SemanticVerifySummary);
+    case Admitted;
     case Refused(reason: SemanticVerifyRefusal);
 }
 
@@ -125,16 +113,7 @@ public machine pillar_refusal_code(
     outcome: PillarVerifyOutcome
 ) -> u8 {
     match outcome {
-        PillarVerifyOutcome::Admitted { .. } -> REFUSAL_NONE,
+        PillarVerifyOutcome::Admitted -> REFUSAL_NONE,
         PillarVerifyOutcome::Refused { reason } -> refusal_code(reason)
-    }
-}
-
-public machine semantic_refusal_code(
-    outcome: SemanticVerifyOutcome
-) -> u8 {
-    match outcome {
-        SemanticVerifyOutcome::Admitted { .. } -> REFUSAL_NONE,
-        SemanticVerifyOutcome::Refused { reason } -> refusal_code(reason)
     }
 }
