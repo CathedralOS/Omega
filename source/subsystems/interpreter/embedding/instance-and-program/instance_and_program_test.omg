@@ -1778,3 +1778,84 @@ public machine test_instance_and_program_enum_overlay_and_observation_hardening(
     let bad_seg: |sobs|::PrimitiveScalarEndpointResult = |sobs|::resolve_walker_primitive_scalar_endpoint(99u32, false, false, false, 0u64, 0u64, false, false);
     require_true(bad_seg.outcome == |sobs|::OBS_PRIMITIVE_ERR && bad_seg.status == |sobs|::OBS_ERR_MALFORMED);
 }
+
+public machine test_scalar_array_leaf_shape_overflow_and_inner_empty_dimension()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap {
+    let max_u64: u64 = 18446744073709551615u64;
+    // Nested [[[u8; 0]; u64::MAX]; u64::MAX]: outer dimensions overflow u64,
+    // but the inner zero-length dimension still makes total leaf count 0.
+    let overflow_then_empty: [|dai|::StructuralArrayTypeEntry; 4] = [
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 1u64,
+            shape_kind: |dai|::TYPE_SHAPE_PRIMITIVE_SCALAR,
+            element_type_id: 0u64,
+            literal_length: 0u64,
+            scalar_type_id: 8u32
+        },
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 2u64,
+            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_id: 1u64,
+            literal_length: 0u64,
+            scalar_type_id: 0u32
+        },
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 3u64,
+            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_id: 2u64,
+            literal_length: max_u64,
+            scalar_type_id: 0u32
+        },
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 4u64,
+            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_id: 3u64,
+            literal_length: max_u64,
+            scalar_type_id: 0u32
+        }
+    ];
+    let no_replacements: [|dai|::StructuralArrayTypeEntry; 0] = [];
+    let resolved_empty: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(
+        @overflow_then_empty[..],
+        4u64,
+        @no_replacements[..],
+        0u64,
+        4u64
+    );
+    require_true(resolved_empty.found && resolved_empty.scalar_type_id == 8u32 && resolved_empty.total_leaf_count == 0u64);
+
+    // Replacing the inner dimension with 1 makes the overflowing product non-empty -> rejected.
+    let non_empty_replacement: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 2u64, shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL, element_type_id: 1u64, literal_length: 1u64, scalar_type_id: 0u32 }];
+    let resolved_overflow: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(
+        @overflow_then_empty[..],
+        4u64,
+        @non_empty_replacement[..],
+        1u64,
+        4u64
+    );
+    require_true(!resolved_overflow.found && resolved_overflow.scalar_type_id == 0u32 && resolved_overflow.total_leaf_count == 0u64);
+
+    // Replacing a non-scalar inner element after overflowing dimensions still fails closed.
+    let other_replacement: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 1u64, shape_kind: |dai|::TYPE_SHAPE_OTHER, element_type_id: 0u64, literal_length: 0u64, scalar_type_id: 0u32 }];
+    require_true(!|dai|::resolve_scalar_array_leaf_shape(@overflow_then_empty[..], 4u64, @other_replacement[..], 1u64, 4u64).found);
+
+    // Cyclic fixed-array declarations terminate and fail closed even if a dimension is empty.
+    let cyclic_arrays: [|dai|::StructuralArrayTypeEntry; 2] = [
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 1u64,
+            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_id: 2u64,
+            literal_length: 0u64,
+            scalar_type_id: 0u32
+        },
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 2u64,
+            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_id: 1u64,
+            literal_length: 2u64,
+            scalar_type_id: 0u32
+        }
+    ];
+    require_true(!|dai|::resolve_scalar_array_leaf_shape(@cyclic_arrays[..], 2u64, @no_replacements[..], 0u64, 1u64).found);
+}

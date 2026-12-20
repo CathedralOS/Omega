@@ -646,6 +646,7 @@ machine walk_scalar_array_leaf_shape(
     current_type_id: u64,
     accumulated_count: u64,
     saw_empty_dimension: bool,
+    count_overflowed: bool,
     remaining_steps: u64
 ) -> ScalarArrayLeafShapeResult
     terminates by remaining_steps {
@@ -666,36 +667,43 @@ machine walk_scalar_array_leaf_shape(
                         true -> {
                             let next_empty: bool = saw_empty_dimension || found_type.entry.literal_length == 0u64;
                             let product: u128 = (accumulated_count as u128) * (found_type.entry.literal_length as u128);
-                            match !next_empty && product >(U64_MAXIMUM as u128) {
-                                true -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 },
-                                false -> {
-                                    let next_count: u64 = match next_empty {
-                                        true -> 0u64,
-                                        false -> product as u64
-                                    };
-                                    walk_scalar_array_leaf_shape(
-                                        base_entries,
-                                        base_count,
-                                        replacement_entries,
-                                        replacement_count,
-                                        found_type.entry.element_type_id,
-                                        next_count,
-                                        next_empty,
-                                        remaining_steps - 1u64
-                                    )
-                                }
-                            }
+                            let next_overflowed: bool = !next_empty && (count_overflowed || product >(U64_MAXIMUM as u128));
+                            let next_count: u64 = match next_empty || next_overflowed {
+                                true -> 0u64,
+                                false -> product as u64
+                            };
+                            walk_scalar_array_leaf_shape(
+                                base_entries,
+                                base_count,
+                                replacement_entries,
+                                replacement_count,
+                                found_type.entry.element_type_id,
+                                next_count,
+                                next_empty,
+                                next_overflowed,
+                                remaining_steps - 1u64
+                            )
                         },
                         false ->
                             match found_type.entry.shape_kind == TYPE_SHAPE_PRIMITIVE_SCALAR {
                                 true ->
-                                    ScalarArrayLeafShapeResult {
-                                        found: true,
-                                        scalar_type_id: found_type.entry.scalar_type_id,
-                                        total_leaf_count: match saw_empty_dimension {
-                                            true -> 0u64,
-                                            false -> accumulated_count
-                                        }
+                                    match saw_empty_dimension {
+                                        true ->
+                                            ScalarArrayLeafShapeResult {
+                                                found: true,
+                                                scalar_type_id: found_type.entry.scalar_type_id,
+                                                total_leaf_count: 0u64
+                                            },
+                                        false ->
+                                            match count_overflowed {
+                                                true -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 },
+                                                false ->
+                                                    ScalarArrayLeafShapeResult {
+                                                        found: true,
+                                                        scalar_type_id: found_type.entry.scalar_type_id,
+                                                        total_leaf_count: accumulated_count
+                                                    }
+                                            }
                                     },
                                 false -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 }
                             }
@@ -735,6 +743,7 @@ public machine resolve_scalar_array_leaf_shape(
                         root_lookup.entry.element_type_id,
                         root_lookup.entry.literal_length,
                         root_lookup.entry.literal_length == 0u64,
+                        false,
                         saturating_add_u64(base_count, replacement_count)
                     )
             }
