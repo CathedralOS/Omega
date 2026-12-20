@@ -1318,3 +1318,88 @@ public machine classify_partial_service_selection(
         false -> PARTIAL_SELECTION_COMPLETE
     }
 }
+
+// --- #24252, #24255, #24284, #24297 Inherited calling policies, target layout scopes, and canonical issuers ---
+
+public const LAYOUT_DEMAND_DEFER_PENDING: u8 = 0u8;
+public const LAYOUT_DEMAND_RESOLVE: u8 = 1u8;
+public const LAYOUT_DEMAND_REFUSE_MISSING: u8 = 2u8;
+
+public const ISSUER_IDENTITY_SOURCE_ANCHORED: u8 = 0u8;
+public const ISSUER_IDENTITY_DYNAMIC_SPECIALIZATION: u8 = 1u8;
+
+// Mirrors `#24252` `side_table_lowering.rs::resolve_selection_schema_identities`:
+// preserves child schema application identity in priority order: owning service
+// identity, then explicit selection schema application, then schema declaration.
+public machine resolve_calling_policy_schema_application(
+    owning_service_application_id: u64,
+    selection_schema_application_id: u64,
+    schema_declaration_id: u64
+) -> u64
+    reaches none {
+    match {
+        owning_service_application_id != 0u64 -> owning_service_application_id,
+        selection_schema_application_id != 0u64 -> selection_schema_application_id,
+        _ -> schema_declaration_id
+    }
+}
+
+// Mirrors `#24255` per-target layout scope demand validation:
+// declaration products emit pending `TargetLayoutApplication` rows with empty
+// target inputs; concrete targets resolve when facts exist and fail closed when
+// a demanding target lacks layout facts.
+public machine classify_target_layout_demand(
+    is_declaration_product: bool,
+    target_demands_layout: bool,
+    target_has_layout_facts: bool
+) -> u8
+    reaches none {
+    match {
+        is_declaration_product -> LAYOUT_DEMAND_DEFER_PENDING,
+        target_demands_layout && !target_has_layout_facts -> LAYOUT_DEMAND_REFUSE_MISSING,
+        _ -> LAYOUT_DEMAND_RESOLVE
+    }
+}
+
+// Mirrors `#24255` unreached library initializer retention.
+public machine should_keep_unreached_library_initializer(
+    is_library_initializer: bool,
+    is_reached_by_target: bool
+) -> bool
+    reaches none {
+    is_library_initializer && !is_reached_by_target
+}
+
+// Mirrors `#24284` `side_table_lowering.rs::attach_provider_policies`:
+// publishes a default calling ABI for package-owned provider boundaries (even
+// when selected locally as `Fused && !exported`), unless a custom calling policy
+// is already attached. Unowned local fused selections do not publish a default ABI.
+public machine should_publish_default_calling_abi(
+    has_custom_calling_policy: bool,
+    is_selected: bool,
+    is_exported: bool,
+    is_independent: bool,
+    has_package_owner: bool
+) -> bool
+    reaches none {
+    match has_custom_calling_policy {
+        true -> false,
+        false -> is_exported || is_independent || (is_selected && has_package_owner)
+    }
+}
+
+// Mirrors `#24297` `side_table_lowering.rs`, `access.rs`, and `qualifications.rs`:
+// monomorphic `RouteKind::Exact` issuers and top-level `MachineSource::Item`
+// machines use a source-anchored canonical path (`side_table::<state>#<span_start>`)
+// across packages and consumers, even when the issuer body is absent in a consumer.
+public machine classify_exact_issuer_identity(
+    is_monomorphic: bool,
+    is_exact_route_or_top_level_item: bool,
+    has_source_span: bool
+) -> u8
+    reaches none {
+    match is_monomorphic && is_exact_route_or_top_level_item && has_source_span {
+        true -> ISSUER_IDENTITY_SOURCE_ANCHORED,
+        false -> ISSUER_IDENTITY_DYNAMIC_SPECIALIZATION
+    }
+}

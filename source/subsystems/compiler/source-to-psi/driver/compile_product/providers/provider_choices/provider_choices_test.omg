@@ -624,3 +624,34 @@ public machine test_provider_constants_native_access_and_overloaded_families()
     require_true(|choices_mod|::classify_partial_service_selection(1u64, 3u64) == |choices_mod|::PARTIAL_SELECTION_OMITTED_SIBLINGS);
     require_true(|choices_mod|::classify_partial_service_selection(3u64, 3u64) == |choices_mod|::PARTIAL_SELECTION_COMPLETE);
 }
+
+// #24252, #24255, #24284, #24297: inherited calling policy schema application,
+// per-target layout scope demand, package-owned default calling ABIs, and
+// source-anchored canonical exact-machine issuer identities.
+public machine test_calling_policies_target_layouts_and_canonical_issuers()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap {
+    // #24252: child schema application priority.
+    require_true(|choices_mod|::resolve_calling_policy_schema_application(91u64, 42u64, 7u64) == 91u64);
+    require_true(|choices_mod|::resolve_calling_policy_schema_application(0u64, 42u64, 7u64) == 42u64);
+    require_true(|choices_mod|::resolve_calling_policy_schema_application(0u64, 0u64, 7u64) == 7u64);
+
+    // #24255: per-target layout demand & unreached library initializer retention.
+    require_true(|choices_mod|::classify_target_layout_demand(true, true, false) == |choices_mod|::LAYOUT_DEMAND_DEFER_PENDING);
+    require_true(|choices_mod|::classify_target_layout_demand(false, true, true) == |choices_mod|::LAYOUT_DEMAND_RESOLVE);
+    require_true(|choices_mod|::classify_target_layout_demand(false, true, false) == |choices_mod|::LAYOUT_DEMAND_REFUSE_MISSING);
+    require_true(|choices_mod|::should_keep_unreached_library_initializer(true, false));
+    require_true(!|choices_mod|::should_keep_unreached_library_initializer(true, true));
+
+    // #24284: package-owned fused provider boundaries publish default calling ABIs.
+    require_true(|choices_mod|::should_publish_default_calling_abi(false, true, false, false, true));
+    require_true(!|choices_mod|::should_publish_default_calling_abi(false, true, false, false, false));
+    require_true(!|choices_mod|::should_publish_default_calling_abi(true, true, true, true, true));
+    require_true(|choices_mod|::should_publish_default_calling_abi(false, false, false, true, false));
+
+    // #24297: monomorphic exact-route/top-level item issuers use source-anchored identity.
+    require_true(|choices_mod|::classify_exact_issuer_identity(true, true, true) == |choices_mod|::ISSUER_IDENTITY_SOURCE_ANCHORED);
+    require_true(|choices_mod|::classify_exact_issuer_identity(false, true, true) == |choices_mod|::ISSUER_IDENTITY_DYNAMIC_SPECIALIZATION);
+    require_true(|choices_mod|::classify_exact_issuer_identity(true, false, true) == |choices_mod|::ISSUER_IDENTITY_DYNAMIC_SPECIALIZATION);
+    require_true(|choices_mod|::classify_exact_issuer_identity(true, true, false) == |choices_mod|::ISSUER_IDENTITY_DYNAMIC_SPECIALIZATION);
+}
