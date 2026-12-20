@@ -550,20 +550,33 @@ machine write_u32_pad9(
     }
 }
 
-// Format `a` in base 10 into `out[pos..]` with zero heap allocation.
+data SplitChunksResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// Format `value` in base 10 into `out[write_pos..]` atomically with zero heap allocation.
+// Rejects overflowed or out-of-range (`len > 16`) inputs and leaves `out` untouched on failure.
 public machine bi_write_decimal(
     value: |bn|::BigInt,
     out: @mutable [u8],
     write_pos: u64
 ) -> BignumWriteResult
     requires write_pos <= out.length {
-    transition value.overflow != 0 {
+    transition value.overflow != 0 || value.len > 16 {
         true -> BignumWriteResult { ok: false, out_len: write_pos },
-        _ ->
-            match value.len == 0 {
-                true -> write_byte(out, write_pos, 48u8),
-                _ -> emit_nonzero(value, out, write_pos)
+        _ -> {
+            mutable normalized: |bn|::BigInt = value;
+            |bn|::bi_normalize(@mutable normalized);
+            transition normalized.overflow != 0 {
+                true -> BignumWriteResult { ok: false, out_len: write_pos },
+                _ ->
+                    match normalized.len == 0 {
+                        true -> write_byte(out, write_pos, 48u8),
+                        _ -> emit_nonzero(normalized, out, write_pos)
+                    }
             }
+        }
     }
 
     machine emit_nonzero(
@@ -572,38 +585,40 @@ public machine bi_write_decimal(
         write_pos: u64
     ) -> BignumWriteResult
         requires write_pos <= out.length {
-        let write_result: BignumWriteResult = match value.neg != 0 {
-            true -> write_byte(out, write_pos, 45u8),
-            _ -> BignumWriteResult { ok: true, out_len: write_pos }
+        let sign_len: u64 = match value.neg != 0 {
+            true -> 1u64,
+            _ -> 0u64
         };
-        match write_result.ok && write_result.out_len <= out.length {
-            true ->
-                match value.len == 1 {
-                    true -> write_u64_unpadded(value.limbs[0u64], out, write_result.out_len),
-                    _ -> collect_and_emit(|bn|::bi_abs(value), out, write_result.out_len)
-                },
-            _ -> BignumWriteResult { ok: false, out_len: write_result.out_len }
+        match value.len == 1 {
+            true -> emit_single_limb(value.limbs[0u64], sign_len, out, write_pos),
+            _ -> collect_and_emit(|bn|::bi_abs(value), sign_len, out, write_pos)
         }
     }
 
-    machine write_u64_unpadded(
-        value: u64,
+    machine emit_single_limb(
+        limb: u64,
+        sign_len: u64,
         out: @mutable [u8],
         write_pos: u64
     ) -> BignumWriteResult
-        requires write_pos <= out.length {
-        match value < 10u64 {
-            true -> write_byte(out, write_pos, (value as u8) + 48u8),
-            _ -> {
-                mutable digits: [u8; 20];
-                let count: u64 = extract_u64(value, @mutable digits, 0u64);
-                match count <= out.length - write_pos {
+        requires sign_len <= 1u64 && write_pos <= out.length {
+        mutable digits: [u8; 20];
+        let count: u64 = extract_u64(limb, @mutable digits, 0u64);
+        let available: u64 = out.length - write_pos;
+        let total_len: u64 = sign_len + count;
+        transition sign_len <= available && count <= available - sign_len && total_len <= available {
+            false -> BignumWriteResult { ok: false, out_len: write_pos },
+            true -> {
+                let digit_pos: u64 = write_pos + sign_len;
+                let end_pos: u64 = write_pos + total_len;
+                match sign_len == 1u64 && write_pos < out.length {
                     true -> {
-                        emit_u64_rev(@digits, count, 0u64, out, write_pos);
-                        BignumWriteResult { ok: true, out_len: write_pos + count }
+                        out[write_pos] = 45u8;
                     },
-                    _ -> BignumWriteResult { ok: false, out_len: write_pos }
-                }
+                    _ -> {}
+                };
+                emit_u64_rev(@digits, count, 0u64, out, digit_pos);
+                BignumWriteResult { ok: true, out_len: end_pos }
             }
         }
     }
@@ -649,14 +664,15 @@ public machine bi_write_decimal(
 
     machine collect_and_emit(
         magnitude: |bn|::BigInt,
+        sign_len: u64,
         out: @mutable [u8],
         write_pos: u64
     ) -> BignumWriteResult
-        requires write_pos <= out.length {
+        requires sign_len <= 1u64 && write_pos <= out.length {
         mutable chunks: [u32; 40];
-        let count: u64 = split_chunks(magnitude, @mutable chunks, 0);
-        match count >= 1 && count <= 40 {
-            true -> emit_chunks(@chunks, count, out, write_pos),
+        let split: SplitChunksResult = split_chunks(magnitude, @mutable chunks, 0u64);
+        match split.ok && split.count >= 1u64 && split.count <= 40u64 {
+            true -> emit_chunks(@chunks, split.count, sign_len, out, write_pos),
             _ -> BignumWriteResult { ok: false, out_len: write_pos }
         }
     }
@@ -665,38 +681,106 @@ public machine bi_write_decimal(
         current_value: |bn|::BigInt,
         chunks: @mutable [u32; 40],
         count: u64
+    ) -> SplitChunksResult
+        requires count <= 40u64
+        terminates by 40u64 - count {
+        transition current_value.overflow != 0 {
+            true -> SplitChunksResult { ok: false, count: 0u64 },
+            _ -> {
+                transition current_value.len > 0 {
+                    false -> SplitChunksResult { ok: true, count: count },
+                    true -> {
+                        transition count < 40u64 {
+                            false -> SplitChunksResult { ok: false, count: 0u64 },
+                            true -> {
+                                mutable chunk_rem: u64 = 0u64;
+                                let next_value: |bn|::BigInt = |bo|::bi_div_rem_1e9(current_value, @mutable chunk_rem);
+                                match next_value.overflow == 0 && chunk_rem < 1000000000u64 {
+                                    true -> {
+                                        chunks[count] = chunk_rem as u32;
+                                        split_chunks(next_value, chunks, count + 1u64)
+                                    },
+                                    false -> SplitChunksResult { ok: false, count: 0u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine u32_decimal_digits(
+        value: u32
     ) -> u64
-        requires count <= 40
-        ensures result <= 40
-        terminates by 40 - count {
-        transition current_value.len > 0 && count < 40 {
-            true -> {
-                mutable chunk_rem: u64 = 0;
-                let next_value: |bn|::BigInt = |bo|::bi_div_rem_1e9(current_value, @mutable chunk_rem);
-                let chunk: u32 = match chunk_rem < 1000000000u64 {
-                    true -> chunk_rem as u32,
-                    _ -> 0u32
-                };
-                chunks[count] = chunk;
-                split_chunks(next_value, chunks, count + 1)
-            },
-            _ -> count
+        ensures result >= 1u64 && result <= 10u64 {
+        count_digits(value, 1u64)
+
+        machine count_digits(
+            remaining: u32,
+            digits: u64
+        ) -> u64
+            requires digits >= 1u64 && digits <= 10u64
+            ensures result >= 1u64 && result <= 10u64
+            terminates by 10u64 - digits {
+            transition remaining >= 10u32 && digits < 10u64 {
+                true -> count_digits(remaining / 10u32, digits + 1u64),
+                false -> digits
+            }
+        }
+    }
+
+    machine all_lower_chunks_valid(
+        chunks: @[u32; 40],
+        remaining: u64
+    ) -> bool
+        requires remaining <= 39u64
+        terminates by remaining {
+        transition remaining > 0u64 {
+            true ->
+                match chunks[remaining - 1u64] < 1000000000u32 {
+                    true -> all_lower_chunks_valid(chunks, remaining - 1u64),
+                    false -> false
+                },
+            false -> true
         }
     }
 
     machine emit_chunks(
         chunks: @[u32; 40],
         count: u64,
+        sign_len: u64,
         out: @mutable [u8],
         write_pos: u64
     ) -> BignumWriteResult
-        requires count >= 1 && count <= 40
-        requires write_pos <= out.length {
-        let top_chunk: u32 = chunks[count - 1];
-        let write_result: BignumWriteResult = write_u32_unpadded(top_chunk, out, write_pos);
-        match write_result.ok && write_result.out_len <= out.length {
-            true -> emit_rest(chunks, count - 1, out, write_result.out_len),
-            _ -> BignumWriteResult { ok: false, out_len: write_result.out_len }
+        requires count >= 1u64 && count <= 40u64
+        requires sign_len <= 1u64 && write_pos <= out.length {
+        let top_chunk: u32 = chunks[count - 1u64];
+        let lower_count: u64 = count - 1u64;
+        let digits_len: u64 = u32_decimal_digits(top_chunk) + lower_count * 9u64;
+        let available: u64 = out.length - write_pos;
+        transition sign_len <= available && digits_len <= available - sign_len && all_lower_chunks_valid(chunks, lower_count) {
+            false -> BignumWriteResult { ok: false, out_len: write_pos },
+            true -> {
+                match sign_len == 1u64 && write_pos < out.length {
+                    true -> {
+                        out[write_pos] = 45u8;
+                    },
+                    _ -> {}
+                };
+                let digit_pos: u64 = write_pos + sign_len;
+                let after_top: BignumWriteResult = write_u32_unpadded(top_chunk, out, digit_pos);
+                match after_top.ok && after_top.out_len <= out.length {
+                    true -> {
+                        let rest_res: BignumWriteResult = emit_rest(chunks, lower_count, out, after_top.out_len);
+                        match rest_res.ok {
+                            true -> rest_res,
+                            false -> BignumWriteResult { ok: false, out_len: write_pos }
+                        }
+                    },
+                    _ -> BignumWriteResult { ok: false, out_len: write_pos }
+                }
+            }
         }
     }
 
@@ -1124,49 +1208,80 @@ public machine br_from_decimal(
     }
 }
 
-// Render `BigRational` (`0`, `<num>`, or `<num>/<den>`), matching `Display for BigRational`.
+// Render `BigRational` (`0`, `<num>`, or `<num>/<den>`) atomically, matching `Display for BigRational`.
+// Rejects malformed rationals (overflowed/corrupt limbs or non-positive denominator) and leaves `out` untouched on failure.
 public machine br_write_display(
     rational: |bn|::BigRational,
     out: @mutable [u8],
     write_pos: u64
 ) -> BignumWriteResult
     requires write_pos <= out.length {
-    transition rational.valid == 0 {
+    let well_formed: bool = rational.valid != 0 && rational.num.overflow == 0 && rational.num.len <= 16 && rational.den.overflow == 0 && rational.den.len >= 1
+        && rational.den.len <= 16 && rational.den.neg == 0;
+    transition !well_formed {
         true -> BignumWriteResult { ok: false, out_len: write_pos },
         _ ->
             match rational.num.len == 0 {
                 true -> write_byte(out, write_pos, 48u8),
-                _ -> emit_nonzero(rational, out, write_pos)
+                _ ->
+                    match |bn|::bi_is_one(rational.den) {
+                        true -> bi_write_decimal(rational.num, out, write_pos),
+                        _ -> emit_fraction_atomic(rational.num, rational.den, out, write_pos)
+                    }
             }
     }
 
-    machine emit_nonzero(
-        rational: |bn|::BigRational,
-        out: @mutable [u8],
-        write_pos: u64
-    ) -> BignumWriteResult
-        requires write_pos <= out.length {
-        let num_result: BignumWriteResult = bi_write_decimal(rational.num, out, write_pos);
-        match num_result.ok && num_result.out_len <= out.length {
-            true ->
-                match |bn|::bi_is_one(rational.den) {
-                    true -> num_result,
-                    _ -> emit_den(rational.den, out, num_result.out_len)
-                },
-            _ -> BignumWriteResult { ok: false, out_len: num_result.out_len }
+    machine copy_bytes(
+        source: @[u8],
+        byte_index: u64,
+        copy_len: u64,
+        dest: @mutable [u8],
+        dest_base: u64
+    )
+        requires byte_index <= copy_len && copy_len <= source.length
+        requires dest_base <= dest.length && copy_len <= dest.length - dest_base
+        terminates by copy_len - byte_index {
+        transition byte_index < copy_len {
+            true -> {
+                dest[dest_base + byte_index] = source[byte_index];
+                copy_bytes(source, byte_index + 1u64, copy_len, dest, dest_base)
+            },
+            false -> {}
         }
     }
 
-    machine emit_den(
+    machine emit_fraction_atomic(
+        num: |bn|::BigInt,
         den: |bn|::BigInt,
         out: @mutable [u8],
         write_pos: u64
     ) -> BignumWriteResult
         requires write_pos <= out.length {
-        let slash_result: BignumWriteResult = write_byte(out, write_pos, 47u8);
-        match slash_result.ok && slash_result.out_len <= out.length {
-            true -> bi_write_decimal(den, out, slash_result.out_len),
-            _ -> BignumWriteResult { ok: false, out_len: slash_result.out_len }
+        mutable num_scratch: [u8; 320];
+        mutable den_scratch: [u8; 320];
+        let num_res: BignumWriteResult = bi_write_decimal(num, @mutable num_scratch[..], 0u64);
+        let den_res: BignumWriteResult = bi_write_decimal(den, @mutable den_scratch[..], 0u64);
+        transition num_res.ok && den_res.ok && num_res.out_len <= 320u64 && den_res.out_len <= 320u64 {
+            false -> BignumWriteResult { ok: false, out_len: write_pos },
+            true -> {
+                let num_len: u64 = num_res.out_len;
+                let den_len: u64 = den_res.out_len;
+                let slash_offset: u64 = num_len + 1u64;
+                let total_len: u64 = slash_offset + den_len;
+                let available: u64 = out.length - write_pos;
+                transition num_len < available && slash_offset <= available && den_len <= available - slash_offset && total_len <= available {
+                    false -> BignumWriteResult { ok: false, out_len: write_pos },
+                    true -> {
+                        let slash_pos: u64 = write_pos + num_len;
+                        let den_pos: u64 = write_pos + slash_offset;
+                        let end_pos: u64 = write_pos + total_len;
+                        out[slash_pos] = 47u8;
+                        copy_bytes(@num_scratch[..], 0u64, num_len, out, write_pos);
+                        copy_bytes(@den_scratch[..], 0u64, den_len, out, den_pos);
+                        BignumWriteResult { ok: true, out_len: end_pos }
+                    }
+                }
+            }
         }
     }
 }

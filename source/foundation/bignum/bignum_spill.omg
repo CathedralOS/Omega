@@ -265,19 +265,19 @@ machine zero_slice_range(
 public machine bi_is_inline(
     value: |bn|::BigInt
 ) -> bool {
-    value.overflow == |bn|::BI_STORAGE_INLINE
+    value.overflow == |bn|::BI_STORAGE_INLINE && value.len <= 16u16
 }
 
 public machine bi_is_spilled(
     value: |bn|::BigInt
 ) -> bool {
-    value.overflow == |bn|::BI_STORAGE_SPILLED
+    value.overflow == |bn|::BI_STORAGE_SPILLED && value.len == 0u16 && value.limbs[1u64] > 16u64
 }
 
 public machine bi_is_valid(
     value: |bn|::BigInt
 ) -> bool {
-    value.overflow == |bn|::BI_STORAGE_INLINE || value.overflow == |bn|::BI_STORAGE_SPILLED
+    bi_is_inline(value) || bi_is_spilled(value)
 }
 
 public machine bi_limb_count(
@@ -287,9 +287,13 @@ public machine bi_limb_count(
         0u8 ->
             match (value.len as u64) <= 16u64 {
                 true -> value.len as u64,
-                _ -> 16u64
+                _ -> 0u64
             },
-        2u8 -> value.limbs[1u64],
+        2u8 ->
+            match value.len == 0u16 && value.limbs[1u64] > 16u64 {
+                true -> value.limbs[1u64],
+                _ -> 0u64
+            },
         _ -> 0u64
     }
 }
@@ -297,7 +301,7 @@ public machine bi_limb_count(
 public machine bi_spill_offset(
     value: |bn|::BigInt
 ) -> u64 {
-    match value.overflow == |bn|::BI_STORAGE_SPILLED {
+    match bi_is_spilled(value) {
         true -> value.limbs[0u64],
         _ -> 0u64
     }
@@ -324,25 +328,35 @@ public machine bi_spill_is_neg(
 public machine bi_spill_negate(
     value: |bn|::BigInt
 ) -> |bn|::BigInt {
-    mutable result: |bn|::BigInt = value;
-    match bi_is_valid(result) && bi_limb_count(result) > 0u64 {
-        true -> {
-            result.neg = match result.neg != 0u8 {
-                true -> 0u8,
-                _ -> 1u8
+    transition !bi_is_valid(value) {
+        true -> |bn|::bi_overflow(),
+        _ -> {
+            mutable result: |bn|::BigInt = value;
+            match bi_limb_count(result) > 0u64 {
+                true -> {
+                    result.neg = match result.neg != 0u8 {
+                        true -> 0u8,
+                        _ -> 1u8
+                    };
+                },
+                _ -> {}
             };
-        },
-        _ -> {}
-    };
-    result
+            result
+        }
+    }
 }
 
 public machine bi_spill_abs(
     value: |bn|::BigInt
 ) -> |bn|::BigInt {
-    mutable result: |bn|::BigInt = value;
-    result.neg = 0u8;
-    result
+    transition !bi_is_valid(value) {
+        true -> |bn|::bi_overflow(),
+        _ -> {
+            mutable result: |bn|::BigInt = value;
+            result.neg = 0u8;
+            result
+        }
+    }
 }
 
 public machine bi_get_limb(
@@ -1578,7 +1592,7 @@ public machine bi_spill_mul_add_u64(
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> |bn|::BigInt {
-    transition !bi_is_valid(value) {
+    transition !bi_is_valid(value) || bi_spill_is_neg(value) {
         true -> |bn|::bi_overflow(),
         _ ->
             match factor == 0u64 || bi_spill_is_zero(value) {
@@ -2735,22 +2749,28 @@ public machine bi_spill_from_decimal(
 
 // --- BigRational with transparent spill (>1024-bit numerator/denominator) ---
 
+machine br_spill_is_well_formed(
+    rational: |bn|::BigRational
+) -> bool {
+    rational.valid != 0u8 && bi_is_valid(rational.num) && bi_is_valid(rational.den) && !bi_spill_is_zero(rational.den) && !bi_spill_is_neg(rational.den)
+}
+
 public machine br_spill_is_zero(
     rational: |bn|::BigRational
 ) -> bool {
-    rational.valid != 0u8 && bi_spill_is_zero(rational.num)
+    br_spill_is_well_formed(rational) && bi_spill_is_zero(rational.num)
 }
 
 public machine br_spill_is_neg(
     rational: |bn|::BigRational
 ) -> bool {
-    rational.valid != 0u8 && (bi_spill_is_neg(rational.num) || (bi_spill_is_zero(rational.num) && rational.neg_zero != 0u8))
+    br_spill_is_well_formed(rational) && (bi_spill_is_neg(rational.num) || (bi_spill_is_zero(rational.num) && rational.neg_zero != 0u8))
 }
 
 public machine br_spill_negate(
     rational: |bn|::BigRational
 ) -> |bn|::BigRational {
-    transition rational.valid == 0u8 {
+    transition !br_spill_is_well_formed(rational) {
         true -> |bn|::br_invalid(),
         _ ->
             match bi_spill_is_zero(rational.num) {
@@ -2844,7 +2864,7 @@ public machine br_spill_cmp(
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> u8 {
-    transition left.valid == 0u8 || right.valid == 0u8 {
+    transition !br_spill_is_well_formed(left) || !br_spill_is_well_formed(right) {
         true -> |bn|::CMP_UNORDERED,
         _ ->
             match bi_is_inline(left.num) && bi_is_inline(left.den) && bi_is_inline(right.num) && bi_is_inline(right.den) {
@@ -2962,7 +2982,7 @@ public machine br_spill_add(
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> |bn|::BigRational {
-    transition left.valid == 0u8 || right.valid == 0u8 {
+    transition !br_spill_is_well_formed(left) || !br_spill_is_well_formed(right) {
         true -> |bn|::br_invalid(),
         _ ->
             match bi_spill_is_zero(left.num) {
@@ -3096,7 +3116,7 @@ public machine br_spill_mul(
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> |bn|::BigRational {
-    transition left.valid == 0u8 || right.valid == 0u8 {
+    transition !br_spill_is_well_formed(left) || !br_spill_is_well_formed(right) {
         true -> |bn|::br_invalid(),
         _ -> {
             let neg_sign: bool = br_spill_is_neg(left) != br_spill_is_neg(right);
@@ -3172,7 +3192,7 @@ public machine br_spill_div(
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> |bn|::BigRational {
-    transition left.valid == 0u8 || right.valid == 0u8 || bi_spill_is_zero(right.num) {
+    transition !br_spill_is_well_formed(left) || !br_spill_is_well_formed(right) || bi_spill_is_zero(right.num) {
         true -> |bn|::br_invalid(),
         _ -> {
             let neg_sign: bool = br_spill_is_neg(left) != br_spill_is_neg(right);
@@ -3248,6 +3268,24 @@ public machine br_spill_div(
 
 // --- Spill-capable ExactFloat binary64 decode & IEEE rounding (handles subnormals down to 2^-1074) ---
 
+machine ef_spill_finite(
+    rational: |bn|::BigRational
+) -> |bn|::ExactFloat {
+    transition !br_spill_is_well_formed(rational) {
+        true -> |bn|::ef_nan(),
+        _ ->
+            |bn|::ExactFloat {
+                val: rational,
+                kind: |bn|::EF_FINITE,
+                neg: match br_spill_is_neg(rational) {
+                    true -> 1u8,
+                    _ -> 0u8
+                },
+                _pad: 0u16
+            }
+    }
+}
+
 public machine ef_spill_from_f64_bits(
     bits: u64,
     storage: @mutable [u64],
@@ -3276,7 +3314,7 @@ public machine ef_spill_from_f64_bits(
             let power: i64 = 0 - exponent - (cancel as i64);
             let den: |bn|::BigInt = bi_spill_shl_bits(|bn|::bi_one(), power as u64, storage, pool);
             match bi_is_valid(den) {
-                true -> |bn|::ef_finite(|bn|::BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }),
+                true -> ef_spill_finite(|bn|::BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }),
                 _ -> |bn|::ef_nan()
             }
         }
@@ -3428,7 +3466,7 @@ public machine br_spill_to_f64_bits(
         true -> 9223372036854775808u64,
         _ -> 0u64
     };
-    transition rational.valid == 0u8 || !bi_is_valid(rational.num) || !bi_is_valid(rational.den) || bi_spill_is_zero(rational.den) {
+    transition !br_spill_is_well_formed(rational) || rounding > |bn|::IEEE_RTN {
         true -> 9221120237041090560u64, // canonical qNaN
         _ ->
             match bi_spill_is_zero(rational.num) {
