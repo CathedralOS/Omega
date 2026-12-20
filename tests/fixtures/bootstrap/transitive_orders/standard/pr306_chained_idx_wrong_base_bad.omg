@@ -1,0 +1,15 @@
+machine read_third(bytes: @[u8], other_idx: u64, escape_idx: u64) -> u8 {
+    match bytes.length >= 3u64 && other_idx <= bytes.length - 3u64 {
+        true -> {
+            let opcode_idx: u64 = escape_idx + 1u64;
+            let modrm_idx: u64 = opcode_idx + 1u64;
+            bytes[modrm_idx]
+        },
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    let data: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    read_third(@data[..], 0u64, 3u64)
+}

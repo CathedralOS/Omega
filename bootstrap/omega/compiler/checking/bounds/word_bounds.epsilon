@@ -2284,9 +2284,25 @@ machine OmegaScalarCompiler::prove_signed_i64_window(
                 (omega_i64_at_most(self.value_payloads[expression], self.wide_literal_highs[expression], hi_low, hi_high) == 1)
             OmegaCheckedValueKind::ExactSignedArithmetic -> arith(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaCheckedValueKind::RepresentationCast -> rep_cast(self.value_payloads[expression])
+            OmegaCheckedValueKind::Call -> call_signed(self.value_payloads[expression])
             OmegaCheckedValueKind::Place -> place()
             _ -> 0
         }
+    }
+    machine call_signed(callee: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) && (omega_signed_width(self.state_types[callee]) > 0) {
+            true -> call_signed_flags(callee, self.result_bound_flags[callee])
+            _ -> 0
+        }
+    }
+    machine call_signed_flags(callee: i32, flags: i32) {
+        let min_v: i32 = self.result_bound_min[callee];
+        let max_v: i32 = self.result_bound_max[callee];
+        let lo_ok: i32 = ((lo_low == 0) && (lo_high == -2147483648)) ||
+            (((flags & 1) != 0) && (omega_i64_at_most(lo_low, lo_high, min_v, omega_i32_sign_high(min_v)) == 1));
+        let hi_ok: i32 = ((hi_low == -1) && (hi_high == 2147483647)) ||
+            (((flags & 2) != 0) && (omega_i64_at_most(max_v, omega_i32_sign_high(max_v), hi_low, hi_high) == 1));
+        return (lo_ok == 1) && (hi_ok == 1);
     }
     machine rep_cast(inner: i32) {
         transition inner >= 0 {

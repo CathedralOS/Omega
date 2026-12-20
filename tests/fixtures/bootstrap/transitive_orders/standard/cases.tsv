@@ -1926,3 +1926,7 @@ pr305_u8_sext_wrong_offset_bad	refuse	2	0	ensures result >= -128i64
 pr305_align_up_tight_bad	refuse	2	0	ensures result >= -MAX_ABS
 pr305_cast_sub_neg_lo_bad	refuse	2	0	lo as u64;
 pr305_cast_sub_reversed_bad	refuse	2	0	- hi_u
+pr306_wide_call_and_chained_idx_ok	exit	42
+pr306_wide_call_too_large_bad	refuse	2	0	- wide_id(b)
+pr306_chained_idx_short_guard_bad	refuse	2	0	bytes[modrm_idx]
+pr306_chained_idx_wrong_base_bad	refuse	2	0	+ 1u64;
