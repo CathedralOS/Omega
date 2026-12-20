@@ -1,0 +1,161 @@
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {stage06_control_flow_check}/graph.omg as s6_cf;
+use check_workspace.omg;
+
+machine collect_machine_cfg_edges(
+    program: @|lpir|::LoweredProgram,
+    machine_idx: u32,
+    block_start: u64,
+    block_count: u64,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> u64
+    requires block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start
+    requires block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
+    ensures result <= |check_workspace|::MAX_MACHINE_EDGES {
+    let min_block_id: u64 = block_start + 1u64;
+    let max_block_id: u64 = block_start + block_count;
+    collect_step(program, machine_idx, block_start, 0u64, block_count, min_block_id, max_block_id, 0u64, workspace, verdict)
+
+    machine append_edge(
+        source_local_id: u64,
+        target_local_id: u64,
+        edge_count: u64,
+        machine_idx: u32,
+        block_id: u32,
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> u64
+        requires edge_count <= |check_workspace|::MAX_MACHINE_EDGES
+        ensures result <= |check_workspace|::MAX_MACHINE_EDGES {
+        match edge_count < |check_workspace|::MAX_MACHINE_EDGES {
+            true -> {
+                workspace.cfg_edges[edge_count] = |s6_cf|::EdgeRow { source_block: source_local_id, target_block: target_local_id };
+                edge_count + 1u64
+            },
+            false -> {
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_id, 0u32, 0u32);
+                edge_count
+            }
+        }
+    }
+
+    machine collect_step(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        block_start: u64,
+        offset: u64,
+        block_count: u64,
+        min_block_id: u64,
+        max_block_id: u64,
+        edge_count: u64,
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> u64
+        requires offset <= block_count && block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start
+        requires block_count <= |check_workspace|::MAX_MACHINE_BLOCKS && edge_count <= |check_workspace|::MAX_MACHINE_EDGES
+        ensures result <= |check_workspace|::MAX_MACHINE_EDGES
+        terminates by block_count - offset {
+        transition offset < block_count && |cverdict|::is_ok(verdict) {
+            false -> edge_count,
+            true -> {
+                let global_slot: u64 = block_start + offset;
+                let block_id: u32 = (global_slot + 1u64) as u32;
+                let source_local_id: u64 = offset + 1u64;
+                let blk: |lpir|::LoweredBlock = program.blocks[global_slot];
+                let next_edges: u64 = match {
+                    blk.terminator_kind == |lpir|::TERM_NONE -> {
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR, machine_idx, block_id, 0u32, 0u32);
+                        edge_count
+                    },
+                    blk.terminator_kind == |lpir|::TERM_JUMP -> {
+                        let target_id: u64 = blk.term_target_true as u64;
+                        match target_id < min_block_id || target_id > max_block_id {
+                            true -> {
+                                |cverdict|::record_refusal(
+                                    verdict,
+                                    |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                                    machine_idx,
+                                    block_id,
+                                    0u32,
+                                    blk.term_target_true
+                                );
+                                edge_count
+                            },
+                            false -> append_edge(source_local_id, (target_id - min_block_id) + 1u64, edge_count, machine_idx, block_id, workspace, verdict)
+                        }
+                    },
+                    blk.terminator_kind == |lpir|::TERM_BRANCH -> {
+                        let true_id: u64 = blk.term_target_true as u64;
+                        let false_id: u64 = blk.term_target_false as u64;
+                        match true_id < min_block_id || true_id > max_block_id || false_id < min_block_id || false_id > max_block_id {
+                            true -> {
+                                |cverdict|::record_refusal(
+                                    verdict,
+                                    |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                                    machine_idx,
+                                    block_id,
+                                    0u32,
+                                    blk.term_target_true
+                                );
+                                edge_count
+                            },
+                            false -> {
+                                let after_true: u64 = append_edge(
+                                    source_local_id,
+                                    (true_id - min_block_id) + 1u64,
+                                    edge_count,
+                                    machine_idx,
+                                    block_id,
+                                    workspace,
+                                    verdict
+                                );
+                                append_edge(source_local_id, (false_id - min_block_id) + 1u64, after_true, machine_idx, block_id, workspace, verdict)
+                            }
+                        }
+                    },
+                    blk.terminator_kind == |lpir|::TERM_RETURN || blk.terminator_kind == |lpir|::TERM_CRASH ->
+                        append_edge(source_local_id, 0u64, edge_count, machine_idx, block_id, workspace, verdict),
+                    _ -> {
+                        |cverdict|::record_refusal(
+                            verdict,
+                            |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR,
+                            machine_idx,
+                            block_id,
+                            0u32,
+                            blk.terminator_kind as u32
+                        );
+                        edge_count
+                    }
+                };
+                collect_step(program, machine_idx, block_start, offset + 1u64, block_count, min_block_id, max_block_id, next_edges, workspace, verdict)
+            }
+        }
+    }
+}
+
+machine scan_for_cyclic_block(
+    block_index: u64,
+    block_count: u64,
+    block_start: u64,
+    machine_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires block_index <= block_count && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start
+    terminates by block_count - block_index {
+    transition block_index < block_count && |cverdict|::is_ok(verdict) {
+        true -> {
+            match workspace.out_cyclic[block_index] != 0u8 {
+                true -> {
+                    let block_id: u32 = ((block_start + block_index) + 1u64) as u32;
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE, machine_idx, block_id, 0u32, block_id);
+                },
+                false -> scan_for_cyclic_block(block_index + 1u64, block_count, block_start, machine_idx, workspace, verdict)
+            }
+        },
+        false -> {}
+    }
+}

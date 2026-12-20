@@ -1,0 +1,81 @@
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {stage06_verdict_checks}/verdict.omg as s6_verdict;
+use check_workspace.omg;
+
+// Keep the first diagnostic location, but let the verdict see every
+// obligation. Later structural errors still take precedence.
+machine record_unproved_arithmetic(
+    owner: u32,
+    block: u32,
+    instruction: u32,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let slot: u64 = workspace.unproved_count;
+    transition slot < workspace.unproved.length {
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, owner, block, instruction, 0),
+        true -> {
+            match slot == 0 {
+                true -> {
+                    workspace.first_unproved = |cverdict|::CheckRefusal {
+                        kind: |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC,
+                        machine_index: owner,
+                        block_index: block,
+                        inst_index: instruction,
+                        ..
+                    };
+                },
+                false -> {}
+            };
+            workspace.unproved[slot] = |s6_verdict|::UnprovedObligation {
+                machine: owner as u64,
+                kind: |s6_verdict|::OBL_OTHER,
+                source_obligation: instruction as u64,
+                ..
+            };
+            workspace.unproved_count = slot + 1;
+        }
+    }
+}
+
+machine finalize_canonical_verdict(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires workspace.unproved_count <= workspace.unproved.length {
+    let refusal_kind: u8 = verdict.refusal.kind;
+    let unestablished_count: u64 = match refusal_kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let conflicts_count: u64 = match refusal_kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let violations_count: u64 = match refusal_kind != |cverdict|::CHECK_REFUSAL_NONE && unestablished_count == 0u64 && conflicts_count == 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    // The driver publishes the summary and first site, so no copy of the filtered rows is needed.
+    mutable filtered_unproved: [|s6_verdict|::UnprovedObligation; 0] = [];
+    let summary: |s6_verdict|::VerdictSummary = |s6_verdict|::conclude_verdict(
+        false,
+        0u64,
+        0u64,
+        violations_count,
+        unestablished_count,
+        conflicts_count,
+        0u64,
+        @workspace.unproved[..],
+        workspace.unproved_count,
+        @mutable filtered_unproved[..]
+    );
+    verdict.unproved_obligations = summary.unproved_count;
+    match summary.unproved_count > 0 && |cverdict|::is_ok(verdict) {
+        true -> {
+            verdict.refusal = workspace.first_unproved;
+        },
+        false -> {}
+    };
+    verdict.admitted = (summary.outcome == |s6_verdict|::VERDICT_ACCEPTED) && |cverdict|::is_ok(verdict);
+}

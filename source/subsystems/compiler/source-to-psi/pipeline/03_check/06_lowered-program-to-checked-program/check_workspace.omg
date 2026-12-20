@@ -1,0 +1,282 @@
+use proofs/bounds/branch_bounds.omg;
+use call_progress.omg;
+use deadlock_graph.omg;
+use proofs/bounds/projection_bounds.omg;
+use field_restoration.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {stage06_control_flow_check}/graph.omg as s6_cf;
+use {stage06_effects}/crashes.omg as s6_crash;
+use {stage06_storage_loans}/conflicts.omg as s6_loans;
+use {stage06_verdict_checks}/verdict.omg as s6_verdict;
+
+const MAX_MACHINE_BLOCKS: u64 = |lpir|::MAX_LOWERED_BLOCKS;
+const OFFSET_COUNT: u64 = MAX_MACHINE_BLOCKS + 1u64;
+const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
+// Each machine reuses the same exit storage. Pack one row of its own
+// locals per block so short machines can spend the budget on wider rows.
+const MAX_BLOCK_LOCAL_SLOTS: u64 = 16384u64;
+const MAX_ACTIVE_LOANS: u64 = 64u64;
+
+data LocalStateTable {
+    initialized: [bool; |lpir|::MAX_LOWERED_LOCALS];
+    // Numeric observation joined on each edge. For a slice this is
+    // the count, never a range for the reference or the elements.
+    ranges: [|cverdict|::Interval; |lpir|::MAX_LOWERED_LOCALS];
+    kb_mask: [u64; |lpir|::MAX_LOWERED_LOCALS];
+    kb_value: [u64; |lpir|::MAX_LOWERED_LOCALS];
+    kb_width: [u32; |lpir|::MAX_LOWERED_LOCALS];
+}
+
+data CrashContract [copy] {
+    trap: |s6_crash|::RouteLookupOut;
+    abort: |s6_crash|::RouteLookupOut;
+    guaranteed: bool;
+}
+
+// Only a closed count discharges an index obligation. An array with a
+// symbolic or unavailable bound still needs the check.
+data MachineCheckWorkspace {
+    calls: |call_progress|::CallGraph;
+    deadlock: |deadlock_graph|::MachineSync;
+    unproved: [|s6_verdict|::UnprovedObligation; |lpir|::MAX_LOWERED_INSTS];
+    unproved_count: u64;
+    first_unproved: |cverdict|::CheckRefusal;
+    pending_fields: |field_restoration|::Pending;
+    contracts: [CrashContract; |lpir|::MAX_LOWERED_MACHINES];
+    cfg_edges: [|s6_cf|::EdgeRow; MAX_MACHINE_EDGES];
+    succ_offsets: [u64; OFFSET_COUNT];
+    succ_targets: [u64; MAX_MACHINE_EDGES];
+    pred_offsets: [u64; OFFSET_COUNT];
+    pred_sources: [u64; MAX_MACHINE_EDGES];
+    incoming_edges: [u64; MAX_MACHINE_EDGES];
+    succ_cursor: [u64; MAX_MACHINE_BLOCKS];
+    pred_cursor: [u64; MAX_MACHINE_BLOCKS];
+    visited: [u8; MAX_MACHINE_BLOCKS];
+    dfs_stack: [|s6_cf|::DfsFrame; MAX_MACHINE_BLOCKS];
+    ordered: [u64; MAX_MACHINE_BLOCKS];
+    assigned: [u8; MAX_MACHINE_BLOCKS];
+    component_buf: [u64; MAX_MACHINE_BLOCKS];
+    pending: [u64; MAX_MACHINE_BLOCKS];
+    out_cyclic: [u8; MAX_MACHINE_BLOCKS];
+    dominators: [Dominators; MAX_MACHINE_BLOCKS];
+    block_checked: [bool; MAX_MACHINE_BLOCKS];
+    normal_entry: [bool; MAX_MACHINE_BLOCKS];
+    normal_exit: [bool; MAX_MACHINE_BLOCKS];
+    known_taken: [u32; MAX_MACHINE_BLOCKS];
+    branches: [|branch_bounds|::Branch; MAX_MACHINE_BLOCKS];
+    history: |projection_bounds|::History;
+    normal_path: bool;
+    exit_init: [bool; MAX_BLOCK_LOCAL_SLOTS];
+    exit_ranges: [|cverdict|::Interval; MAX_BLOCK_LOCAL_SLOTS];
+    exit_kb_mask: [u64; MAX_BLOCK_LOCAL_SLOTS];
+    exit_kb_value: [u64; MAX_BLOCK_LOCAL_SLOTS];
+    exit_kb_width: [u32; MAX_BLOCK_LOCAL_SLOTS];
+    // A terminal move invalidates earlier loads only on its own arm.
+    val_retired_in: [u32; |lpir|::MAX_LOWERED_INSTS];
+    val_def_block: [u32; |lpir|::MAX_LOWERED_INSTS];
+    val_kb_mask: [u64; |lpir|::MAX_LOWERED_INSTS];
+    val_kb_value: [u64; |lpir|::MAX_LOWERED_INSTS];
+    val_kb_width: [u32; |lpir|::MAX_LOWERED_INSTS];
+    val_origin_local: [u32; |lpir|::MAX_LOWERED_INSTS];
+    val_ctor_origin: [u32; |lpir|::MAX_LOWERED_INSTS];
+    val_opaque_owner: [u32; |lpir|::MAX_LOWERED_INSTS];
+    val_write_only: [bool; |lpir|::MAX_LOWERED_INSTS];
+    val_projection_writable: [bool; |lpir|::MAX_LOWERED_INSTS];
+    val_origin_has_field: [bool; |lpir|::MAX_LOWERED_INSTS];
+    val_origin_field_offset: [u64; |lpir|::MAX_LOWERED_INSTS];
+    collection_lengths: [|cverdict|::Interval; |lpir|::MAX_LOWERED_INSTS];
+    loan_access: [u64; MAX_ACTIVE_LOANS];
+    loan_region: [|s6_loans|::LoanRegionSpec; MAX_ACTIVE_LOANS];
+    loan_segments: [|s6_loans|::PathSegment; MAX_ACTIVE_LOANS];
+    loan_root_slots: [u16; MAX_ACTIVE_LOANS];
+    local_loan_bits: [u64; |lpir|::MAX_LOWERED_LOCALS];
+    loan_count: u64;
+    loan_segment_count: u64;
+    loan_instruction: [u32; MAX_ACTIVE_LOANS];
+    first_use: [u32; |lpir|::MAX_LOWERED_INSTS];
+    // Blocks are dense and machine-relative. SSA slots are program-relative
+    // and can be sparse (including loads retired outside the current span).
+    block_dirty_end: u64;
+    touched_values: [u32; |lpir|::MAX_LOWERED_INSTS];
+    value_dirty: [bool; |lpir|::MAX_LOWERED_INSTS];
+    touched_count: u64;
+    val_retired_dirty: bool;
+}
+
+machine mark_val_dirty(
+    workspace: @mutable MachineCheckWorkspace,
+    value_slot: u64
+)
+    requires value_slot < |lpir|::MAX_LOWERED_INSTS {
+    let count: u64 = workspace.touched_count;
+    // At capacity every slot is already listed. Repeated writes (including
+    // known bits and retirement) must never displace a later first touch.
+    match {
+        workspace.value_dirty[value_slot] -> {},
+        count < |lpir|::MAX_LOWERED_INSTS -> {
+            workspace.touched_values[count] = value_slot as u32;
+            workspace.value_dirty[value_slot] = true;
+            workspace.touched_count = count + 1;
+        },
+        // An inconsistent list must prevent reuse of this workspace.
+        _ -> {
+            workspace.touched_count = |lpir|::MAX_LOWERED_INSTS + 1;
+        }
+    };
+}
+
+// O(active loans) loan reset: clears only the `local_loan_bits` entries
+// touched by active loans, skipping in O(1) when `loan_count == 0`.
+machine clear_active_loans(
+    workspace: @mutable MachineCheckWorkspace
+) {
+    let count: u64 = workspace.loan_count;
+    transition count == 0u64 {
+        true -> {
+            workspace.loan_segment_count = 0u64;
+        },
+        false -> {
+            let limit: u64 = match count <= MAX_ACTIVE_LOANS {
+                true -> count,
+                false -> MAX_ACTIVE_LOANS
+            };
+            clear_loan_bits(workspace, 0u64, limit);
+            workspace.loan_count = 0u64;
+            workspace.loan_segment_count = 0u64;
+        }
+    }
+
+    machine clear_loan_bits(
+        workspace: @mutable MachineCheckWorkspace,
+        loan_index: u64,
+        limit: u64
+    )
+        requires loan_index <= limit && limit <= MAX_ACTIVE_LOANS
+        terminates by limit - loan_index {
+        transition loan_index < limit {
+            true -> {
+                let root_slot: u64 = workspace.loan_root_slots[loan_index] as u64;
+                match root_slot < |lpir|::MAX_LOWERED_LOCALS {
+                    true -> {
+                        workspace.local_loan_bits[root_slot] = 0u64;
+                    },
+                    false -> {}
+                };
+                clear_loan_bits(workspace, loan_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine reset_machine_workspace(
+    workspace: @mutable MachineCheckWorkspace,
+    block_count: u64
+) -> bool
+    requires block_count <= MAX_MACHINE_BLOCKS {
+    clear_active_loans(workspace);
+    workspace.history.latest = 0;
+    // Clear the previous CFG, even when the next machine is smaller.
+    // SCC construction itself initializes out_cyclic for the new CFG.
+    let dirty_end: u64 = workspace.block_dirty_end;
+    let count: u64 = workspace.touched_count;
+    let clear_retired: bool = workspace.val_retired_dirty;
+    match dirty_end <= MAX_MACHINE_BLOCKS && count <= |lpir|::MAX_LOWERED_INSTS {
+        false -> false,
+        true -> {
+            match dirty_end != 0 {
+                true -> clear_blocks(workspace, 0, dirty_end),
+                false -> {}
+            };
+            workspace.block_dirty_end = block_count;
+            workspace.touched_count = 0;
+            workspace.val_retired_dirty = false;
+            match count == 0 {
+                true -> true,
+                false -> clear_values(workspace, count, clear_retired)
+            }
+        }
+    }
+
+    machine clear_blocks(
+        workspace: @mutable MachineCheckWorkspace,
+        block_index: u64,
+        limit: u64
+    )
+        requires block_index <= limit && limit <= MAX_MACHINE_BLOCKS
+        terminates by limit - block_index {
+        transition block_index < limit {
+            true -> {
+                workspace.dominators[block_index] = Dominators { .. };
+                workspace.block_checked[block_index] = false;
+                workspace.normal_entry[block_index] = false;
+                workspace.normal_exit[block_index] = false;
+                workspace.known_taken[block_index] = 0u32;
+                clear_blocks(workspace, block_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_values(
+        workspace: @mutable MachineCheckWorkspace,
+        remaining: u64,
+        clear_retired: bool
+    ) -> bool
+        requires remaining <= |lpir|::MAX_LOWERED_INSTS
+        terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                let value_slot: u64 = workspace.touched_values[remaining - 1] as u64;
+                transition value_slot < |lpir|::MAX_LOWERED_INSTS {
+                    true -> {
+                        workspace.value_dirty[value_slot] = false;
+                        workspace.val_def_block[value_slot] = 0u32;
+                        workspace.first_use[value_slot] = 0;
+                        match clear_retired {
+                            true -> {
+                                workspace.val_retired_in[value_slot] = 0u32;
+                            },
+                            false -> {}
+                        };
+                        workspace.val_kb_mask[value_slot] = 0u64;
+                        workspace.val_kb_value[value_slot] = 0u64;
+                        workspace.val_kb_width[value_slot] = 0u32;
+                        workspace.val_origin_local[value_slot] = |lpir|::LOCAL_NONE;
+                        workspace.val_ctor_origin[value_slot] = |lpir|::VALUE_NONE;
+                        workspace.val_projection_writable[value_slot] = false;
+                        workspace.val_write_only[value_slot] = false;
+                        workspace.val_opaque_owner[value_slot] = 0;
+                        workspace.val_origin_has_field[value_slot] = false;
+                        workspace.val_origin_field_offset[value_slot] = 0u64;
+                        workspace.collection_lengths[value_slot] = |cverdict|::Interval { .. };
+                        clear_values(workspace, remaining - 1, clear_retired)
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+// A block bit records SSA dominance. An edge bit records which outcome
+// of that block's comparison every incoming path has taken.
+data Dominators [copy] {
+    blocks: |branch_bounds|::BlockSet;
+    positive: |branch_bounds|::BlockSet;
+    negative: |branch_bounds|::BlockSet;
+    effect: u32;
+}
+
+machine record_discharged_obligation(
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    match verdict.discharged_obligations < 4294967295u32 {
+        true -> {
+            verdict.discharged_obligations = verdict.discharged_obligations + 1u32;
+        },
+        false -> {}
+    };
+}

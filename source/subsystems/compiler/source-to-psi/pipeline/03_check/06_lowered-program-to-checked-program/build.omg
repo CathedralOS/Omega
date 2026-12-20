@@ -9,6 +9,8 @@ use stage06_wiring_test.omg as wiring_tests;
 machine build(
     builder: @mutable BuildPlan
 ) {
+    // check_lowered.omg imports the private checker files in this package.
+    // The dependencies below supply the shared representations and stage packages.
     builder.product = BuildProduct::Package { name: "lowered_program_to_checked_program" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(

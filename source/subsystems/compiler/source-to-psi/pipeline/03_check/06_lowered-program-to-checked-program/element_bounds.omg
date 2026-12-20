@@ -1,0 +1,308 @@
+use proofs/bounds/value_origins.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use scalar_facts.omg;
+
+// Check whether a known interval satisfies a DomainElementBound.
+machine domain_element_bound_holds(
+    bound: |lpir|::DomainElementBound,
+    actual: |cverdict|::Interval
+) -> bool {
+    let min_ok: bool = !bound.lower || actual.minimum > bound.endpoint || (!bound.strict && actual.minimum == bound.endpoint);
+    let max_ok: bool = !bound.upper || actual.maximum < bound.endpoint || (!bound.strict && actual.maximum == bound.endpoint);
+    actual.known && actual.minimum <= actual.maximum && min_ok && max_ok
+}
+
+// Compute the known interval of element `elem_idx` of `arr_val` before `before_inst`
+// in `block_idx`, tracking `OP_ARRAY_INIT` and reaching `OP_INDEX_WRITE`s.
+machine array_element_interval_at(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    before_inst: u32,
+    arr_val: u32,
+    elem_idx: u64,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> |cverdict|::Interval {
+    let slot: u64 = (arr_val as u64) -| 1u64;
+    let blk_slot: u64 = (block_idx as u64) -| 1u64;
+    transition arr_val == 0u32 || slot >= program.insts.length || block_idx == 0u32 || blk_slot >= program.blocks.length {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let inst: |lpir|::LoweredInst = program.insts[slot];
+            let blk: |lpir|::LoweredBlock = program.blocks[blk_slot];
+            let start: u64 = blk.inst_start as u64;
+            match inst.op == |lpir|::OP_ARRAY_INIT {
+                true -> read_array_init_elem(program, inst, elem_idx, verdict),
+                false ->
+                    match inst.op == |lpir|::OP_LOAD_LOCAL && inst.arg_a != 0u32 {
+                        true -> scan_local_elem(program, start, (before_inst as u64) -| 1u64, inst.arg_a, elem_idx, verdict, 64u64),
+                        false -> |cverdict|::Interval { .. }
+                    }
+            }
+        }
+    }
+
+    machine read_array_init_elem(
+        program: @|lpir|::LoweredProgram,
+        arr_inst: |lpir|::LoweredInst,
+        elem_idx: u64,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> |cverdict|::Interval {
+        let arg_pos: u64 = (arr_inst.arg_a as u64) +| elem_idx;
+        transition elem_idx < (arr_inst.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+            false -> |cverdict|::Interval { .. },
+            true -> {
+                let elem_val: u32 = program.args[arg_pos];
+                let eslot: u64 = (elem_val as u64) -| 1u64;
+                match elem_val > 0u32 && eslot < verdict.ranges.length {
+                    true -> verdict.ranges[eslot],
+                    false -> |cverdict|::Interval { .. }
+                }
+            }
+        }
+    }
+
+    machine base_local_of(
+        program: @|lpir|::LoweredProgram,
+        val_id: u32
+    ) -> u32 {
+        let s: u64 = (val_id as u64) -| 1u64;
+        transition val_id == 0u32 || s >= program.insts.length {
+            true -> 0u32,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[s];
+                match {
+                    row.op == |lpir|::OP_LOAD_LOCAL -> row.arg_a,
+                    row.op == |lpir|::OP_BORROW && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.insts.length && program.insts[(row.arg_a - 1u32) as u64].op == |lpir|::OP_LOAD_LOCAL ->
+                        program.insts[(row.arg_a - 1u32) as u64].arg_a,
+                    _ -> 0u32
+                }
+            }
+        }
+    }
+
+    machine scan_local_elem(
+        program: @|lpir|::LoweredProgram,
+        start: u64,
+        cursor: u64,
+        local_id: u32,
+        elem_idx: u64,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        fuel: u64
+    ) -> |cverdict|::Interval
+        terminates by fuel {
+        transition fuel == 0u64 || cursor <= start || cursor > program.insts.length {
+            true -> |cverdict|::Interval { .. },
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[cursor - 1u64];
+                match {
+                    inst.op == |lpir|::OP_INDEX_WRITE && base_local_of(program, inst.arg_a) == local_id -> {
+                        let idx_slot: u64 = (inst.arg_b as u64) -| 1u64;
+                        let idx_iv: |cverdict|::Interval = match inst.arg_b > 0u32 && idx_slot < verdict.ranges.length {
+                            true -> verdict.ranges[idx_slot],
+                            false -> |cverdict|::Interval { .. }
+                        };
+                        match idx_iv.known && idx_iv.minimum == idx_iv.maximum && idx_iv.minimum >= 0i128 && idx_iv.minimum <= 18446744073709551615i128 {
+                            false -> |cverdict|::Interval { .. },
+                            true ->
+                                match (idx_iv.minimum as u64) == elem_idx {
+                                    true -> {
+                                        let rhs_slot: u64 = inst.imm_u64 -| 1u64;
+                                        match inst.imm_u64 > 0u64 && rhs_slot < verdict.ranges.length {
+                                            true -> verdict.ranges[rhs_slot],
+                                            false -> |cverdict|::Interval { .. }
+                                        }
+                                    },
+                                    false -> scan_local_elem(program, start, cursor - 1u64, local_id, elem_idx, verdict, fuel - 1u64)
+                                }
+                        }
+                    },
+                    inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == local_id -> {
+                        let rhs_slot: u64 = (inst.arg_b as u64) -| 1u64;
+                        match inst.arg_b > 0u32 && rhs_slot < program.insts.length && program.insts[rhs_slot].op == |lpir|::OP_ARRAY_INIT {
+                            true -> read_array_init_elem(program, program.insts[rhs_slot], elem_idx, verdict),
+                            false -> |cverdict|::Interval { .. }
+                        }
+                    },
+                    inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ATOMIC_OP ->
+                        |cverdict|::Interval { .. },
+                    _ -> scan_local_elem(program, start, cursor - 1u64, local_id, elem_idx, verdict, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine establishes_domain_element_bounds(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    inst_id: u32,
+    domain_sym: u32,
+    arr_val: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let limit: u64 = match program.domain_element_bound_count <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS {
+        true -> program.domain_element_bound_count,
+        false -> |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
+    };
+    scan(program, block_idx, inst_id, domain_sym, arr_val, verdict, 0u64, limit)
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        inst_id: u32,
+        domain_sym: u32,
+        arr_val: u32,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64
+    ) -> bool
+        requires index <= limit && limit <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let row: |lpir|::DomainElementBound = program.domain_element_bounds[index];
+                match row.domain_symbol == domain_sym {
+                    false -> scan(program, block_idx, inst_id, domain_sym, arr_val, verdict, index + 1u64, limit),
+                    true -> {
+                        let actual: |cverdict|::Interval = array_element_interval_at(program, block_idx, inst_id, arr_val, row.element_index, verdict);
+                        match domain_element_bound_holds(row, actual) {
+                            true -> scan(program, block_idx, inst_id, domain_sym, arr_val, verdict, index + 1u64, limit),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Narrow an `OP_INDEX_READ` interval using `program.domain_element_bounds`
+// when the indexed array carries a complete domain qualification.
+machine apply_domain_element_bounds(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    block_idx: u32,
+    inst_id: u32,
+    arr_val: u32,
+    idx_val: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    seed: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let idx_slot: u64 = (idx_val as u64) -| 1u64;
+    let limit: u64 = match program.domain_element_bound_count <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS {
+        true -> program.domain_element_bound_count,
+        false -> |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
+    };
+    transition limit == 0u64 || idx_val == 0u32 || idx_slot >= verdict.ranges.length {
+        true -> seed,
+        false -> {
+            let idx_iv: |cverdict|::Interval = verdict.ranges[idx_slot];
+            let min_val: i128 = idx_iv.minimum;
+            transition idx_iv.known && min_val == idx_iv.maximum && min_val >= 0i128 && min_val <= 18446744073709551615i128 {
+                false -> seed,
+                true -> {
+                    let elem_idx: u64 = min_val as u64;
+                    let dom_sym: u32 = domain_of_array_val(program, typed, block_idx, inst_id, arr_val, 8u64);
+                    let dom_slot: u64 = (dom_sym as u64) -| 1u64;
+                    transition dom_sym > 0u32 && dom_slot < program.domain_bounds.length && program.domain_bounds[dom_slot].complete {
+                        false -> seed,
+                        true -> refine(program, dom_sym, elem_idx, 0u64, limit, seed)
+                    }
+                }
+            }
+        }
+    }
+
+    machine domain_of_array_val(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        block_idx: u32,
+        before_inst: u32,
+        val_id: u32,
+        fuel: u64
+    ) -> u32
+        terminates by fuel {
+        let slot: u64 = (val_id as u64) -| 1u64;
+        transition fuel == 0u64 || val_id == 0u32 || slot >= program.insts.length {
+            true -> 0u32,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[slot];
+                match {
+                    row.op == |lpir|::OP_CAST && row.arg_b != 0u32 -> row.arg_b,
+                    row.op == |lpir|::OP_CAST || row.op == |lpir|::OP_BORROW -> domain_of_array_val(program, typed, block_idx, val_id, row.arg_a, fuel - 1u64),
+                    row.op == |lpir|::OP_LOAD_LOCAL && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.locals.length -> {
+                        let sym: u32 = program.locals[(row.arg_a - 1u32) as u64].sym_id;
+                        let sym_slot: u64 = (sym as u64) -| 1u64;
+                        let bound_dom: u32 = match sym > 0u32 && sym_slot < typed.binding_domains.length {
+                            true -> typed.binding_domains[sym_slot],
+                            false -> 0u32
+                        };
+                        match bound_dom != 0u32 {
+                            true -> bound_dom,
+                            false -> {
+                                let stored: u32 = |value_origins|::reaching_local_store_value(program, block_idx, before_inst, row.arg_a);
+                                match stored != |lpir|::VALUE_NONE && stored < val_id {
+                                    true -> domain_of_array_val(program, typed, block_idx, val_id, stored, fuel - 1u64),
+                                    false -> 0u32
+                                }
+                            }
+                        }
+                    },
+                    _ -> 0u32
+                }
+            }
+        }
+    }
+
+    machine refine(
+        program: @|lpir|::LoweredProgram,
+        dom_sym: u32,
+        elem_idx: u64,
+        index: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires index <= limit && limit <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> acc,
+            false -> {
+                let row: |lpir|::DomainElementBound = program.domain_element_bounds[index];
+                let next_acc: |cverdict|::Interval = match row.domain_symbol == dom_sym && row.element_index == elem_idx {
+                    false -> acc,
+                    true -> {
+                        let lo: i128 = match row.lower {
+                            true ->
+                                match row.strict {
+                                    true -> row.endpoint +% 1i128,
+                                    false -> row.endpoint
+                                },
+                            false -> -170141183460469231731687303715884105727i128
+                        };
+                        let hi: i128 = match row.upper {
+                            true ->
+                                match row.strict {
+                                    true -> row.endpoint -% 1i128,
+                                    false -> row.endpoint
+                                },
+                            false -> 170141183460469231731687303715884105727i128
+                        };
+                        let bound_iv: |cverdict|::Interval = |cverdict|::Interval { known: lo <= hi, minimum: lo, maximum: hi };
+                        match acc.known && bound_iv.known {
+                            true -> |scalar_facts|::intersect_intervals(acc, bound_iv),
+                            false ->
+                                match bound_iv.known {
+                                    true -> bound_iv,
+                                    false -> acc
+                                }
+                        }
+                    }
+                };
+                refine(program, dom_sym, elem_idx, index + 1u64, limit, next_acc)
+            }
+        }
+    }
+}

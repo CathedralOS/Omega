@@ -1,0 +1,215 @@
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
+use check_workspace.omg;
+use scalar_facts.omg;
+
+// A block argument is a choice of values. Enclose their intervals but keep
+// only bits that have the same known value on every arriving edge.
+data ArgumentFacts [copy] {
+    range: |cverdict|::Interval;
+    bits: |s6_kb|::KnownBits;
+}
+
+machine common_bits(
+    left: |s6_kb|::KnownBits,
+    right: |s6_kb|::KnownBits
+) -> |s6_kb|::KnownBits {
+    let mask: u64 = match left.width == right.width {
+        true -> left.mask & right.mask & |s6_kb|::bit_not_u64(left.value ^ right.value),
+        false -> 0
+    };
+    |s6_kb|::KnownBits { width: left.width, mask: mask, value: left.value & mask }
+}
+
+machine jump_facts(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    slot: u64,
+    ty: u32
+) -> ArgumentFacts {
+    transition slot < program.blocks.length {
+        false -> ArgumentFacts { .. },
+        true -> {
+            let jump: |lpir|::LoweredBlock = program.blocks[slot];
+            let value: u64 = jump.term_val_a as u64;
+            transition jump.terminator_kind == |lpir|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
+                    && value <= verdict.ranges.length && program.insts[value - 1].type_id == ty && verdict.ranges[value - 1].known {
+                false -> ArgumentFacts { .. },
+                true -> ArgumentFacts {
+                        range: verdict.ranges[value - 1],
+                        bits: |scalar_facts|::get_value_kb(workspace, jump.term_val_a, 0)
+                    }
+            }
+        }
+    }
+}
+
+// Every feasible predecessor jumping into a block parameter must pass an
+// incoming value whose type is compatible with the block parameter's type.
+machine check_block_param_types(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    first: u32,
+    expected_ty: u32,
+    edge: u64,
+    end: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_id: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
+    terminates by end - edge {
+    transition edge < end && |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            let source: u64 = workspace.pred_sources[edge];
+            match source < |check_workspace|::MAX_MACHINE_BLOCKS && !(workspace.block_checked[source] && !workspace.normal_entry[source]) {
+                true -> {
+                    let pred_slot: u64 = (first as u64) + source;
+                    match pred_slot < program.blocks.length {
+                        true -> {
+                            let pred_blk: |lpir|::LoweredBlock = program.blocks[pred_slot];
+                            let incoming_id: u32 = pred_blk.term_val_a;
+                            let incoming_slot: u64 = (incoming_id as u64) -| 1u64;
+                            match pred_blk.terminator_kind == |lpir|::TERM_JUMP && incoming_id != 0u32 && incoming_slot < program.insts.length {
+                                true -> {
+                                    let incoming_ty: u32 = program.insts[incoming_slot].type_id;
+                                    match expected_ty != |tside|::TYPE_NONE && incoming_ty != |tside|::TYPE_NONE && !|tside|::types_compatible(
+                                            @typed.pool,
+                                            expected_ty,
+                                            incoming_ty
+                                        ) {
+                                        true ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                                                machine_idx,
+                                                block_idx,
+                                                inst_id,
+                                                incoming_ty
+                                            ),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            check_block_param_types(program, typed, workspace, first, expected_ty, edge + 1u64, end, machine_idx, block_idx, inst_id, verdict)
+        }
+    }
+}
+
+// The lowered jump carries one value for the leading block parameter. In
+// reverse postorder its arguments have already passed the terminator SSA
+// check. An absent or unbounded arrival prevents a proof on the join.
+machine argument_bounds(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    first: u32,
+    ty: u32,
+    edge: u64,
+    end: u64,
+    result: ArgumentFacts
+) -> ArgumentFacts
+    requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
+    terminates by end - edge {
+    transition edge < end {
+        false -> result,
+        true -> {
+            let source: u64 = workspace.pred_sources[edge];
+            transition source < |check_workspace|::MAX_MACHINE_BLOCKS {
+                false -> ArgumentFacts { .. },
+                true -> {
+                    transition workspace.block_checked[source] && !workspace.normal_entry[source] {
+                        true -> argument_bounds(program, workspace, verdict, first, ty, edge + 1, end, result),
+                        false -> {
+                            let incoming: ArgumentFacts = jump_facts(program, workspace, verdict, (first as u64) + source, ty);
+                            transition incoming.range.known && workspace.block_checked[source] {
+                                false -> ArgumentFacts { .. },
+                                true -> {
+                                    let next: ArgumentFacts = match result.range.known {
+                                        true ->
+                                            ArgumentFacts {
+                                                range: |scalar_facts|::enclose(result.range, incoming.range),
+                                                bits: common_bits(result.bits, incoming.bits)
+                                            },
+                                        false -> incoming
+                                    };
+                                    argument_bounds(program, workspace, verdict, first, ty, edge + 1, end, next)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine argument_collection_length(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    first: u32,
+    edge: u64,
+    end: u64,
+    result: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
+    terminates by end - edge {
+    transition edge < end {
+        false -> result,
+        true -> {
+            let source: u64 = workspace.pred_sources[edge];
+            transition source < |check_workspace|::MAX_MACHINE_BLOCKS {
+                false -> |cverdict|::Interval { .. },
+                true -> {
+                    transition workspace.block_checked[source] && !workspace.normal_entry[source] {
+                        true -> argument_collection_length(program, workspace, first, edge + 1u64, end, result),
+                        false -> {
+                            let pred: u64 = (first as u64) + source;
+                            transition workspace.block_checked[source] && pred < program.blocks.length && program.blocks[pred].terminator_kind == |lpir|::TERM_JUMP {
+                                false -> |cverdict|::Interval { .. },
+                                true -> {
+                                    let arg_id: u64 = program.blocks[pred].term_val_a as u64;
+                                    transition arg_id > 0u64 {
+                                        false -> |cverdict|::Interval { .. },
+                                        true -> {
+                                            let arg_slot: u64 = arg_id - 1u64;
+                                            transition arg_slot < workspace.collection_lengths.length {
+                                                false -> |cverdict|::Interval { .. },
+                                                true -> {
+                                                    let incoming: |cverdict|::Interval = workspace.collection_lengths[arg_slot];
+                                                    transition incoming.known {
+                                                        false -> |cverdict|::Interval { .. },
+                                                        true -> {
+                                                            let next: |cverdict|::Interval = match result.known {
+                                                                true -> |scalar_facts|::enclose(result, incoming),
+                                                                false -> incoming
+                                                            };
+                                                            argument_collection_length(program, workspace, first, edge + 1u64, end, next)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

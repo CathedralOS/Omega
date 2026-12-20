@@ -5,6 +5,21 @@ or [storage places](storage/places) for a particular operation.
 [Verdict publication](publication/verdict_publication) collects the result.
 Links marked Mark 3 describe the original checks.
 
+## From entry to verdict
+
+[Machine checks](machine_checks.omg) reuse one [workspace](check_workspace.omg)
+across machines. They collect [crash contracts](crash_contracts.omg), build
+the [control-flow graph](machine_graph.omg), compute [dominance](ssa.omg)
+and merge [local states](local_states.omg) before checking each [block](check_block.omg).
+[Verdict checks](verdict_checks.omg) apply the final refusal precedence.
+
+[Instruction checking](check_instruction.omg) dispatches to these checks.
+
+- [Instruction shapes](instruction_shapes.omg), [layout queries](layout_queries.omg) and [block arguments](block_arguments.omg)
+- [Value transfers](value_transfer.omg) and [borrows](borrow_checks.omg)
+- [Scalar facts](scalar_facts.omg), [domains](domain_checks.omg), [indices](index_bounds.omg), [fields](field_bounds.omg) and [elements](element_bounds.omg)
+- [Call preconditions](call_preconditions.omg), [parameter indices](parameter_indices.omg), [boundary calls](boundary_checks.omg), [call guarantees](call_guarantees.omg) and [results](result_checks.omg)
+
 ## Layout queries
 
 For `size_of::<T>()` and `align_of::<T>()`, the type pool supplies the
@@ -14,7 +29,7 @@ keeps only its general bound. Alignment is at least one, even for an empty type.
 
 ## Test registrations
 
-[Selection checking](check_lowered.omg) checks that a test registration uses the activation from its own preparation. The shared [Product operand reader](../../01_analyze/03_symbol-resolved-trees-to-typed-trees/build_root_operands.omg) retains the requirement and optional fixture adapter in the typed selection. The checker verifies the retained names, their source order and the selection page generation. The product join still owns declaration resolution.
+[Selection checking](instruction_shapes.omg) checks that a test registration uses the activation from its own preparation. The shared [Product operand reader](../../01_analyze/03_symbol-resolved-trees-to-typed-trees/build_root_operands.omg) retains the requirement and optional fixture adapter in the typed selection. The checker verifies the retained names, their source order and the selection page generation. The product join still owns declaration resolution.
 
 ## Recursive calls
 
@@ -35,15 +50,15 @@ An opt-out supplies no ordinary progress evidence.
 
 ## Exact arithmetic
 
-[Instruction checking](check_lowered.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict/verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/publish_canonical_psiart.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
+[Instruction checking](check_instruction.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict/verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/publish_canonical_psiart.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
 
 The [checked value table](../../../representations/checked-program/checked_program_verdict.omg) records one closed interval for each known single-word integer range. The endpoints fit both i64 and u64. Widening, immutable reads and control-flow joins preserve the mathematical values. [Integer bounds](proofs/bounds/integer_bounds.omg) computes sums, differences and products with the [arithmetic prover](proofs/arithmetic/bounds_and_images.omg) before testing the result against the destination carrier. A strict order can prove a positive difference while leaving the upper bound too large for a signed result.
 
 ## Index bounds
 
-For each proved index read, write or window, the [checker](check_lowered.omg) records the minimum source length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). On the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. The weaker guard `bytes.length >= 3` permits `bytes[3..]` and records a source bound of three, even when the suffix itself is empty. A later read of the same local can have a different bound. Zero means no positive bound. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
+For each proved index read, write or window, the [checker](index_bounds.omg) records the minimum source length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). On the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. The weaker guard `bytes.length >= 3` permits `bytes[3..]` and records a source bound of three, even when the suffix itself is empty. A later read of the same local can have a different bound. Zero means no positive bound. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
 
-A minimum of one says little about `value % bytes.length` when the slice has thousands of elements. When [the index check](check_lowered.omg) uses exact remainder or subtraction against the same live length, it also records the collection and selector IDs in `guarded_index`. The same column carries a comparison proved on a dominating edge. Each entry belongs to one read. For a window with an explicit end, `window_end` names the endpoint whose bounds the checker verified.
+A minimum of one says little about `value % bytes.length` when the slice has thousands of elements. When [the index check](index_bounds.omg) uses exact remainder or subtraction against the same live length, it also records the collection and selector IDs in `guarded_index`. The same column carries a comparison proved on a dominating edge. Each entry belongs to one read. For a window with an explicit end, `window_end` names the endpoint whose bounds the checker verified.
 
 ## Payload observations
 
@@ -55,7 +70,7 @@ A dominating case test authorizes a scalar payload copy from the same mutable pa
 
 ## Quotient and remainder
 
-[Arithmetic checking](check_lowered.omg) requires a nonzero divisor even for wrapping and saturating operations. A dominating comparison can exclude zero inside a signed interval. Exact signed division and remainder also exclude the minimum value paired with −1. A trapping operation needs a covering trap route when either precondition is unproved.
+[Arithmetic checking](check_instruction.omg) requires a nonzero divisor even for wrapping and saturating operations. A dominating comparison can exclude zero inside a signed interval. Exact signed division and remainder also exclude the minimum value paired with −1. A trapping operation needs a covering trap route when either precondition is unproved.
 
 [Integer bounds](proofs/bounds/integer_bounds.omg) splits the dividend at zero and computes each image on magnitudes. The least dividend and greatest divisor give the smallest quotient. The opposite endpoints give the largest quotient. If those quotients agree, the same pairs bound the remainder. Otherwise the remainder magnitude can be zero and is bounded by both the dividend magnitude and the divisor magnitude minus one. The quotient takes the combined sign and the remainder follows the dividend.
 
@@ -67,7 +82,7 @@ Unclassified calls and projections keep whole-root invalidation. The ordinary lo
 
 ## Unsigned result promises
 
-[Return checking](check_lowered.omg) requires the returned value's entire known interval to fit inside the [declared result interval](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#unsigned-result-promises) at every reachable normal exit. An unknown interval or an outstanding guarantee fails the proof. On normal continuation from a call the declared interval belongs to the call value. The module verdict also requires the selected callee to pass its own exit checks.
+[Return checking](result_checks.omg) requires the returned value's entire known interval to fit inside the [declared result interval](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#unsigned-result-promises) at every reachable normal exit. An unknown interval or an outstanding guarantee fails the proof. On normal continuation from a call the declared interval belongs to the call value. The module verdict also requires the selected callee to pass its own exit checks.
 
 ## Scalar entry conditions
 
@@ -86,4 +101,4 @@ supply equality evidence.
 
 ## Guarded subtraction
 
-The [dominance pass](check_lowered.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](proofs/bounds/branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.
+The [dominance pass](ssa.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](proofs/bounds/branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.

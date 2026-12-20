@@ -1,0 +1,120 @@
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {stage06_effects}/crashes.omg as s6_crash;
+use check_workspace.omg;
+
+// Checks every lowered machine, CFG topology, block, instruction, local, loan,
+// and proof obligation in `program`.
+// Build the same-cause summaries once before checking calls, including
+// forward calls. Guarded coverage needs a proof of the site implication.
+machine collect_contracts(
+    program: @|lpir|::LoweredProgram,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    slot: u64,
+    limit: u64,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires slot <= limit && limit <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+    terminates by limit - slot {
+    transition slot < limit && |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            workspace.contracts[slot] = summarize(program, (slot + 1) as u32, verdict);
+            collect_contracts(program, workspace, slot + 1, limit, verdict)
+        }
+    }
+
+    machine summarize(
+        program: @|lpir|::LoweredProgram,
+        machine_id: u32,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> |check_workspace|::CrashContract
+        requires program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+        mutable rows: [|s6_crash|::CrashRouteRow; |lpir|::MAX_CRASH_ROUTES];
+        transition |lpir|::crash_route_index_ready(program, false) {
+            true -> gather_chain(program, @mutable rows[..], |lpir|::first_crash_route_for_machine(program, machine_id), 0u64, false),
+            false -> gather(program, machine_id, @mutable rows[..], 0, 0, false, verdict)
+        }
+    }
+
+    machine gather_chain(
+        program: @|lpir|::LoweredProgram,
+        rows: @mutable [|s6_crash|::CrashRouteRow],
+        slot_one_based: u64,
+        count: u64,
+        guaranteed: bool
+    ) -> |check_workspace|::CrashContract
+        requires count <= rows.length
+        terminates by rows.length - count {
+        transition slot_one_based == 0u64 || count == rows.length || slot_one_based > |lpir|::MAX_CRASH_ROUTES {
+            true ->
+                |check_workspace|::CrashContract {
+                    trap: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_TRAP as u64),
+                    abort: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_ABORT as u64),
+                    guaranteed: guaranteed
+                },
+            false -> {
+                let row: |lpir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
+                rows[count] = |s6_crash|::CrashRouteRow {
+                    cause: row.cause as u64,
+                    is_unconditional: row.unconditional,
+                    clause_id: slot_one_based
+                };
+                gather_chain(program, rows, |lpir|::next_crash_route_for_machine(program, slot_one_based), count + 1u64, guaranteed || row.guaranteed)
+            }
+        }
+    }
+
+    machine gather(
+        program: @|lpir|::LoweredProgram,
+        machine_id: u32,
+        rows: @mutable [|s6_crash|::CrashRouteRow],
+        index: u64,
+        count: u64,
+        guaranteed: bool,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> |check_workspace|::CrashContract
+        requires count <= index
+            && index <= program.crash_route_count
+            && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+            && program.crash_route_count <= rows.length
+        terminates by program.crash_route_count - index {
+        transition index < program.crash_route_count {
+            false ->
+                |check_workspace|::CrashContract {
+                    trap: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_TRAP as u64),
+                    abort: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_ABORT as u64),
+                    guaranteed: guaranteed
+                },
+            true -> {
+                let row: |lpir|::LoweredCrashRoute = program.crash_routes[index];
+                transition {
+                    row.machine_id == 0 || row.machine_id > program.machine_count || (row.cause != |lpir|::CRASH_TRAP && row.cause != |lpir|::CRASH_ABORT) -> {
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, row.machine_id, 0, 0, row.cause);
+                        |check_workspace|::CrashContract { .. }
+                    },
+                    row.machine_id != machine_id -> gather(program, machine_id, rows, index + 1, count, guaranteed, verdict),
+                    _ -> {
+                        rows[count] = |s6_crash|::CrashRouteRow {
+                            cause: row.cause as u64,
+                            is_unconditional: row.unconditional,
+                            clause_id: index + 1
+                        };
+                        gather(program, machine_id, rows, index + 1, count + 1, guaranteed || row.guaranteed, verdict)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contract_for(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_id: u32
+) -> |check_workspace|::CrashContract {
+    let index: u64 = machine_id as u64;
+    match index > 0 && index <= |lpir|::MAX_LOWERED_MACHINES {
+        true -> workspace.contracts[index - 1],
+        false -> |check_workspace|::CrashContract { .. }
+    }
+}

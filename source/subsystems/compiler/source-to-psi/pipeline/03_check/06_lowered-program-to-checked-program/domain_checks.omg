@@ -1,0 +1,115 @@
+use proofs/bounds/branch_bounds.omg;
+use proofs/bounds/integer_bounds.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
+use check_workspace.omg;
+use scalar_facts.omg;
+use element_bounds.omg;
+
+// The cast must establish the declared predicate from the input range.
+// The qualified result cannot supply its own proof.
+machine establishes_domain(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    inst_id: u32,
+    inst: |lpir|::LoweredInst,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let domain: u64 = inst.arg_b as u64;
+    let source: u64 = inst.arg_a as u64;
+    transition {
+        domain == 0 || domain > program.domain_bounds.length || inst.imm_u64 != 0 || source == 0 || source > verdict.ranges.length -> false,
+        _ -> {
+            let predicate: |lpir|::DomainBounds = program.domain_bounds[domain - 1];
+            let actual: |cverdict|::Interval = verdict.ranges[source - 1];
+            let interval_ok: bool = predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
+                |lpir|::EntryRange::Unrestricted -> true,
+                |lpir|::EntryRange::Bounded { minimum, maximum } ->
+                    actual.known && minimum <= actual.minimum && actual.minimum <= actual.maximum && actual.maximum <= maximum
+            };
+            interval_ok && |element_bounds|::establishes_domain_element_bounds(program, block_idx, inst_id, inst.arg_b, inst.arg_a, verdict)
+        }
+    }
+}
+
+// IntegerWiden is total. IntegerExactCast needs a proof that both
+// mathematical endpoints fit before a user can rely on the same bounds.
+machine check_integer_cast(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_slot: u64,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS {
+    let value: u32 = (inst_slot + 1) as u32;
+    let source: u32 = inst.arg_a;
+    let target_type: u32 = inst.type_id;
+    let id: u64 = source as u64;
+    transition id > 0 && id <= program.insts.length && id <= verdict.ranges.length {
+        false -> {},
+        true -> {
+            let slot: u64 = id - 1;
+            let original: u32 = |scalar_facts|::unwrap_integer_carrier(@typed.pool, program.insts[slot].type_id);
+            let target_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@typed.pool, target_type);
+            let from_width: u32 = |tside|::type_data_b(@typed.pool, original);
+            let to_width: u32 = |tside|::type_data_b(@typed.pool, target_carrier);
+            let signed: bool = |scalar_facts|::int_type_is_signed(typed, original);
+            let target_signed: bool = |scalar_facts|::int_type_is_signed(typed, target_carrier);
+            transition {
+                |tside|::type_kind(@typed.pool, original) != |tside|::TY_KIND_INT || |tside|::type_kind(@typed.pool, target_carrier) != |tside|::TY_KIND_INT || from_width == 0 || from_width > 64 || to_width == 0 || to_width > 64 -> {},
+                original == target_carrier || (from_width < to_width && (!signed || target_signed)) -> {
+                    let bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
+                    let operand: |s6_kb|::KnownBits = match bits.width == from_width {
+                        true -> bits,
+                        false -> |s6_kb|::kb_unknown(from_width)
+                    };
+                    let widened: |s6_kb|::KnownBits = |s6_kb|::kb_widen(operand, signed, to_width);
+                    |scalar_facts|::store_value_kb(workspace, verdict, value, widened, false, target_signed);
+                    let range: |cverdict|::Interval = match {
+                        verdict.ranges[slot].known -> verdict.ranges[slot],
+                        from_width < to_width -> |branch_bounds|::carrier(from_width, signed),
+                        _ -> |cverdict|::Interval { .. }
+                    };
+                    |cverdict|::set_value_range(verdict, value, range);
+                },
+                _ -> {
+                    let input: |cverdict|::Interval = |branch_bounds|::operand(program, typed, verdict, source).range;
+                    let target: |cverdict|::Interval = |branch_bounds|::carrier(to_width, target_signed);
+                    transition |integer_bounds|::within(input, target.minimum, target.maximum) {
+                        true -> {
+                            |cverdict|::set_value_range(verdict, value, input);
+                            // A proved exact conversion retains the common low bits.
+                            let source_bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
+                            let retained: u64 = source_bits.mask & |s6_kb|::all_bits_u64(to_width);
+                            match source_bits.width == from_width {
+                                true ->
+                                    |scalar_facts|::store_value_kb(
+                                        workspace,
+                                        verdict,
+                                        value,
+                                        |s6_kb|::KnownBits {
+                                            width: to_width,
+                                            mask: retained,
+                                            value: source_bits.value & retained
+                                        },
+                                        false,
+                                        target_signed
+                                    ),
+                                false -> {}
+                            };
+                            verdict.exact_arithmetic_proved[inst_slot] = true;
+                            |check_workspace|::record_discharged_obligation(verdict);
+                        },
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW, machine_idx, block_idx, value, source)
+                    }
+                }
+            }
+        }
+    }
+}
