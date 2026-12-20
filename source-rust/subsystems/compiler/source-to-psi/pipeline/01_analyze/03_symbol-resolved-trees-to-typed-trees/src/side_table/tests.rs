@@ -5181,6 +5181,7 @@ fn contextual_comparison_destinations_do_not_select_operands() {
     for source in [
         "machine check(a: u8) -> bool1 { let same: bool1 = a == 0u8; same }",
         "machine take(flag: bool8) -> bool8 { flag } machine go(a: u32) -> bool8 { take(a != 0u32) }",
+        "machine take<T>(value: T, flag: bool8) -> bool8 { flag } machine go(a: u32) -> bool8 { take(a, a != 0u32) }",
         "data Packet { flag: bool257; } machine make(a: u32) -> Packet { Packet { flag: a >= 1u32 } }",
     ] {
         let program = parse_resolve_and_type(source);

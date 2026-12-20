@@ -3072,15 +3072,21 @@ impl<'input> SideTableTyper<'input> {
                 raw_formal.map(|ty| self.substitute_and_expand_aliases(ty, &bindings, span));
 
             if has_generic_params {
-                // A record literal can only infer the arguments of its nominal owner
-                // from the applied formal. Give it that type before recording fields.
-                let expected_literal = substituted_formal.filter(|&formal| {
+                // Inference can defer most arguments, but record literals need
+                // their owner and comparisons need an already known Boolean width.
+                let context = substituted_formal.filter(|&formal| {
                     matches!(
-                        self.ast.expressions.expression(argument_handle),
-                        ExpressionNode::StructLiteral(_)
-                    ) && self.typed.type_pool.kind(formal) == Some(TypeKind::GenericInstance)
+                        (
+                            self.ast.expressions.expression(argument_handle),
+                            self.typed.type_pool.kind(formal)
+                        ),
+                        (
+                            ExpressionNode::StructLiteral(_),
+                            Some(TypeKind::GenericInstance)
+                        ) | (ExpressionNode::Binary(_), Some(TypeKind::Bool))
+                    )
                 });
-                if let Some(actual_ty) = self.type_expression(argument_handle, expected_literal) {
+                if let Some(actual_ty) = self.type_expression(argument_handle, context) {
                     if let (Some(owner), Some(formal_ty)) = (generic_owner, raw_formal) {
                         infer_generic_bindings(
                             &mut self.typed.type_pool,
