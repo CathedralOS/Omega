@@ -2099,7 +2099,7 @@ public machine publish_checked_test(
             let root: u64 = workspace.resolved.symbol_decl_index[slot] as u64;
             let span: |rel|::SyntaxSpan = workspace.resolved.machine_name_spans[slot].span;
             transition {
-                root >= workspace.parsed.roots.count || root >= entries.length || entries[root].symbol != symbol || entries[root].requirement != requirement ->
+                root >= workspace.parsed.roots.count || root >= entries.length || !entries[root].direct || entries[root].symbol != symbol || entries[root].requirement != requirement ->
                     refused,
                 span.start >= span.end || span.end > source.length -> refused,
                 _ -> {

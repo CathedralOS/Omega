@@ -19,6 +19,9 @@ public data Entry [copy] {
     requirement: u32;
     symbol: u32;
     machine_id: u32;
+    // Even a checked satisfaction edge can require inputs the direct
+    // runner cannot provide. Registration decides whether that matters.
+    direct: bool;
 }
 
 machine name(
@@ -111,6 +114,11 @@ machine trait_name(
     }
 }
 
+data Requirement [copy] {
+    symbol: u32;
+    direct: bool;
+}
+
 machine requirement(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -118,20 +126,21 @@ machine requirement(
     table: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     body: |machines|::Machine
-) -> u32 {
+) -> Requirement {
+    let missing: Requirement = Requirement { .. };
     let handle: |syntax|::PageHandle = body.satisfies_clause;
     let clause: u64 = handle.arena_index as u64;
     transition {
         handle.generation != binding.generation || clause == 0 || clause >(roots.clauses.realization_count as u64) || clause > roots.clauses.realizations.length ->
-            0,
+            missing,
         _ -> {
             let edge: |machines|::SatisfiesClause = roots.clauses.realizations[clause - 1];
             let reference: u64 = edge.trait_reference.arena_index as u64;
             transition {
-                edge.alias.kind != |ids|::IDENT_KIND_MISSING || edge.trait_reference.generation != binding.generation -> 0,
+                edge.alias.kind != |ids|::IDENT_KIND_MISSING || edge.trait_reference.generation != binding.generation -> missing,
                 reference == 0 || reference > roots.tables.type_references.count || reference > roots.tables.type_references.nodes.length || reference > binding.type_syms.length ->
-                    0,
-                reference > table.type_syms.length || binding.type_syms[reference - 1] != table.type_syms[reference - 1] -> 0,
+                    missing,
+                reference > table.type_syms.length || binding.type_syms[reference - 1] != table.type_syms[reference - 1] -> missing,
                 _ -> {
                     let owner: u32 = binding.type_syms[reference - 1];
                     let slot: u64 = (owner as u64) -| 1;
@@ -139,19 +148,22 @@ machine requirement(
                     let id: u32 = |symbols|::find_child_by_name_and_kind(table, owner, key, |symbols|::KIND_STATE);
                     let at: u64 = (id as u64) -| 1;
                     transition {
-                        key == 0 || owner <= |symbols|::ROOT_SYMBOL || owner > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+                        key == 0 || owner <= |symbols|::ROOT_SYMBOL || owner > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> missing,
                         table.symbol_kind[slot] != |symbols|::KIND_TRAIT || table.symbol_parent[slot] != |symbols|::ROOT_SYMBOL || table.symbol_is_boundary_trait[slot] ->
-                            0,
-                        trait_name(source, roots, binding, table, roots.tables.type_references.nodes[reference - 1]) != table.symbol_name[slot] -> 0,
+                            missing,
+                        trait_name(source, roots, binding, table, roots.tables.type_references.nodes[reference - 1]) != table.symbol_name[slot] -> missing,
                         table.type_parameters[slot].count != 0 || table.generic_binders[slot].lifetimes != 0 || id == 0 || id > table.symbol_count || at >= |symbols|::MAX_SYMBOLS ->
-                            0,
+                            missing,
                         _ -> {
                             let index: u64 = table.symbol_decl_index[at] as u64;
                             transition {
-                                index >= (roots.signatures.used as u64) || index >= roots.signatures.items.length -> 0,
-                                !roots.signatures.items[index].bodyless || body.terminates_guarantee != roots.signatures.items[index].terminates_guarantee -> 0,
-                                !direct(roots, binding.generation, roots.signatures.items[index], typed, id) -> 0,
-                                _ -> id
+                                index >= (roots.signatures.used as u64) || index >= roots.signatures.items.length -> missing,
+                                !roots.signatures.items[index].bodyless || body.terminates_guarantee != roots.signatures.items[index].terminates_guarantee ->
+                                    missing,
+                                _ -> Requirement {
+                                        symbol: id,
+                                        direct: direct(roots, binding.generation, roots.signatures.items[index], typed, id)
+                                    }
                             }
                         }
                     }
@@ -211,29 +223,31 @@ machine walk(
                     match {
                         declaration.satisfies_clause.arena_index == 0 -> true,
                         symbol <= |symbols|::ROOT_SYMBOL || symbol > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-                        declaration.bodyless || !direct(roots, binding.generation, declaration, typed, symbol) || table.symbol_kind[slot] != |symbols|::KIND_MACHINE ->
-                            false,
+                        declaration.bodyless || table.symbol_kind[slot] != |symbols|::KIND_MACHINE -> false,
                         table.symbol_parent[slot] != |symbols|::ROOT_SYMBOL || (table.symbol_decl_index[slot] as u64) != index || table.machine_name_spans[slot].source_id != binding.source_id ->
                             false,
                         path.count != 1 || path.start.generation != binding.generation || component == 0 || component >(roots.used as u64) || component > roots.members.length ->
                             false,
                         name(source, binding, table, roots.members[component - 1]) != table.symbol_name[slot] -> false,
                         _ -> {
-                            let target: u32 = requirement(source, roots, binding, table, typed, declaration);
+                            let target: Requirement = requirement(source, roots, binding, table, typed, declaration);
                             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
                             let machine_id: u32 = |ir|::find_machine_by_spec(program, spec);
                             let body: u64 = machine_id as u64;
                             match {
-                                target == 0 || spec == 0 || machine_id == 0 || machine_id > program.machine_count || body > program.machines.length -> false,
-                                body > program.machine_requirement.length || program.machine_requirement[body - 1] != target -> false,
-                                program.machines[body - 1].sym_id != symbol || program.machines[body - 1].param_count != 0 || program.machines[body - 1].return_type != |types|::TYPE_UNIT ->
+                                target.symbol == 0 || spec == 0 || machine_id == 0 || machine_id > program.machine_count || body > program.machines.length ->
                                     false,
+                                body > program.machine_requirement.length || program.machine_requirement[body - 1] != target.symbol -> false,
+                                program.machines[body - 1].sym_id != symbol -> false,
                                 _ -> {
+                                    let runnable: bool = target.direct && direct(roots, binding.generation, declaration, typed, symbol) && program.machines[body - 1].param_count == 0
+                                        && program.machines[body - 1].return_type == |types|::TYPE_UNIT;
                                     output[index] = Entry {
                                         root: index,
-                                        requirement: target,
+                                        requirement: target.symbol,
                                         symbol: symbol,
-                                        machine_id: machine_id
+                                        machine_id: machine_id,
+                                        direct: runnable
                                     };
                                     true
                                 }

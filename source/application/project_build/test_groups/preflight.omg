@@ -16,6 +16,7 @@ public data Route [copy] {
 }
 
 public data Reason [copy] {
+    case EntryContract;
     case Adapter;
     case PrivateFilesystem;
     case PsiDisabled;
@@ -35,6 +36,7 @@ public machine message(
     reason: Reason
 ) -> @[u8] {
     match reason {
+        Reason::EntryContract -> "registered test cannot run directly with the supplied inputs and grants",
         Reason::Adapter -> "registered test group requires an unsupported fixture adapter",
         Reason::PrivateFilesystem -> "registered test group requires an unsupported private filesystem",
         Reason::PsiDisabled -> "test execution incomplete because the Build group explicitly disabled Psi",
@@ -100,10 +102,30 @@ machine for_group(
             let decision: Result = evaluate(registration, target, route, index);
             transition {
                 !(input in Result::Ready) -> input,
-                decision in Result::Incomplete && |roster|::find(discovered, row.requirement_symbol_id, 0) < discovered.length -> decision,
-                _ -> Result::Ready
+                _ -> check_entries(discovered, row.requirement_symbol_id, index, decision, 0)
             }
         }
+    }
+}
+
+// Check every match before starting either engine. An unsupported
+// satisfier is neither an empty group nor permission to run a partial set.
+machine check_entries(
+    entries: @[|tests|::Entry],
+    requirement: u64,
+    group: u64,
+    engines: Result,
+    start: u64
+) -> Result
+    requires start <= entries.length
+    terminates by entries.length - start {
+    let index: u64 = |roster|::find(entries, requirement, start);
+    transition {
+        index < start -> Result::Invalid,
+        index >= entries.length && start == 0 -> Result::Ready,
+        index >= entries.length -> engines,
+        !entries[index].direct -> Result::Incomplete { group: group, reason: Reason::EntryContract },
+        _ -> check_entries(entries, requirement, group, engines, index + 1)
     }
 }
 

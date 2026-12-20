@@ -30,6 +30,7 @@ machine incomplete(
     match result {
         |policy|::Result::Incomplete { group, reason } ->
             group == 1 && match expected {
+                |policy|::Reason::EntryContract -> reason in |policy|::Reason::EntryContract,
                 |policy|::Reason::Adapter -> reason in |policy|::Reason::Adapter,
                 |policy|::Reason::PrivateFilesystem -> reason in |policy|::Reason::PrivateFilesystem,
                 |policy|::Reason::PsiDisabled -> reason in |policy|::Reason::PsiDisabled,
@@ -40,6 +41,28 @@ machine incomplete(
             },
         _ -> false
     }
+}
+
+public machine test_every_selected_satisfier_needs_a_supported_contract()
+    satisfies EnginePolicyTests::run
+    crashes? Trap {
+    mutable groups: [|returned|::Registration; 2];
+    mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
+    rows[1].event_ordinal = 1;
+    rows[1].requirement_symbol_id = 11;
+    mutable selected: [bool; 2] = [false, true];
+    mutable entries: [|tests|::Entry; 2];
+    entries[0].symbol = 1;
+    entries[0].requirement = 11;
+    entries[0].direct = true;
+    entries[1].symbol = 2;
+    entries[1].requirement = 12;
+    let psi: |policy|::Route = |policy|::Route::Psi;
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
+    entries[1].requirement = 11;
+    check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::EntryContract));
+    selected[1] = false;
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
 }
 
 public machine test_only_matching_selected_registrations_need_an_engine()
@@ -53,12 +76,14 @@ public machine test_only_matching_selected_registrations_need_an_engine()
     mutable selected: [bool; 2] = [true, true];
     mutable entries: [|tests|::Entry; 2];
     entries[0].symbol = 1;
+    entries[0].direct = true;
     entries[0].requirement = 9;
     entries[1].requirement = 11;
     let psi: |policy|::Route = |policy|::Route::Psi;
     check(|engines|::configure(@mutable groups[1].engines, 1, 0, 2));
     check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
     entries[1].symbol = 2;
+    entries[1].direct = true;
     check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::PsiDisabled));
     check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 1, psi) in |policy|::Result::Ready);
     selected[1] = false;
@@ -80,6 +105,7 @@ public machine test_comparison_needs_both_engines_and_psi_cannot_satisfy_require
     mutable entries: [|tests|::Entry; 1];
     entries[0].requirement = 11;
     entries[0].symbol = 2;
+    entries[0].direct = true;
     let psi: |policy|::Route = |policy|::Route::Psi;
     let compare: |policy|::Route = |policy|::Route::Compare;
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 1));
@@ -134,6 +160,7 @@ public machine test_only_selected_matching_groups_require_an_available_native_ta
     check(plan.psi && !plan.native && plan.native_required && !plan.native_disabled);
     check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
     entries[0].symbol = 2;
+    entries[0].direct = true;
     check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], target, route), |policy|::Reason::NativeUnavailable));
     selected[1] = false;
     check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
@@ -155,8 +182,10 @@ public machine test_later_unsupported_inputs_stop_both_runners_before_execution(
     mutable selected: [bool; 2] = [true, true];
     mutable entries: [|tests|::Entry; 2];
     entries[0].symbol = 1;
+    entries[0].direct = true;
     entries[0].requirement = 9;
     entries[1].symbol = 2;
+    entries[1].direct = true;
     entries[1].requirement = 11;
     let psi: |policy|::Route = |policy|::Route::Psi;
     let compare: |policy|::Route = |policy|::Route::Compare;
