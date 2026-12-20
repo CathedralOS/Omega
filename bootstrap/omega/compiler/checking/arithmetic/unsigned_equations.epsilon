@@ -106,6 +106,94 @@ machine OmegaScalarCompiler::decode_unsigned_equality(@mutable self, source: @[u
     machine unsupported() { self.record_incomplete(4, row.operator_start); return 0; }
 }
 
+// Prove that `expression` is a non-negative integer bounded above by u32::MAX
+// (either a constant <= 2^32 - 1, a widening cast from u8/u16/u32, or a u64
+// parameter with a prior Interval or low-limb UnsignedCeiling entry bound).
+machine OmegaScalarCompiler::entry_param_u32_bounded(
+    @mutable self, source: @[u8], state: i32, expression: i32
+) -> i32 {
+    transition expression >= 0 {
+        true -> check_const()
+        _ -> 0
+    }
+    machine check_const() {
+        transition (self.resolve_exit_const_word(source, state, expression, 64) == 1) &&
+            (self.literal_high == 0) {
+            true -> 1
+            _ -> check_kind(self.parser.expressions[expression])
+        }
+    }
+    machine check_kind(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Path -> check_formal(self.unsigned_formal(source, state, 0, expression, 1))
+            OmegaExpressionKind::Cast -> check_cast(self.parser.cast_expressions[row.payload0])
+            _ -> 0
+        }
+    }
+    machine check_cast(row: OmegaCastExpressionSyntax) {
+        transition row.kind {
+            OmegaCastKind::Carrier -> check_cast_target(row, self.scalar_type(source, row.target_type))
+            _ -> 0
+        }
+    }
+    machine check_cast_target(row: OmegaCastExpressionSyntax, target: i32) {
+        transition target == 64 {
+            true -> check_cast_formal(self.unsigned_formal(source, state, 0, row.value, 1))
+            _ -> 0
+        }
+    }
+    machine check_cast_formal(slot: i32) {
+        transition slot >= 0 {
+            true -> (omega_unsigned_width(self.parameter_types[slot]) > 0) &&
+                (omega_unsigned_width(self.parameter_types[slot]) <= 32)
+            _ -> 0
+        }
+    }
+    machine check_formal(slot: i32) {
+        transition (slot >= 0) && (self.parameter_types[slot] == 64) {
+            true -> scan_range(slot, self.bound_first[state])
+            _ -> 0
+        }
+    }
+    machine scan_range(slot: i32, first_b: i32) {
+        transition self.bound_count[state] > 0 {
+            true -> scan(slot, first_b, first_b + self.bound_count[state])
+            _ -> scan(slot, first_b, self.bound_total)
+        }
+    }
+    machine scan(slot: i32, index: i32, limit: i32) {
+        transition index < limit {
+            true -> inspect(slot, index, limit, self.entry_bounds[index])
+            _ -> 0
+        }
+    }
+    machine inspect(slot: i32, index: i32, limit: i32, bound: OmegaEntryBound) {
+        transition (bound.root == slot) && (bound.offset == 0) && (bound.field < 0) {
+            true -> check_bound(slot, index, limit, bound)
+            _ -> scan(slot, index + 1, limit)
+        }
+    }
+    machine check_bound(slot: i32, index: i32, limit: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::Interval -> check_interval(slot, index, limit, bound.maximum)
+            OmegaEntryBoundKind::UnsignedCeiling -> check_ceiling(slot, index, limit, bound.ceiling_high)
+            _ -> scan(slot, index + 1, limit)
+        }
+    }
+    machine check_interval(slot: i32, index: i32, limit: i32, maximum: i32) {
+        transition maximum >= 0 {
+            true -> 1
+            _ -> scan(slot, index + 1, limit)
+        }
+    }
+    machine check_ceiling(slot: i32, index: i32, limit: i32, ceiling_high: i32) {
+        transition ceiling_high == 0 {
+            true -> 1
+            _ -> scan(slot, index + 1, limit)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8], state: i32, expression: i32, width: i32, depth: i32) -> i32 {
     // Bound the stack for capture, comparison and evaluation of the retained tree.
     transition depth < 128 { true -> capture(self.parser.expressions[expression]) _ -> -1 }
@@ -229,13 +317,16 @@ machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8],
     machine product(op: OmegaBinaryExpressionSyntax) {
         // A bound on a sum of naturals bounds each subexpression. A product
         // by zero can hide an overflowing operand of a u64 slice extent,
-        // whereas a product by a known positive constant K >= 1 is monotone.
+        // whereas a product by a positive constant K >= 1 is monotone, and a
+        // product of two u32-bounded factors cannot overflow u64.
         transition (width == 32) ||
             ((width == 64) &&
              (((self.resolve_exit_const_word(source, state, op.right, 64) == 1) &&
                (self.literal_high == 0) && (self.literal_value >= 1)) ||
               ((self.resolve_exit_const_word(source, state, op.left, 64) == 1) &&
-               (self.literal_high == 0) && (self.literal_value >= 1)))) {
+               (self.literal_high == 0) && (self.literal_value >= 1)) ||
+              ((self.entry_param_u32_bounded(source, state, op.left) == 1) &&
+               (self.entry_param_u32_bounded(source, state, op.right) == 1)))) {
             true -> left(op, self.capture_equation_term(source, state, op.left, width, depth + 1))
             _ -> -1
         }

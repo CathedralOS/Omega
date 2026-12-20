@@ -2610,11 +2610,16 @@ machine OmegaScalarCompiler::guard_shifted_sub_order(
         }
     }
     machine other_sub(row: OmegaBinaryExpressionSyntax) {
-        let k: i32 = self.interval_literal(row.right);
-        transition (k >= 1) && (k <= 2147483647 - strict) &&
-            ((self.same_unsigned_value(row.left, right) == 1) || (self.same_scalar_place(row.left, right) == 1)) {
-            true -> check_left(k)
+        transition (self.same_unsigned_value(row.left, right) == 1) || (self.same_scalar_place(row.left, right) == 1) {
+            true -> other_sub_k(row, self.interval_literal(row.right))
             _ -> 0
+        }
+    }
+    machine other_sub_k(row: OmegaBinaryExpressionSyntax, k: i32) {
+        transition (k >= 1) && (k <= 2147483647 - strict) {
+            true -> check_left(k)
+            _ -> (strict >= strictness) &&
+                ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1))
         }
     }
     machine check_left(k: i32) {

@@ -21,6 +21,7 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
             OmegaStatementKind::Discard -> advance(index, base, self.emit_value(row.item_index))
             OmegaStatementKind::LocalData -> local(index, base, row.item_index)
             OmegaStatementKind::Assignment -> store(index, base, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::CrashTrap -> advance(index, base, self.emit_trap())
             OmegaStatementKind::Transition -> nested(index, base)
             OmegaStatementKind::MatchTest -> advance(index, base, self.emit_boolean_test(index, row.item_index))
             OmegaStatementKind::MatchOtherwise -> advance(index, base, self.emit_boolean_alternative(row.item_index))

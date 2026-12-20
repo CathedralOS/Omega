@@ -276,6 +276,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
             OmegaStatementKind::Discard -> discard(index, stable, row.item_index)
             OmegaStatementKind::LocalData -> local(index, stable, row.item_index, self.parser.local_data_statements[row.item_index])
             OmegaStatementKind::Assignment -> store(index, stable, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::CrashTrap -> crash_trap(index, stable, row.item_index)
             OmegaStatementKind::Transition -> nested(index, stable, row.item_index)
             OmegaStatementKind::MatchTest -> test(index, stable, row.item_index)
             OmegaStatementKind::MatchOtherwise -> statement(index + 1, stable)
@@ -544,6 +545,35 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
             1 -> advance(index, self.expire_volatile_facts_at(state, index - base + 1), 1)
             _ -> 0
         }
+    }
+    machine crash_trap(index: i32, stable: i32, coordinate: i32) {
+        transition index + 1 == end {
+            true -> crash_trap_record(index + 1, stable)
+            _ -> crash_trap_next(index, stable, coordinate, self.parser.statements[index + 1])
+        }
+    }
+    machine crash_trap_next(index: i32, stable: i32, coordinate: i32, next_stmt: OmegaStatementSyntax) {
+        transition next_stmt.kind {
+            OmegaStatementKind::MatchOtherwise -> crash_trap_record(index + 1, stable)
+            OmegaStatementKind::MatchEnd -> crash_trap_record(index + 1, stable)
+            OmegaStatementKind::ArmJoin -> crash_trap_record(index + 1, stable)
+            OmegaStatementKind::ArmResult -> crash_trap_arm_result(index, stable, coordinate, next_stmt.item_index)
+            _ -> crash_trap_incomplete(coordinate)
+        }
+    }
+    machine crash_trap_arm_result(index: i32, stable: i32, coordinate: i32, expr: i32) {
+        transition expr < 0 {
+            true -> crash_trap_record(index + 2, stable)
+            _ -> crash_trap_incomplete(coordinate)
+        }
+    }
+    machine crash_trap_record(next_index: i32, stable: i32) {
+        self.state_effects[state] = self.state_effects[state] | 2;
+        transition true { true -> statement(next_index, stable) }
+    }
+    machine crash_trap_incomplete(coordinate: i32) {
+        self.record_incomplete(4, coordinate);
+        return 0;
     }
     machine unsupported() {
         self.record_incomplete(4, self.parser.transition_statements[self.parser.statements[first - 1].item_index].target.start);

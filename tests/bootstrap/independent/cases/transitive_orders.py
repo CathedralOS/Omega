@@ -44624,6 +44624,368 @@ public machine main() -> u8 { 42u8 }
     )
 
 
+
+def crash_trap_arm_bounded_prod_readonly_guard_and_sub_upper_pr195_cases():
+    """Live Alpha positive and exact-offset fail-closed negative cases for Batch 4:
+    1. Diverging `crash Trap;` in braced `transition` arms (top-level and nested).
+    2. Bounded `u64` product terms `a * b <= slice.length` + positive-sibling guard
+       on `term_contains_addends::Product`.
+    3. Read-only predicate conjunct preservation in `enter_branch_outcome`.
+    4. General non-constant subtrahend upper bound `x <=/< a - b => x <=/< a`.
+    """
+    crash_arm_ok = b"""
+data Pair {
+    start: u64;
+    end: u64;
+}
+
+machine clamp_pair(a: Pair, b: Pair) -> Pair
+    crashes? Trap
+{
+    transition a.start <= b.start && b.start <= a.end {
+        true -> Pair { start: a.start, end: b.start },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine nested_crash(limit: u64, pos: u64) -> u64
+    crashes? Trap
+{
+    transition pos <= limit {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            transition pos < limit {
+                false -> {
+                    crash Trap;
+                },
+                true -> limit - pos
+            }
+        }
+    }
+}
+
+public machine main() -> u8
+    crashes? Trap
+{
+    let p: Pair = clamp_pair(Pair { start: 10u64, end: 50u64 }, Pair { start: 30u64, end: 40u64 });
+    let d: u64 = nested_crash(p.end, 8u64);
+    match p.start == 10u64 && p.end == 30u64 && d == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    crash_arm_undeclared_bad = b"""
+machine missing_crashes(x: u64) -> u64 {
+    transition x > 0u64 {
+        true -> x,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let v: u64 = missing_crashes(1u64);
+    match v == 1u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    crash_arm_trailing_bad = b"""
+machine trailing_after_crash(x: u64) -> u64
+    crashes? Trap
+{
+    transition x > 0u64 {
+        true -> x,
+        false -> {
+            crash Trap;
+            let dead: u64 = 1u64;
+        }
+    }
+}
+
+public machine main() -> u8
+    crashes? Trap
+{
+    let v: u64 = trailing_after_crash(1u64);
+    match v == 1u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    bounded_prod_ok = b"""
+machine fill_cell(rows: @mutable [u64], base: u64, wc: u64, w: u64)
+    requires base <= rows.length && wc <= rows.length - base && w <= wc
+    terminates by wc - w
+{
+    transition w < wc {
+        true -> {
+            rows[base + w] = 21u64;
+            fill_cell(rows, base, wc, w + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_matrix(n: u64, wc: u64, rows: @mutable [u64], row_i: u64)
+    requires n <= 1000000u64 && wc >= 1u64 && wc <= 15626u64 && n * wc <= rows.length && row_i <= n
+    terminates by n - row_i
+{
+    transition row_i < n {
+        true -> {
+            let base: u64 = row_i * wc;
+            match base <= rows.length && wc <= rows.length - base {
+                true -> {
+                    fill_cell(rows, base, wc, 0u64);
+                },
+                _ -> {}
+            };
+            fill_matrix(n, wc, rows, row_i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine run_matrix(n: u64, wc: u64, rows: @mutable [u64])
+    requires n <= 1000000u64 && wc >= 1u64 && wc <= 15626u64 && n * wc <= rows.length
+{
+    fill_matrix(n, wc, rows, 0u64)
+}
+
+public machine main() -> u8 {
+    mutable rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    run_matrix(2u64, 2u64, @mutable rows[..]);
+    match rows[0u64] == 21u64 && rows[2u64] == 21u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    unbounded_prod_bad = b"""
+machine bad_prod(n: u64, wc: u64, rows: @[u64]) -> u64
+    requires n <= 1000000u64 && n * wc <= rows.length
+{
+    rows.length
+}
+
+public machine main() -> u8 {
+    let rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let _v: u64 = bad_prod(2u64, 2u64, @rows[..]);
+    42u8
+}
+"""
+
+    zero_factor_addend_bad = b"""
+machine bad_zero_factor(a: u32, b: u32, factor: u32, rows: @[u64]) -> u32
+    requires ((a + b) * factor) as u64 <= rows.length
+{
+    a + b
+}
+
+public machine main() -> u8 {
+    let rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let _v: u32 = bad_zero_factor(1u32, 2u32, 0u32, @rows[..]);
+    42u8
+}
+"""
+
+    readonly_guard_ok = b"""
+data PrepStack {
+    length: u64;
+    items: [u64; 4];
+}
+
+data PrepState {
+    ok: bool;
+}
+
+machine state_is_ok(st: @PrepState) -> bool {
+    st.ok
+}
+
+machine pop_all(
+    stack: @mutable PrepStack,
+    st: @mutable PrepState,
+    acc: u64,
+    fuel: u64
+) -> u64
+    requires acc <= 1000u64
+    terminates by fuel
+{
+    transition fuel == 0u64 || stack.length == 0u64 || !state_is_ok(st) {
+        true -> acc,
+        false -> {
+            let top: u64 = stack.length - 1u64;
+            stack.length = top;
+            let item: u64 = match top < 4u64 {
+                true -> match stack.items[top] <= 100u64 {
+                    true -> stack.items[top],
+                    _ -> 0u64
+                },
+                _ -> 0u64
+            };
+            let next_acc: u64 = match acc <= 900u64 {
+                true -> acc + item,
+                _ -> acc
+            };
+            pop_all(stack, st, next_acc, fuel - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable stack: PrepStack = PrepStack { length: 2u64, items: [20u64, 22u64, 0u64, 0u64] };
+    mutable st: PrepState = PrepState { ok: true };
+    let total: u64 = pop_all(@mutable stack, @mutable st, 0u64, 4u64);
+    match total == 42u64 && stack.length == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    mutating_guard_bad = b"""
+data PrepStack {
+    length: u64;
+}
+
+machine clear_and_check(stack: @mutable PrepStack) -> bool {
+    stack.length = 0u64;
+    true
+}
+
+machine bad_pop(stack: @mutable PrepStack, fuel: u64) -> u64 {
+    transition fuel == 0u64 || stack.length == 0u64 || !clear_and_check(stack) {
+        true -> 0u64,
+        false -> {
+            let top: u64 = stack.length - 1u64;
+            top
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable stack: PrepStack = PrepStack { length: 1u64 };
+    let _v: u64 = bad_pop(@mutable stack, 2u64);
+    42u8
+}
+"""
+
+    readonly_guard_mutated_after_bad = b"""
+data PrepStack {
+    length: u64;
+}
+
+data PrepState {
+    ok: bool;
+}
+
+machine state_is_ok(st: @PrepState) -> bool {
+    st.ok
+}
+
+machine bad_pop_after_write(stack: @mutable PrepStack, st: @mutable PrepState, fuel: u64) -> u64 {
+    transition fuel == 0u64 || stack.length == 0u64 || !state_is_ok(st) {
+        true -> 0u64,
+        false -> {
+            stack.length = 0u64;
+            let top: u64 = stack.length - 1u64;
+            top
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable stack: PrepStack = PrepStack { length: 1u64 };
+    mutable st: PrepState = PrepState { ok: true };
+    let _v: u64 = bad_pop_after_write(@mutable stack, @mutable st, 2u64);
+    42u8
+}
+"""
+
+    nonconst_sub_upper_ok = b"""
+data Span {
+    start: u64;
+    end: u64;
+}
+
+machine trailing_start(span: Span, byte_count: u64) -> u64 {
+    match span.start < span.end && byte_count < span.end - span.start {
+        true -> span.end - byte_count,
+        _ -> span.start
+    }
+}
+
+public machine main() -> u8 {
+    let v: u64 = trailing_start(Span { start: 10u64, end: 50u64 }, 8u64);
+    match v == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    nonconst_sub_strict_bad = b"""
+data Span {
+    start: u64;
+    end: u64;
+}
+
+machine require_lt(a: u64, b: u64) -> u64
+    requires a < b
+{
+    b - a
+}
+
+machine bad_strict(span: Span, byte_count: u64) -> u64 {
+    match span.start <= span.end && byte_count <= span.end - span.start {
+        true -> require_lt(byte_count, span.end),
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let _v: u64 = bad_strict(Span { start: 0u64, end: 10u64 }, 10u64);
+    42u8
+}
+"""
+
+    p1 = encode([("app", 0)], [], [(0, crash_arm_ok)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, bounded_prod_ok)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, readonly_guard_ok)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, nonconst_sub_upper_ok)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, crash_arm_undeclared_bad)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, crash_arm_trailing_bad)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, unbounded_prod_bad)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, zero_factor_addend_bad)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, mutating_guard_bad)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, readonly_guard_mutated_after_bad)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, nonconst_sub_strict_bad)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("transition-arm-crash-trap-pr195", p1, 42),
+            ("u64-bounded-product-slice-extent-pr195", p2, 42),
+            ("read-only-call-guard-mutable-field-pr195", p3, 42),
+            ("guard-nonconst-sub-upper-bound-pr195", p4, 42),
+        ],
+        [
+            ("transition-arm-crash-trap-undeclared-refused-pr195", n1, (2, n1r[0][1] + crash_arm_undeclared_bad.index(b"machine missing_crashes"))),
+            ("transition-arm-crash-trap-trailing-stmt-refused-pr195", n2, (2, n2r[0][1] + crash_arm_trailing_bad.index(b"crash Trap;"))),
+            ("u64-unbounded-product-slice-extent-refused-pr195", n3, (2, n3r[0][1] + unbounded_prod_bad.index(b"<= rows.length"))),
+            ("u32-product-addend-zero-factor-refused-pr195", n4, (2, n4r[0][1] + zero_factor_addend_bad.rindex(b"+ b"))),
+            ("mutating-call-guard-expires-mutable-field-refused-pr195", n5, (2, n5r[0][1] + mutating_guard_bad.index(b"- 1u64;"))),
+            ("read-only-call-guard-expires-after-write-refused-pr195", n6, (2, n6r[0][1] + readonly_guard_mutated_after_bad.index(b"- 1u64;"))),
+            ("guard-nonconst-sub-strict-when-equal-refused-pr195", n7, (2, n7r[0][1] + nonconst_sub_strict_bad.index(b"require_lt(byte_count"))),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -45218,6 +45580,9 @@ if __name__ == "__main__":
     ml_pr194_pos, ml_pr194_neg = mut_local_slice_shifted_sub_guard_sum_upper_and_dual_weighted_rank_pr194_cases()
     programs.extend(ml_pr194_pos)
     refusals.extend(ml_pr194_neg)
+    b4_pr195_pos, b4_pr195_neg = crash_trap_arm_bounded_prod_readonly_guard_and_sub_upper_pr195_cases()
+    programs.extend(b4_pr195_pos)
+    refusals.extend(b4_pr195_neg)
     run_cases(__doc__, programs, refusals)
 
 
