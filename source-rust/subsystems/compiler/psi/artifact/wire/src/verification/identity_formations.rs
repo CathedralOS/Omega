@@ -1,9 +1,7 @@
 // Validates carried `Id` formation catalogs at decode time (canonical shape only) and during source-bound receiving (kernel replay and exact judgment matching).
 
 use crate::{CodecError, decode_mathematical_proof_evidence};
-use mathematical_kernel::{
-    Budget, Signature, Term, verify_mathematical_proof_evidence, weak_head_normalize,
-};
+use mathematical_kernel::{Budget, Term, check_signature, weak_head_normalize};
 use terminal_psi::TerminalModule;
 
 /// Decode-time check: canonical proof evidence bytes and catalog structure only.
@@ -45,13 +43,14 @@ fn receive_catalog(
         ));
     }
     let signature = match kernel.as_deref_mut() {
-        Some(budget) => {
-            verify_mathematical_proof_evidence(&mut decoded.arena, &decoded.proof_evidence, budget)
-                .map_err(|error| fail(&format!("Id formation fails kernel checking: {error:?}")))?;
-            Some(Signature::from_declarations(
-                decoded.proof_evidence.signature.clone(),
-            ))
-        }
+        Some(budget) => Some(
+            check_signature(
+                &mut decoded.arena,
+                &decoded.proof_evidence.signature,
+                budget,
+            )
+            .map_err(|error| fail(&format!("Id formation fails kernel checking: {error:?}")))?,
+        ),
         None => None,
     };
     let mut previous = None;
@@ -328,5 +327,144 @@ mod tests {
                 if reason.starts_with("Id formation fails kernel checking")),
             "{refusal:?}"
         );
+    }
+
+    #[test]
+    fn source_bound_receiving_reduces_id_formation_through_inductive_recursor() {
+        let mut arena = TermArena::new();
+        let type0 = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+        let type_u0 = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
+        let two = arena.insert(Term::Two);
+        let zero = arena.insert(Term::TwoZero);
+        let v0 = arena.insert(Term::Variable(0));
+        let v2 = arena.insert(Term::Variable(2));
+
+        let unit = arena.insert(Term::Constant {
+            declaration: 0,
+            levels: Vec::new(),
+        });
+        let tt = arena.insert(Term::Constant {
+            declaration: 1,
+            levels: Vec::new(),
+        });
+        let rec_at_1 = arena.insert(Term::Constant {
+            declaration: 2,
+            levels: vec![Level::Constant(1)],
+        });
+        let motive_ty = arena.insert(Term::Pi {
+            domain: unit,
+            codomain: type_u0,
+        });
+        let p_tt = arena.insert(Term::Apply {
+            function: v0,
+            argument: tt,
+        });
+        let p_x = arena.insert(Term::Apply {
+            function: v2,
+            argument: v0,
+        });
+        let major_pi = arena.insert(Term::Pi {
+            domain: unit,
+            codomain: p_x,
+        });
+        let inner_pi = arena.insert(Term::Pi {
+            domain: p_tt,
+            codomain: major_pi,
+        });
+        let rec_ty = arena.insert(Term::Pi {
+            domain: motive_ty,
+            codomain: inner_pi,
+        });
+        let id_term = arena.insert(Term::Id {
+            ty: two,
+            left: zero,
+            right: zero,
+        });
+        let const_type0 = arena.insert(Term::Lambda {
+            domain: unit,
+            body: type0,
+        });
+        let rec_motive = arena.insert(Term::Apply {
+            function: rec_at_1,
+            argument: const_type0,
+        });
+        let rec_minor = arena.insert(Term::Apply {
+            function: rec_motive,
+            argument: id_term,
+        });
+        let iota_body = arena.insert(Term::Apply {
+            function: rec_minor,
+            argument: tt,
+        });
+        let prefix = vec![
+            Declaration::inductive(0, 0, 1, type0),
+            Declaration::constructor(0, 0, 0, unit),
+            Declaration::recursor(1, 0, rec_ty),
+        ];
+        let mut full_signature = prefix.clone();
+        full_signature.push(Declaration::definition(0, type0, iota_body));
+
+        let proof_evidence = encode_mathematical_proof_evidence(
+            &arena,
+            &MathematicalProofEvidence {
+                signature: full_signature,
+                level_arity: 0,
+                context: Vec::new(),
+                term: zero,
+                expected: two,
+            },
+        )
+        .unwrap();
+        let shared_signature = encode_mathematical_proof_evidence(
+            &arena,
+            &MathematicalProofEvidence {
+                signature: prefix,
+                level_arity: 0,
+                context: Vec::new(),
+                term: zero,
+                expected: two,
+            },
+        )
+        .unwrap();
+        let judgment = encode_mathematical_proof_evidence(
+            &arena,
+            &MathematicalProofEvidence {
+                signature: Vec::new(),
+                level_arity: 0,
+                context: Vec::new(),
+                term: iota_body,
+                expected: type0,
+            },
+        )
+        .unwrap();
+
+        let mut names = TerminalIdentityTableBuilder::default();
+        let source_owner = names.intern("sample::Owner");
+        let source_carrier = names.intern("sample::Carrier");
+        let mut module = TerminalModule::declarations();
+        module.identities = names.build();
+        module.types.identity_formations = TerminalIdentityFormations {
+            rows: vec![TerminalIdentityFormation {
+                source_owner,
+                source_carrier,
+                subject_carriers: Vec::new(),
+                subject_origins: Vec::new(),
+                declaration: 3,
+            }],
+            proof_evidence,
+        };
+        let expected = ExpectedIdentityFormations {
+            signature: shared_signature,
+            rows: vec![ExpectedIdentityFormation {
+                source_owner: "sample::Owner".to_owned(),
+                source_carrier: "sample::Carrier".to_owned(),
+                subject_carriers: Vec::new(),
+                subject_origins: Vec::new(),
+                judgment,
+            }],
+        };
+        let decoded = decode_module(&encode_module(&module).unwrap()).unwrap();
+        verify_identity_formations(&decoded, &expected, &mut Budget::default())
+            .expect("checked signature must preserve recursor iota reduction to Term::Id");
     }
 }

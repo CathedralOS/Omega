@@ -864,20 +864,28 @@ pub(crate) mod proof_term_wire {
                 let mixed = tag == PROOF_TERM_MIXED_MATHEMATICAL_APPLICATION;
                 let count = bounded_count(reader, if mixed { 5 } else { 4 })?;
                 let mut arguments = Vec::with_capacity(count);
+                let mut has_scalar = false;
                 for _ in 0..count {
                     let kind = if mixed { reader.u8()? } else { 0 };
                     arguments.push(match kind {
                         0 => MathematicalArgument::Formal {
                             position: reader.u32()?,
                         },
-                        1 => MathematicalArgument::Scalar {
-                            type_identity: reader.string("mathematical scalar source carrier")?,
-                            term: ScalarTermField::read(reader)?,
-                        },
+                        1 => {
+                            has_scalar = true;
+                            MathematicalArgument::Scalar {
+                                type_identity: reader
+                                    .string("mathematical scalar source carrier")?,
+                                term: ScalarTermField::read(reader)?,
+                            }
+                        }
                         tag => {
                             return Err(CodecError::InvalidTag("mathematical argument kind", tag));
                         }
                     });
+                }
+                if mixed && !has_scalar {
+                    return Err(CodecError::NonCanonicalEncoding);
                 }
                 ProofTerm::MathematicalApplication {
                     type_identity,
@@ -1006,12 +1014,11 @@ pub(crate) mod proof_term_wire {
             let mut alternative = erased_bytes.clone();
             alternative[8] = PROOF_TERM_MIXED_MATHEMATICAL_APPLICATION;
             alternative.insert(argument_offset, 0);
-            let decoded = decode_proof_terms(&mut Reader::new(&alternative)).unwrap();
-            let mut writer = Writer::default();
-            encode_proof_terms(&mut writer, &decoded).unwrap();
-            let canonical = writer.finish();
-            assert_eq!(canonical, erased_bytes);
-            assert_ne!(canonical, alternative);
+            assert_eq!(
+                decode_proof_terms(&mut Reader::new(&alternative)),
+                Err(CodecError::NonCanonicalEncoding),
+                "mixed application tag without any scalar argument is non-canonical"
+            );
             let mut count_overflow = encoded.clone();
             count_overflow[argument_offset - 4..argument_offset]
                 .copy_from_slice(&u32::MAX.to_le_bytes());
