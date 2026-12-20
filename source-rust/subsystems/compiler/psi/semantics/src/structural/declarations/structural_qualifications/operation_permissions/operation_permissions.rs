@@ -1844,15 +1844,15 @@ impl<'a> Permissions<'_, 'a> {
         Ok(())
     }
 
-    // A selected, synchronous provider is checked independently. It can
-    // borrow a whole value without receiving a view into another backing.
-    // Keep descriptor arguments on the public effect path: their access
-    // also depends on the storage behind the view. The caller must still
-    // prove every actual ungoverned, without delegated boundary authority.
-    fn selected_value_call(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
+    // The selected implementations are checked independently. Admit whole
+    // values and mutable element views for the caller-side proof below. A
+    // view still needs one traceable loan of inline data. Raw byte views
+    // and nested loans stay on the public effect path.
+    fn selected_operand_call(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
         let Some(header) = self.module.boundary_machine(boundary) else {
             return false;
         };
+        let types = self.analysis.type_index();
         if header.service_reach_is_installation_bound
             || !header.published_synchronous_entries.is_empty()
             || header.declaration.as_ref().is_none_or(|declaration| {
@@ -1863,13 +1863,19 @@ impl<'a> Permissions<'_, 'a> {
                 terminal_psi::BoundaryMachineResult::Structural(_)
             )
             || !header.structural_parameters.iter().all(|formal| {
-                formal.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
-                    && crate::borrowed_result_leaves(
-                        self.analysis.type_index(),
-                        formal.structural_type,
-                        formal.multiplicity,
-                        0,
-                    )
+                if formal.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted {
+                    return false;
+                }
+                if formal.access == terminal_psi::StructuralAccess::MutableBorrow
+                    && types.find(formal.structural_type).is_some_and(|ty| {
+                        matches!(ty.shape, StructuralTypeShape::ElementView { .. })
+                    })
+                {
+                    // ungoverned_boundary_call checks the element type and
+                    // follows the slice to all of its possible backings.
+                    return true;
+                }
+                crate::borrowed_result_leaves(types, formal.structural_type, formal.multiplicity, 0)
                     .is_ok_and(|leaves| leaves.is_empty())
             })
         {
@@ -1932,12 +1938,12 @@ impl<'a> Permissions<'_, 'a> {
                             .any(|service| !self.module.is_core_operand_bounded_service(service))
                     })
             {
-                // A direct native call or a selected provider over whole
-                // values can still have entirely unrestricted operands.
+                // A direct native call or a selected provider can still
+                // have entirely unrestricted operands.
                 // Prove this from the caller's actual storage, independently
                 // of any authority the implementation holds.
                 if !(self.direct_calling_signature(*boundary)
-                    || self.selected_value_call(*boundary))
+                    || self.selected_operand_call(*boundary))
                     || !self.ungoverned_boundary_call(
                         machine,
                         *position,
@@ -2173,6 +2179,15 @@ impl<'a> Permissions<'_, 'a> {
                 )
             {
                 if !self.query_is_ungoverned(machine, position, &elements, true)? {
+                    if !allow_boundary_authority {
+                        self.memory_query(
+                            machine,
+                            position,
+                            AccessOperation::CompoundMutation,
+                            elements,
+                            None,
+                        )?;
+                    }
                     return Ok(false);
                 }
                 continue;
