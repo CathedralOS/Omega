@@ -1,0 +1,6 @@
+machine accept(high: u64, low: u64) -> u8 requires high - low <= 4 { 42 }
+machine chain(high: u64, middle: u64, low: u64) -> u8
+requires high >= low, high - middle <= 3, middle - low <= 2 {
+    accept(high, low)
+}
+machine main() -> u8 { chain(15, 12, 10) }

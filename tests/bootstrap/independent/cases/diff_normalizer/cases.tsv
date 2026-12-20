@@ -1,9 +1,23 @@
 weighted	exit	42
-off-by-one	refuse	2
-overflow	refuse	2
-sign-mismatch	refuse	2
+off-by-one	refuse	2	0	accept(first, last)
+overflow	refuse	2	0	+ 1
+sign-mismatch	refuse	2	0	accept(first)
 difference	exit	42
-difference-short	refuse	2
+difference-short	refuse	2	0	accept(high - low)
 signed	exit	42
-signed-short	refuse	2
-disjunction	refuse	2
+signed-short	refuse	2	0	accept(first)
+disjunction	refuse	2	0	accept(first, last)
+offset-goal	exit	42
+loop	exit	42
+entry-difference	exit	42
+entry-short	refuse	2	0	accept(high, low)
+underflow	refuse	2	0	accept(high, low)
+loop-short	refuse	2	0	accept(first, last)
+offset-short	refuse	2	0	accept(first, last)
+signed-overflow	refuse	2	0	+ 3
+mixed-carrier	refuse	2	0	accept(first, last)
+nested	exit	42
+nested-short	refuse	2	0	accept(first, last)
+nested-expression	exit	42
+stale	refuse	2	0	accept(first, last)
+false-disjunction	exit	42

@@ -1633,7 +1633,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> literal_set_call(index, bound, argument, lit_first, lit_count)
             OmegaEntryBoundKind::SignedRange{has_min, has_max} -> proved_order(index, (self.prove_signed_range(source,
                 state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth) == 1) ||
-                (self.difference_range(state_index, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth) == 1))
+                (self.difference_range(state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth) == 1))
             OmegaEntryBoundKind::SignedNotEqual -> proved_order(index, self.signed_not_equal_literal(
                 state_index, before, argument, bound.minimum, guard, truth))
             OmegaEntryBoundKind::WideSignedBound{is_upper} -> wide_signed_call(index, bound, argument, is_upper)
@@ -2176,8 +2176,9 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine difference_const_args(index: i32, bound: OmegaEntryBound, a: i32, b: i32) {
         transition (stable_only == 0) || (self.stable_bound_argument(state_index, b) == 1) {
-            true -> proved_order(index, self.prove_difference_const(source, state_index, before,
-                a, b, bound.maximum, bound.ceiling_high, guard, truth))
+            true -> proved_order(index,
+                (self.prove_difference_const(source, state_index, before, a, b, bound.maximum, bound.ceiling_high, guard, truth) == 1) ||
+                (self.difference_unsigned_limit(state_index, before, a, b, bound.maximum, bound.ceiling_high, guard, truth) == 1))
             _ -> unsupported()
         }
     }
@@ -2440,7 +2441,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition offset {
             0 -> proved_order(index,
                 (self.prove_call_scalar_order(source, state_index, before, left, right, guard, truth, strict, 4) == 1) ||
-                (self.prove_difference(state_index, left, right, 0 - strict, guard, truth) == 1))
+                (self.prove_difference(state_index, before, left, right, 0 - strict, guard, truth) == 1))
             8 -> proved_order(index, self.prove_call_slice_index(source, state_index, before, left, right, guard, truth, strict, 4))
             _ -> unsupported()
         }
@@ -2463,7 +2464,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine scalar(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition (self.prove_call_scalar_bound(source, state_index, before, argument, bound.minimum, bound.maximum, guard, truth) == 1) ||
-            (self.difference_range(state_index, argument, bound.minimum > 0, bound.minimum, bound.maximum >= 0, bound.maximum, guard, truth) == 1) {
+            (self.difference_range(state_index, before, argument, bound.minimum > 0, bound.minimum, bound.maximum >= 0, bound.maximum, guard, truth) == 1) {
             1 -> requirement(index + 1)
             _ -> unsupported()
         }
@@ -5531,7 +5532,8 @@ machine OmegaScalarCompiler::prove_offset_order(
         let rlit: i32 = self.interval_literal(right_arg);
         transition ((llit >= 0) && (llit <= shift)) ||
             ((llit >= 0) && (rlit >= 0) && (rlit <= 2147483647 - shift) && (llit <= rlit + shift)) ||
-            (self.prove_actual_scalar_order(source, state_index, before, left_arg, right_arg, guard, truth, 0) == 1) {
+            (self.prove_actual_scalar_order(source, state_index, before, left_arg, right_arg, guard, truth, 0) == 1) ||
+            (self.prove_difference(state_index, before, left_arg, right_arg, shift, guard, truth) == 1) {
             true -> 1
             _ -> inherited(self.ordered_scalar_cell(source, state_index, before, self.immutable_value_source(left_arg), 1, 1),
                 self.ordered_scalar_cell(source, state_index, before, right_arg, 1, 1))

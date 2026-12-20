@@ -229,10 +229,32 @@ machine OmegaScalarCompiler::difference_guard(
 }
 
 machine OmegaScalarCompiler::difference_entry(@mutable self, state: i32, row: OmegaEntryBound) -> i32 {
-    transition (row.field < 0) && (row.offset == 0) &&
+    transition (row.field < 0) &&
         (self.immutable_integer_cell(state, row.root, self.difference.carrier) == 1) {
-        true -> bound()
+        true -> projection()
         _ -> 1
+    }
+    // DifferenceOrder uses offset 1 to distinguish a constant limit from
+    // a third operand. Strict integer limits were decremented at decoding.
+    machine projection() {
+        transition row.offset {
+            0 -> bound()
+            1 -> constant_limit()
+            _ -> skip()
+        }
+    }
+    machine constant_limit() {
+        transition row.kind {
+            OmegaEntryBoundKind::DifferenceOrder{strength} -> difference(strength)
+            _ -> skip()
+        }
+    }
+    machine difference(strength: i32) {
+        transition (strength == 0) && (row.minimum == -1) && (row.ceiling_high == 0) &&
+            (row.maximum >= 0) && (omega_difference_fits(row.maximum) == 1) {
+            true -> pair(row.maximum, 0)
+            _ -> skip()
+        }
     }
     machine bound() {
         transition row.kind {
@@ -314,7 +336,7 @@ machine OmegaScalarCompiler::difference_path(@mutable self, start: i32, end: i32
 // must be re-established at every incoming call, including back edges.
 // Read the operand stack only for its owning guard, as in guard_implies.
 machine OmegaScalarCompiler::prove_difference(
-    @mutable self, state: i32, left: i32, right: i32, cap: i32, guard: i32, truth: i32
+    @mutable self, state: i32, before: i32, left: i32, right: i32, cap: i32, guard: i32, truth: i32
 ) -> i32 {
     transition left >= 0 {
         true -> carrier(self.cell_types[98304 + left])
@@ -331,7 +353,8 @@ machine OmegaScalarCompiler::prove_difference(
         }
     }
     machine goal(upper: i32, lower: i32, limit: i32) {
-        transition (self.collect_differences(state, guard, truth) == 1) {
+        transition (self.collect_differences(state, guard, truth) == 1) &&
+            (self.difference_statement_guards(state, before) == 1) {
             true -> self.difference_path(self.difference_node(lower), self.difference_node(upper), limit)
             _ -> 0
         }
@@ -376,11 +399,50 @@ machine OmegaScalarCompiler::collect_differences(@mutable self, state: i32, guar
 }
 
 machine OmegaScalarCompiler::difference_range(
-    @mutable self, state: i32, expression: i32, has_min: i32, minimum: i32,
+    @mutable self, state: i32, before: i32, expression: i32, has_min: i32, minimum: i32,
     has_max: i32, maximum: i32, guard: i32, truth: i32
 ) -> i32 {
     return ((has_min == 1) || (has_max == 1)) &&
         ((has_min == 0) || ((omega_difference_fits(minimum) == 1) &&
-            (self.prove_difference(state, -1, expression, 0 - minimum, guard, truth) == 1))) &&
-        ((has_max == 0) || (self.prove_difference(state, expression, -1, maximum, guard, truth) == 1));
+            (self.prove_difference(state, before, -1, expression, 0 - minimum, guard, truth) == 1))) &&
+        ((has_max == 0) || (self.prove_difference(state, before, expression, -1, maximum, guard, truth) == 1));
+}
+
+// A mathematical upper bound alone cannot justify unsigned subtraction.
+// Establish the lower endpoint independently, even for a negative path.
+machine OmegaScalarCompiler::difference_unsigned_limit(
+    @mutable self, state: i32, before: i32, left: i32, right: i32, low: i32, high: i32, guard: i32, truth: i32
+) -> i32 {
+    return (high == 0) && (low >= 0) && (omega_difference_fits(low) == 1) &&
+        (omega_unsigned_width(self.cell_types[98304 + left]) > 0) &&
+        (self.prove_difference(state, before, right, left, 0, guard, truth) == 1) &&
+        (self.prove_difference(state, before, left, right, low, guard, truth) == 1);
+}
+
+// Statement matches retain enclosing edges separately from expression
+// operands. Their sign selects the branch. Only immutable leaves survive
+// difference_term, even across intervening statements and calls.
+machine OmegaScalarCompiler::difference_statement_guards(
+    @mutable self, state: i32, before: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (before >= 0) && (before < body.statement_count) {
+        true -> visit(self.enclosing_match_edges[body.first_statement + before])
+        _ -> 1
+    }
+    machine visit(edge: i32) {
+        transition edge > 0 {
+            true -> inspect(edge - 1, 1)
+            _ -> fallback(edge)
+        }
+    }
+    machine fallback(edge: i32) {
+        transition edge < 0 { true -> inspect(-1 - edge, 0) _ -> 1 }
+    }
+    machine inspect(test: i32, truth: i32) {
+        transition self.difference_guard(state, self.parser.statements[test].item_index, truth, 32) {
+            1 -> visit(self.enclosing_match_edges[test])
+            _ -> 0
+        }
+    }
 }
