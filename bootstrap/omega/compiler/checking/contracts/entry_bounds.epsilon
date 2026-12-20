@@ -1034,6 +1034,30 @@ machine OmegaScalarCompiler::decode_entry_predicate(
             (self.place_types[left_expr] == self.parameter_types[rroot]) && (omega_unsigned_width(self.place_types[left_expr]) > 0) {
             true -> retain_order_field(lroot, self.place_offsets[left_expr], self.place_fields[left_expr],
                 rroot, 0, -1, kind)
+            _ -> signed_scalar_order_check(left_expr, right, kind, lroot, rroot)
+        }
+    }
+    machine signed_scalar_order_check(left_expr: i32, right: i32, kind: OmegaEntryBoundKind, lroot: i32, rroot: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let end_slot: i32 = first + self.state_parameter_count(state_index);
+        transition (self.place_fields[left_expr] < 0) && (self.place_fields[right] < 0) &&
+            (self.place_offsets[left_expr] == 0) && (self.place_offsets[right] == 0) &&
+            (self.place_indirect[left_expr] == 0) && (self.place_indirect[right] == 0) &&
+            (lroot >= first) && (lroot < end_slot) && (rroot >= first) && (rroot < end_slot) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(lroot)].is_mutable == 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(rroot)].is_mutable == 0) &&
+            (self.parameter_types[lroot] == self.parameter_types[rroot]) &&
+            (omega_signed_width(self.parameter_types[lroot]) > 0) &&
+            (omega_signed_width(self.parameter_types[lroot]) <= 64) {
+            true -> signed_scalar_order_kind(lroot, rroot, kind)
+            _ -> unsupported()
+        }
+    }
+    machine signed_scalar_order_kind(lroot: i32, rroot: i32, kind: OmegaEntryBoundKind) {
+        transition kind {
+            OmegaEntryBoundKind::InclusiveOrder -> retain_order(lroot, 0, rroot, 0, -1, OmegaEntryBoundKind::SignedOrder(0))
+            OmegaEntryBoundKind::StrictOrder -> retain_order(lroot, 0, rroot, 0, -1, OmegaEntryBoundKind::SignedOrder(1))
+            OmegaEntryBoundKind::EqualOrder -> retain_order(lroot, 0, rroot, 0, -1, OmegaEntryBoundKind::SignedOrder(2))
             _ -> unsupported()
         }
     }
@@ -1714,6 +1738,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::SignedNotEqual -> proved_order(index, self.signed_not_equal_literal(
                 state_index, before, argument, bound.minimum, guard, truth))
             OmegaEntryBoundKind::WideSignedBound{is_upper} -> wide_signed_call(index, bound, argument, is_upper)
+            OmegaEntryBoundKind::SignedOrder{strict_mode} -> signed_pair(index, bound, argument, strict_mode)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
             OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)
             OmegaEntryBoundKind::SliceExtent{term, relation, width} -> proved_order(index, self.prove_call_slice_term(source, state_index, before,
@@ -1756,6 +1781,15 @@ machine OmegaScalarCompiler::prove_call_bounds(
                 bound.maximum, bound.ceiling_high, -1, 2147483647, guard, truth, 8))
             _ -> proved_order(index, self.prove_signed_i64_window(source, state_index, before, argument,
                 0, -2147483648, bound.maximum, bound.ceiling_high, guard, truth, 8))
+        }
+    }
+    machine signed_pair(index: i32, bound: OmegaEntryBound, argument: i32, strict_mode: i32) {
+        let offset: i32 = bound.right - self.state_first_parameter(target);
+        transition (offset >= 0) && (offset < count) &&
+            ((stable_only == 0) || (self.stable_bound_argument(state_index, self.parser.call_arguments[first_argument + offset]) == 1)) {
+            true -> proved_order(index, self.prove_signed_scalar_order(source, state_index, before,
+                argument, self.parser.call_arguments[first_argument + offset], guard, truth, strict_mode))
+            _ -> unsupported()
         }
     }
     machine conditional_order(index: i32, bound: OmegaEntryBound, argument: i32,
@@ -11199,4 +11233,226 @@ machine OmegaScalarCompiler::prove_call_sum_upper(
                 (self.prove_call_scalar_order(source, state_index, before, brow.right, a_arg, guard, truth, req_strict, 4) == 1));
     }
 }
+
+// Prove a same-type signed scalar parameter order (`need_mode`: 0 = <=, 1 = <, 2 = ==)
+// from reflexivity, checked signed literals, active/enclosing signed comparisons, or
+// preserved caller SignedOrder entry bounds.
+machine OmegaScalarCompiler::prove_signed_scalar_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    left: i32, right: i32, guard: i32, truth: i32, need_mode: i32
+) -> i32 {
+    let lsrc: i32 = self.immutable_value_source(left);
+    let rsrc: i32 = self.immutable_value_source(right);
+    let ltype: i32 = self.cell_types[98304 + lsrc];
+    let rtype: i32 = self.cell_types[98304 + rsrc];
+    transition (ltype == rtype) && (omega_signed_width(ltype) > 0) && (omega_signed_width(ltype) <= 64) {
+        true -> check_reflexive(lsrc, rsrc, ltype)
+        _ -> 0
+    }
+    machine check_reflexive(lsrc: i32, rsrc: i32, ltype: i32) {
+        transition (need_mode != 1) && (self.pure_value(left) == 1) && (self.pure_value(right) == 1) &&
+            (self.same_scalar_place(lsrc, rsrc) == 1) {
+            true -> 1
+            _ -> check_const_left(lsrc, rsrc)
+        }
+    }
+    machine check_const_left(lsrc: i32, rsrc: i32) {
+        transition self.value_kinds[lsrc] {
+            OmegaCheckedValueKind::Literal -> check_const_right(lsrc, rsrc, self.value_payloads[lsrc], -(self.value_payloads[lsrc] < 0))
+            OmegaCheckedValueKind::NegativeI32Literal -> check_const_right(lsrc, rsrc, self.value_payloads[lsrc], -1)
+            OmegaCheckedValueKind::WideLiteral -> check_const_right(lsrc, rsrc, self.value_payloads[lsrc], self.wide_literal_highs[lsrc])
+            _ -> check_guard(lsrc, rsrc)
+        }
+    }
+    machine check_const_right(lsrc: i32, rsrc: i32, llow: i32, lhigh: i32) {
+        transition self.value_kinds[rsrc] {
+            OmegaCheckedValueKind::Literal -> compare_consts(llow, lhigh, self.value_payloads[rsrc], -(self.value_payloads[rsrc] < 0))
+            OmegaCheckedValueKind::NegativeI32Literal -> compare_consts(llow, lhigh, self.value_payloads[rsrc], -1)
+            OmegaCheckedValueKind::WideLiteral -> compare_consts(llow, lhigh, self.value_payloads[rsrc], self.wide_literal_highs[rsrc])
+            _ -> check_guard(lsrc, rsrc)
+        }
+    }
+    machine compare_consts(llow: i32, lhigh: i32, rlow: i32, rhigh: i32) {
+        let eq: i32 = (lhigh == rhigh) && (llow == rlow);
+        let lt: i32 = (lhigh < rhigh) ||
+            ((lhigh == rhigh) && (llow != rlow) && (omega_word_at_most(llow, 0, rlow, 0) == 1));
+        transition need_mode {
+            0 -> lt || eq
+            1 -> lt
+            2 -> eq
+            _ -> 0
+        }
+    }
+    machine check_guard(lsrc: i32, rsrc: i32) {
+        transition (guard >= 0) &&
+            (self.check_signed_order_cond(lsrc, rsrc, need_mode, guard, truth, 0) == 1) {
+            true -> 1
+            _ -> check_value_guard(lsrc, rsrc)
+        }
+    }
+    machine check_value_guard(lsrc: i32, rsrc: i32) {
+        transition (self.value_guard.condition >= 0) &&
+            (self.check_signed_order_cond(lsrc, rsrc, need_mode, self.value_guard.condition, self.value_guard.truth, 0) == 1) {
+            true -> 1
+            _ -> check_operand_facts(lsrc, rsrc, self.first_operand_fact)
+        }
+    }
+    machine check_operand_facts(lsrc: i32, rsrc: i32, cursor: i32) {
+        transition cursor < self.operand_fact_count {
+            true -> check_operand_one(lsrc, rsrc, cursor, self.operand_facts[cursor])
+            _ -> check_enclosing(lsrc, rsrc)
+        }
+    }
+    machine check_operand_one(lsrc: i32, rsrc: i32, cursor: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) &&
+            (self.check_signed_order_cond(lsrc, rsrc, need_mode, fact.condition, fact.truth, 0) == 1) {
+            true -> 1
+            _ -> check_operand_facts(lsrc, rsrc, cursor + 1)
+        }
+    }
+    machine check_enclosing(lsrc: i32, rsrc: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> walk_edge(lsrc, rsrc, self.enclosing_match_edges[body.first_statement + before])
+            _ -> check_entry_left(lsrc, rsrc)
+        }
+    }
+    machine walk_edge(lsrc: i32, rsrc: i32, edge: i32) {
+        transition edge > 0 {
+            true -> inspect_edge(lsrc, rsrc, edge - 1, 1)
+            _ -> walk_neg_edge(lsrc, rsrc, edge)
+        }
+    }
+    machine walk_neg_edge(lsrc: i32, rsrc: i32, edge: i32) {
+        transition edge < 0 {
+            true -> inspect_edge(lsrc, rsrc, -1 - edge, 0)
+            _ -> check_entry_left(lsrc, rsrc)
+        }
+    }
+    machine inspect_edge(lsrc: i32, rsrc: i32, test: i32, etruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (self.stable_predicate(state_index, cond) == 1) &&
+            (self.check_signed_order_cond(lsrc, rsrc, need_mode, cond, etruth, 0) == 1) {
+            true -> 1
+            _ -> walk_edge(lsrc, rsrc, self.enclosing_match_edges[test])
+        }
+    }
+    machine check_entry_left(lsrc: i32, rsrc: i32) {
+        transition self.value_kinds[lsrc] {
+            OmegaCheckedValueKind::Place -> check_entry_right(lsrc, rsrc)
+            _ -> 0
+        }
+    }
+    machine check_entry_right(lsrc: i32, rsrc: i32) {
+        transition self.value_kinds[rsrc] {
+            OmegaCheckedValueKind::Place -> check_entry_params(lsrc, rsrc, self.place_roots[lsrc], self.place_roots[rsrc])
+            _ -> 0
+        }
+    }
+    machine check_entry_params(lsrc: i32, rsrc: i32, lroot: i32, rroot: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let end_slot: i32 = first + self.state_parameter_count(state_index);
+        transition (self.place_indirect[lsrc] == 0) && (self.place_indirect[rsrc] == 0) &&
+            (self.place_offsets[lsrc] == 0) && (self.place_offsets[rsrc] == 0) &&
+            (self.place_fields[lsrc] < 0) && (self.place_fields[rsrc] < 0) &&
+            (lroot >= first) && (lroot < end_slot) && (rroot >= first) && (rroot < end_slot) &&
+            (self.preserve_entry_place(state_index, before, lroot, 0) == 1) &&
+            (self.preserve_entry_place(state_index, before, rroot, 0) == 1) {
+            true -> scan_entry(0, lroot, rroot)
+            _ -> 0
+        }
+    }
+    machine scan_entry(idx: i32, lroot: i32, rroot: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> inspect_entry(idx, lroot, rroot, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> 0
+        }
+    }
+    machine inspect_entry(idx: i32, lroot: i32, rroot: i32, eb: OmegaEntryBound) {
+        transition eb.kind {
+            OmegaEntryBoundKind::SignedOrder{strict_mode} -> match_entry(idx, lroot, rroot, eb, strict_mode)
+            _ -> scan_entry(idx + 1, lroot, rroot)
+        }
+    }
+    machine match_entry(idx: i32, lroot: i32, rroot: i32, eb: OmegaEntryBound, eb_mode: i32) {
+        let fwd: i32 = (eb.root == lroot) && (eb.right == rroot) && (eb.offset == 0) && (eb.right_offset == 0) &&
+            ((need_mode == 0) || ((need_mode == 1) && (eb_mode == 1)) || ((need_mode == 2) && (eb_mode == 2)));
+        let rev_eq: i32 = (eb_mode == 2) && (need_mode != 1) &&
+            (eb.root == rroot) && (eb.right == lroot) && (eb.offset == 0) && (eb.right_offset == 0);
+        transition (fwd == 1) || (rev_eq == 1) {
+            true -> 1
+            _ -> scan_entry(idx + 1, lroot, rroot)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_signed_order_cond(
+    @mutable self, left: i32, right: i32, need_mode: i32, cond: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth < 16) {
+        true -> cond_kind(self.value_kinds[cond])
+        _ -> 0
+    }
+    machine cond_kind(vk: OmegaCheckedValueKind) {
+        transition vk {
+            OmegaCheckedValueKind::LogicalNot -> self.check_signed_order_cond(
+                left, right, need_mode, self.value_payloads[cond], 1 - truth, depth + 1)
+            OmegaCheckedValueKind::BooleanBinary -> cond_logic(self.parser.binary_expressions[self.value_payloads[cond]])
+            OmegaCheckedValueKind::SignedComparison -> cond_cmp(self.parser.binary_expressions[self.value_payloads[cond]])
+            _ -> 0
+        }
+    }
+    machine cond_logic(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And -> cond_logic_truth(brow, 1)
+            OmegaBinaryOperatorKind::Or -> cond_logic_truth(brow, 0)
+            _ -> 0
+        }
+    }
+    machine cond_logic_truth(brow: OmegaBinaryExpressionSyntax, wanted: i32) {
+        transition truth == wanted {
+            true -> (self.check_signed_order_cond(left, right, need_mode, brow.left, truth, depth + 1) == 1) ||
+                (self.check_signed_order_cond(left, right, need_mode, brow.right, truth, depth + 1) == 1)
+            _ -> 0
+        }
+    }
+    machine cond_cmp(brow: OmegaBinaryExpressionSyntax) {
+        let bl: i32 = self.immutable_value_source(brow.left);
+        let br: i32 = self.immutable_value_source(brow.right);
+        transition (self.same_scalar_place(left, bl) == 1) && (self.same_scalar_place(right, br) == 1) {
+            true -> check_op(brow.operator, 0)
+            _ -> check_flipped(brow.operator, bl, br)
+        }
+    }
+    machine check_flipped(op: OmegaBinaryOperatorKind, bl: i32, br: i32) {
+        transition (self.same_scalar_place(left, br) == 1) && (self.same_scalar_place(right, bl) == 1) {
+            true -> check_op(op, 1)
+            _ -> 0
+        }
+    }
+    machine check_op(op: OmegaBinaryOperatorKind, flipped: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::Less -> dir_lt(flipped)
+            OmegaBinaryOperatorKind::LessEqual -> dir_le(flipped)
+            OmegaBinaryOperatorKind::Greater -> dir_lt(1 - flipped)
+            OmegaBinaryOperatorKind::GreaterEqual -> dir_le(1 - flipped)
+            OmegaBinaryOperatorKind::Equal -> (truth == 1) && (need_mode != 1)
+            OmegaBinaryOperatorKind::NotEqual -> (truth == 0) && (need_mode != 1)
+            _ -> 0
+        }
+    }
+    machine dir_lt(flipped: i32) {
+        transition flipped {
+            0 -> (truth == 1) && (need_mode != 2)
+            _ -> (truth == 0) && (need_mode == 0)
+        }
+    }
+    machine dir_le(flipped: i32) {
+        transition flipped {
+            0 -> (truth == 1) && (need_mode == 0)
+            _ -> (truth == 0) && (need_mode != 2)
+        }
+    }
+}
+
 

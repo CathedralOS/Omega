@@ -1,0 +1,19 @@
+machine clamp_i128_to_i64(v: i128, lo: i64, hi: i64) -> i64
+    requires lo <= hi {
+    match v < (lo as i128) {
+        true -> lo,
+        _ ->
+            match v > (hi as i128) {
+                true -> hi,
+                _ -> v as i64
+            }
+    }
+}
+
+machine caller(lo: i64, hi: i64) -> i64 {
+    clamp_i128_to_i64(0i128, lo, hi)
+}
+
+public machine main() -> u8 {
+    match caller(1i64, 2i64) == 1i64 { true -> 42u8, false -> 1u8 }
+}

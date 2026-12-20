@@ -344,7 +344,6 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         let outer: OmegaBranchFact = self.value_guard;
         let outer_first: i32 = self.first_operand_fact;
         let outer_count: i32 = self.operand_fact_count;
-        self.expire_volatile_facts(state);
         let covered: i32 = self.check_predicate_arms(source, owner, state, first_off, run_end, outer_count);
         self.restore_branch_scope(outer, outer_first, outer_count);
         transition covered {

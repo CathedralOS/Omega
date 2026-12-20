@@ -1,0 +1,50 @@
+data Progress [copy] {
+    valid: bool;
+    word_count: u64;
+}
+
+data Word [copy] {
+    index: u32;
+    closed: u64;
+}
+
+machine find_word(words: @[Word], count: u64, target: u32, cur: u64) -> u64
+    requires cur <= count && count <= words.length
+    terminates by count - cur {
+    transition cur < count {
+        true ->
+            match words[cur].index == target {
+                true -> cur,
+                false -> find_word(words, count, target, cur + 1u64)
+            },
+        false -> count
+    }
+}
+
+machine close_word(progress: @mutable Progress, words: @mutable [Word], target: u32) -> bool {
+    transition {
+        !progress.valid || progress.word_count > words.length -> false,
+        target < 64u32 -> false,
+        _ -> {
+            let pos: u64 = find_word(words, progress.word_count, target, 0u64);
+            progress.word_count = 100u64;
+            transition {
+                pos >= progress.word_count -> false,
+                words[pos].index != target -> false,
+                _ -> true
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable progress: Progress = Progress { valid: true, word_count: 1u64 };
+    mutable words: [Word; 2] = [
+        Word { index: 70u32, closed: 0u64 },
+        Word { index: 99u32, closed: 0u64 }
+    ];
+    match close_word(@mutable progress, @mutable words[..], 70u32) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

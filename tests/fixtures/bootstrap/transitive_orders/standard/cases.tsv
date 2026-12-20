@@ -1707,3 +1707,14 @@ pr215_trailing_pure_conjunct_missing_eq_bad	refuse	2	0	recurse(counts, folded)
 pr215_mut_param_bool_field_ensures_wrong_bool_bad	refuse	1	0	ensures !mk.has_shared_body
 pr215_mut_param_bool_field_ensures_unassigned_bad	refuse	2	0	ensures !mk.has_shared_body
 pr215_mut_param_bool_field_ensures_wrapper_clobber_bad	refuse	2	0	ensures !mk.has_shared_body
+pr215_nested_trans_volatile_ok	exit	42
+pr215_signed_order_and_wide128_clamp_ok	exit	42
+pr215_nested_trans_volatile_mutated_bad	refuse	2	0	words[pos].index != target
+pr215_nested_trans_volatile_clobbered_call_bad	refuse	2	0	words[pos].index != target
+pr215_nested_trans_volatile_impure_guard_bad	refuse	2	0	words[pos].index != target
+pr215_signed_order_missing_guard_bad	refuse	2	0	clamp_i128_to_i64(0i128, lo, hi)
+pr215_signed_order_strict_from_weak_bad	refuse	2	0	need_strict(lo, hi)
+pr215_signed_order_wrong_polarity_bad	refuse	2	0	need_le(lo, hi)
+pr215_wide128_cast_too_wide_i32_bad	refuse	2	0	v as i32
+pr215_wide128_cast_u64_to_i64_bad	refuse	2	0	v as i64
+pr215_wide128_cast_missing_lower_bad	refuse	2	0	v as i64
