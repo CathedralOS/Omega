@@ -39,6 +39,16 @@ pub(crate) fn require_lexically_canonical_bounded_path(path: &Path, name: &str) 
     {
         use std::path::Component;
 
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            if path.as_os_str().encode_wide().any(|unit| unit == 0) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{name} is not lexically canonical"),
+                ));
+            }
+        }
         let mut normalized = PathBuf::new();
         for component in path.components() {
             match component {
@@ -63,14 +73,14 @@ pub(crate) fn require_lexically_canonical_bounded_path(path: &Path, name: &str) 
     }
 }
 
-// Reject trailing slashes, empty segments (`//`), `.`, and `..` purely from
-// raw Unix path bytes without touching the filesystem.
+// Reject NUL bytes, trailing slashes, empty segments (`//`), `.`, and `..`
+// purely from raw Unix path bytes without touching the filesystem.
 #[cfg(unix)]
 fn is_lexically_canonical_unix_bytes(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes == b"/" {
         return true;
     }
-    if bytes.ends_with(b"/") {
+    if bytes.contains(&0) || bytes.ends_with(b"/") {
         return false;
     }
     let body = bytes.strip_prefix(b"/").unwrap_or(bytes);

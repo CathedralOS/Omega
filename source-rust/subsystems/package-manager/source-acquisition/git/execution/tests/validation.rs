@@ -147,7 +147,24 @@ fn exclusion_root_distinguishes_a_future_directory_from_an_invalid_path() {
     let future = base.join("future-package-controlled-directory");
     ResolverExecutionBackend::open(&executable, &[future]).unwrap();
     let invalid = base.join("invalid\0root");
-    let error = ResolverExecutionBackend::open(&executable, &[invalid])
+    let error = ResolverExecutionBackend::open(&executable, std::slice::from_ref(&invalid))
         .expect_err("unsupported exclusion path must be diagnosed");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(
+        error.to_string().contains("is not lexically canonical"),
+        "expected lexical canonicality error, got: {error}"
+    );
+    let backend = backend();
+    for phase in phases() {
+        let prep_error = backend
+            .prepare(phase, &invalid)
+            .expect_err("embedded null byte working root must be rejected");
+        assert_eq!(prep_error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(
+            prep_error
+                .to_string()
+                .contains("is not lexically canonical"),
+            "expected lexical canonicality error, got: {prep_error}"
+        );
+    }
 }
