@@ -91,12 +91,20 @@ fn resolve_confined_from<T>(
 ) -> io::Result<T> {
     let mut queue = match validate_relative_path(path)? {
         ValidatedPath::Dot => return on_dot(root_fd),
-        ValidatedPath::Relative { parents, leaf } => {
-            let mut queue = VecDeque::with_capacity(parents.len() + 1);
+        ValidatedPath::Relative {
+            parents,
+            leaf,
+            trailing_directory,
+        } => {
+            let mut queue =
+                VecDeque::with_capacity(parents.len() + 1 + usize::from(trailing_directory));
             for part in parents {
                 queue.push_back(part.to_os_string());
             }
             queue.push_back(leaf.to_os_string());
+            if trailing_directory {
+                queue.push_back(OsString::from("."));
+            }
             queue
         }
     };
@@ -738,7 +746,11 @@ impl DirInner {
         }
         match validate_relative_path(path)? {
             ValidatedPath::Dot => self.try_clone(),
-            ValidatedPath::Relative { parents, leaf } => {
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory: _,
+            } => {
                 let parent = self.walk_parents(&parents)?;
                 let cname = os_str_to_cstring(leaf)?;
                 let fd = openat_dir_nofollow(parent.as_raw_fd(), &cname)?;
@@ -756,11 +768,19 @@ impl DirInner {
             return open_with_confined(self.fd.as_raw_fd(), path, options);
         }
         let flags = build_open_flags(options)? | libc::O_NOFOLLOW;
-        let (parent, leaf) = match validate_relative_path(path)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(path)? {
             ValidatedPath::Dot => return open_dot_as_file(self.fd.as_raw_fd(), options),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
         let cname = os_str_to_cstring(leaf)?;
+        if trailing_directory {
+            let directory_descriptor = openat_dir_nofollow(parent.as_raw_fd(), &cname)?;
+            return open_dot_as_file(directory_descriptor.as_raw_fd(), options);
+        }
         let mode = options.mode as libc::c_uint;
         // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
         let fd = unsafe { libc::openat(parent.as_raw_fd(), cname.as_ptr(), flags, mode) };
@@ -781,7 +801,11 @@ impl DirInner {
                     Err(io::Error::from(io::ErrorKind::AlreadyExists))
                 }
             }
-            ValidatedPath::Relative { parents, leaf } => {
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory: _,
+            } => {
                 if !builder.recursive {
                     let parent = self.walk_parents(&parents)?;
                     let cname = os_str_to_cstring(leaf)?;
@@ -840,9 +864,17 @@ impl DirInner {
     pub(super) fn symlink_metadata(&self, path: &Path) -> io::Result<MetadataInner> {
         match validate_relative_path(path)? {
             ValidatedPath::Dot => self.dir_metadata(),
-            ValidatedPath::Relative { parents, leaf } => {
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => {
                 let parent = self.walk_parents(&parents)?;
                 let cname = os_str_to_cstring(leaf)?;
+                if trailing_directory {
+                    let directory_descriptor = openat_dir_nofollow(parent.as_raw_fd(), &cname)?;
+                    return fstat_fd(directory_descriptor.as_raw_fd());
+                }
                 fstatat_name(parent.as_raw_fd(), &cname, libc::AT_SYMLINK_NOFOLLOW)
             }
         }
@@ -869,11 +901,29 @@ impl DirInner {
     }
 
     pub(super) fn remove_file(&self, path: &Path) -> io::Result<()> {
-        let (parent, leaf) = match validate_relative_path(path)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(path)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
         let cname = os_str_to_cstring(leaf)?;
+        if trailing_directory {
+            let meta = fstatat_name(parent.as_raw_fd(), &cname, libc::AT_SYMLINK_NOFOLLOW)?;
+            return Err(if meta.file_type().is_dir() {
+                io::Error::new(
+                    io::ErrorKind::IsADirectory,
+                    "cannot remove directory with remove_file",
+                )
+            } else {
+                io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "path component is not a directory",
+                )
+            });
+        }
         // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
         if unsafe { libc::unlinkat(parent.as_raw_fd(), cname.as_ptr(), 0) } != 0 {
             return Err(io::Error::last_os_error());
@@ -884,7 +934,11 @@ impl DirInner {
     pub(super) fn remove_dir(&self, path: &Path) -> io::Result<()> {
         let (parent, leaf) = match validate_relative_path(path)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory: _,
+            } => (self.walk_parents(&parents)?, leaf),
         };
         let cname = os_str_to_cstring(leaf)?;
         // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
@@ -895,9 +949,13 @@ impl DirInner {
     }
 
     pub(super) fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
-        let (parent, leaf) = match validate_relative_path(path)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(path)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
         let cname = os_str_to_cstring(leaf)?;
         let meta = fstatat_name(parent.as_raw_fd(), &cname, libc::AT_SYMLINK_NOFOLLOW)?;
@@ -912,6 +970,11 @@ impl DirInner {
             {
                 return Err(io::Error::last_os_error());
             }
+        } else if trailing_directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "path component is not a directory",
+            ));
         } else {
             // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
             if unsafe { libc::unlinkat(parent.as_raw_fd(), cname.as_ptr(), 0) } != 0 {
@@ -1036,16 +1099,35 @@ impl DirInner {
     }
 
     pub(super) fn rename(&self, from: &Path, to_dir: &Self, to: &Path) -> io::Result<()> {
-        let (from_parent, from_leaf) = match validate_relative_path(from)? {
+        let (from_parent, from_leaf, from_trailing_directory) = match validate_relative_path(from)?
+        {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
-        let (to_parent, to_leaf) = match validate_relative_path(to)? {
+        let (to_parent, to_leaf, to_trailing_directory) = match validate_relative_path(to)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (to_dir.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (to_dir.walk_parents(&parents)?, leaf, trailing_directory),
         };
         let cfrom = os_str_to_cstring(from_leaf)?;
         let cto = os_str_to_cstring(to_leaf)?;
+        if from_trailing_directory || to_trailing_directory {
+            let from_metadata =
+                fstatat_name(from_parent.as_raw_fd(), &cfrom, libc::AT_SYMLINK_NOFOLLOW)?;
+            if !from_metadata.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "path component is not a directory",
+                ));
+            }
+        }
         // SAFETY: Both parent descriptors are live and both names are NUL-terminated.
         if unsafe {
             libc::renameat(
@@ -1067,14 +1149,30 @@ impl DirInner {
         dst_dir: &Self,
         dst_path: &Path,
     ) -> io::Result<()> {
-        let (src_parent, src_leaf) = match validate_relative_path(src_path)? {
-            ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
-        };
-        let (dst_parent, dst_leaf) = match validate_relative_path(dst_path)? {
-            ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (dst_dir.walk_parents(&parents)?, leaf),
-        };
+        let (src_parent, src_leaf, source_trailing_directory) =
+            match validate_relative_path(src_path)? {
+                ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+                ValidatedPath::Relative {
+                    parents,
+                    leaf,
+                    trailing_directory,
+                } => (self.walk_parents(&parents)?, leaf, trailing_directory),
+            };
+        let (dst_parent, dst_leaf, destination_trailing_directory) =
+            match validate_relative_path(dst_path)? {
+                ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+                ValidatedPath::Relative {
+                    parents,
+                    leaf,
+                    trailing_directory,
+                } => (dst_dir.walk_parents(&parents)?, leaf, trailing_directory),
+            };
+        if source_trailing_directory || destination_trailing_directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "cannot hard-link path with trailing directory separator",
+            ));
+        }
         let csrc = os_str_to_cstring(src_leaf)?;
         let cdst = os_str_to_cstring(dst_leaf)?;
         // SAFETY: Both parent descriptors are live and both names are NUL-terminated.
@@ -1095,19 +1193,39 @@ impl DirInner {
     }
 
     pub(super) fn read_link_contents(&self, path: &Path) -> io::Result<PathBuf> {
-        let (parent, leaf) = match validate_relative_path(path)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(path)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
+        if trailing_directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "cannot read symbolic link with trailing directory separator",
+            ));
+        }
         let cname = os_str_to_cstring(leaf)?;
         readlinkat_name(parent.as_raw_fd(), &cname)
     }
 
     pub(super) fn symlink_file(&self, original: &Path, link: &Path) -> io::Result<()> {
-        let (parent, leaf) = match validate_relative_path(link)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(link)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
+        if trailing_directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "cannot create symbolic link with trailing directory separator",
+            ));
+        }
         let corig = os_str_to_cstring(original.as_os_str())?;
         let clink = os_str_to_cstring(leaf)?;
         // SAFETY: `parent` is a live directory fd and both strings are NUL-terminated.

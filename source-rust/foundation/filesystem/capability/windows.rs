@@ -654,12 +654,20 @@ fn resolve_confined_from<T>(
 ) -> io::Result<T> {
     let mut queue = match validate_relative_path(path)? {
         ValidatedPath::Dot => return on_dot(root_handle),
-        ValidatedPath::Relative { parents, leaf } => {
-            let mut queue = VecDeque::with_capacity(parents.len() + 1);
+        ValidatedPath::Relative {
+            parents,
+            leaf,
+            trailing_directory,
+        } => {
+            let mut queue =
+                VecDeque::with_capacity(parents.len() + 1 + usize::from(trailing_directory));
             for part in parents {
                 queue.push_back(part.to_os_string());
             }
             queue.push_back(leaf.to_os_string());
+            if trailing_directory {
+                queue.push_back(OsString::from("."));
+            }
             queue
         }
     };
@@ -1120,7 +1128,11 @@ impl DirInner {
         }
         match validate_relative_path(path)? {
             ValidatedPath::Dot => self.try_clone(),
-            ValidatedPath::Relative { parents, leaf } => {
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory: _,
+            } => {
                 let parent = self.walk_parents(&parents)?;
                 let handle = Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?;
                 Ok(Self { handle })
@@ -1136,15 +1148,26 @@ impl DirInner {
         if options.follow == FollowSymlinks::Yes {
             return open_with_confined(self.handle.as_raw_handle(), path, options);
         }
-        let (parent, leaf) = match validate_relative_path(path)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(path)? {
             ValidatedPath::Dot => {
                 return Err(io::Error::new(
                     io::ErrorKind::IsADirectory,
                     "cannot open directory as a file",
                 ));
             }
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
+        if trailing_directory {
+            let _directory_handle = Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?;
+            return Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "cannot open directory as a file",
+            ));
+        }
         let wide = encode_wide_component(leaf)?;
         let (access, disposition, create_opts, defer_truncate) = build_open_params(options)?;
         let handle = nt_create_relative(
@@ -1175,7 +1198,11 @@ impl DirInner {
                     Err(io::Error::from(io::ErrorKind::AlreadyExists))
                 }
             }
-            ValidatedPath::Relative { parents, leaf } => {
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory: _,
+            } => {
                 if !builder.recursive {
                     let parent = self.walk_parents(&parents)?;
                     let wide = encode_wide_component(leaf)?;
@@ -1344,8 +1371,19 @@ impl DirInner {
     pub(super) fn symlink_metadata(&self, path: &Path) -> io::Result<MetadataInner> {
         match validate_relative_path(path)? {
             ValidatedPath::Dot => self.dir_metadata(),
-            ValidatedPath::Relative { parents, leaf } => {
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => {
                 let parent = self.walk_parents(&parents)?;
+                if trailing_directory {
+                    let directory_handle =
+                        Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?;
+                    return Ok(MetadataInner::from_handle_info(info_by_handle(
+                        directory_handle.as_raw_handle(),
+                    )?));
+                }
                 let wide = encode_wide_component(leaf)?;
                 let handle = nt_create_relative(
                     parent.as_raw_handle(),
@@ -1423,11 +1461,39 @@ impl DirInner {
     }
 
     pub(super) fn remove_file(&self, path: &Path) -> io::Result<()> {
-        let (parent, leaf) = match validate_relative_path(path)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(path)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
         let wide = encode_wide_component(leaf)?;
+        if trailing_directory {
+            let probe = nt_create_relative(
+                parent.as_raw_handle(),
+                &wide,
+                FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                0,
+                FILE_OPEN,
+                FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            )?;
+            let info = info_by_handle(probe.as_raw_handle())?;
+            let is_directory = (info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+                && (info.file_attributes & FILE_ATTRIBUTE_DIRECTORY != 0);
+            return Err(if is_directory {
+                io::Error::new(
+                    io::ErrorKind::IsADirectory,
+                    "cannot remove directory with remove_file",
+                )
+            } else {
+                io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "path component is not a directory",
+                )
+            });
+        }
         let handle = nt_create_relative(
             parent.as_raw_handle(),
             &wide,
@@ -1454,7 +1520,11 @@ impl DirInner {
     pub(super) fn remove_dir(&self, path: &Path) -> io::Result<()> {
         let (parent, leaf) = match validate_relative_path(path)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory: _,
+            } => (self.walk_parents(&parents)?, leaf),
         };
         let wide = encode_wide_component(leaf)?;
         let handle = nt_create_relative(
@@ -1473,9 +1543,13 @@ impl DirInner {
     }
 
     pub(super) fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
-        let (parent, leaf) = match validate_relative_path(path)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(path)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
         let wide = encode_wide_component(leaf)?;
         let probe = nt_create_relative(
@@ -1495,6 +1569,11 @@ impl DirInner {
                 handle: Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?,
             };
             sub.remove_open_dir_all()
+        } else if trailing_directory {
+            Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "path component is not a directory",
+            ))
         } else {
             let del = nt_create_relative(
                 parent.as_raw_handle(),
@@ -1541,24 +1620,44 @@ impl DirInner {
     }
 
     pub(super) fn rename(&self, from: &Path, to_dir: &Self, to: &Path) -> io::Result<()> {
-        let (from_parent, from_leaf) = match validate_relative_path(from)? {
+        let (from_parent, from_leaf, from_trailing_directory) = match validate_relative_path(from)?
+        {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
-        let (to_parent, to_leaf) = match validate_relative_path(to)? {
+        let (to_parent, to_leaf, to_trailing_directory) = match validate_relative_path(to)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (to_dir.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (to_dir.walk_parents(&parents)?, leaf, trailing_directory),
         };
         let from_wide = encode_wide_component(from_leaf)?;
         let to_wide = encode_wide_component(to_leaf)?;
         let src = nt_create_relative(
             from_parent.as_raw_handle(),
             &from_wide,
-            DELETE | SYNCHRONIZE,
+            DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
             0,
             FILE_OPEN,
             FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
         )?;
+        if from_trailing_directory || to_trailing_directory {
+            let info = info_by_handle(src.as_raw_handle())?;
+            let is_directory = (info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+                && (info.file_attributes & FILE_ATTRIBUTE_DIRECTORY != 0);
+            if !is_directory {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "path component is not a directory",
+                ));
+            }
+        }
         // Prefer POSIX rename semantics (atomic replace even over open or
         // read-only targets); fall back to `NT_FILE_RENAME_INFORMATION` if unsupported.
         let posix_flags = FILE_RENAME_REPLACE_IF_EXISTS
@@ -1590,14 +1689,30 @@ impl DirInner {
         dst_dir: &Self,
         dst_path: &Path,
     ) -> io::Result<()> {
-        let (src_parent, src_leaf) = match validate_relative_path(src_path)? {
-            ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
-        };
-        let (dst_parent, dst_leaf) = match validate_relative_path(dst_path)? {
-            ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (dst_dir.walk_parents(&parents)?, leaf),
-        };
+        let (src_parent, src_leaf, source_trailing_directory) =
+            match validate_relative_path(src_path)? {
+                ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+                ValidatedPath::Relative {
+                    parents,
+                    leaf,
+                    trailing_directory,
+                } => (self.walk_parents(&parents)?, leaf, trailing_directory),
+            };
+        let (dst_parent, dst_leaf, destination_trailing_directory) =
+            match validate_relative_path(dst_path)? {
+                ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+                ValidatedPath::Relative {
+                    parents,
+                    leaf,
+                    trailing_directory,
+                } => (dst_dir.walk_parents(&parents)?, leaf, trailing_directory),
+            };
+        if source_trailing_directory || destination_trailing_directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "cannot hard-link path with trailing directory separator",
+            ));
+        }
         let src_wide = encode_wide_component(src_leaf)?;
         let dst_wide = encode_wide_component(dst_leaf)?;
         let src = nt_create_relative(
@@ -1618,10 +1733,20 @@ impl DirInner {
     }
 
     pub(super) fn read_link_contents(&self, path: &Path) -> io::Result<PathBuf> {
-        let (parent, leaf) = match validate_relative_path(path)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(path)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
+        if trailing_directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "cannot read symbolic link with trailing directory separator",
+            ));
+        }
         let wide = encode_wide_component(leaf)?;
         let handle = nt_create_relative(
             parent.as_raw_handle(),
@@ -1638,10 +1763,20 @@ impl DirInner {
     // already-walked parent handle via `GetFinalPathNameByHandleW` right before
     // creating the link.
     pub(super) fn symlink_file(&self, original: &Path, link: &Path) -> io::Result<()> {
-        let (parent, leaf) = match validate_relative_path(link)? {
+        let (parent, leaf, trailing_directory) = match validate_relative_path(link)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
+            ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory,
+            } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
+        if trailing_directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "cannot create symbolic link with trailing directory separator",
+            ));
+        }
         let mut parent_path_units = vec![0u16; 260];
         let parent_path = loop {
             // SAFETY: `parent` is a live directory handle and `parent_path_units` is writable UTF-16 storage.
