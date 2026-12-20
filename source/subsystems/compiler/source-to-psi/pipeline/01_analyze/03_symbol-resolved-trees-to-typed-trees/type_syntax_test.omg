@@ -4700,3 +4700,113 @@ public machine test_byte_field_accepts_matching_typed_domain_entry_cast_and_refu
     };
     require_ok(!|rec_casts|::byte_field(@tables, @resolved, field_sym, view_ty, make_handle(1), @mutable typed));
 }
+
+public trait ArrayElementPolicyCastTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_array_literal_propagates_policy_element_expected_type()
+    satisfies ArrayElementPolicyCastTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let arr_name: u32 = |rside|::intern_name(@mutable resolved.names, "Items");
+    let arr_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, arr_name, true, 0, 0, 5);
+    let mod_name: u32 = |rside|::intern_name(@mutable resolved.names, "numeric_policy");
+    let mod_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, mod_name, true, 0, 0, 14);
+    let dom_name: u32 = |rside|::intern_name(@mutable resolved.names, "Wrapping");
+    let dom_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_sym, dom_name, true, 0, 0, 8);
+    let i32_name: u32 = |rside|::lookup_name_id(@resolved.names, "i32");
+    let i32_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, i32_name, |rside|::NS_TYPE);
+    require_ok(arr_sym != 0 && mod_sym != 0 && dom_sym != 0 && i32_sym != 0 && (mod_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    // Type refs: 0 = i32, 1 = i32 in Wrapping, 2 = 2 (const), 3 = [i32 in Wrapping; 2], 4 = Unit placeholder
+    tables.type_references.count = 5;
+    tables.type_references.constraint_count = 1;
+    tables.type_references.constraints[0] = |types|::DomainConstraint { .. };
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Constrained {
+        base_type: make_handle(0),
+        constraints: |rel|::PageHandleSpan { start: make_handle(0), count: 1 }
+    };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::ConstExpression { expression: make_handle(5) };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(1),
+        length: |types|::FixedArrayLength::Literal { value: 2u64 }
+    };
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Unit;
+    resolved.type_syms[0] = i32_sym;
+    resolved.type_syms[1] = dom_sym;
+
+    // Expressions:
+    // 0 = 1, 1 = 1 as + Wrapping, 2 = 2, 3 = 2 as + Wrapping, 4 = [expr 1, expr 3], 5 = 2 (array extent)
+    tables.expressions.count = 6;
+    tables.expressions.handle_count = 2;
+    tables.expressions.expression_handles[0] = make_handle(1);
+    tables.expressions.expression_handles[1] = make_handle(3);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(0),
+            target_type: make_handle(4),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2), .. };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(2),
+            target_type: make_handle(4),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2), .. };
+    resolved.expr_syms[1] = dom_sym;
+    resolved.expr_syms[3] = dom_sym;
+
+    let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax {
+        name: make_ident(0, 5),
+        type_reference: make_handle(3),
+        initializer: make_handle(4),
+        ..
+    };
+
+    // Positive twin: [1 as + Wrapping, 2 as + Wrapping] lands against [i32 in Wrapping; 2].
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::set_sym_type(@mutable typed, dom_sym, |tside|::TYPE_NONE);
+    typed.numeric_policy_modules[mod_sym - 1] = true;
+    |typer|::type_const_declaration(
+        "const Items: [i32 in Wrapping; 2] = [1 as + Wrapping, 2 as + Wrapping];",
+        @tables,
+        @resolved,
+        declaration,
+        arr_sym,
+        @mutable typed
+    );
+    let published: u32 = |type_declarations|::get_sym_type(@typed, arr_sym);
+    let elem_ty: u32 = |tside|::type_data_a(@typed.pool, published);
+    require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, published) == |tside|::TY_KIND_ARRAY && |tside|::type_kind(@typed.pool, elem_ty) == |tside|::TY_KIND_POLICY_INTEGER
+        && |tside|::type_data_a(@typed.pool, elem_ty) == |tside|::TYPE_I32 && typed.expr_types[0] == |tside|::TYPE_I32);
+
+    // Negative twin: integer literal out of i32 range fails closed with DOMAIN_CARRIER.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2147483648), .. };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    typed.numeric_policy_modules[mod_sym - 1] = true;
+    |typer|::type_const_declaration(
+        "const Items: [i32 in Wrapping; 2] = [2147483648 as + Wrapping, 2 as + Wrapping];",
+        @tables,
+        @resolved,
+        declaration,
+        arr_sym,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CARRIER);
+}
