@@ -1327,8 +1327,11 @@ machine OmegaScalarCompiler::check_guarded_transition(
         let outer: OmegaBranchFact = self.value_guard;
         let first: i32 = self.first_operand_fact;
         let count: i32 = self.operand_fact_count;
+        let prev_pos: i32 = self.positive_imm_count;
         self.enter_branch_outcome(state_index, condition, truth, permits_volatile);
+        self.record_positive_imm_facts(state_index, condition, truth, 8);
         let checked: i32 = self.check_transition_target(source, owner, state_index, before, index);
+        self.positive_imm_count = prev_pos;
         self.restore_branch_scope(outer, first, count);
         return checked;
     }

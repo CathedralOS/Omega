@@ -1,0 +1,66 @@
+public data Inner [copy] {
+    head: u32;
+}
+public data State [copy] {
+    decomp: Inner;
+}
+public data Frame [copy] {
+    case Empty;
+    case Match(state: State);
+}
+public data Stack [copy] {
+    base: u64;
+    used: u64;
+    frames: [Frame; 8];
+}
+public data Holder [copy] {
+    tag: u32;
+}
+public machine retain(h: @mutable Holder) -> Inner {
+    h.tag = 1u32;
+    Inner { head: 1u32 }
+}
+public machine adv(x: u32) -> u32 {
+    x
+}
+public machine consume_stack(x: u32, s: @mutable Stack, d: u64, st: State, first: u64) -> u64 {
+    match d < 100u64 && x < 100u32 {
+        true -> d + (x as u64),
+        _ -> 0u64
+    }
+}
+public machine step(stack: @mutable Stack, h: @mutable Holder, depth: u64) -> u64 {
+    transition depth > stack.base && depth <= stack.frames.length {
+        false -> 0u64,
+        true -> {
+            transition stack.frames[depth - 1] {
+                Frame::Match { state } -> {
+                    mutable next: State = state;
+                    next.decomp = retain(h);
+                    let first: u64 = stack.used;
+                    transition next.decomp.head != 0u32 {
+                        false -> 0u64,
+                        true -> consume_stack(adv(41u32), stack, depth - 1, next, first)
+                    }
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable s: Stack = Stack {
+        base: 1u64,
+        used: 0u64,
+        frames: [
+            Frame::Empty,
+            Frame::Match { state: State { decomp: Inner { head: 0u32 } } },
+            Frame::Empty, Frame::Empty, Frame::Empty, Frame::Empty, Frame::Empty, Frame::Empty
+        ]
+    };
+    mutable h: Holder = Holder { tag: 0u32 };
+    match step(@mutable s, @mutable h, 2u64) == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

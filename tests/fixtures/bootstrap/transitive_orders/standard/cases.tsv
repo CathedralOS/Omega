@@ -1862,3 +1862,7 @@ pr234_cast_sub_add_cancel_u64_bad	refuse	2	0	appended_span(base, generation, tab
 pr234_cast_sub_add_cancel_wrong_base_bad	refuse	2	0	appended_span(other, generation, (table.handle_count - base) as u64)
 pr234_cast_sub_add_cancel_tight_cap_bad	refuse	2	0	appended_span(base, generation, (table.handle_count - base) as u64)
 pr234_cast_sub_add_cancel_no_underflow_bad	refuse	2	0	- base
+pr235_bool_transition_positive_imm_across_call_ok	exit	42
+pr235_bool_transition_positive_imm_ge_bad	refuse	2	0	- 1
+pr235_bool_transition_positive_imm_mut_lhs_bad	refuse	2	0	- 1
+pr235_bool_transition_positive_imm_false_arm_bad	refuse	2	0	- 1

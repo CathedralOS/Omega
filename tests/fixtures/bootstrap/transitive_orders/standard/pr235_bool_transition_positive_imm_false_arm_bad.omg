@@ -1,0 +1,10 @@
+public data Stack [copy] { base: u64; }
+public machine adv(x: u32) -> u32 { x }
+public machine consume_stack(x: u32, s: @mutable Stack, d: u64) -> u64 { d }
+public machine step(stack: @mutable Stack, depth: u64) -> u64 {
+    transition depth > stack.base {
+        false -> consume_stack(adv(0u32), stack, depth - 1),
+        true -> 0u64
+    }
+}
+public machine main() -> u8 { 42u8 }
