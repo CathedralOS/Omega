@@ -4,7 +4,7 @@
   "rejection_contains": ["cannot prove ensures", "gauss"],
   "rejection_at": {
     "file": "main.omg",
-    "line": 12,
+    "line": 15,
     "column": 23
   }
 }
