@@ -718,19 +718,18 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn materialize_trait_record(
         &mut self,
         machine_id: MachineId,
-        trait_def: &syntax_trees::item::TraitDefinition,
-        cache_type_id: Option<TypeId>,
-    ) -> Checked<StructuralTypeId> {
-        self.materialize_trait_record_with_args(machine_id, trait_def, &[], cache_type_id)
-    }
-
-    pub(crate) fn materialize_trait_record_with_args(
-        &mut self,
-        machine_id: MachineId,
+        owner_symbol: u32,
         trait_def: &syntax_trees::item::TraitDefinition,
         type_args: &[u32],
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
+        let owner = SymbolId::new(owner_symbol).ok_or_else(|| {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("missing trait record owner"),
+            )
+        })?;
         let base_name = trait_def.name.as_str(self.syntax).to_owned();
         let trait_name = if type_args.is_empty() {
             base_name
@@ -749,10 +748,12 @@ impl<'a> SideTableContext<'a> {
                 .collect();
             format!("{base_name}<{}>", formatted_args.join(", "))
         };
-        if let Some(&(existing_id, _)) = self
-            .trait_records
-            .iter()
-            .find(|(_, existing_name)| *existing_name == trait_name)
+        if let Some(&(existing_id, _, _)) =
+            self.trait_records
+                .iter()
+                .find(|(_, existing_owner, existing_name)| {
+                    *existing_owner == owner && *existing_name == trait_name
+                })
         {
             if let Some(type_id) = cache_type_id {
                 self.bind_type_record(type_id, existing_id);
@@ -1148,7 +1149,7 @@ impl<'a> SideTableContext<'a> {
             case_names: Vec::new(),
             case_field_names: CaseFieldNames::new(),
         });
-        self.trait_records.push((record_id, trait_name));
+        self.trait_records.push((record_id, owner, trait_name));
         if let Some(type_id) = cache_type_id {
             self.bind_type_record(type_id, record_id);
         }

@@ -1062,22 +1062,10 @@ pub(super) fn check_inlined_machine_argument_domains(
             continue;
         };
         let actual_domain = inlined_argument_semantic_domain(context, scope, arg_expr);
-        if actual_domain == Some(expected_domain) {
+        let Some(detail) =
+            context.parameter_domain_mismatch(param.type_reference, expected_domain, actual_domain)
+        else {
             continue;
-        }
-        let carrier = carrier_name_for_type_reference(context, param.type_reference)
-            .unwrap_or_else(|| "value".to_owned());
-        let display = |domain: symbol_resolved_trees::side_table::SymbolId| {
-            context.qualified_domain_name(domain.raw(), &carrier)
-        };
-        let expected_domain = display(expected_domain);
-        let detail = match actual_domain.map(display) {
-            None => format!(
-                "this value's type carries no domain and the parameter it is passed for declares `{expected_domain}`"
-            ),
-            Some(found) => format!(
-                "this value's type carries `{found}` and the parameter it is passed for declares `{expected_domain}`"
-            ),
         };
         return Err(crate::reject(
             scope.machine_id,

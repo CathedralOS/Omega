@@ -17,6 +17,8 @@
 // `intern_index_tests` module at the bottom of this file.
 
 use source_text::SourceSpan;
+mod qualifications;
+pub use qualifications::{DomainQualification, Qualifications, TraitRelations};
 
 pub use crate::plan_laid_schema::{
     PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
@@ -1653,6 +1655,7 @@ const fn hash_field_application_key(key: (TypeId, u32)) -> u32 {
 /// with zero `HashMap`/`BTreeMap`.
 #[derive(Debug, Clone, Default, record_storage::Record)]
 pub struct TypedSideTable {
+    pub qualifications: Qualifications,
     pub type_pool: TypePool,
     pub expr_types: DenseU32Table,
     pub type_ref_types: DenseU32Table,
@@ -1712,6 +1715,7 @@ impl PartialEq for TypedSideTable {
             && self.binding_references == other.binding_references
             && self.call_targets == other.call_targets
             && self.carrier_domains == other.carrier_domains
+            && self.qualifications == other.qualifications
             && self.build_only_machines == other.build_only_machines
             && self.build_methods == other.build_methods
             && self.visitor_bindings == other.visitor_bindings
@@ -1747,6 +1751,7 @@ impl TypedSideTable {
             binding_references: Vec::new(),
             call_targets: Vec::new(),
             carrier_domains: Vec::new(),
+            qualifications: Qualifications::default(),
             build_only_machines: Vec::new(),
             build_methods: Vec::new(),
             visitor_bindings: Vec::new(),

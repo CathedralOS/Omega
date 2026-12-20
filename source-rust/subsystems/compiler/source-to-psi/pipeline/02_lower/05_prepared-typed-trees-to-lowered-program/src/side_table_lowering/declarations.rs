@@ -504,14 +504,9 @@ pub(crate) fn lower_declarations_and_signatures(
             .items
             .satisfies_clauses(machine_decl.satisfies)
         {
-            if let Some(owner) =
-                context
-                    .resolved
-                    .satisfied_traits
-                    .iter()
-                    .find_map(|&(span, symbol)| {
-                        (span == clause.trait_name.source_span()).then_some(symbol)
-                    })
+            if let Some(owner) = context
+                .resolved
+                .satisfied_trait(clause.trait_name.source_span())
             {
                 let member = clause.requirement.as_ref().unwrap_or(&machine_decl.name);
                 satisfied_members.push((owner, member.as_str(context.syntax)));

@@ -1301,7 +1301,7 @@ impl<'input> SideTableTyper<'input> {
             .type_reference_handles(trait_def.parents)
         {
             if let Some(owner) = self.resolved.type_symbol(self.dense_index, parent) {
-                parent_traits.push(owner);
+                parent_traits.push(owner.raw());
             }
             if let Some(application) =
                 self.lower_type_reference(parent, trait_def.name.source_span())
@@ -1310,9 +1310,10 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         let mut refined_application = None;
+        let mut refines = None;
         if let Some(refined) = trait_def.refines {
             if let Some(owner) = self.resolved.type_symbol(self.dense_index, refined) {
-                parent_traits.push(owner);
+                refines = Some(owner.raw());
             }
             refined_application = self.lower_type_reference(refined, trait_def.name.source_span());
         }
@@ -1386,6 +1387,17 @@ impl<'input> SideTableTyper<'input> {
                 const_param_trait_requirements.push((index as u32, owner));
             }
         }
+        if let Some(owner) = symbol {
+            self.typed
+                .qualifications
+                .bind_trait(typed_trees::side_table::TraitRelations {
+                    symbol: owner.raw(),
+                    parents: parent_traits,
+                    refines,
+                    is_refinement: trait_def.refines.is_some()
+                        || !trait_def.refinement_clauses.is_empty(),
+                });
+        }
         let schema_index = self.trait_schemas.len();
         self.trait_schema_by_symbol.insert(owner_sym, schema_index);
         self.trait_schemas.push(TraitSchemaEntry {
@@ -1398,8 +1410,6 @@ impl<'input> SideTableTyper<'input> {
                 .len() as u32,
             lifetime_param_count: trait_def.lifetime_parameters.len() as u32,
             declaration,
-            is_refinement: trait_def.refines.is_some() || !trait_def.refinement_clauses.is_empty(),
-            parent_traits,
             parent_applications,
             refined_application,
             const_param_trait_requirements,
@@ -1719,16 +1729,12 @@ impl<'input> SideTableTyper<'input> {
                 let Some(implemented) = self.resolved.conformance_trait(supplied) else {
                     continue;
                 };
-                let satisfies = self.trait_inherits_or_equals(implemented, required)
-                    || self
-                        .find_trait_schema(required.raw())
-                        .is_some_and(|candidate| {
-                            candidate.is_refinement
-                                && candidate.parent_traits.iter().any(|&parent| {
-                                    self.trait_inherits_or_equals(implemented, parent)
-                                })
-                        });
-                if !satisfies {
+                if self
+                    .typed
+                    .qualifications
+                    .static_argument_target(implemented.raw(), required.raw())
+                    .is_none()
+                {
                     let supplied_name = match self.ast.type_references.type_reference(reference) {
                         TypeReferenceNode::Named(ident) => ident.as_str(self.ast),
                         TypeReferenceNode::Generic { base_name, .. } => base_name.as_str(self.ast),
@@ -2492,11 +2498,9 @@ impl<'input> SideTableTyper<'input> {
             let Some(machine_symbol) = symbol else {
                 continue;
             };
-            let Some(&(_, required)) = self
+            let Some(required) = self
                 .resolved
-                .satisfied_traits
-                .iter()
-                .find(|(span, _)| *span == clause.trait_name.source_span())
+                .satisfied_trait(clause.trait_name.source_span())
             else {
                 self.record_refusal(
                     TypeRefusalKind::ContractMismatch,

@@ -948,120 +948,59 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(crate) fn trait_name_for_record(&self, record_id: StructuralTypeId) -> Option<&str> {
+    pub(crate) fn trait_record(&self, record_id: StructuralTypeId) -> Option<(SymbolId, &str)> {
         self.trait_records
             .iter()
-            .find(|(entry_id, _)| *entry_id == record_id)
-            .map(|(_, name)| name.as_str())
-    }
-
-    pub(crate) fn trait_inherits_or_equals(
-        &self,
-        target_trait: &str,
-        candidate_trait: &str,
-    ) -> bool {
-        let target_base = target_trait.split('<').next().unwrap_or(target_trait);
-        let candidate_base = candidate_trait.split('<').next().unwrap_or(candidate_trait);
-        if target_base == candidate_base {
-            return true;
-        }
-        let mut allowed = vec![target_base.to_owned()];
-        let mut cursor = 0;
-        while let Some(current_name) = allowed.get(cursor).cloned() {
-            cursor += 1;
-            for item in self.syntax.root_items() {
-                if let Item::Trait(trait_def) = item
-                    && trait_def.name.as_str(self.syntax) == current_name
-                {
-                    let parent_refs = self
-                        .syntax
-                        .type_references
-                        .type_reference_handles(trait_def.parents)
-                        .iter()
-                        .copied()
-                        .chain(trait_def.refines);
-                    for parent_ref in parent_refs {
-                        let pname = match self.syntax.type_references.type_reference(parent_ref) {
-                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                                Some(ident.as_str(self.syntax))
-                            }
-                            syntax_trees::types::TypeReferenceNode::Generic {
-                                base_name, ..
-                            } => Some(base_name.as_str(self.syntax)),
-                            _ => None,
-                        };
-                        if let Some(pname) = pname {
-                            if pname == candidate_base {
-                                return true;
-                            }
-                            if !allowed.iter().any(|existing| existing == pname) {
-                                allowed.push(pname.to_owned());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        false
+            .find_map(|(id, owner, name)| (*id == record_id).then_some((*owner, name.as_str())))
     }
 
     pub(crate) fn trait_field_is_machine_requirement(
         &self,
-        target_trait: &str,
+        owner: SymbolId,
         field_name: &str,
     ) -> bool {
-        let target_base = target_trait.split('<').next().unwrap_or(target_trait);
-        let mut queue = vec![target_base.to_owned()];
-        let mut cursor = 0;
-        while let Some(current_name) = queue.get(cursor).cloned() {
-            cursor += 1;
-            for item in self.syntax.root_items() {
-                if let Item::Trait(trait_def) = item
-                    && trait_def.name.as_str(self.syntax) == current_name
-                {
-                    if self
-                        .syntax
-                        .items
-                        .state_signatures(trait_def.machines)
-                        .iter()
-                        .any(|&sig| {
-                            self.syntax
-                                .items
-                                .state_signature(sig)
-                                .name
-                                .as_str(self.syntax)
-                                == field_name
-                        })
-                    {
-                        return true;
-                    }
-                    let parent_refs = self
-                        .syntax
-                        .type_references
-                        .type_reference_handles(trait_def.parents)
-                        .iter()
-                        .copied()
-                        .chain(trait_def.refines);
-                    for parent_ref in parent_refs {
-                        let pname = match self.syntax.type_references.type_reference(parent_ref) {
-                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                                Some(ident.as_str(self.syntax))
-                            }
-                            syntax_trees::types::TypeReferenceNode::Generic {
-                                base_name, ..
-                            } => Some(base_name.as_str(self.syntax)),
-                            _ => None,
-                        };
-                        if let Some(pname) = pname
-                            && !queue.iter().any(|existing| existing == pname)
-                        {
-                            queue.push(pname.to_owned());
-                        }
-                    }
-                }
-            }
-        }
-        false
+        self.typed
+            .qualifications
+            .ancestry(owner.raw())
+            .any(|symbol| {
+                SymbolId::new(symbol)
+                    .and_then(|parent| self.trait_definition(parent))
+                    .is_some_and(|definition| {
+                        self.syntax
+                            .items
+                            .state_signatures(definition.machines)
+                            .iter()
+                            .any(|&signature| {
+                                self.syntax
+                                    .items
+                                    .state_signature(signature)
+                                    .name
+                                    .as_str(self.syntax)
+                                    == field_name
+                            })
+                    })
+            })
+    }
+
+    pub(crate) fn qualified_trait_owner(
+        &self,
+        owner: SymbolId,
+        qualifier: Option<&str>,
+    ) -> Option<SymbolId> {
+        let Some(name) = qualifier else {
+            return Some(owner);
+        };
+        let mut candidates = self
+            .typed
+            .qualifications
+            .ancestry(owner.raw())
+            .filter_map(SymbolId::new)
+            .filter(|&symbol| {
+                self.trait_definition(symbol)
+                    .is_some_and(|definition| definition.name.as_str(self.syntax) == name)
+            });
+        let selected = candidates.next()?;
+        candidates.next().is_none().then_some(selected)
     }
 
     pub(in super::super) fn conformance_owner(&self, handle: ItemHandle) -> Option<SymbolId> {
@@ -1070,39 +1009,9 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(in super::super) fn trait_satisfies(&self, supplied: SymbolId, required: SymbolId) -> bool {
-        if supplied == required {
-            return true;
-        }
-        let mut pending = vec![(supplied, required)];
-        let mut cursor = 0;
-        while let Some(&(implementation, requirement)) = pending.get(cursor) {
-            cursor += 1;
-            if implementation == requirement {
-                return true;
-            }
-            if let Some(definition) = self.trait_definition(implementation) {
-                let parents = self
-                    .syntax
-                    .type_references
-                    .type_reference_handles(definition.parents);
-                for parent in parents.iter().copied().chain(definition.refines) {
-                    if let Some(symbol) = self.resolved.type_symbol(self.dense_index, parent)
-                        && !pending.contains(&(symbol, requirement))
-                    {
-                        pending.push((symbol, requirement));
-                    }
-                }
-            }
-            if let Some(base) = self
-                .trait_definition(requirement)
-                .and_then(|definition| definition.refines)
-                && let Some(symbol) = self.resolved.type_symbol(self.dense_index, base)
-                && !pending.contains(&(implementation, symbol))
-            {
-                pending.push((implementation, symbol));
-            }
-        }
-        false
+        self.typed
+            .qualifications
+            .satisfies(supplied.raw(), required.raw())
     }
 
     pub(in super::super) fn conformance_satisfies_trait(

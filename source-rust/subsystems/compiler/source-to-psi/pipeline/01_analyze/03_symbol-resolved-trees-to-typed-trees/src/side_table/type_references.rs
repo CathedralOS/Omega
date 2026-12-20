@@ -1825,6 +1825,8 @@ impl<'input> SideTableTyper<'input> {
                 constraints,
             } => {
                 let lowered_base = self.lower_type_reference(*base_type, fallback_span);
+                let mut qualification = typed_trees::side_table::DomainQualification::default();
+                let mut fully_resolved = true;
                 for (ordinal, domain_constraint) in self
                     .ast
                     .type_references
@@ -1839,12 +1841,30 @@ impl<'input> SideTableTyper<'input> {
                     {
                         let _ = self.lower_type_reference(arg, fallback_span);
                     }
-                    if let Some(base_ty) = lowered_base
-                        && let Some(domain_sym) =
-                            self.resolved
-                                .constraint_domain(self.dense_index, handle, ordinal)
-                        && let Some(domain_def) = self.domain_definition(domain_sym)
-                    {
+                    let Some(domain_sym) =
+                        self.resolved
+                            .constraint_domain(self.dense_index, handle, ordinal)
+                    else {
+                        fully_resolved = false;
+                        continue;
+                    };
+                    let Some(domain_def) = self.domain_definition(domain_sym) else {
+                        fully_resolved = false;
+                        continue;
+                    };
+                    if matches!(
+                        self.resolved.intrinsic(domain_sym.raw()),
+                        Some(
+                            IntrinsicDeclaration::Wrapping
+                                | IntrinsicDeclaration::Saturating
+                                | IntrinsicDeclaration::Trapping
+                        )
+                    ) {
+                        qualification.policy.get_or_insert(domain_sym.raw());
+                    } else {
+                        qualification.semantic.get_or_insert(domain_sym.raw());
+                    }
+                    if let Some(base_ty) = lowered_base {
                         let dom_name = domain_def.name.as_str(self.ast);
                         if matches!(dom_name, "Wrapping" | "Saturating" | "Trapping")
                             && !domain_def.type_parameters.is_empty()
@@ -1879,6 +1899,9 @@ impl<'input> SideTableTyper<'input> {
                             );
                         }
                     }
+                }
+                if fully_resolved && let Some(slot) = self.dense_index.type_reference_slot(handle) {
+                    self.typed.qualifications.bind_domain(slot, qualification);
                 }
                 lowered_base
             }
@@ -2242,15 +2265,7 @@ impl<'input> SideTableTyper<'input> {
             {
                 let count = self.ast.type_references.constraints(*constraints).len();
                 for ordinal in 0..count {
-                    if let Some(sym) = self
-                        .resolved
-                        .constraint_domain(self.dense_index, cur, ordinal)
-                        .or_else(|| {
-                            (ordinal == 0)
-                                .then(|| self.resolved.type_symbol(self.dense_index, cur))
-                                .flatten()
-                        })
-                    {
+                    if let Some(sym) = self.binding_constraint(cur, ordinal) {
                         out.push(sym);
                     }
                 }

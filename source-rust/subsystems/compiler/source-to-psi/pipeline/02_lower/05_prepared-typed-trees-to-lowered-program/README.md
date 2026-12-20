@@ -2,6 +2,8 @@
 
 [Window lowering](src/lower/places/locate.rs) captures the descriptor before evaluating range endpoints. Subslice and fixed-array operations use the same extent projection and immediately preceding length measurement.
 
+Stage 05 reads the trait relationships and resolved domain qualifications from Stage 03. It selects carrier-dependent domains during specialization. Calls and inlined predicates compare formal domains through the same check, preserving the distinction between an unknown argument and a known unqualified value. Stage 06 still discharges the lowered obligations.
+
 All machine states receive executable plans. Only authored state names
 participate in sibling-state lookup, so a call to an outer declaration
 named `entry` keeps the target selected by resolution.

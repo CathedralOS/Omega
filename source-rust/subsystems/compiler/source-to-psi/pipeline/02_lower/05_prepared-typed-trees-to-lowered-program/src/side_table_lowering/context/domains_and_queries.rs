@@ -1263,7 +1263,13 @@ impl<'a> SideTableContext<'a> {
             Item::Trait(trait_def)
                 if !trait_def.is_boundary && trait_def.type_parameters.is_empty() =>
             {
-                let record_id = self.materialize_trait_record(machine_id, &trait_def, type_id)?;
+                let record_id = self.materialize_trait_record(
+                    machine_id,
+                    symbol_raw,
+                    &trait_def,
+                    &[],
+                    type_id,
+                )?;
                 self.bind_symbol_record(symbol_raw, record_id);
                 Ok(Some(ValueType::Record(
                     record_id,
@@ -1625,6 +1631,11 @@ impl<'a> SideTableContext<'a> {
         if !type_reference.is_valid() {
             return None;
         }
+        if let Some(slot) = self.dense_index.type_reference_slot(type_reference)
+            && let Some(qualification) = self.typed.qualifications.domain(slot)
+        {
+            return self.policy_for_symbol(qualification.policy?);
+        }
         let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
             self.syntax.type_references.type_reference(type_reference)
         else {
@@ -1712,6 +1723,11 @@ impl<'a> SideTableContext<'a> {
                     type_reference = *referee;
                 }
                 syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } => {
+                    if let Some(slot) = self.dense_index.type_reference_slot(type_reference)
+                        && let Some(qualification) = self.typed.qualifications.domain(slot)
+                    {
+                        return qualification.semantic.and_then(SymbolId::new);
+                    }
                     return self
                         .syntax
                         .type_references
@@ -1731,6 +1747,29 @@ impl<'a> SideTableContext<'a> {
             }
         }
         None
+    }
+
+    pub(in super::super) fn parameter_domain_mismatch(
+        &self,
+        reference: TypeReferenceHandle,
+        expected: SymbolId,
+        actual: Option<SymbolId>,
+    ) -> Option<String> {
+        if actual == Some(expected) {
+            return None;
+        }
+        let carrier = super::super::contracts::carrier_name_for_type_reference(self, reference)
+            .unwrap_or_else(|| "value".to_owned());
+        let display = |domain: SymbolId| self.qualified_domain_name(domain.raw(), &carrier);
+        let expected = display(expected);
+        Some(match actual.map(display) {
+            None => format!(
+                "this value's type carries no domain and the parameter it is passed for declares `{expected}`"
+            ),
+            Some(found) => format!(
+                "this value's type carries `{found}` and the parameter it is passed for declares `{expected}`"
+            ),
+        })
     }
 
     pub(crate) fn resolve_operator_machine(

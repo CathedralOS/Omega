@@ -353,24 +353,14 @@ impl<'input> SideTableTyper<'input> {
                 .last()
                 .map(|ident| ident.as_str(self.ast))
                 .unwrap_or("");
-            let inherits_required = self.trait_inherits_or_equals(implemented, required_trait);
-            let refined_parent = if inherits_required {
-                None
-            } else {
-                self.trait_schemas
-                    .iter()
-                    .find(|candidate| {
-                        candidate.symbol_id == required_trait_raw && candidate.is_refinement
-                    })
-                    .and_then(|candidate| {
-                        candidate
-                            .parent_traits
-                            .iter()
-                            .copied()
-                            .find(|&parent| self.trait_inherits_or_equals(implemented, parent))
-                    })
-            };
-            if !inherits_required && refined_parent.is_none() {
+            let target = self
+                .typed
+                .qualifications
+                .static_argument_target(implemented.raw(), required_trait_raw)
+                .and_then(SymbolId::new);
+            let inherits_required = target == Some(required_trait);
+            let refined_parent = target.filter(|&parent| parent != required_trait);
+            if target.is_none() {
                 let implemented_name = self
                     .trait_schemas
                     .iter()

@@ -2771,8 +2771,13 @@ impl<'a> SideTableContext<'a> {
                     Item::Trait(trait_def)
                         if !trait_def.is_boundary && trait_def.type_parameters.is_empty() =>
                     {
-                        let record_id =
-                            self.materialize_trait_record(machine_id, &trait_def, Some(type_id))?;
+                        let record_id = self.materialize_trait_record(
+                            machine_id,
+                            row.data_first,
+                            &trait_def,
+                            &[],
+                            Some(type_id),
+                        )?;
                         self.bind_symbol_record(row.data_first, record_id);
                         Ok(Some(ValueType::Record(
                             record_id,
@@ -3052,8 +3057,9 @@ impl<'a> SideTableContext<'a> {
                     }
                     Item::Trait(trait_def) if !trait_def.is_boundary => {
                         let cache_key = (!substituted_any).then_some(type_id);
-                        let record_id = self.materialize_trait_record_with_args(
+                        let record_id = self.materialize_trait_record(
                             machine_id,
+                            owner_symbol,
                             &trait_def,
                             &instance_args,
                             cache_key,

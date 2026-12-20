@@ -5729,3 +5729,30 @@ fn domain_integer_literal_comparisons_are_read_only() {
         );
     }
 }
+
+#[test]
+fn parameter_qualifications_keep_distinct_domains_on_the_same_carrier() {
+    let program = parse_resolve_and_type(
+        "domain u64::Small; domain u64::Other;
+         machine read(first: u64 in Small, second: u64 in Other) {}",
+    );
+    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+    let qualifications: Vec<_> = program
+        .ast
+        .type_references
+        .iter_type_references()
+        .filter_map(|(reference, _)| {
+            let slot = program.dense_index.type_reference_slot(reference)?;
+            let qualification = program.typed.qualifications.domain(slot)?;
+            let domain = program
+                .resolved
+                .constraint_domain(&program.dense_index, reference, 0)
+                .unwrap();
+            assert_eq!(qualification.semantic, Some(domain.raw()));
+            assert_eq!(qualification.policy, None);
+            Some(domain)
+        })
+        .collect();
+    assert_eq!(qualifications.len(), 2);
+    assert_ne!(qualifications[0], qualifications[1]);
+}

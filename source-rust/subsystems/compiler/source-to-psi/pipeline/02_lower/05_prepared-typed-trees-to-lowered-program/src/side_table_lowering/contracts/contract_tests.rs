@@ -355,7 +355,14 @@ fn predicate_alias_forwards_only_representable_constants() {
             facts: HandleSpan::from_parts(fact, 1),
             ..Default::default()
         });
+        // A contract-only declaration has no executable entry to lower.
+        let result = syntax.expressions.insert(ExpressionNode::Boolean(true));
+        let statement = syntax.statements.insert(StatementNode::Expression(result));
+        let statements = push_statements(&mut syntax, &[statement]);
+        let boolean = syntax.type_references.insert_named(ident("bool", 70));
         let state = syntax.items.insert_state(&State {
+            statements,
+            return_type: boolean,
             name: ident("entry", 60),
             contracts: HandleSpan::from_parts(contract, 1),
             ..Default::default()
@@ -377,7 +384,12 @@ fn predicate_alias_forwards_only_representable_constants() {
         let symbol = SymbolId::new(4).unwrap();
         resolved.bind_item_symbol(&dense_index, entry, symbol);
         typed.bind_type_reference_type(dense_index.type_reference_slot(byte).unwrap(), TypeId::U8);
-        prepared.register_monomorphic_specialization(
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(boolean).unwrap(),
+            TypeId::BOOL,
+        );
+        typed.bind_expression_type(dense_index.expression_slot(result).unwrap(), TypeId::BOOL);
+        let entry_specialization = prepared.register_monomorphic_specialization(
             symbol.raw(),
             0,
             false,
@@ -390,7 +402,7 @@ fn predicate_alias_forwards_only_representable_constants() {
             resolved: &resolved,
             typed: &typed,
             prepared: &prepared,
-            entry_specialization: None,
+            entry_specialization,
         })
     };
     build_case(7).expect("in-range alias argument");
@@ -1155,6 +1167,33 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
 fn lowers_inline_call_struct_member_projection_soundly() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let bool_ty = syntax.type_references.insert_named(ident("bool", 1));
+    use syntax_trees::item::{DataDefinition, DataField, DataMember, DataProperties};
+    let mark = syntax.type_references.insert_named(ident("Mark", 11));
+    let field = syntax
+        .items
+        .append_data_member(DataMember::Field(DataField {
+            name: ident("kept", 2),
+            type_reference: bool_ty,
+            relevance: language_core::BindingRelevance::Relevant,
+            identity: None,
+            mathematical_type: None,
+        }));
+    let mark_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: ident("Mark", 0),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: HandleSpan::empty(),
+        members: HandleSpan::from_parts(field, 1),
+    }));
     let p_v = syntax
         .items
         .insert_state_parameter_node(StateParameterNode {
@@ -1185,7 +1224,7 @@ fn lowers_inline_call_struct_member_projection_soundly() {
     let helper_state = syntax.items.insert_state(&State {
         name: ident("project", 6),
         parameters: helper_params,
-        return_type: bool_ty,
+        return_type: mark,
         statements: helper_stmts,
         ..Default::default()
     });
@@ -1249,6 +1288,20 @@ fn lowers_inline_call_struct_member_projection_soundly() {
     }));
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+    let mark_symbol = SymbolId::new(4).unwrap();
+    resolved.bind_item_symbol(&dense_index, mark_item, mark_symbol);
+    resolved.bind_type_symbol(&dense_index, mark, mark_symbol);
+    let mark_type = typed.type_pool.intern_data(mark_symbol.raw());
+    typed.bind_type_reference_type(dense_index.type_reference_slot(mark).unwrap(), mark_type);
+    for expression in [lit_expr, call_project] {
+        typed.bind_expression_type(dense_index.expression_slot(expression).unwrap(), mark_type);
+    }
+    for expression in [v_expr, flag_arg, kept_member] {
+        typed.bind_expression_type(
+            dense_index.expression_slot(expression).unwrap(),
+            TypeId::BOOL,
+        );
+    }
     let helper_sym = SymbolId::new(2).unwrap();
     let entry_sym = SymbolId::new(3).unwrap();
     resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
@@ -1262,7 +1315,7 @@ fn lowers_inline_call_struct_member_projection_soundly() {
         dense_index.expression_slot(body_expr).unwrap(),
         TypeId::BOOL,
     );
-    prepared.register_monomorphic_specialization(
+    let entry_specialization = prepared.register_monomorphic_specialization(
         entry_sym.raw(),
         0,
         false,
@@ -1275,7 +1328,7 @@ fn lowers_inline_call_struct_member_projection_soundly() {
         resolved: &resolved,
         typed: &typed,
         prepared: &prepared,
-        entry_specialization: None,
+        entry_specialization,
     })
     .expect("project(flag).kept should inline to flag == true");
     assert!(
