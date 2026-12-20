@@ -119,12 +119,14 @@ impl OccurrenceBuildGrants {
             }
             name = Some(key.name().as_str());
             let package = key.identity();
-            let context = PackageCheckedContext::new(
-                purpose
-                    .unwrap_or(package_compilation::build_declarations::DependencyPurpose::Product),
-                section.target(),
-                Some(host),
-            );
+            let checked_purpose = purpose
+                .unwrap_or(package_compilation::build_declarations::DependencyPurpose::Product);
+            let checked_target = if checked_purpose.is_product() {
+                section.target()
+            } else {
+                host
+            };
+            let context = PackageCheckedContext::new(checked_purpose, checked_target, Some(host));
             let occurrence = section
                 .occurrences()
                 .iter()
@@ -210,4 +212,302 @@ fn contains_accepted_request(accepted: &[String], target: &str) -> bool {
     accepted[1..last_index]
         .binary_search_by(|entry| entry.as_str().cmp(target))
         .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declarations::dependencies::read::DependencyProjections;
+    use crate::declarations::{PackageKey, PackageName};
+    use crate::lock::{PackageLock, PackageLockRecoveryLimits};
+    use crate::resolution::graph::reconcile::{
+        PackageSourceClosureLimits, SourceClosureStep, begin_source_closure,
+    };
+    use crate::resolution::graph::{
+        CanonicalSourceClosureSubject, CanonicalSourceClosureSubjectLimits,
+        PackageRootSourceRequest,
+    };
+    use crate::resolution::source::{
+        AcquiredBuildSource, PackageSourceCustody, PackageSourceMaterialization,
+        PackageSourceSelectionEvidence,
+    };
+    use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits};
+    use package_compilation::build_declarations::{
+        BuildDeclarationKind, BuildDependencySource, BuildRequest, DependencyPurpose, ProjectName,
+    };
+    use package_compilation::build_execution::{
+        BuildNetworkPeer, DatagramAccess, RestrictedBuildBounds, RestrictedBuildGrants,
+        RestrictedBuildSite,
+    };
+    use review_evidence::record::PACKAGE_POLICY_ROW_VERSION;
+    use semantic_vocabulary::dependency_reach::DependencyReach;
+    use target::TargetProfile;
+
+    fn append_section(out: &mut String, name: &str, body: &str) {
+        out.push_str(&format!("{name} {}\n", body.len()));
+        out.push_str(body);
+        if !body.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+
+    fn format_occurrence_acceptance(
+        package: PackageKeyIdentity,
+        target: TargetProfile,
+        requests: &[RestrictedBuildRequest],
+    ) -> String {
+        let mut rows: Vec<([u8; 32], String)> = requests
+            .iter()
+            .map(|request| {
+                let targeted = request.clone().for_target(Some(target));
+                let meaning =
+                    restricted_build_request_acceptance_text(package, target, &targeted).unwrap();
+                let key = crate::digest_encoder::content_identity(meaning.as_bytes());
+                (key, meaning)
+            })
+            .collect();
+        rows.sort_unstable_by_key(|(key, _)| *key);
+        let mut text = format!(
+            "acceptance_schema {}\nrows {}\n",
+            PACKAGE_POLICY_ROW_VERSION,
+            rows.len()
+        );
+        for (key, meaning) in rows {
+            text.push_str("row restricted_build_request\n");
+            text.push_str(&format!("key {}\n", Hex(&key)));
+            append_section(&mut text, "meaning", &meaning);
+        }
+        text.push_str("end_acceptance\n");
+        text
+    }
+
+    fn format_empty_compilation(
+        package: PackageKeyIdentity,
+        context: PackageCheckedContext,
+    ) -> String {
+        let compiler = [0x42u8; 32];
+        let execution = context
+            .build_execution_profile()
+            .map(|profile| profile.identity().as_str())
+            .unwrap_or("none");
+        format!(
+            "compiler {}\npackage {}\npurpose {}\ntarget {}\nexecution {}\nbindings 0\nend_compilation\n",
+            Hex(&compiler),
+            Hex(&package.digest()),
+            context.purpose().name(),
+            context.target().identity().as_str(),
+            execution,
+        )
+    }
+
+    fn udp_request(port: u16, host: TargetProfile) -> RestrictedBuildRequest {
+        let peer =
+            BuildNetworkPeer::new(std::net::SocketAddr::from(([127, 0, 0, 1], port)), 512).unwrap();
+        RestrictedBuildRequest::for_udp(
+            DatagramAccess::Send,
+            peer,
+            "Build::configure".to_owned(),
+            RestrictedBuildBounds::from_retained(None, None, Vec::new(), false),
+            Some(host),
+        )
+    }
+
+    #[test]
+    fn cross_target_build_dependency_grants_match_host_checked_context() {
+        let host = TargetProfile::MacosArm64;
+        let deployment_target = TargetProfile::LinuxX64;
+        let context = ExternalSourceContext::derive(b"cross-target-build-grants-test");
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/fixtures/build/pass");
+
+        let root_acquired = AcquiredBuildSource::capture_local(
+            &fixtures.join("separate_build_product_imports_exit"),
+            LocalSourceLimits::default(),
+            context.clone(),
+        )
+        .unwrap();
+        let dep_acquired = AcquiredBuildSource::capture_local(
+            &fixtures.join("executed_dependency_source_library"),
+            LocalSourceLimits::default(),
+            context.clone(),
+        )
+        .unwrap();
+
+        let root_origin = root_acquired.acquisition_origin();
+        let dep_origin = dep_acquired.acquisition_origin();
+        let dep_path = dep_acquired
+            .source_capture()
+            .canonical_live_root()
+            .to_str()
+            .unwrap()
+            .to_owned();
+
+        let build_dep_request = BuildRequest::Dependency {
+            purpose: DependencyPurpose::Build,
+            max_reach: DependencyReach::default(),
+            alias: Some(ProjectName::parse("helper_tool").unwrap()),
+            source: BuildDependencySource::Path(dep_path),
+        };
+        let root_custody = PackageSourceCustody::from_resolved_parts(
+            PackageKey::new(
+                PackageName::parse("demo_root").unwrap(),
+                root_origin.lineage.clone(),
+            ),
+            BuildDeclarationKind::Application,
+            root_origin.resolution.clone(),
+            PackageSourceMaterialization::from_local(root_acquired.source_capture().normalized()),
+            root_acquired
+                .source_capture()
+                .canonical_live_root()
+                .to_path_buf(),
+            root_origin.navigation.clone(),
+            PackageSourceSelectionEvidence::Root,
+            root_origin.limits,
+            DependencyProjections::from_executed_requests(std::iter::once(&build_dep_request))
+                .unwrap(),
+        );
+        let dep_custody = PackageSourceCustody::from_resolved_parts(
+            PackageKey::new(
+                PackageName::parse("helper_tool").unwrap(),
+                dep_origin.lineage.clone(),
+            ),
+            BuildDeclarationKind::Package,
+            dep_origin.resolution.clone(),
+            PackageSourceMaterialization::from_local(dep_acquired.source_capture().normalized()),
+            dep_acquired
+                .source_capture()
+                .canonical_live_root()
+                .to_path_buf(),
+            dep_origin.navigation.clone(),
+            PackageSourceSelectionEvidence::Root,
+            dep_origin.limits,
+            DependencyProjections::from_executed_requests(std::iter::empty()).unwrap(),
+        );
+
+        let step = begin_source_closure::<String>(
+            PackageRootSourceRequest::ExternalLocal {
+                requested_root: root_acquired
+                    .source_capture()
+                    .canonical_live_root()
+                    .to_path_buf(),
+                source_context: context,
+            },
+            root_custody,
+            PackageSourceClosureLimits::default(),
+        )
+        .unwrap();
+        let SourceClosureStep::Request(pending) = step else {
+            panic!("expected pending Build dependency resolution");
+        };
+        assert_eq!(pending.purpose(), DependencyPurpose::Build);
+        let SourceClosureStep::Complete(closure) = pending.complete::<String>(dep_custody).unwrap()
+        else {
+            panic!("expected closure to complete after Build dependency resolution");
+        };
+
+        let subject = CanonicalSourceClosureSubject::from_resolved(
+            &closure.for_exact_target(deployment_target),
+            CanonicalSourceClosureSubjectLimits::default(),
+        )
+        .unwrap();
+        let source_text = subject
+            .canonical_text(CanonicalSourceClosureSubjectLimits::default())
+            .unwrap();
+
+        let accepted_root_request = udp_request(9101, host);
+        let ungranted_root_request = udp_request(9102, host);
+        let accepted_build_request = udp_request(9201, host);
+        let ungranted_build_request = udp_request(9202, host);
+
+        let mut lock_text = String::from("omega_lock 4\ntargets 1\n");
+        lock_text.push_str(&format!(
+            "target {}\n",
+            deployment_target.identity().as_str()
+        ));
+        append_section(&mut lock_text, "source", &source_text);
+        lock_text.push_str(&format!("occurrences {}\n", subject.packages().len()));
+
+        for (index, package) in subject.packages().iter().enumerate() {
+            let package_id = package.key().identity();
+            let is_root = package.key() == subject.root().selected().key();
+            let (purpose, checked_target, requests): (
+                DependencyPurpose,
+                TargetProfile,
+                &[RestrictedBuildRequest],
+            ) = if is_root {
+                (
+                    DependencyPurpose::Product,
+                    deployment_target,
+                    std::slice::from_ref(&accepted_root_request),
+                )
+            } else {
+                (
+                    DependencyPurpose::Build,
+                    host,
+                    std::slice::from_ref(&accepted_build_request),
+                )
+            };
+            let checked_context = PackageCheckedContext::new(purpose, checked_target, Some(host));
+            lock_text.push_str(&format!(
+                "occurrence {index} {} {} {}\n",
+                purpose.name(),
+                host.identity().as_str(),
+                checked_target.identity().as_str()
+            ));
+            let acceptance = format_occurrence_acceptance(package_id, checked_target, requests);
+            append_section(&mut lock_text, "acceptance", &acceptance);
+            let compilation = format_empty_compilation(package_id, checked_context);
+            append_section(&mut lock_text, "compilation", &compilation);
+        }
+
+        let decisions_text = format!(
+            "omega-policy-decisions 2\nsource {}\nbaseline none\ncomparison {}\ndecisions 0\nend\n",
+            Hex(subject.fingerprint().as_bytes()),
+            Hex(&[0x11u8; 32]),
+        );
+        append_section(&mut lock_text, "decisions", &decisions_text);
+        lock_text.push_str("end_target\nend\n");
+
+        let lock = PackageLock::recover_text(&lock_text, PackageLockRecoveryLimits::default())
+            .expect("cross-target lockfile with Build occurrence must validate");
+        let section = lock.target(deployment_target).unwrap();
+        let site = RestrictedBuildSite {
+            subject: None,
+            program: [0x22u8; 32],
+            entry: "Build::configure".to_owned(),
+        };
+
+        // Cross-target Build dependency must resolve against `(Build, host, Some(host))`.
+        let mut build_grants = OccurrenceBuildGrants::for_source(
+            &[section],
+            &dep_acquired,
+            host,
+            Some(DependencyPurpose::Build),
+        )
+        .expect("cross-target Build dependency must find its host-checked lock occurrence");
+        assert!(build_grants.admits(&site, &accepted_build_request).unwrap());
+        assert!(
+            !build_grants
+                .admits(&site, &ungranted_build_request)
+                .unwrap()
+        );
+
+        // Wrong build host must fail closed.
+        assert!(
+            OccurrenceBuildGrants::for_source(
+                &[section],
+                &dep_acquired,
+                TargetProfile::WindowsX64,
+                Some(DependencyPurpose::Build),
+            )
+            .is_none()
+        );
+
+        // Root Product occurrence continues to resolve against `(Product, section.target(), Some(host))`.
+        let mut root_grants =
+            OccurrenceBuildGrants::for_source(&[section], &root_acquired, host, None)
+                .expect("root Product occurrence must find its target-checked lock occurrence");
+        assert!(root_grants.admits(&site, &accepted_root_request).unwrap());
+        assert!(!root_grants.admits(&site, &ungranted_root_request).unwrap());
+    }
 }
