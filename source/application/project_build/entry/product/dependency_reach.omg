@@ -345,7 +345,7 @@ machine bindings(
                         let position: u64 = (member as u64) -| 1;
                         match {
                             member == 0 || member > resolved.symbol_count -> Result::Unresolved,
-                            member != resolved.process_exit_primitive && !|ir|::has_native_binding(program, member) && !selected(program, member, 0) ->
+                            member != resolved.primitives.process_exit.primitive && !|ir|::has_native_binding(program, member) && !selected(program, member, 0) ->
                                 Result::Unbacked { member: member },
                             !registered || id == 0 -> Result::Admitted,
                             position >= typed.boundary_owner.length -> Result::Unresolved,

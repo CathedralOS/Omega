@@ -16,6 +16,7 @@ use {syntax_trees_text}/types/types.omg as references;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg;
 use {symbol_resolved_trees_to_typed_trees}/declarations/policy_operators.omg;
@@ -403,10 +404,15 @@ machine type_signatures(
                                 false -> {
                                     type_signature(roots, resolved, declaration, machine_sym, headers_only, typed);
                                     let id: u64 = machine_sym as u64;
-                                    match declaration.boundary && declaration.bodyless && machine_sym != 0 && machine_sym == resolved.process_exit_primitive
-                                            && resolved.process_exit_service != 0 && id > 0 && id <= typed.boundary_owner.length {
+                                    match declaration.boundary && declaration.bodyless && id > 0 && id <= typed.boundary_owner.length {
                                         true -> {
-                                            typed.boundary_owner[id - 1] = resolved.process_exit_service;
+                                            let owner: u32 = |primitives|::owner(@resolved.primitives, machine_sym);
+                                            match owner != 0 {
+                                                true -> {
+                                                    typed.boundary_owner[id - 1] = owner;
+                                                },
+                                                false -> {}
+                                            };
                                         },
                                         false -> {}
                                     };

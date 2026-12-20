@@ -1,0 +1,70 @@
+// The installed authority traits and the sealed bodyless machines live on
+// separate pages. Keep both symbols until typing, regardless of import order.
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/bundled_files.omg as files;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+
+public data Binding [copy] {
+    service: u32;
+    primitive: u32;
+}
+
+public data Bindings [copy] {
+    process_exit: Binding;
+    read_byte: Binding;
+    write_byte: Binding;
+}
+
+// Called only for an authenticated bundled page. The service declaration
+// does not grant its capability or select a provider.
+public machine index(
+    bindings: @mutable Bindings,
+    file: u8,
+    name: @[u8],
+    symbol: u32
+) -> |vocabulary|::CoreVocabularyResult {
+    let classified: |vocabulary|::CoreVocabularyResult = |vocabulary|::core_vocabulary_classify_bundled(file, name);
+    match {
+        file == |files|::BF_CORE_PROCESS_EXIT_NATIVE || file == |files|::BF_CORE_ALPHA_PRIMITIVES -> {
+            let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+            match {
+                !op.found -> {},
+                op.intrinsic.tag == |sealed|::SI_HOSTED_PRIMITIVE && op.intrinsic.sub == |sealed|::HOSTED_OP_PROCESS_EXIT -> {
+                    bindings.process_exit.primitive = symbol;
+                },
+                op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_READ_BYTE -> {
+                    bindings.read_byte.primitive = symbol;
+                },
+                op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_WRITE_BYTE -> {
+                    bindings.write_byte.primitive = symbol;
+                },
+                _ -> {}
+            }
+        },
+        !classified.found -> {},
+        classified.vocab.tag == |vocabulary|::CV_PROCESS_EXIT_SERVICE -> {
+            bindings.process_exit.service = symbol;
+        },
+        classified.vocab.tag == |vocabulary|::CV_STANDARD_INPUT_SERVICE -> {
+            bindings.read_byte.service = symbol;
+        },
+        classified.vocab.tag == |vocabulary|::CV_STANDARD_OUTPUT_SERVICE -> {
+            bindings.write_byte.service = symbol;
+        },
+        _ -> {}
+    };
+    classified
+}
+
+public machine owner(
+    bindings: @Bindings,
+    symbol: u32
+) -> u32 {
+    transition {
+        symbol == 0 -> 0,
+        symbol == bindings.process_exit.primitive -> bindings.process_exit.service,
+        symbol == bindings.read_byte.primitive -> bindings.read_byte.service,
+        symbol == bindings.write_byte.primitive -> bindings.write_byte.service,
+        _ -> 0
+    }
+}

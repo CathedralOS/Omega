@@ -5569,13 +5569,13 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
     let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "ProcessExit");
     require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
     resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
-    resolved.process_exit_service = owner;
+    resolved.primitives.process_exit.service = owner;
     program.reach.counts[0] = 1;
     program.reach.symbols[0] = owner as u64;
 
     let primitive: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "ProcessExitPrimitive");
     require_ok(primitive > 0 && (primitive as u64) <= typed.boundary_owner.length && (primitive as u64) <= typed.sym_types.length);
-    resolved.process_exit_primitive = primitive;
+    resolved.primitives.process_exit.primitive = primitive;
     typed.boundary_owner[(primitive - 1) as u64] = owner;
 
     let first: u32 = typed.pool.args_count;
@@ -5623,7 +5623,7 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
         && bufs.workspace.input.external_exits[1].boundary_id == 2 && bufs.workspace.input.external_exits[1].kind == |canonical_publish|::EXTERNAL_COMPLETION_PROCESS_EXIT);
 
     // Negative control: unauthenticated standalone boundary machine refuses fail-closed.
-    resolved.process_exit_primitive = |resolved_table|::SYMBOL_NONE;
+    resolved.primitives.process_exit.primitive = |resolved_table|::SYMBOL_NONE;
     let refused: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
         @resolved,
         @typed,
