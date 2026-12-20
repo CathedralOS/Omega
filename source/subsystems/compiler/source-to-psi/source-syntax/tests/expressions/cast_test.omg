@@ -188,15 +188,21 @@ public machine test_cast_records_file_qualifiers_and_rewinds_on_refusal()
     satisfies CastTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("use filesystem_host.omg as fshost; machine run(path: @[u8]) { let tagged = path as + |fshost|::Path; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("use filesystem_host.omg as fshost; machine run(path: @[u8]) { let tagged: @[u8] = path as + |fshost|::Path; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.qualifier_count == 1 && file.roots.imports[0].qualifiers.count == 1);
     check(|syntax|::parse_text(
-        "use alpha.omg as alpha; use beta.omg as beta; machine run(value: u64) { let tagged = value as + |alpha|::First - |beta|::Second; }",
+        "use alpha.omg as alpha; use beta.omg as beta; machine run(value: u64) { let tagged: u64 = value as + |alpha|::First - |beta|::Second; }",
         @mutable file
     ) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.qualifier_count == 2 && file.roots.imports[0].qualifiers.count == 1 && file.roots.imports[1].qualifiers.count == 1);
-    check(|syntax|::parse_text("use alpha.omg as alpha; machine view(packet: @u64) { let view = packet as @mutable u8 in |alpha|::Marker; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text(
+        "use alpha.omg as alpha; machine view(packet: @u64) { let view: @mutable u8 = packet as @mutable u8 in |alpha|::Marker; }",
+        @mutable file
+    ) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.qualifier_count == 1 && file.roots.imports[0].qualifiers.count == 1);
-    check(|syntax|::parse_text("use alpha.omg as alpha; const ByteCount = 1 as + |alpha|::Aligned<u32> +;", @mutable file) in |syntax|::ParseResult::Parse);
+    match |syntax|::parse_text("use alpha.omg as alpha; const ByteCount = 1 as + |alpha|::Aligned<u32> +;", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 72 && error.end == 73),
+        _ -> check(false)
+    };
     check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
 }
