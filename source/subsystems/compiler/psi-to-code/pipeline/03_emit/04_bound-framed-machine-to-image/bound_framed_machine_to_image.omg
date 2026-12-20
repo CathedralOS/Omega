@@ -1,57 +1,18 @@
-// Stage 04 entry point for `bound_framed_machine_to_image`.
-//
-// Directory map (`source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/`):
-// - `bound_framed_machine_to_image.omg` (this file) — stage entry point
-// - `emit_image.omg`, `frame_code_emitter.omg` — direct stage modules
-// - `emit_pipeline/`, `encoding-and-layout/`, `image/`, `image-elf/`, `image-macho/`,
-//   `image-pe/`, `image-emission/`, `native-artifact/` — stage subpackages
-// - `emit_image_test.omg`, `stage04_emit_wiring_test.omg` — stage tests
+// Emit one complete bound program, verify the executable prefix and patched
+// text, then check admission and replay evidence before issuing a receipt.
+// The canonical driver also uses emit_batch for successive function batches.
 
-use {omega}/language/core/cryptography/sha256.omg;
-use {wire}/codec_bytes.omg as cb;
+use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi;
+use {backend_native_artifact}/providers/hosted_builtins_and_settlement_identity.omg as settlement;
+use {backend_native_artifact}/publication/publication_and_identities.omg as identities;
+use {backend_target}/target_profile.omg as profile;
 use {wire}/hashes/digest_encoder.omg as de;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
-use {bound_framed_machine}/entries.omg as bound_entries;
-use {frame_application}/frame_application.omg as frame_app;
-use {image_emission_structural_validation}/structural_validation.omg as struct_val;
-use emit_image.omg as emit_img;
-use frame_code_emitter.omg as frame_code;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
-use {encoding_and_layout}/resolve_layout.omg as enc_layout;
-use {native_image}/final_image/exports_and_layout.omg as img_exports;
-use {native_image}/imports_and_thunks.omg as img_thunks;
 use {native_image}/verification/obj_verify.omg as img_verify;
-use {native_image}/final_image/placed_region_inventories.omg as img_inv;
-use {native_image}/region_extent.omg as img_extent;
-use {native_image}/relocations.omg as img_reloc;
-use {native_image}/final_image/symbol_digest_and_builder.omg as img_sym;
-use {native_image}/verification/unwind_and_line_tables.omg as img_unwind;
-use {image_pe}/imports/imports.omg as pe_imp;
-use {image_pe}/shared_component.omg as pe_sc;
-use {image_pe}/unwind/unwind.omg as pe_uw;
-use {image_pe}/unwind/records.omg as pe_uwr;
-use {image_pe}/imports/windows_provider.omg as pe_wp;
-use {native_image_elf}/dynamic/tables.omg as elf_dt;
-use {native_image_elf}/dynamic/imports.omg as elf_imp;
-use {native_image_elf}/shared_component.omg as elf_sc;
-use {native_image_elf}/dynamic/version_requirements.omg as elf_vr;
-use {image_macho}/shared_component/exports.omg as macho_exp;
-use {image_macho}/dyld_linking/imports.omg as macho_imp;
-use {image_macho}/dyld_linking/loader_fixups.omg as macho_lf;
-use {image_macho}/dyld_linking/loader_mapping.omg as macho_lm;
-use {image_macho}/dyld_linking/rebases.omg as macho_reb;
-use {image_macho}/shared_component/shared_component.omg as macho_sc;
-use {backend_image_emission}/callback_stack.omg as img_emit_cb;
-use {backend_image_emission}/image/validation/final_image_targets.omg as img_fit;
-use {backend_image_emission}/image/validation/terminal_image_validation.omg as img_tiv;
-use {backend_native_artifact}/layout_and_identity/component_description.omg as na_cd;
-use {backend_native_artifact}/layout_and_identity/runtime_layout.omg as na_runtime;
 use {backend_native_artifact}/providers/native_artifact_replay.omg as na_replay;
-use {backend_native_artifact}/providers/provider_execution.omg as na_pe;
 use {backend_native_artifact}/publication/fragment_and_receipt_publication.omg as na_frp;
-use {backend_native_artifact}/publication/package_publication.omg as na_pkg;
-use {backend_native_artifact}/publication/publication_and_identities.omg as na_pi;
 
 // ---------------------------------------------------------------------------
 // End-to-end Stage 04 emit -> verify -> admit -> replay -> receipt status codes
@@ -60,12 +21,9 @@ use {backend_native_artifact}/publication/publication_and_identities.omg as na_p
 public const STAGE04_PUBLISH_OK: u64 = 0u64;
 public const STAGE04_PUBLISH_ERR_EMIT_FAILED: u64 = 1u64;
 public const STAGE04_PUBLISH_ERR_ADMISSION_FAILED: u64 = 2u64;
-public const STAGE04_PUBLISH_ERR_AUTHORITY_CLOSURE: u64 = 3u64;
-public const STAGE04_PUBLISH_ERR_BEHAVIOR_EXCLUSION: u64 = 4u64;
-public const STAGE04_PUBLISH_ERR_BOUNDARY_COVERAGE: u64 = 5u64;
-public const STAGE04_PUBLISH_ERR_IEEE_FMA: u64 = 6u64;
-public const STAGE04_PUBLISH_ERR_RECEIPT_FAILED: u64 = 7u64;
-public const STAGE04_PUBLISH_ERR_BINARY_VERIFY_FAILED: u64 = 8u64;
+public const STAGE04_PUBLISH_ERR_REPLAY_FAILED: u64 = 3u64;
+public const STAGE04_PUBLISH_ERR_RECEIPT_FAILED: u64 = 4u64;
+public const STAGE04_PUBLISH_ERR_BINARY_VERIFY_FAILED: u64 = 5u64;
 
 public const STAGE04_VERIFY_OK: u64 = 0u64;
 public const STAGE04_VERIFY_ERR_EMIT_FAILED: u64 = 1u64;
@@ -88,55 +46,26 @@ public data Stage04VerifiedPublication [copy] {
     receipt: |na_frp|::ExecutablePublicationReceipt;
 }
 
-// ---------------------------------------------------------------------------
-// Core sub-package facade entrypoints
-// ---------------------------------------------------------------------------
-
-public machine stage04_admit_sealed_bound_form_accepted(
-    form_kind: u64,
-    sealed_by_binder: bool
-) -> bool {
-    |enc_layout|::admit_sealed_bound_form_accepted(form_kind, sealed_by_binder)
+machine empty_verified_image_result(
+    error: u8
+) -> |img_verify|::VerifiedImageResult {
+    |img_verify|::VerifiedImageResult {
+        error: error,
+        format: |img_verify|::VERIFIED_FORMAT_NONE,
+        architecture: 0u8,
+        region_count: 0u64,
+        entry_point: 0u64,
+        image_byte_count: 0u64
+    }
 }
 
-public machine stage04_image_align_to_u64(
-    value: u64,
-    alignment: u64
-) -> u64 {
-    |img_extent|::align_to_u64(value, alignment)
-}
-
-public machine stage04_dedup_callbacks_count(
-    input: @[u64],
-    out: @mutable [u64]
-) -> u64
-    requires out.length >= input.length {
-    |img_emit_cb|::dedup_callbacks(input, out)
-}
-
-public machine stage04_unique_root_descriptors_ok(
-    first_machine_id: u64,
-    first_data_offset: u64,
-    second_machine_id: u64,
-    second_data_offset: u64
-) -> bool {
-    let descriptors: [|na_runtime|::RootDescriptorKey; 2] = [
-        |na_runtime|::RootDescriptorKey { machine_id: first_machine_id, data_offset: first_data_offset },
-        |na_runtime|::RootDescriptorKey {
-            machine_id: second_machine_id,
-            data_offset: second_data_offset
-        }
-    ];
-    |na_runtime|::validate_unique_root_descriptors(@descriptors[..])
-}
-
-public machine stage04_emit_native_image(
+public machine stage04_emit_and_verify_native_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
     workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
     image_output: @mutable [u8]
-) -> |emit_pipe|::EmittedNativeImage {
-    |emit_pipe|::emit_batch(
+) -> Stage04VerifiedImage {
+    let emitted: |emit_pipe|::EmittedNativeImage = |emit_pipe|::emit_batch(
         @mutable workspace.text_bytes[..],
         bound,
         selected_profile,
@@ -151,39 +80,7 @@ public machine stage04_emit_native_image(
         image_output,
         0u64,
         bound.function_count
-    )
-}
-
-// ---------------------------------------------------------------------------
-// Native-image verification, placement, relocation, thunk, export & debug entrypoints
-// ---------------------------------------------------------------------------
-
-machine empty_verified_image_result(
-    error: u8
-) -> |img_verify|::VerifiedImageResult {
-    |img_verify|::VerifiedImageResult {
-        error: error,
-        format: |img_verify|::VERIFIED_FORMAT_NONE,
-        architecture: 0u8,
-        region_count: 0u64,
-        entry_point: 0u64,
-        image_byte_count: 0u64
-    }
-}
-
-public machine stage04_verify_binary_image(
-    bytes: @[u8]
-) -> |img_verify|::VerifiedImageResult {
-    |img_verify|::verify_binary_image(bytes)
-}
-
-public machine stage04_emit_and_verify_native_image(
-    bound: @|bound_ir|::BoundFramedMachineProgram,
-    selected_profile: u8,
-    workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
-    image_output: @mutable [u8]
-) -> Stage04VerifiedImage {
-    let emitted: |emit_pipe|::EmittedNativeImage = stage04_emit_native_image(bound, selected_profile, workspace, image_output);
+    );
     match !emitted.admitted || emitted.status != |emit_pipe|::EMIT_OK || emitted.image_byte_length > image_output.length {
         true ->
             Stage04VerifiedImage {
@@ -223,564 +120,6 @@ public machine stage04_emit_and_verify_native_image(
     }
 }
 
-public machine stage04_place_extent(
-    enc: @mutable |de|::DomainDigestEncoder,
-    extent_domain: @[u8],
-    region_domain: @[u8],
-    gap_domain: @[u8],
-    inv_domain: @[u8],
-    base_address: u64,
-    bytes: @[u8],
-    regions: @[|img_extent|::RegionSpec],
-    out: @mutable |img_extent|::PlacedExtentInventory
-) -> u8 {
-    |img_extent|::place_extent(enc, extent_domain, region_domain, gap_domain, inv_domain, base_address, bytes, regions, out)
-}
-
-public machine stage04_replay_extent(
-    enc: @mutable |de|::DomainDigestEncoder,
-    extent_domain: @[u8],
-    region_domain: @[u8],
-    gap_domain: @[u8],
-    inv_domain: @[u8],
-    inv: @|img_extent|::PlacedExtentInventory,
-    bytes: @[u8]
-) -> u8 {
-    |img_extent|::replay_extent(enc, extent_domain, region_domain, gap_domain, inv_domain, inv, bytes)
-}
-
-public machine stage04_place_executable_regions(
-    enc: @mutable |de|::DomainDigestEncoder,
-    text_address: u64,
-    text_bytes: @[u8],
-    specs: @[|img_inv|::FinalExecutableRegionSpec],
-    symbol_pool: @[u8],
-    order_scratch: @mutable [u64],
-    out_regions: @mutable [|img_inv|::PlacedExecutableRegionRow],
-    out_gaps: @mutable [|img_inv|::PlacedRegionGapRow]
-) -> |img_inv|::PlacedInventorySummary {
-    |img_inv|::place_executable_regions(enc, text_address, text_bytes, specs, symbol_pool, order_scratch, out_regions, out_gaps)
-}
-
-public machine stage04_validate_placed_executable_regions(
-    enc: @mutable |de|::DomainDigestEncoder,
-    summary: @|img_inv|::PlacedInventorySummary,
-    regions: @[|img_inv|::PlacedExecutableRegionRow],
-    symbol_pool: @[u8],
-    gaps: @[|img_inv|::PlacedRegionGapRow],
-    final_text_bytes: @[u8]
-) -> u8 {
-    |img_inv|::validate_placed_executable_region_inventory(enc, summary, regions, symbol_pool, gaps, final_text_bytes)
-}
-
-public machine stage04_place_data_regions(
-    enc: @mutable |de|::DomainDigestEncoder,
-    data_address: u64,
-    data_bytes: @[u8],
-    specs: @[|img_inv|::FinalDataRegionSpec],
-    symbol_pool: @[u8],
-    order_scratch: @mutable [u64],
-    out_regions: @mutable [|img_inv|::PlacedDataRegionRow],
-    out_gaps: @mutable [|img_inv|::PlacedRegionGapRow]
-) -> |img_inv|::PlacedInventorySummary {
-    |img_inv|::place_data_regions(enc, data_address, data_bytes, specs, symbol_pool, order_scratch, out_regions, out_gaps)
-}
-
-public machine stage04_validate_placed_data_regions(
-    enc: @mutable |de|::DomainDigestEncoder,
-    summary: @|img_inv|::PlacedInventorySummary,
-    regions: @[|img_inv|::PlacedDataRegionRow],
-    symbol_pool: @[u8],
-    gaps: @[|img_inv|::PlacedRegionGapRow],
-    final_data_bytes: @[u8]
-) -> u8 {
-    |img_inv|::validate_placed_data_region_inventory(enc, summary, regions, symbol_pool, gaps, final_data_bytes)
-}
-
-public machine stage04_patch_relocations_sliding_window(
-    backing: @mutable [u8],
-    window: @mutable [u8],
-    section_addr: u64,
-    arch: u8,
-    sites: @[|img_reloc|::RelocationPatchSite]
-) -> |img_reloc|::SlidingWindowResult {
-    |img_reloc|::patch_relocations_sliding_window(backing, window, section_addr, arch, sites)
-}
-
-public machine stage04_validate_final_text_relocation_envelope(
-    encoded: @[u8],
-    final_bytes: @[u8],
-    relocations: @[|img_reloc|::RelocationRecord],
-    spans: @mutable [|img_reloc|::SpanEntry]
-) -> u8 {
-    |img_reloc|::validate_final_text_relocation_envelope_with_scratch(encoded, final_bytes, relocations, spans)
-}
-
-public machine stage04_validate_final_initialized_data_relocation_envelope(
-    encoded: @[u8],
-    final_bytes: @[u8],
-    relocations: @[|img_reloc|::RelocationRecord],
-    spans: @mutable [|img_reloc|::SpanEntry]
-) -> u8 {
-    |img_reloc|::validate_final_initialized_data_relocation_envelope_with_scratch(encoded, final_bytes, relocations, spans)
-}
-
-public machine stage04_patch_slot_thunk(
-    arch: u8,
-    text: @mutable [u8],
-    text_offset: u64,
-    thunk_address: u64,
-    slot_address: u64
-) -> u8 {
-    |img_thunks|::patch_slot_thunk(arch, text, text_offset, thunk_address, slot_address)
-}
-
-public machine stage04_validate_slot_thunk(
-    arch: u8,
-    text: @[u8],
-    text_offset: u64,
-    symbol_id: u32,
-    expected_footprint_hash: u64,
-    regions: @[|img_thunks|::ThunkRegionRecord]
-) -> u8 {
-    |img_thunks|::validate_slot_thunk(arch, text, text_offset, symbol_id, expected_footprint_hash, regions)
-}
-
-public machine stage04_validate_import_program(
-    image_arch: u8,
-    image_format: u8,
-    prog_arch: u8,
-    prog_format: u8,
-    prog_has_resolver: bool,
-    symbols: @[|img_thunks|::ImportSymbolEntry],
-    imports: @[|img_thunks|::ImageImportRecord],
-    prog_locators: @[u64],
-    seen_slot: @mutable [u8]
-) -> u8 {
-    |img_thunks|::validate_import_program(image_arch, image_format, prog_arch, prog_format, prog_has_resolver, symbols, imports, prog_locators, seen_slot)
-}
-
-public machine stage04_final_image_symbol_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
-    arch_tag: u8,
-    object_format_tag: u8,
-    pointer_size: u64,
-    pointer_alignment: u64,
-    entry_symbol: |img_thunks|::ImportSymbolHandle,
-    symbols: @[|img_sym|::DigestSymbolRow],
-    name_pool: @[u8],
-    out_digest: @mutable [u8]
-) -> bool
-    requires out_digest.length >= 32u64 {
-    |img_sym|::final_image_symbol_digest(enc, arch_tag, object_format_tag, pointer_size, pointer_alignment, entry_symbol, symbols, name_pool, out_digest)
-}
-
-public machine stage04_copy_object_imports_dense(
-    symbols: @[|img_sym|::DigestSymbolRow],
-    normalized_imports: @[|img_sym|::NormalizedImportEntry],
-    norm_by_slot: @mutable [u32],
-    out_imports: @mutable [|img_thunks|::ImageImportRecord]
-) -> |img_sym|::CopyCountResult
-    ensures result.count <= out_imports.length {
-    |img_sym|::copy_object_imports_dense(symbols, normalized_imports, norm_by_slot, out_imports)
-}
-
-public machine stage04_copy_object_relocations_validated(
-    symbols: @[|img_thunks|::ImportSymbolEntry],
-    relocations: @[|img_sym|::ObjectRelocInput],
-    out_relocs: @mutable [|img_sym|::ObjectRelocInput]
-) -> |img_sym|::CopyCountResult
-    ensures result.count <= out_relocs.length {
-    |img_sym|::copy_object_relocations_validated(symbols, relocations, out_relocs)
-}
-
-public machine stage04_layout_section_address(
-    image_layout: |img_exports|::FinalImageLayoutRecord,
-    section_kind: u8
-) -> |img_exports|::SectionAddressLookup {
-    |img_exports|::layout_section_address(image_layout, section_kind)
-}
-
-public machine stage04_validate_shared_library_exports(
-    symbols: @[|img_sym|::DigestSymbolRow],
-    text_byte_length: u64,
-    data_byte_length: u64,
-    exports: @[|img_exports|::SharedLibraryExportRow],
-    name_pool: @[u8],
-    allow_ordinals: bool
-) -> u64 {
-    |img_exports|::validate_shared_library_exports(symbols, text_byte_length, data_byte_length, exports, name_pool, allow_ordinals)
-}
-
-public machine stage04_state_footprint_evidence_digest(
-    encoder: @mutable |de|::DomainDigestEncoder,
-    registers: @[|img_exports|::RegisterWireEntry],
-    machine_state_bits: u32,
-    out_digest: @mutable [u8]
-)
-    requires out_digest.length >= 32u64 {
-    |img_exports|::state_footprint_evidence_digest(encoder, registers, machine_state_bits, out_digest);
-}
-
-public machine stage04_state_effects_evidence_digest(
-    encoder: @mutable |de|::DomainDigestEncoder,
-    footprint_digest: @[u8],
-    registers_read: @[|img_exports|::RegisterWireEntry],
-    clobbered_state_bits: u32,
-    out_digest: @mutable [u8]
-)
-    requires footprint_digest.length == 32u64
-    requires out_digest.length >= 32u64 {
-    |img_exports|::state_effects_evidence_digest(encoder, footprint_digest, registers_read, clobbered_state_bits, out_digest);
-}
-
-public machine stage04_unwind_table_push(
-    state: @mutable |img_unwind|::UnwindTableState,
-    entries: @mutable [|img_unwind|::UnwindEntry],
-    entry: |img_unwind|::UnwindEntry
-) -> u8 {
-    |img_unwind|::unwind_table_push(state, entries, entry)
-}
-
-public machine stage04_unwind_table_find_pc(
-    state: @|img_unwind|::UnwindTableState,
-    entries: @[|img_unwind|::UnwindEntry],
-    pc_offset: u32
-) -> |img_unwind|::TableLookupResult {
-    |img_unwind|::unwind_table_find_pc(state, entries, pc_offset)
-}
-
-public machine stage04_unwind_table_reset(
-    state: @mutable |img_unwind|::UnwindTableState,
-    entries: @mutable [|img_unwind|::UnwindEntry]
-) {
-    |img_unwind|::unwind_table_reset(state, entries);
-}
-
-public machine stage04_line_map_push(
-    state: @mutable |img_unwind|::LineMapTableState,
-    entries: @mutable [|img_unwind|::LineMapEntry],
-    entry: |img_unwind|::LineMapEntry
-) -> u8 {
-    |img_unwind|::line_map_push(state, entries, entry)
-}
-
-public machine stage04_line_map_find_pc(
-    state: @|img_unwind|::LineMapTableState,
-    entries: @[|img_unwind|::LineMapEntry],
-    pc_offset: u32
-) -> |img_unwind|::TableLookupResult {
-    |img_unwind|::line_map_find_pc(state, entries, pc_offset)
-}
-
-public machine stage04_line_map_reset(
-    state: @mutable |img_unwind|::LineMapTableState,
-    entries: @mutable [|img_unwind|::LineMapEntry]
-) {
-    |img_unwind|::line_map_reset(state, entries);
-}
-
-// ---------------------------------------------------------------------------
-// Image-emission orchestrator entrypoints
-// ---------------------------------------------------------------------------
-
-public machine stage04_validate_terminal_image(
-    input: @|img_tiv|::TerminalImageValidationInput,
-    symbol_kinds: @[u8],
-    relocations: @[|img_fit|::ObjectRelocationRow],
-    placed_regions: @[|img_tiv|::PlacedExecutableRegionRow],
-    root_functions: @[|img_fit|::ObjectFunctionRow],
-    private_functions: @[|img_tiv|::PrivateFunctionValidationRow],
-    private_helpers: @[|img_tiv|::PrivateHelperRow],
-    namespaces: @[|img_tiv|::NamespaceTargetsSlice],
-    cd_addrs: @[|img_fit|::CodeDescriptorAddressRow],
-    cd_descs: @[|img_fit|::CodeDescriptorRow],
-    cd_cells: @[|img_fit|::CodeDescriptorCellRow],
-    nl_layouts: @[|img_fit|::NativeCodeLayoutRow],
-    nl_reg_offsets: @[u64],
-    nl_reg_lengths: @[u64],
-    nl_addrs: @[|img_fit|::NativeCodeLayoutAddressRow],
-    bl_addrs: @[|img_fit|::ByteLiteralAddressRow],
-    cb_calls: @[|img_fit|::CallbackForeignCallRow],
-    cb_addrs: @[|img_fit|::CallbackAddressRow],
-    all_fns: @[|img_fit|::ObjectFunctionRow],
-    object_text: @[u8],
-    final_text: @[u8],
-    final_data: @[u8],
-    import_seen_scratch: @mutable [u8]
-) -> |img_tiv|::TerminalImageValidationResult {
-    |img_tiv|::validate_terminal_image(
-        input,
-        symbol_kinds,
-        relocations,
-        placed_regions,
-        root_functions,
-        private_functions,
-        private_helpers,
-        namespaces,
-        cd_addrs,
-        cd_descs,
-        cd_cells,
-        nl_layouts,
-        nl_reg_offsets,
-        nl_reg_lengths,
-        nl_addrs,
-        bl_addrs,
-        cb_calls,
-        cb_addrs,
-        all_fns,
-        object_text,
-        final_text,
-        final_data,
-        import_seen_scratch
-    )
-}
-
-public machine stage04_inspect_native_code_layouts(
-    artifact_psi_id: u64,
-    image_psi_id: u64,
-    artifact_target_id: u64,
-    image_target_id: u64,
-    has_private_function: bool,
-    private_function_id: u64,
-    layouts: @[|img_fit|::NativeCodeLayoutRow],
-    region_offsets: @[u64],
-    region_lengths: @[u64],
-    addresses: @[|img_fit|::NativeCodeLayoutAddressRow],
-    ns_text_offset: u64,
-    ns_data_offset: u64,
-    text_address: u64,
-    data_address: u64,
-    final_text: @[u8],
-    final_data: @[u8],
-    out_layouts: @mutable [|img_fit|::LinkedNativeCodeLayoutRecord],
-    out_regions: @mutable [|img_fit|::LinkedNativeCodeRegionRecord]
-) -> |img_fit|::InspectLayoutsResult {
-    |img_fit|::inspect_native_code_layouts(
-        artifact_psi_id,
-        image_psi_id,
-        artifact_target_id,
-        image_target_id,
-        has_private_function,
-        private_function_id,
-        layouts,
-        region_offsets,
-        region_lengths,
-        addresses,
-        ns_text_offset,
-        ns_data_offset,
-        text_address,
-        data_address,
-        final_text,
-        final_data,
-        out_layouts,
-        out_regions
-    )
-}
-
-// ---------------------------------------------------------------------------
-// Native-artifact orchestrator entrypoints
-// ---------------------------------------------------------------------------
-
-public machine stage04_replay_provider_executions(
-    boundaries: @[|na_pe|::BoundaryDeclRecord],
-    operations: @[|na_pe|::TerminalOperationRecord],
-    completions: @[|na_pe|::ExternalCompletionRecord],
-    settlements: @[|na_pe|::BoundarySettlementRecord],
-    foreign_calls: @[|na_pe|::ObjectForeignCallRecord],
-    selected_plans: @[|na_pe|::SelectedProviderPlanRecord],
-    plan_reqs: @[|na_pe|::PlanRequirementEntry],
-    reported_executions: @[|na_pe|::ProviderExecutionReportKey],
-    retained_bindings: @[|na_pe|::RetainedNativeBindingRecord],
-    calling_apps: @[|na_pe|::CallingApplicationRecord],
-    req_bytes: @[u8],
-    required_scratch: @mutable [|na_pe|::ProviderExecutionReportKey]
-) -> |na_pe|::ReplayResult {
-    |na_pe|::replay_provider_executions(
-        boundaries,
-        operations,
-        completions,
-        settlements,
-        foreign_calls,
-        selected_plans,
-        plan_reqs,
-        reported_executions,
-        retained_bindings,
-        calling_apps,
-        req_bytes,
-        required_scratch
-    )
-}
-
-public machine stage04_admit_native_component_product(
-    admission: @|na_cd|::ComponentProductAdmissionInput,
-    inventory_ok: bool,
-    called_requirements: @[u64],
-    candidates: @[|na_cd|::ProviderCandidateRow],
-    selected_plans: @[|na_cd|::SelectedPlanInput],
-    plan_req_ids: @[u64],
-    port_writes: @[|na_cd|::PortWriteInventoryRow],
-    register_accesses: @[|na_cd|::RegisterAccessInventoryRow],
-    concrete_service_reach: @[u64],
-    custody: @[|na_cd|::CustodyInventoryRow],
-    sealed_table: @mutable |na_pi|::SealedProviderTable,
-    seal_entries_scratch: @mutable [|na_pi|::SealedProviderEntry],
-    out_providers: @mutable [|na_cd|::RetainedProviderSummary],
-    out_retained_reqs: @mutable [u64],
-    out_imports: @mutable [|na_cd|::ImportSlotRow],
-    out_outgoing: @mutable [|na_cd|::OutgoingAuthorityRow],
-    out_obligations: @mutable [|na_cd|::InstallationObligationRow],
-    out_assumptions: @mutable [u64],
-    stack_id_buf: @mutable [u8]
-) -> |na_cd|::ComponentDescriptionResult {
-    |na_cd|::admit_native_component_product(
-        admission,
-        inventory_ok,
-        called_requirements,
-        candidates,
-        selected_plans,
-        plan_req_ids,
-        port_writes,
-        register_accesses,
-        concrete_service_reach,
-        custody,
-        sealed_table,
-        seal_entries_scratch,
-        out_providers,
-        out_retained_reqs,
-        out_imports,
-        out_outgoing,
-        out_obligations,
-        out_assumptions,
-        stack_id_buf
-    )
-}
-
-public machine stage04_publish_cohort_fragment_object(
-    input: @|na_frp|::CohortFragmentPublishInput
-) -> u8 {
-    |na_frp|::publish_cohort_fragment_object(input)
-}
-
-public machine stage04_prepare_and_issue_executable_receipt(
-    enc: @mutable |de|::DomainDigestEncoder,
-    input: @|na_frp|::ExecutablePublicationInput,
-    file_name: @[u8],
-    output_path_bytes: @[u8],
-    semantic_bytes: @[u8],
-    target_wire_id: @[u8],
-    container_bytes: @[u8]
-) -> |na_frp|::ExecutablePublicationReceipt {
-    |na_frp|::prepare_and_issue_executable_receipt(enc, input, file_name, output_path_bytes, semantic_bytes, target_wire_id, container_bytes)
-}
-
-public machine stage04_prepare_and_issue_wasm_receipt(
-    enc: @mutable |de|::DomainDigestEncoder,
-    is_wasm_profile: bool,
-    is_wasi_p2_component: bool,
-    wasm_artifact_identity: [u8; 32],
-    file_name: @[u8],
-    output_path_bytes: @[u8],
-    wasm_bytes: @[u8]
-) -> |na_frp|::WasmPublicationReceipt {
-    |na_frp|::prepare_and_issue_wasm_receipt(enc, is_wasm_profile, is_wasi_p2_component, wasm_artifact_identity, file_name, output_path_bytes, wasm_bytes)
-}
-
-public machine stage04_validate_and_issue_macos_package(
-    enc: @mutable |de|::DomainDigestEncoder,
-    package_root: @[u8],
-    application_name: @[u8],
-    application_identifier: @[u8],
-    executable_bytes: @[u8],
-    expected_container_digest: [u8; 32],
-    has_signed_code_directory_id: bool,
-    signed_code_directory_id: @[u8],
-    staged_plist_replay: @[u8],
-    staged_exec_replay: @[u8],
-    staged_tree_entries: @[|na_pkg|::PackageTreeEntry],
-    staged_tree_pool: @[u8],
-    installed_tree_entries: @[|na_pkg|::PackageTreeEntry],
-    installed_tree_pool: @[u8],
-    installed_plist_replay: @[u8],
-    installed_exec_replay: @[u8],
-    has_installed_code_directory_id: bool,
-    installed_code_directory_id: @[u8],
-    plist_buf: @mutable [u8],
-    path_scratch: @mutable [u8]
-) -> |na_pkg|::NativePackagePublicationReceipt {
-    |na_pkg|::validate_and_issue_macos_package_publication(
-        enc,
-        package_root,
-        application_name,
-        application_identifier,
-        executable_bytes,
-        expected_container_digest,
-        has_signed_code_directory_id,
-        signed_code_directory_id,
-        staged_plist_replay,
-        staged_exec_replay,
-        staged_tree_entries,
-        staged_tree_pool,
-        installed_tree_entries,
-        installed_tree_pool,
-        installed_plist_replay,
-        installed_exec_replay,
-        has_installed_code_directory_id,
-        installed_code_directory_id,
-        plist_buf,
-        path_scratch
-    )
-}
-
-public machine stage04_validate_image_input_admission(
-    input: |na_replay|::ProgramAdmissionInput,
-    check_entry_match: bool
-) -> u64 {
-    |na_replay|::validate_image_input_admission(input, check_entry_match)
-}
-
-public machine stage04_boundary_application_coverage_identity(
-    enc: @mutable |de|::DomainDigestEncoder,
-    references: @[|na_replay|::BoundaryCoverageReferenceRow],
-    applications: @[|na_replay|::OpaqueApplicationRow],
-    operands: @[|na_replay|::OpaqueApplicationOperandRow],
-    text_pool: @[u8]
-) -> [u8; 32] {
-    |na_replay|::boundary_application_coverage_identity(enc, references, applications, operands, text_pool)
-}
-
-public machine stage04_native_supply_identity(
-    enc: @mutable |de|::DomainDigestEncoder,
-    bindings_identity_digest: [u8; 32],
-    calling_commitments: @[[u8; 32]]
-) -> [u8; 32] {
-    |na_replay|::native_supply_identity(enc, bindings_identity_digest, calling_commitments)
-}
-
-// ---------------------------------------------------------------------------
-// Composite Stage 04 emit -> admit -> validate -> receipt publication pipeline
-// ---------------------------------------------------------------------------
-
-machine empty_exec_receipt(
-    status: u8
-) -> |na_frp|::ExecutablePublicationReceipt {
-    mutable zero32: [u8; 32];
-    |na_frp|::ExecutablePublicationReceipt {
-        status: status,
-        native_artifact_identity: zero32,
-        publication_inputs_digest: zero32,
-        callback_placement_identity_report_fingerprint: 0u64,
-        has_boundary_contract_report_fingerprint: false,
-        boundary_contract_report_fingerprint: 0u64,
-        inventory_digest: zero32,
-        inventory_report_fingerprint: 0u64,
-        publication_evidence_digest: zero32,
-        container_byte_count: 0u64,
-        container_digest: zero32,
-        installation_evidence_digest: zero32
-    }
-}
-
 public machine stage04_emit_verify_and_publish_executable(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
@@ -789,6 +128,12 @@ public machine stage04_emit_verify_and_publish_executable(
     enc: @mutable |de|::DomainDigestEncoder,
     admission: |na_replay|::ProgramAdmissionInput,
     replay_header: |na_replay|::RetainedArtifactReplayHeader,
+    machines: @[|na_replay|::TerminalMachineAbiRecord],
+    functions: @[|na_replay|::ObjectFunctionAbiRecord],
+    declared_scalars: @[|abi|::ScalarParamRow],
+    retained_scalars: @[|abi|::ScalarParamRow],
+    declared_structurals: @[|abi|::StructuralParamRow],
+    retained_structurals: @[|abi|::StructuralParamRow],
     expected_demands: @[|na_replay|::BoundaryCoverageDemandRow],
     coverage_demands: @[|na_replay|::BoundaryCoverageDemandRow],
     coverage_references: @[|na_replay|::BoundaryCoverageReferenceRow],
@@ -798,486 +143,88 @@ public machine stage04_emit_verify_and_publish_executable(
     pub_input: @|na_frp|::ExecutablePublicationInput,
     file_name: @[u8],
     output_path_bytes: @[u8],
-    semantic_bytes: @[u8],
-    target_wire_id: @[u8]
+    semantic_bytes: @[u8]
 ) -> Stage04VerifiedPublication {
     let checked: Stage04VerifiedImage = stage04_emit_and_verify_native_image(bound, selected_profile, workspace, image_output);
     let emitted: |emit_pipe|::EmittedNativeImage = checked.emitted;
-    match checked.status == STAGE04_VERIFY_ERR_EMIT_FAILED || emitted.image_byte_length > image_output.length {
-        true ->
-            Stage04VerifiedPublication {
-                status: STAGE04_PUBLISH_ERR_EMIT_FAILED,
-                sub_status: checked.sub_status,
-                emitted: emitted,
-                receipt: empty_exec_receipt(0u8)
-            },
-        false ->
-            match checked.status != STAGE04_VERIFY_OK {
-                true ->
-                    Stage04VerifiedPublication {
-                        status: STAGE04_PUBLISH_ERR_BINARY_VERIFY_FAILED,
-                        sub_status: checked.sub_status,
-                        emitted: emitted,
-                        receipt: empty_exec_receipt(0u8)
-                    },
+    transition {
+        checked.status == STAGE04_VERIFY_ERR_EMIT_FAILED || emitted.image_byte_length > image_output.length ->
+            refused(emitted, STAGE04_PUBLISH_ERR_EMIT_FAILED, checked.sub_status),
+        checked.status != STAGE04_VERIFY_OK -> refused(emitted, STAGE04_PUBLISH_ERR_BINARY_VERIFY_FAILED, checked.sub_status),
+        _ -> {
+            let admitted: u64 = |na_replay|::validate_image_input_admission(admission, true);
+            // Publication must seal the same object, provider closure and target as the admitted image.
+            let wire: [u8; 18] = |settlement|::target_wire_identity_bytes(replay_header.target);
+            let decoded: |profile|::WireTargetResult = |profile|::native_target_from_wire_identity_bytes(@wire[..]);
+            let linkage: u64 = match {
+                admitted != |na_replay|::NAR_OK -> admitted,
+                admission.object_entry != bound.entry_machine_id -> |na_replay|::NAR_ERR_PROVIDER_ADMISSION_MISMATCH,
+                !|na_replay|::terminal_psi_id_eq(admission.object_psi, replay_header.object_psi) -> |na_replay|::NAR_ERR_SEMANTIC_IDENTITY_MISMATCH,
+                !|na_replay|::target_descriptor_eq(admission.object_target, replay_header.object_target) || decoded.error != |profile|::WIRE_ERR_NONE || decoded.target.architecture != emitted.architecture || decoded.target.object_format != emitted.object_format || !|profile|::native_target_eq(decoded.target, |profile|::profile_native_target(selected_profile, decoded.target)) ->
+                    |na_replay|::NAR_ERR_TARGET_MISMATCH,
+                !|identities|::bytes32_eq(admission.provider_selected_closure, replay_header.selected_provider_closure_digest) ->
+                    |na_replay|::NAR_ERR_OBJECT_PROVIDER_CLOSURE_MISMATCH,
+                !|identities|::bytes32_eq(pub_input.native_artifact_identity, replay_header.retained_identity) ->
+                    |na_replay|::NAR_ERR_RETAINED_IDENTITY_MISMATCH,
+                _ -> |na_replay|::NAR_OK
+            };
+            transition linkage != |na_replay|::NAR_OK {
+                true -> refused(emitted, STAGE04_PUBLISH_ERR_ADMISSION_FAILED, linkage),
                 false -> {
-                    let adm_err: u64 = |na_replay|::validate_image_input_admission(admission, true);
-                    match adm_err != |na_replay|::NAR_OK {
-                        true ->
+                    let replay: u64 = |na_replay|::validate_retained_native_artifact_replay(
+                        replay_header,
+                        machines,
+                        functions,
+                        declared_scalars,
+                        retained_scalars,
+                        declared_structurals,
+                        retained_structurals,
+                        expected_demands,
+                        coverage_demands,
+                        coverage_references,
+                        module_operation_ids,
+                        fma_flags,
+                        scope_machine_ids
+                    );
+                    transition replay != |na_replay|::NAR_OK {
+                        true -> refused(emitted, STAGE04_PUBLISH_ERR_REPLAY_FAILED, replay),
+                        false -> {
+                            let receipt: |na_frp|::ExecutablePublicationReceipt = |na_frp|::prepare_and_issue_executable_receipt(
+                                enc,
+                                pub_input,
+                                file_name,
+                                output_path_bytes,
+                                semantic_bytes,
+                                @wire[..],
+                                @image_output[..emitted.image_byte_length]
+                            );
+                            let status: u64 = match receipt.status == |na_frp|::PUB_OK {
+                                true -> STAGE04_PUBLISH_OK,
+                                false -> STAGE04_PUBLISH_ERR_RECEIPT_FAILED
+                            };
                             Stage04VerifiedPublication {
-                                status: STAGE04_PUBLISH_ERR_ADMISSION_FAILED,
-                                sub_status: adm_err,
+                                status: status,
+                                sub_status: receipt.status as u64,
                                 emitted: emitted,
-                                receipt: empty_exec_receipt(0u8)
-                            },
-                        false ->
-                            match |na_replay|::terminal_authority_closure_matches(
-                                    replay_header.closure_review,
-                                    replay_header.manifest_artifact_identity,
-                                    replay_header.target,
-                                    replay_header.selected_provider_closure_digest,
-                                    replay_header.physical_policy_version,
-                                    replay_header.physical_policy_commitment,
-                                    replay_header.has_permission_policy,
-                                    replay_header.permission_policy_version,
-                                    replay_header.permission_policy_commitment
-                                ) {
-                                false ->
-                                    Stage04VerifiedPublication {
-                                        status: STAGE04_PUBLISH_ERR_AUTHORITY_CLOSURE,
-                                        sub_status: |na_replay|::NAR_ERR_AUTHORITY_CLOSURE_DRIFT,
-                                        emitted: emitted,
-                                        receipt: empty_exec_receipt(0u8)
-                                    },
-                                true ->
-                                    match |na_replay|::behavior_exclusion_receipt_matches(
-                                            replay_header.behavior_exclusion,
-                                            replay_header.manifest_artifact_identity,
-                                            replay_header.manifest_semantic,
-                                            replay_header.selected_provider_closure_digest,
-                                            replay_header.closure_review.review_identity,
-                                            replay_header.retained_identity
-                                        ) {
-                                        false ->
-                                            Stage04VerifiedPublication {
-                                                status: STAGE04_PUBLISH_ERR_BEHAVIOR_EXCLUSION,
-                                                sub_status: |na_replay|::NAR_ERR_BEHAVIOR_EXCLUSION_DRIFT,
-                                                emitted: emitted,
-                                                receipt: empty_exec_receipt(0u8)
-                                            },
-                                        true -> {
-                                            let cov_err: u64 = |na_replay|::validate_boundary_application_coverage(
-                                                replay_header.manifest_semantic,
-                                                replay_header.has_boundary_coverage,
-                                                replay_header.coverage_terminal,
-                                                expected_demands,
-                                                coverage_demands,
-                                                coverage_references,
-                                                module_operation_ids,
-                                                replay_header.evidence_scope_kind
-                                            );
-                                            match cov_err != |na_replay|::NAR_OK {
-                                                true ->
-                                                    Stage04VerifiedPublication {
-                                                        status: STAGE04_PUBLISH_ERR_BOUNDARY_COVERAGE,
-                                                        sub_status: cov_err,
-                                                        emitted: emitted,
-                                                        receipt: empty_exec_receipt(0u8)
-                                                    },
-                                                false -> {
-                                                    let fma_err: u64 = |na_replay|::validate_ieee_float_fma_occurrences(
-                                                        fma_flags,
-                                                        replay_header.has_execution_scope,
-                                                        scope_machine_ids
-                                                    );
-                                                    match fma_err != |na_replay|::NAR_OK {
-                                                        true ->
-                                                            Stage04VerifiedPublication {
-                                                                status: STAGE04_PUBLISH_ERR_IEEE_FMA,
-                                                                sub_status: fma_err,
-                                                                emitted: emitted,
-                                                                receipt: empty_exec_receipt(0u8)
-                                                            },
-                                                        false -> {
-                                                            let receipt: |na_frp|::ExecutablePublicationReceipt = |na_frp|::prepare_and_issue_executable_receipt(
-                                                                enc,
-                                                                pub_input,
-                                                                file_name,
-                                                                output_path_bytes,
-                                                                semantic_bytes,
-                                                                target_wire_id,
-                                                                @image_output[0u64..emitted.image_byte_length]
-                                                            );
-                                                            match receipt.status != |na_frp|::PUB_OK {
-                                                                true ->
-                                                                    Stage04VerifiedPublication {
-                                                                        status: STAGE04_PUBLISH_ERR_RECEIPT_FAILED,
-                                                                        sub_status: receipt.status as u64,
-                                                                        emitted: emitted,
-                                                                        receipt: receipt
-                                                                    },
-                                                                false ->
-                                                                    Stage04VerifiedPublication {
-                                                                        status: STAGE04_PUBLISH_OK,
-                                                                        sub_status: 0u64,
-                                                                        emitted: emitted,
-                                                                        receipt: receipt
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                receipt: receipt
                             }
+                        }
                     }
                 }
             }
+        }
     }
-}
 
-// ---------------------------------------------------------------------------
-// PE container exports, unwind, and Windows provider entrypoints (`image_pe`)
-// ---------------------------------------------------------------------------
-
-public machine stage04_pe_assign_export_ordinals(
-    explicit_ordinals: @[u16],
-    named_order: @[u64],
-    out_ordinals: @mutable [u16]
-) -> |pe_sc|::OrdinalAssignResult
-    requires explicit_ordinals.length == out_ordinals.length {
-    |pe_sc|::assign_export_ordinals(explicit_ordinals, named_order, out_ordinals)
-}
-
-public machine stage04_pe_plan_export_directory_layout(
-    function_slots: u64,
-    named_count: u64,
-    directory_rva: u32
-) -> |pe_sc|::ExportDirectoryLayout {
-    |pe_sc|::plan_export_directory_layout(function_slots, named_count, directory_rva)
-}
-
-public machine stage04_pe_ranges_sorted_non_overlapping(
-    ranges: @[|pe_uw|::FunctionRangeSpan]
-) -> bool {
-    |pe_uw|::ranges_sorted_non_overlapping(ranges)
-}
-
-public machine stage04_pe_x64_gpr_is_valid(
-    reg_class: u8,
-    reg_num: u8
-) -> bool {
-    |pe_uw|::x64_gpr_is_valid(reg_class, reg_num)
-}
-
-public machine stage04_pe_x64_append_unwind_info(
-    steps: @[|pe_uw|::FrameProtocolStep],
-    region_start: u32,
-    region_end: u32,
-    has_parent: bool,
-    parent_begin: u32,
-    parent_end: u32,
-    parent_info: u32,
-    out: @mutable [u8],
-    pos: u64
-) -> |pe_uw|::UnwindEmitResult {
-    |pe_uw|::x64_append_unwind_info(steps, region_start, region_end, has_parent, parent_begin, parent_end, parent_info, out, pos)
-}
-
-public machine stage04_pe_decode_x64_unwind_info_into(
-    buf: @[u8],
-    pos: u64,
-    saved_out: @mutable [|pe_uwr|::X64SavedRegister]
-) -> |pe_uwr|::X64DecodeResult {
-    |pe_uwr|::decode_x64_unwind_info_into(buf, pos, saved_out)
-}
-
-public machine stage04_pe_decode_arm64_codes(
-    codes: @[u8],
-    start: u64
-) -> |pe_uwr|::Arm64DecodeResult
-    requires start <= codes.length {
-    |pe_uwr|::decode_arm64_codes(codes, start)
-}
-
-public machine stage04_pe_emit_windows_internet_provider(
-    make_bytes: @[u8],
-    host_bytes: @[u8],
-    out: @mutable [u8]
-) -> |pe_wp|::ProviderEmitResult
-    ensures result.bytes_written <= out.length {
-    |pe_wp|::emit_windows_internet_provider(make_bytes, host_bytes, out)
-}
-
-// ---------------------------------------------------------------------------
-// ELF container dynamic-table, import, version & shared-component entrypoints
-// ---------------------------------------------------------------------------
-
-public machine stage04_elf_hash(
-    bytes: @[u8]
-) -> u32 {
-    |elf_dt|::elf_hash(bytes)
-}
-
-public machine stage04_elf_gnu_hash(
-    bytes: @[u8]
-) -> u32 {
-    |elf_dt|::gnu_hash(bytes)
-}
-
-public machine stage04_elf_format_origin_component_path(
-    filename: @[u8],
-    out: @mutable [u8]
-) -> |cb|::WriteResult
-    ensures result.next_pos <= out.length {
-    |elf_imp|::format_origin_component_path(filename, out)
-}
-
-public machine stage04_elf_validate_foreign_soname(
-    soname: @[u8]
-) -> u8 {
-    |elf_sc|::validate_foreign_soname(soname)
-}
-
-public machine stage04_elf_validate_component_exports_custody(
-    exports: @[|elf_sc|::ComponentExportCheck],
-    name_bytes: @[u8],
-    text_length: u64
-) -> u8 {
-    |elf_sc|::validate_component_exports_custody(exports, name_bytes, text_length)
-}
-
-public machine stage04_elf_valid_version_name(
-    strings: @[u8],
-    span: |elf_dt|::NameSpan
-) -> bool {
-    |elf_vr|::valid_name(strings, span)
-}
-
-public machine stage04_elf_plan_version_needs(
-    strings: @[u8],
-    requests: @[|elf_imp|::ElfImportRequest],
-    pairs: @mutable [|elf_vr|::VersionPair],
-    versions: @mutable [u16],
-    needs: @mutable [|elf_dt|::ElfVersionNeed],
-    auxiliaries: @mutable [|elf_dt|::ElfVersionNeedAuxiliary]
-) -> |elf_vr|::VersionPlan {
-    |elf_vr|::plan_version_needs(strings, requests, pairs, versions, needs, auxiliaries)
-}
-
-// ---------------------------------------------------------------------------
-// Mach-O container exports, imports, rebases & loader-validation entrypoints
-// ---------------------------------------------------------------------------
-
-public machine stage04_macho_uleb128_encoded_len(
-    value: u64
-) -> u64
-    ensures result >= 1u64 && result <= 10u64 {
-    |macho_exp|::uleb128_encoded_len(value)
-}
-
-public machine stage04_macho_read_canonical_uleb128(
-    bytes: @[u8],
-    cursor: u64
-) -> |macho_exp|::UlebReadResult
-    requires cursor <= bytes.length
-    ensures result.next_cursor <= bytes.length {
-    |macho_exp|::read_canonical_uleb128(bytes, cursor)
-}
-
-public machine stage04_macho_validate_export_trie_structure(
-    bytes: @[u8],
-    scratch: @mutable |macho_exp|::ExportValidateScratch
-) -> |macho_exp|::ExportValidateResult {
-    |macho_exp|::validate_export_trie_structure(bytes, scratch)
-}
-
-public machine stage04_macho_plan_dylib_roster(
-    pool: @[u8],
-    libsystem_span: |macho_imp|::TextSpan,
-    import_libraries: @[|macho_imp|::TextSpan],
-    out_dylibs: @mutable [|macho_imp|::TextSpan]
-) -> |macho_imp|::DylibPlanResult
-    requires out_dylibs.length >= 15u64
-    ensures result.dylib_count <= 15u64 {
-    |macho_imp|::plan_macho_dylib_roster(pool, libsystem_span, import_libraries, out_dylibs)
-}
-
-public machine stage04_macho_validate_loader_fixups_for_segment(
-    bytes: @[u8],
-    final_data: @[u8],
-    pool: @[u8],
-    rebases: @[|macho_lf|::MachoRebasePointer],
-    imports: @[|macho_lf|::MachoImportPointer],
-    expected_data_segment: u8,
-    scratch: @mutable |macho_lf|::FixupValidateScratch
-) -> u8 {
-    |macho_lf|::validate_macho_loader_fixups_for_segment(bytes, final_data, pool, rebases, imports, expected_data_segment, scratch)
-}
-
-public machine stage04_macho_validate_executable_mapping(
-    bytes: @[u8],
-    layout: |macho_lm|::FinalImageLayout,
-    final_text: @[u8],
-    final_data: @[u8],
-    bss_bytes: u64,
-    isa: u8
-) -> u8 {
-    |macho_lm|::validate_macho_executable_mapping(bytes, layout, final_text, final_data, bss_bytes, isa)
-}
-
-public machine stage04_macho_write_uleb128(
-    out: @mutable [u8],
-    pos: u64,
-    value: u64
-) -> u64
-    requires pos <= out.length
-    ensures result <= out.length {
-    |macho_reb|::write_uleb128(out, pos, value)
-}
-
-public machine stage04_macho_build_rebase_info(
-    relocs: @[|macho_reb|::RelocationInput],
-    data_len: u64,
-    data_segment: u8,
-    sites_out: @mutable [|macho_reb|::MachoRebaseSite],
-    bytes_out: @mutable [u8]
-) -> |macho_reb|::MachoRebaseResult
-    ensures result.site_count <= sites_out.length && result.byte_len <= bytes_out.length {
-    |macho_reb|::build_macho_rebase_info(relocs, data_len, data_segment, sites_out, bytes_out)
-}
-
-public machine stage04_macho_validate_component_exports(
-    pool: @[u8],
-    exports: @[|macho_sc|::MachoComponentExportInput],
-    text_len: u64
-) -> u8 {
-    |macho_sc|::validate_component_exports(pool, exports, text_len)
-}
-
-public machine stage04_macho_validate_export_trie_interval(
-    bytes: @[u8],
-    val_scratch: @mutable |macho_exp|::ExportValidateScratch
-) -> |macho_sc|::ExportIntervalResult {
-    |macho_sc|::validate_macho_export_trie_interval(bytes, val_scratch)
-}
-
-// ---------------------------------------------------------------------------
-// Direct Stage 04 frame code emission & bound-framed image emission entrypoints
-// ---------------------------------------------------------------------------
-
-public machine stage04_decode_x86_gpr_view(
-    view_id: u16
-) -> |frame_code|::RegisterDecode {
-    |frame_code|::decode_x86_gpr_view(view_id)
-}
-
-public machine stage04_decode_arm_gpr_view(
-    view_id: u16
-) -> |frame_code|::RegisterDecode {
-    |frame_code|::decode_arm_gpr_view(view_id)
-}
-
-public machine stage04_encode_x86_integer_constant(
-    model_identity: @[u8; 32],
-    canonical_model_identity: @[u8; 32],
-    view_id: u16,
-    immediate_value: u64,
-    output: @mutable [u8],
-    offset: u64
-) -> |frame_code|::EncodedScalarResult
-    requires offset <= output.length {
-    |frame_code|::encode_x86_integer_constant(model_identity, canonical_model_identity, view_id, immediate_value, output, offset)
-}
-
-public machine stage04_encode_arm_integer_constant(
-    model_identity: @[u8; 32],
-    canonical_model_identity: @[u8; 32],
-    view_id: u16,
-    immediate_value: u64,
-    output: @mutable [u8],
-    offset: u64
-) -> |frame_code|::EncodedScalarResult
-    requires offset <= output.length {
-    |frame_code|::encode_arm_integer_constant(model_identity, canonical_model_identity, view_id, immediate_value, output, offset)
-}
-
-public machine stage04_emit_bound_framed_image(
-    request: |emit_img|::Stage04EmitRequest,
-    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
-    saved_slots: @[|emit_img|::BoundFrameSlotSpec],
-    body_instructions: @[|emit_img|::BoundBodyInstruction],
-    incoming_homes: @[|struct_val|::IncomingHomeRow],
-    data_section_bytes: @[u8],
-    workspace: @mutable |emit_img|::Stage04EmitWorkspace,
-    output_image: @mutable [u8]
-) -> |emit_img|::Stage04EmittedImageResult {
-    |emit_img|::emit_bound_framed_image(request, fixed_activations, saved_slots, body_instructions, incoming_homes, data_section_bytes, workspace, output_image)
-}
-
-public machine stage04_emit_bound_framed_image_into(
-    request: |emit_img|::Stage04EmitRequest,
-    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
-    saved_slots: @[|emit_img|::BoundFrameSlotSpec],
-    body_instructions: @[|emit_img|::BoundBodyInstruction],
-    incoming_homes: @[|struct_val|::IncomingHomeRow],
-    data_section_bytes: @[u8],
-    frame_slots: @mutable [|frame_code|::FrameSlotSpec],
-    prologue_bytes: @mutable [u8],
-    epilogue_bytes: @mutable [u8],
-    body_prefix_bytes: @mutable [u8],
-    frame_rows: @mutable [|frame_app|::InstructionRow],
-    frame_widths: @mutable [u64],
-    frame_row_offsets: @mutable [u64],
-    assembled_text: @mutable [u8],
-    macho_sha_state: @mutable |sha256|::Sha256,
-    macho_signature_scratch: @mutable [u8],
-    output_image: @mutable [u8]
-) -> |emit_img|::Stage04EmittedImageResult {
-    |emit_img|::emit_bound_framed_image_into(
-        request,
-        fixed_activations,
-        saved_slots,
-        body_instructions,
-        incoming_homes,
-        data_section_bytes,
-        frame_slots,
-        prologue_bytes,
-        epilogue_bytes,
-        body_prefix_bytes,
-        frame_rows,
-        frame_widths,
-        frame_row_offsets,
-        assembled_text,
-        macho_sha_state,
-        macho_signature_scratch,
-        output_image
-    )
-}
-
-public machine stage04_emit_bound_framed_image_with_pe_imports(
-    request: |emit_img|::Stage04EmitRequest,
-    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
-    saved_slots: @[|emit_img|::BoundFrameSlotSpec],
-    body_instructions: @[|emit_img|::BoundBodyInstruction],
-    incoming_homes: @[|struct_val|::IncomingHomeRow],
-    data_section_bytes: @[u8],
-    pe_import_name_pool: @[u8],
-    pe_imports_list: @[|pe_imp|::PeImportSpec],
-    workspace: @mutable |emit_img|::Stage04EmitWorkspace,
-    output_image: @mutable [u8]
-) -> |emit_img|::Stage04EmittedImageResult {
-    |emit_img|::emit_bound_framed_image_with_pe_imports(
-        request,
-        fixed_activations,
-        saved_slots,
-        body_instructions,
-        incoming_homes,
-        data_section_bytes,
-        pe_import_name_pool,
-        pe_imports_list,
-        workspace,
-        output_image
-    )
+    machine refused(
+        image: |emit_pipe|::EmittedNativeImage,
+        status: u64,
+        reason: u64
+    ) -> Stage04VerifiedPublication {
+        Stage04VerifiedPublication {
+            status: status,
+            sub_status: reason,
+            emitted: image,
+            receipt: |na_frp|::rejected_executable_receipt(|na_frp|::PUB_ERR_NOT_ISSUED)
+        }
+    }
 }
