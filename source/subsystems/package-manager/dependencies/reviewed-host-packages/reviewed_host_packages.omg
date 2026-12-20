@@ -76,7 +76,16 @@ public machine decode_hex_digest_ignore_case(
 ) -> bool {
     match hex_bytes.length == 64u64 {
         false -> false,
-        true -> decode_pairs(hex_bytes, digest_out, 0u64)
+        true -> {
+            mutable staged: [u8; 32];
+            match decode_pairs(hex_bytes, @mutable staged, 0u64) {
+                false -> false,
+                true -> {
+                    $digest_out = staged;
+                    true
+                }
+            }
+        }
     }
 
     machine decode_pairs(
