@@ -72,6 +72,22 @@ impl NativePhysicalEvidenceDerivation {
     }
 }
 
+pub(super) fn inline_run_execution(
+    execution: Option<terminal_psi::CheckedBoundaryExecution>,
+) -> bool {
+    use terminal_psi::CheckedBoundaryExecution;
+    matches!(
+        execution,
+        Some(
+            CheckedBoundaryExecution::EmptyRunRelease
+                | CheckedBoundaryExecution::RunPartition(_)
+                | CheckedBoundaryExecution::RunSlice(_)
+                | CheckedBoundaryExecution::ByteRun(_)
+                | CheckedBoundaryExecution::ZeroedRun { .. }
+        )
+    )
+}
+
 fn blocked(subject: NativePhysicalEvidenceGapSubject) -> NativePhysicalEvidenceDerivation {
     NativePhysicalEvidenceDerivation::Blocked(native_physical_evidence_gap(
         subject,
@@ -395,6 +411,24 @@ fn derive_object_physical_evidence(
                 return Err("native physical occurrence has competing checked supply");
             }
             None
+        } else if installed.is_none()
+            && foreign.is_none()
+            && !internal_call
+            && occurrence.operation().is_some()
+            && matches!(plan_match, SelectedPlanRequirementMatch::Absent)
+            && inline_run_execution(
+                terminal_psi::find_boundary_machine(
+                    &module.interfaces.boundary_machines,
+                    occurrence.boundary(),
+                )
+                .and_then(|header| header.declaration.as_ref())
+                .map(|declaration| declaration.execution),
+            )
+        {
+            // Run intrinsics can lower inline without a provider or a call.
+            // Rejoin the operation and its provenance below. Without a call
+            // record this reports an evidence gap, never a physical child.
+            None
         } else {
             let SelectedPlanRequirementMatch::Unique(selected) = plan_match else {
                 return Err(
@@ -478,7 +512,7 @@ fn derive_object_physical_evidence(
                     occurrence,
                     placement,
                     requirement,
-                    selected_plan.ok_or("native binding cannot supply a checked internal call")?,
+                    selected_plan,
                     target,
                     fragment_publication,
                 )? {

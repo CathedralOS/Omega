@@ -133,7 +133,7 @@ pub(super) fn derive_boundary_internal_call_child(
     occurrence: &OptimizedBoundaryOccurrence,
     placement: PhysicalChildPlacement,
     requirement_identity: &str,
-    plan: &NativeSelectedProviderPlan,
+    plan: Option<&NativeSelectedProviderPlan>,
     target: NativeTarget,
     fragment_publication: Option<&FragmentPublicationBinding>,
 ) -> Result<Option<NativePhysicalChild>, &'static str> {
@@ -227,6 +227,7 @@ pub(super) fn derive_boundary_internal_call_child(
     let Some(call) = calls.next() else {
         return Ok(None);
     };
+    let plan = plan.ok_or("selected boundary internal call lacks a provider plan")?;
     if calls.next().is_some() {
         return Err("selected boundary internal call rejoins duplicate call custody");
     }

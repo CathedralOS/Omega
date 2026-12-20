@@ -1,0 +1,68 @@
+use {omega}/language/core/memory/run.omg;
+
+// The application and the test instantiate the same run operation with
+// different resource types. The inline borrow has no provider call record.
+public data Bytes<T> [linear] {
+    bytes: |run|::Run<T, u8> in |run|::Run::Live<T, u8>;
+}
+public data Buffer<T> {
+    case Empty;
+    case Ready(buffer: Bytes<T>);
+}
+public trait Checks {
+    machine check()
+        crashes? Trap;
+}
+
+machine capacity<T>(
+    storage: @mutable Buffer<T>
+) -> u64 {
+    transition storage {
+        Buffer::Empty -> 0,
+        Buffer::Ready { buffer } -> size(|run|::Run::as_mut_slice(@mutable buffer.bytes))
+    }
+
+    machine size(
+        bytes: @mutable [u8]
+    ) -> u64 {
+        bytes.length
+    }
+}
+
+machine verify<T>(
+    storage: Buffer<T>,
+    length: u64
+)
+    crashes? Trap {
+    transition storage {
+        Buffer::Empty -> {
+            match length == 0 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        Buffer::Ready { buffer } -> {
+            crash Trap;
+        }
+    }
+}
+
+machine exercise<T>()
+    crashes? Trap {
+    mutable storage: Buffer<T> = Buffer::Empty;
+    let length: u64 = capacity(@mutable storage);
+    verify(move storage, length)
+}
+
+public machine main()
+    crashes? Trap {
+    exercise::<u32>();
+}
+
+machine empty_buffer_has_no_capacity()
+    satisfies Checks::check
+    crashes? Trap {
+    exercise::<u8>();
+}
