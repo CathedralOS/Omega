@@ -436,6 +436,11 @@ public machine test_service_schema_calling_applications_and_binding_digests(
     require_true(|ss|::schema_validate_calling_applications(@bufs.schema_a) == |ss|::SCHEMA_OK);
     require_true(!|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_EXACT_APPLICATION));
     require_true(|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_PLAN_PROMISE));
+    let specialized: [u8; 7] = "read#12";
+    let malformed: [u8; 7] = "read#1x";
+    require_true(|ss|::native_requirement_base_length(@specialized[..]) == 4u64);
+    require_true(|ss|::native_requirement_base_length(@specialized[..5u64]) == 5u64);
+    require_true(|ss|::native_requirement_base_length(@malformed[..]) == 7u64);
     require_true(!|ss|::calling_plan_agrees(@plan_a, @plan_a, 2u8));
 
     // Zero promise is rejected by schema validation.

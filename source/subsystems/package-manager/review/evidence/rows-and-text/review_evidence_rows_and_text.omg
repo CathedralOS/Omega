@@ -15,7 +15,7 @@ and binary encoder budget/nesting guards.
 
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
-public const PACKAGE_POLICY_ROW_VERSION: u16 = 80;
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 81;
 
 // Row kind canonical tags (`policy_rows.rs::tag_and_name`)
 public const ROW_HEADER: u8 = 0;

@@ -2,8 +2,8 @@
 // storage/element budget accounting, and sorted unique coordinate finalization.
 // 1:1 port of review/evidence/src/encoding/encode/policy_rows/{policy_rows.rs,assembly.rs,builder.rs,components.rs,declarations.rs}.
 
-public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 80u16;
-public const PACKAGE_POLICY_ROW_VERSION: u16 = 80u16;
+public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 81u16;
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 81u16;
 
 // Canonical PackagePolicyRowKind tags.
 public const KIND_HEADER: u8 = 0u8;

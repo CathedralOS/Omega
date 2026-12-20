@@ -102,7 +102,9 @@ public machine is_scalar_float_scratch_def(
 ) -> bool {
     match inst_kind >= INST_SCALAR_FLOAT_BINARY_REG && inst_kind <= INST_NORMALIZED_FOREIGN_CALL {
         true -> true,
-        false -> (inst_kind >= INST_PACKED_LOAD64_ZERO_EXTEND && inst_kind <= INST_PACKED_LOAD32_SCALED_INDEXED) || inst_kind == INST_PACKED_COPY128_REG && has_op0 && op0_is_ieee_float
+        false ->
+            (inst_kind >= INST_PACKED_LOAD64_ZERO_EXTEND && inst_kind <= INST_PACKED_LOAD32_SCALED_INDEXED) || inst_kind == INST_PACKED_COPY128_REG
+                && has_op0 && op0_is_ieee_float
     }
 }
 

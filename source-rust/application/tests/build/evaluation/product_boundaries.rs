@@ -85,3 +85,36 @@ fn every_native_export_reaches_its_own_dependency_default() {
         }
     }
 }
+
+#[test]
+fn package_review_retains_an_independent_provider_export() {
+    let build = include_str!("../../fixtures/build_boundaries/run/provider_export/build.omg");
+    let source = include_str!("../../fixtures/build_boundaries/run/provider_export/main.omg");
+    let interface =
+        include_str!("../../fixtures/build_boundaries/run/provider_export/interface/build.omg");
+    let service =
+        include_str!("../../fixtures/build_boundaries/run/provider_export/interface/main.omg");
+    let review = |supplier: &str| {
+        project::check(
+            "independent-export",
+            &[
+                ("build.omg", build),
+                ("main.omg", supplier),
+                ("interface/build.omg", interface),
+                ("interface/main.omg", service),
+            ],
+            &[
+                "packages",
+                "update",
+                "--offline",
+                "--target",
+                "windows_x86_64",
+            ],
+        )
+    };
+    let (approved, report) = review(source);
+    assert!(approved, "{report}");
+    let (approved, report) = review(&source.replace("machine value", "machine other"));
+    assert!(!approved, "{report}");
+    assert!(report.contains("ContractMismatch"), "{report}");
+}

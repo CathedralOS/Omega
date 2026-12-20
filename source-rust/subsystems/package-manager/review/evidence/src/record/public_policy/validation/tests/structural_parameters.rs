@@ -38,6 +38,7 @@ fn policy(positions: Vec<u32>) -> PackagePolicyBaseline {
             callables: vec![],
         },
         selected_providers: PackagePolicySelectedProviders {
+            exports: Vec::new(),
             package,
             target,
             plans: vec![],

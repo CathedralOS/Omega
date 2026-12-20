@@ -1096,3 +1096,38 @@ public machine should_requalify_borrowed_domain_removal_call_arg(
     reaches none {
     is_borrow_without_window && backing_is_record && same_carrier && domains_differ && argument_is_cast
 }
+
+// Each owner is the single resolved package of the corresponding declaration.
+// Zero denotes a missing or ambiguous owner. Equal application names alone
+// cannot authorize reuse of a schema from another package.
+public machine schema_has_package_owner(
+    schemas: @[ServiceQualificationSchemaRow],
+    declaration_owners: @[u64],
+    application: u64,
+    package_id: u64
+) -> bool {
+    match schemas.length == declaration_owners.length && package_id != 0u64 && application != 0u64 {
+        true -> lookup(schemas, declaration_owners, application, package_id, 0u64),
+        false -> false
+    }
+
+    machine lookup(
+        schemas: @[ServiceQualificationSchemaRow],
+        owners: @[u64],
+        application: u64,
+        package_id: u64,
+        index: u64
+    ) -> bool
+        requires schemas.length == owners.length && index <= schemas.length
+        terminates by schemas.length - index {
+        transition index < schemas.length {
+            false -> false,
+            true -> {
+                transition schemas[index].application_id == application && owners[index] == package_id && schemas[index].declaration_id != 0u64 {
+                    true -> true,
+                    false -> lookup(schemas, owners, application, package_id, index + 1u64)
+                }
+            }
+        }
+    }
+}

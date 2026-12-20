@@ -42,6 +42,13 @@ pub(in crate::encoding::recovery) fn policy(
         target: target(reader)?,
         plans: reader.sequence(1, plan)?,
         families: reader.sequence(1, family)?,
+        exports: reader.sequence(1, |reader| {
+            Ok(crate::record::PackagePolicyProviderExport {
+                service: service(reader)?,
+                provider: nominal(reader)?,
+                members: reader.sequence(1, |reader| Ok((reader.string()?, nominal(reader)?)))?,
+            })
+        })?,
     })
 }
 

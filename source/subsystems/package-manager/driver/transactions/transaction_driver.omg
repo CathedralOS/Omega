@@ -799,7 +799,7 @@ machine build_lock_targets_loop(
             let src_len: u64 = encode_minimal_source_closure(target_id, @mutable src_buf[..]);
             mutable cmp_buf: [u8; 512];
             let cmp_len: u64 = encode_compilation_section(target_id, package_digest, @mutable cmp_buf[..]);
-            let acc_bytes: @[u8] = "acceptance_schema 80\nrows 0\nend_acceptance\n";
+            let acc_bytes: @[u8] = "acceptance_schema 81\nrows 0\nend_acceptance\n";
             mutable dec_buf: [u8; 512];
             let dec_len: u64 = render_policy_review_document(package_digest, has_baseline, baseline_digest, package_digest, true, @mutable dec_buf[..]);
             transition src_len == 0u64 || cmp_len == 0u64 || dec_len == 0u64 {

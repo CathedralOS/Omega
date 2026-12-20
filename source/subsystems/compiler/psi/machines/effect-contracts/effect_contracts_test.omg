@@ -1172,6 +1172,18 @@ public machine test_commit_published_write_frame_and_set_dep_join(
     };
 
     let base9: [u8; 32] = fill_digest32(9u8);
+    bufs.steps[0u64].owner_len = 0u64;
+    let missing_owner: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
+        @mutable bufs.enc,
+        base9,
+        true,
+        @bufs.pwe[..],
+        1u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(missing_owner.status == |cm|::COMMIT_ERR_INVALID_SPAN);
+    bufs.steps[0u64].owner_len = 5u64;
     let r_empty: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
         @mutable bufs.enc,
         base9,

@@ -125,7 +125,7 @@ public machine boundary_access_is_entry_machine(
     is_callback_application: bool,
     machine_id: u64,
     sorted_private_helpers: @[u64],
-    uncalled_boundary: u64
+    routed_boundary: u64
 ) -> bool {
-    |opc|::is_entry_machine(module_has_entry, is_module_entry, is_callback_application, machine_id, sorted_private_helpers, uncalled_boundary)
+    |opc|::is_entry_machine(module_has_entry, is_module_entry, is_callback_application, machine_id, sorted_private_helpers, routed_boundary)
 }

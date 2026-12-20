@@ -20,11 +20,11 @@ machine assert_true(
 public machine test_single_schema_version_and_row_counts()
     satisfies PolicyRowsEncodingTests::run
     crashes? Trap {
-    // 1. Single current schema version (80) accepted; previous (79) and future (81) rejected.
-    assert_true(|pre|::PACKAGE_POLICY_BASELINE_VERSION == 80u16 && |pre|::PACKAGE_POLICY_ROW_VERSION == 80u16);
-    assert_true(|pre|::is_current_schema_version(80u16));
-    assert_true(!|pre|::is_current_schema_version(79u16));
-    assert_true(!|pre|::is_current_schema_version(81u16));
+    // 1. Single current schema version (81) accepted; previous (80) and future (82) rejected.
+    assert_true(|pre|::PACKAGE_POLICY_BASELINE_VERSION == 81u16 && |pre|::PACKAGE_POLICY_ROW_VERSION == 81u16);
+    assert_true(|pre|::is_current_schema_version(81u16));
+    assert_true(!|pre|::is_current_schema_version(80u16));
+    assert_true(!|pre|::is_current_schema_version(82u16));
 
     // 2. Acceptance retention predicate keeps initial rows and domain issuance rows.
     assert_true(|pre|::retained_in_acceptance(|pre|::KIND_DOMAIN_ISSUANCE, false));

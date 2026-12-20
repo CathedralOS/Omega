@@ -108,12 +108,12 @@ public machine test_component_envelopes_and_version_checks()
     mutable wire_buffer: [u8; 64];
     let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
 
-    // Round-trip every component envelope magic + version 80.
+    // Round-trip every component envelope magic + version 81.
     check_envelopes(0u8, @mutable wire_buffer[0u64..64u64], default_limits);
 
-    // Reject wrong version 79.
+    // Reject wrong version 80.
     mutable bad_ver_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(64u64, 16u64);
-    assert_true(|enc|::encode_envelope_header(@mutable bad_ver_writer, @mutable wire_buffer[0u64..64u64], |enc|::callable_policy_magic(), 79u16) == |enc|::ENCODE_STATUS_OK);
+    assert_true(|enc|::encode_envelope_header(@mutable bad_ver_writer, @mutable wire_buffer[0u64..64u64], |enc|::callable_policy_magic(), 80u16) == |enc|::ENCODE_STATUS_OK);
     let bad_len: u64 = bad_ver_writer.byte_offset;
     assert_true(bad_len <= 64u64);
     let init_bad: |reader|::ReaderInitResult = |reader|::reader_init(bad_len, default_limits);
@@ -794,10 +794,10 @@ public machine test_wired_review_evidence_subpackages()
     assert_true(|ee|::ev_rec_text_hex_nibble(97u8) == 10u8);
     assert_true(|ee|::ev_rec_text_hex_nibble(122u8) > 15u8);
 
-    // 12. validation/baseline-and-external-checks (version 80 valid)
-    assert_true(|ee|::ev_val_baseline_headers_ok(10u64, 10u64, 80u16));
-    assert_true(!|ee|::ev_val_baseline_headers_ok(10u64, 11u64, 80u16));
-    assert_true(!|ee|::ev_val_baseline_headers_ok(10u64, 10u64, 79u16));
+    // 12. validation/baseline-and-external-checks (version 81 valid)
+    assert_true(|ee|::ev_val_baseline_headers_ok(10u64, 10u64, 81u16));
+    assert_true(!|ee|::ev_val_baseline_headers_ok(10u64, 11u64, 81u16));
+    assert_true(!|ee|::ev_val_baseline_headers_ok(10u64, 10u64, 80u16));
 
     // 13. validation/baseline_inventory_and_data_validation
     let cb_ordinals: [u32; 2] = [0u32, 2u32];

@@ -71,6 +71,18 @@ public machine test_negated_and_compare_conditions()
     assert_true(back.ok);
     assert_true(nodes[back.id].kind == |contracts|::PROP_EQUAL_INT);
     assert_true(nodes[back.id].left == 5u64 && nodes[back.id].right == 10u64);
+    let first_arm: |contracts|::MatchArmPremises = |contracts|::match_arm_premises(@mutable nodes[..], back.len, back.id, eq0.id);
+    assert_true(first_arm.ok);
+    let failure: u64 = nodes[first_arm.remaining].right;
+    match failure < nodes.length {
+        true -> assert_true(nodes[failure].kind == |contracts|::PROP_DISJUNCTION_2),
+        false -> {
+            crash Trap;
+        }
+    };
+    let next_arm: |contracts|::MatchArmPremises = |contracts|::match_arm_premises(@mutable nodes[..], first_arm.len, first_arm.remaining, eq0.id);
+    assert_true(next_arm.ok && nodes[next_arm.selected].left == first_arm.remaining);
+    assert_true(!|contracts|::match_arm_premises(@mutable nodes[..], back.len, back.id, back.len).ok);
 
     // Reflexive compare_conditions: Equal -> Implication(a, a); NotEqual -> Implication(Implication(a, a), False).
     let refl_eq: |contracts|::PropInsertResult = |contracts|::compare_conditions(@mutable nodes[..], back.len, back.id, back.id, |contracts|::BIN_EQUAL);

@@ -42,7 +42,19 @@ pub(super) fn policy(
     encoder.package_identity_field("package", policy.package)?;
     encoder.string_field("target", policy.target.identity().as_str())?;
     encoder.field("plans", |encoder| encoder.sequence(&policy.plans, plan))?;
-    encoder.sequence_field("families", &policy.families, family)
+    encoder.sequence_field("families", &policy.families, family)?;
+    encoder.sequence_field("exports", &policy.exports, |encoder, export| {
+        encode_service(encoder, &export.service)?;
+        encode_nominal(encoder, &export.provider)?;
+        encoder.sequence_field(
+            "members",
+            &export.members,
+            |encoder, (requirement, callable)| {
+                encoder.string_field("requirement", requirement)?;
+                encode_nominal(encoder, callable)
+            },
+        )
+    })
 }
 
 fn plan(

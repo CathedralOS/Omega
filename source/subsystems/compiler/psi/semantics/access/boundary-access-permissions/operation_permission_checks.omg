@@ -201,8 +201,29 @@ public machine uncalled_routed_boundary_lookup(
     sorted_incoming_callees: @[u64],
     routed_providers: @[|bar|::RoutedBodyRow]
 ) -> u64 {
-    transition (has_public_input || is_module_entry || is_owner_or_literal || is_provider_export || (!root_is_parameter) || (!u64_slice_non_decreasing(sorted_incoming_callees))
-            || bsearch_u64_loop(sorted_incoming_callees, machine_id, 0u64, sorted_incoming_callees.length)) {
+    transition (!u64_slice_non_decreasing(sorted_incoming_callees) || bsearch_u64_loop(
+            sorted_incoming_callees,
+            machine_id,
+            0u64,
+            sorted_incoming_callees.length
+        )) {
+        true -> 0u64,
+        false ->
+            routed_boundary_lookup(machine_id, has_public_input, is_module_entry, is_owner_or_literal, is_provider_export, root_is_parameter, routed_providers)
+    }
+}
+
+// Entry classification depends on routing even when another machine calls this body.
+public machine routed_boundary_lookup(
+    machine_id: u64,
+    has_public_input: bool,
+    is_module_entry: bool,
+    is_owner_or_literal: bool,
+    is_provider_export: bool,
+    root_is_parameter: bool,
+    routed_providers: @[|bar|::RoutedBodyRow]
+) -> u64 {
+    transition (has_public_input || is_module_entry || is_owner_or_literal || is_provider_export || !root_is_parameter) {
         true -> 0u64,
         false -> find_routed_boundary_for_body_loop(routed_providers, machine_id, 0u64)
     }
@@ -215,7 +236,7 @@ public machine is_entry_machine(
     is_callback_application: bool,
     machine_id: u64,
     sorted_private_helpers: @[u64],
-    uncalled_boundary: u64
+    routed_boundary: u64
 ) -> bool {
     transition ((!module_has_entry) && u64_slice_non_decreasing(sorted_private_helpers) && (!bsearch_u64_loop(
             sorted_private_helpers,
@@ -224,7 +245,7 @@ public machine is_entry_machine(
             sorted_private_helpers.length
         ))) {
         true -> {
-            uncalled_boundary == 0u64
+            routed_boundary == 0u64
         },
         false -> {
             is_module_entry || is_callback_application

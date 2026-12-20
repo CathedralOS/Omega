@@ -238,6 +238,11 @@ public machine test_policy_requirement_matching_and_entry_routing()
     priv_helpers[0u64] = 99u64;
     // Library module (no entry): non-private body with uncalled routed boundary is NOT a direct entry; without one it IS.
     assert_true(!|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], b_found));
+    let called: [u64; 1] = [10u64];
+    assert_true(|opc|::uncalled_routed_boundary_lookup(10u64, false, false, false, false, true, @called[..], @routed[..]) == 0u64);
+    let routed_body: u64 = |opc|::routed_boundary_lookup(10u64, false, false, false, false, true, @routed[..]);
+    assert_true(routed_body == b_found);
+    assert_true(!|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], routed_body));
     assert_true(|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], 0u64));
     // Unsorted private helpers fail closed (do not promote to entry).
     assert_true(!|opc|::is_entry_machine(false, false, false, 10u64, @unsorted_u64[..], 0u64));

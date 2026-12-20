@@ -438,3 +438,59 @@ public machine plan_establish_domains(
         }
     }
 }
+
+// Bind in the quotient declaration's scope. The caller supplies the closed
+// carrier for each argument position from the current application, so an
+// enclosing machine's type parameters cannot leak into the carrier.
+public machine plan_generic_quotient_cast(
+    input: CarrierCastInput,
+    declaration_parameters: @[u64],
+    closed_carriers: @[u64],
+    carrier_parameter: u64
+) -> CarrierCastPlan {
+    let rejected: CarrierCastPlan = CarrierCastPlan {
+        status: STATUS_VIOLATION,
+        conversion: CONV_IDENTITY,
+        needs_establish: false,
+        needs_requalify: false,
+        skipped_quotient_lookup: false
+    };
+    match declaration_parameters.length == closed_carriers.length && input.is_math_quotient != input.is_exec_quotient && input.named_policy == POLICY_NONE {
+        false -> rejected,
+        true -> {
+            let position: u64 = resolve(declaration_parameters, carrier_parameter, 0u64, declaration_parameters.length);
+            match position < closed_carriers.length {
+                false -> rejected,
+                true -> {
+                    mutable bound: CarrierCastInput = input;
+                    bound.quotient_carrier_id = closed_carriers[position];
+                    plan_carrier_cast(bound)
+                }
+            }
+        }
+    }
+
+    machine resolve(
+        parameters: @[u64],
+        parameter: u64,
+        index: u64,
+        found: u64
+    ) -> u64
+        requires index <= parameters.length
+        terminates by parameters.length - index {
+        transition index < parameters.length {
+            false -> found,
+            true -> {
+                transition parameters[index] == parameter {
+                    false -> resolve(parameters, parameter, index + 1u64, found),
+                    true -> {
+                        transition found == parameters.length {
+                            true -> resolve(parameters, parameter, index + 1u64, index),
+                            false -> parameters.length
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

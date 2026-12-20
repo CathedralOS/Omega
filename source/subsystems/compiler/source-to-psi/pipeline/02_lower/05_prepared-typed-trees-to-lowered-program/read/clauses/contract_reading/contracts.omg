@@ -370,3 +370,61 @@ public machine formal_place(
             }
     }
 }
+
+// Grow an ordered match comparison one arm at a time. The caller lowers
+// the next pattern under remaining and the compared value under selected.
+// Failed insertion leaves all rows beyond the original frontier unpublished.
+public data MatchArmPremises [copy] {
+    ok: bool;
+    selected: u64;
+    remaining: u64;
+    len: u64;
+}
+
+public machine match_arm_premises(
+    nodes: @mutable [PropNode],
+    frontier: u64,
+    prior_failures: u64,
+    pattern: u64
+) -> MatchArmPremises
+    requires nodes.length > 0u64 && frontier <= nodes.length
+    ensures result.len <= nodes.length
+    ensures result.selected < nodes.length
+    ensures result.remaining < nodes.length {
+    let rejected: MatchArmPremises = MatchArmPremises { ok: false, selected: 0u64, remaining: 0u64, len: frontier };
+    match prior_failures < frontier && pattern < frontier {
+        false -> rejected,
+        true -> {
+            let failure: PropInsertResult = negated_prop(nodes, frontier, pattern);
+            match failure.ok {
+                false -> rejected,
+                true -> {
+                    let selected: PropInsertResult = push_prop(nodes, failure.len, PropNode { kind: PROP_CONJUNCTION_2, left: prior_failures, right: pattern });
+                    match selected.ok {
+                        false -> rejected,
+                        true -> {
+                            let remaining: PropInsertResult = push_prop(
+                                nodes,
+                                selected.len,
+                                PropNode {
+                                    kind: PROP_CONJUNCTION_2,
+                                    left: prior_failures,
+                                    right: failure.id
+                                }
+                            );
+                            match remaining.ok {
+                                false -> rejected,
+                                true -> MatchArmPremises {
+                                        ok: true,
+                                        selected: selected.id,
+                                        remaining: remaining.id,
+                                        len: remaining.len
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

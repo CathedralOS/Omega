@@ -43,6 +43,39 @@ impl PackagePolicyProviderPlan {
 impl PackagePolicySelectedProviders {
     pub(crate) fn validate_canonical_structure(&self) -> Result<(), &'static str> {
         ordered_by(&self.plans, PackagePolicyProviderPlan::compare_canonical)?;
+        ordered_by(&self.exports, |left, right| {
+            left.service.cmp(&right.service)
+        })?;
+        for export in &self.exports {
+            export.service.validate_resolved()?;
+            export.provider.validate_resolved()?;
+            if export.provider.owner
+                != crate::record::PackageReviewNominalOwner::Package(self.package)
+                || export.members.is_empty()
+            {
+                return Err("provider export lacks local checked members");
+            }
+            ordered_by(&export.members, |left, right| left.0.cmp(&right.0))?;
+            for (requirement, callable) in &export.members {
+                callable.validate_resolved()?;
+                let Some((provider, method)) = callable.path.rsplit_once("::") else {
+                    return Err("exported callable has no provider");
+                };
+                let Some((service, operation)) = requirement.rsplit_once("::") else {
+                    return Err("exported member lacks a service requirement");
+                };
+                let declaration = export.service.path();
+                if callable.owner != export.provider.owner
+                    || provider != export.provider.path
+                    || method.is_empty()
+                    || operation != method
+                    || service.is_empty()
+                    || !(service == declaration || Some(service) == declaration.rsplit("::").next())
+                {
+                    return Err("exported member does not belong to this provider and requirement");
+                }
+            }
+        }
         for plan in &self.plans {
             plan.schema_declaration.validate_resolved()?;
             if let Some(application) = &plan.schema_application

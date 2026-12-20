@@ -14,12 +14,14 @@ pub struct PackagePolicySelectedProviders {
     pub target: TargetProfile,
     pub plans: Vec<PackagePolicyProviderPlan>, // Strictly sorted by `PackagePolicyProviderPlan::compare_canonical`.
     pub families: Vec<PackagePolicyProviderFamily>, // Strictly sorted by `(family_identity, provider_type_declaration, target, authority, coverage)`.
+    pub exports: Vec<PackagePolicyProviderExport>,
 }
 
 impl PackagePolicySelectedProviders {
     field_projection_accessors!(copied package: PackageKeyIdentity, target: TargetProfile);
     field_projection_accessors!(sliced plans: &[PackagePolicyProviderPlan]);
     field_projection_accessors!(sliced families: &[PackagePolicyProviderFamily]);
+    field_projection_accessors!(sliced exports: &[PackagePolicyProviderExport]);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,4 +65,13 @@ impl PackagePolicyProviderPlan {
     field_projection_accessors!(sliced methods: &[PackagePolicyServiceMethod]);
     field_projection_accessors!(sliced rows: &[PackagePolicyProviderRow]);
     field_projection_accessors!(sliced grants: &[PackageReviewProviderGrantSelectorKind]);
+}
+
+/// A checked supplier available to a loader, independent of static slot selection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackagePolicyProviderExport {
+    pub service: crate::record::PackageReviewServiceIdentity,
+    pub provider: PackageReviewNominalIdentity,
+    /// Closed requirement identity and the checked implementing callable.
+    pub members: Vec<(String, PackageReviewNominalIdentity)>,
 }
