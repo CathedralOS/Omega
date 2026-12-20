@@ -120,7 +120,19 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         let name: OmegaRelativeSpan = self.parser.members[row.first_path_member];
         transition self.core_file_name(source, name, "process/process_exit_native.omg", "ProcessExitPrimitive") {
             1 -> exit_primitive_shape(index, row, name)
+            _ -> stream(index, row, name, self.alpha_stream_kind(source, name))
+        }
+    }
+    machine stream(index: i32, row: OmegaMachineSyntax, name: OmegaRelativeSpan, kind: i32) {
+        transition (kind > 0) && (self.build.checking_scope == 0) {
+            true -> contract(index, row, name, kind)
             _ -> non_exit_boundary_item(index, row)
+        }
+    }
+    machine contract(index: i32, row: OmegaMachineSyntax, name: OmegaRelativeSpan, kind: i32) {
+        transition (self.unique_supplier_name(source, name) == 1) && (self.alpha_stream_contract(source, row, kind) == 1) {
+            true -> primitive(index + 1)
+            _ -> rejected(name.start)
         }
     }
     machine exit_primitive_shape(index: i32, row: OmegaMachineSyntax, name: OmegaRelativeSpan) {

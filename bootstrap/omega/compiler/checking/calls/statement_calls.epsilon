@@ -190,7 +190,26 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         transition self.console_call_kind(source, call.first_receiver_member, call.receiver_member_count, member) {
             2 -> console()
             3 -> unsupported(self.service_boundary_start(self.console_service))
+            _ -> stream(member)
+        }
+    }
+    machine stream(member: OmegaRelativeSpan) {
+        transition self.alpha_stream_call(source, call.first_receiver_member, call.receiver_member_count, member) {
+            2 -> write()
             _ -> process_call(member)
+        }
+    }
+    machine write() {
+        transition (call.argument_count == 1) && (call.acknowledgements == 0) {
+            true -> byte()
+            _ -> rejected()
+        }
+    }
+    machine byte() {
+        transition (self.check_value(source, owner, state, before, self.parser.call_arguments[call.first_argument], 8) == 1) &&
+            (self.use_alpha_stream(state, call.start, 2) == 1) {
+            true -> returns(-101)
+            _ -> OmegaStatementCallFlow::Refused
         }
     }
     machine console() {

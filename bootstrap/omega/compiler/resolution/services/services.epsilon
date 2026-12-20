@@ -863,18 +863,10 @@ machine OmegaScalarCompiler::check_console_read(
     }
     machine domain() {
         transition (self.process_entry.end > 0) && (self.build.console_installed == 1) {
-            true -> record_effects()
+            true -> self.use_alpha_stream(state_index, call.start, 1)
             _ -> unsupported(self.service_boundary_start(self.console_service))
         }
     }
-    machine record_effects() {
-        self.state_effects[state_index] = self.state_effects[state_index] | 1;
-        transition self.stdin_calls[state_index] < 0 {
-            true -> first_call()
-            _ -> 1
-        }
-    }
-    machine first_call() { self.stdin_calls[state_index] = call.start; return 1; }
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
     machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
 }
@@ -912,18 +904,10 @@ machine OmegaScalarCompiler::check_console_read_stdin_bytes(
     }
     machine record_write(arg: i32) {
         transition self.record_console_slice_write(state_index, before, arg) {
-            1 -> record_effects()
+            1 -> self.use_alpha_stream(state_index, call.start, 1)
             _ -> unsupported(call.start)
         }
     }
-    machine record_effects() {
-        self.state_effects[state_index] = self.state_effects[state_index] | 1;
-        transition self.stdin_calls[state_index] < 0 {
-            true -> first_call()
-            _ -> 1
-        }
-    }
-    machine first_call() { self.stdin_calls[state_index] = call.start; return 1; }
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
     machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
 }
@@ -983,17 +967,10 @@ machine OmegaScalarCompiler::check_console_write_stdout_bytes(
     }
     machine domain() {
         transition (self.process_entry.end > 0) && (self.build.console_installed == 1) {
-            true -> record_effects()
+            true -> self.use_alpha_stream(state_index, call.start, 2)
             _ -> unsupported(self.service_boundary_start(self.console_service))
         }
     }
-    machine record_effects() {
-        transition self.stdout_calls[state_index] < 0 {
-            true -> first_call()
-            _ -> 1
-        }
-    }
-    machine first_call() { self.stdout_calls[state_index] = call.start; return 1; }
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
     machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
 }
@@ -1019,17 +996,10 @@ machine OmegaScalarCompiler::check_console_write(
     }
     machine domain() {
         transition (self.process_entry.end > 0) && (self.build.console_installed == 1) {
-            true -> record_effects()
+            true -> self.use_alpha_stream(state_index, call.start, 2)
             _ -> unsupported(self.service_boundary_start(self.console_service))
         }
     }
-    machine record_effects() {
-        transition self.stdout_calls[state_index] < 0 {
-            true -> first_call()
-            _ -> 1
-        }
-    }
-    machine first_call() { self.stdout_calls[state_index] = call.start; return 1; }
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
     machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
 }
