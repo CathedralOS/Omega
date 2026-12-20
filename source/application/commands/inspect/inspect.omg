@@ -12,6 +12,8 @@ use arguments/build_inputs.omg as capture;
 use arguments/invocation.omg;
 use saved_program/input.omg as saved;
 use read_file.omg as pages;
+use new_file.omg;
+use {platform_custody}/capabilities/host_capability.omg as custody;
 use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_inputs.omg as build_catalog;
@@ -79,7 +81,6 @@ public data InspectScratch {
 data FileCreateOutcome [copy] {
     case Ok;
     case InvalidPath;
-    case AlreadyExists;
     case OpenFailed;
     case WriteFailed;
     case CloseFailed;
@@ -97,74 +98,6 @@ machine chunk_len(
     }
 }
 
-machine write_file_chunks(
-    file: |fs|::File,
-    data: @[u8],
-    offset: u64
-) -> bool
-    reaches |fsauth|::FilesystemContentWrite
-    blocks?
-    terminates?
-    requires offset <= data.length {
-    transition offset == data.length {
-        true -> true,
-        false -> {
-            let remaining: u64 = data.length - offset;
-            match blocks? |fs|::Filesystem::write(file, @data [offset..data.length]) {
-                |fs|::IoResult::Ok { count } -> {
-                    transition count > 0u64 && count <= remaining {
-                        true -> blocks? write_file_chunks(file, data, offset + count),
-                        false -> false
-                    }
-                },
-                |fs|::IoResult::Error { kind as _ } -> false
-            }
-        }
-    }
-}
-
-machine open_and_write_new_file(
-    path: @[u8],
-    data: @[u8]
-) -> FileCreateOutcome
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    requires |bytes|::no_nul(path) {
-    match blocks? |fs|::Filesystem::create_new(path as + |fshost|::Path) {
-        |fs|::OpenResult::Error { kind } ->
-            match kind {
-                |fs|::ErrorKind::AlreadyExists -> FileCreateOutcome::AlreadyExists,
-                _ -> FileCreateOutcome::OpenFailed
-            },
-        |fs|::OpenResult::Ok { file } -> {
-            let wrote: bool = blocks? write_file_chunks(file, data, 0u64);
-            let closed_res: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-            transition wrote {
-                false -> FileCreateOutcome::WriteFailed,
-                true ->
-                    match closed_res {
-                        |fs|::UnitResult::Ok -> FileCreateOutcome::Ok,
-                        |fs|::UnitResult::Error { kind as _ } -> FileCreateOutcome::CloseFailed
-                    }
-            }
-        }
-    }
-}
-
-machine write_new_file(
-    path: @[u8],
-    data: @[u8]
-) -> FileCreateOutcome
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates? {
-    transition |bytes|::no_nul(path) {
-        false -> FileCreateOutcome::InvalidPath,
-        true -> blocks? open_and_write_new_file(path, data)
-    }
-}
-
 machine open_and_write_output_file(
     path: @[u8],
     data: @[u8]
@@ -176,9 +109,9 @@ machine open_and_write_output_file(
     match blocks? |fs|::Filesystem::create(path as + |fshost|::Path) {
         |fs|::OpenResult::Error { kind as _ } -> FileCreateOutcome::OpenFailed,
         |fs|::OpenResult::Ok { file } -> {
-            let wrote: bool = blocks? write_file_chunks(file, data, 0u64);
+            let written: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(file, data);
             let closed_res: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-            transition wrote {
+            transition written.status == |custody|::HOST_OK {
                 false -> FileCreateOutcome::WriteFailed,
                 true ->
                     match closed_res {
@@ -263,29 +196,12 @@ machine handle_profile_action(
                                     false
                                 },
                                 true -> {
-                                    match blocks? write_new_file(@path_buf[0u64..length], @scratch.obs_buf[0u64..res.written]) {
-                                        FileCreateOutcome::Ok -> true,
-                                        FileCreateOutcome::InvalidPath -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: output path contains a NUL byte");
-                                            false
-                                        },
-                                        FileCreateOutcome::AlreadyExists -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: output file already exists");
-                                            false
-                                        },
-                                        FileCreateOutcome::OpenFailed -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not create output file");
-                                            false
-                                        },
-                                        FileCreateOutcome::WriteFailed -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: failed to write output file");
-                                            false
-                                        },
-                                        FileCreateOutcome::CloseFailed -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: failed to close output file");
-                                            false
-                                        }
-                                    }
+                                    blocks? |new_file|::save(
+                                        @path_buf[0u64..length],
+                                        @scratch.obs_buf[0u64..res.written],
+                                        "cannot inspect Psi observation profile: cannot save observation profile: ",
+                                        "cannot inspect Psi observation profile: missing profile output file name"
+                                    )
                                 }
                             }
                         }
@@ -679,10 +595,6 @@ machine write_inspected_output_argument(
                         FileCreateOutcome::Ok -> true,
                         FileCreateOutcome::InvalidPath -> {
                             |err|::ErrorConsole::write_line("cannot write Psi artifact: output path contains a NUL byte");
-                            false
-                        },
-                        FileCreateOutcome::AlreadyExists -> {
-                            |err|::ErrorConsole::write_line("cannot write Psi artifact: output file already exists");
                             false
                         },
                         FileCreateOutcome::OpenFailed -> {

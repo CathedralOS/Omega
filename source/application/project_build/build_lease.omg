@@ -1,7 +1,7 @@
 // One acquisition per normalized output directory. Retain the exclusive
 // descriptor through the batch so cleanup can recognize its own file.
-use project_build/host_target.omg as hosted;
-use {backend_target}/target_profile.omg as profile;
+use file_identity.omg as identity;
+use process_id.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {product_publication}/output_directory.omg as output;
@@ -108,53 +108,6 @@ machine canonicalize(
     }
 }
 
-machine metadata(
-    path: @[u8]
-) -> |fs|::MetadataResult
-    reaches |auth|::FilesystemMetadataQuery
-    blocks? {
-    transition |bytes|::no_nul(path) {
-        true -> blocks? inspect(path),
-        false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput }
-    }
-
-    machine inspect(
-        input: @[u8]
-    ) -> |fs|::MetadataResult
-        reaches |auth|::FilesystemMetadataQuery
-        blocks?
-        requires |bytes|::no_nul(input) {
-        blocks? |fs|::Filesystem::symlink_metadata(input as + |paths|::Path)
-    }
-}
-
-machine identity(
-    result: |fs|::MetadataResult,
-    directory: bool
-) -> |output|::ObjectIdentity {
-    match result {
-        |fs|::MetadataResult::Ok { meta } ->
-            match (directory && |fs|::metadata_is_dir(@meta)) || (!directory && |fs|::metadata_is_file(@meta)) {
-                true ->
-                    match meta.posix {
-                        |fs|::PosixMetadataResult::Ok { details } -> |output|::ObjectIdentity::Known { dev: details.dev, ino: details.ino },
-                        _ ->
-                            match meta.windows_identity {
-                                |fs|::WindowsIdentityResult::Ok { details } ->
-                                    |output|::ObjectIdentity::Windows {
-                                        volume_serial: details.volume_serial_number,
-                                        file_id_low: details.file_id_low,
-                                        file_id_high: details.file_id_high
-                                    },
-                                _ -> |output|::ObjectIdentity::Unavailable
-                            }
-                    },
-                false -> |output|::ObjectIdentity::Unavailable
-            },
-        _ -> |output|::ObjectIdentity::Unavailable
-    }
-}
-
 machine admit(
     spelled: @[u8],
     directory: @[u8],
@@ -165,7 +118,7 @@ machine admit(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates? {
-    let original: |output|::ObjectIdentity = identity(blocks? metadata(directory), true);
+    let original: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |identity|::metadata(directory), true);
     let available: bool = !(original in |output|::ObjectIdentity::Unavailable);
     mutable path: [u8; 4160];
     let marker: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-occupant", windows, @mutable path[..]);
@@ -231,7 +184,7 @@ machine reserve(
                 false -> no_identity(spelled, storage),
                 true -> {
                     let observed: @[u8] = @current[..end];
-                    let after: |output|::ObjectIdentity = identity(blocks? metadata(observed), true);
+                    let after: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |identity|::metadata(observed), true);
                     match |output|::confirm_admitted(directory, original, observed, after) {
                         false -> Acquisition::Refused {
                                 length: |output|::format_conflict(|output|::Conflict::Moved, directory, observed, "", storage)
@@ -257,8 +210,8 @@ public machine release(
 )
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemNamespaceMutation
     blocks? {
-    let held: |output|::ObjectIdentity = identity(blocks? |fs|::Filesystem::metadata(file), false);
-    let current: |output|::ObjectIdentity = identity(blocks? metadata(occupant), false);
+    let held: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |fs|::Filesystem::metadata(file), false);
+    let current: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |identity|::metadata(occupant), false);
     match |output|::same_object(held, current) && |bytes|::no_nul(occupant) {
         true -> blocks? unlink(occupant),
         false -> {}
@@ -303,7 +256,7 @@ machine read_checked(
     blocks?
     terminates?
     requires |bytes|::no_nul(path) {
-    transition blocks? metadata(path) {
+    transition blocks? |identity|::metadata(path) {
         |fs|::MetadataResult::Error { kind } ->
             match kind {
                 |fs|::ErrorKind::NotFound -> Record::Missing,
@@ -515,11 +468,7 @@ machine record_occupant(
             },
         _ -> 0u64
     };
-    let host: u8 = |hosted|::HostTarget::profile();
-    let process_id: u64 = match host == |profile|::PROFILE_LINUX_X64 || host == |profile|::PROFILE_LINUX_ARM64 {
-        true -> blocks? current_process(),
-        false -> 0u64
-    };
+    let process_id: u64 = blocks? |process_id|::current();
     mutable buffer: [u8; 4352];
     let written: |names|::WriteNameResult = |output|::format_occupant_record(root, process_id, "-", time, @mutable buffer[..]);
     match written.ok && written.len <= buffer.length {
@@ -528,48 +477,4 @@ machine record_occupant(
         },
         false -> {}
     };
-}
-
-machine current_process(
-) -> u64
-    reaches |auth|::FilesystemMetadataQuery
-    blocks? {
-    mutable digits: [u8; 16];
-    let path: @[u8] = "/proc/self";
-    transition |bytes|::no_nul(path) {
-        true -> blocks? read_pid(path, @mutable digits[..]),
-        false -> 0u64
-    }
-
-    machine read_pid(
-        link: @[u8],
-        digits: @mutable [u8]
-    ) -> u64
-        reaches |auth|::FilesystemMetadataQuery
-        blocks?
-        requires |bytes|::no_nul(link) {
-        let capacity: u64 = digits.length;
-        transition blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, digits, capacity) {
-            |fs|::IoResult::Ok { count } ->
-                match count < digits.length {
-                    true -> decimal(@digits[..count], 0, 0),
-                    false -> 0u64
-                },
-            _ -> 0u64
-        }
-    }
-
-    machine decimal(
-        input: @[u8],
-        index: u64,
-        value: u64
-    ) -> u64
-        requires index <= input.length
-        terminates by input.length - index {
-        transition {
-            index == input.length -> value,
-            input[index] < 48u8 || input[index] > 57u8 || value > 429496729u64 -> 0u64,
-            _ -> decimal(input, index + 1, value * 10 + ((input[index] - 48u8) as u64))
-        }
-    }
 }
