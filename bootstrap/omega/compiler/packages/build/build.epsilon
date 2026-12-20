@@ -64,6 +64,9 @@ data ConstructionBuildResult {
     // Only registrations of the preceding preparing Build supply Build-purpose files.
     has_preparing_scope: i32;
     stage_inputs: [i32; 2048];
+    stage_unit: i32;
+    // Coverage across the chain is separate from the immediate successor's imports.
+    stage_edge_used: [i32; 2048];
     service_count: i32;
     // Indexed by parsed local declaration. Resolution searches only earlier
     // statements in this particular Build machine.
@@ -706,6 +709,7 @@ machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], con
     self.build.checking_scope = 1;
     self.build.join_test_operands = 1;
     self.build.scope = validation;
+    self.build.stage_unit = config;
     let result: i32 = self.check_ground_application_demanded(source, config, application, target);
     self.build.join_test_operands = 0;
     self.build.checking_scope = 0;

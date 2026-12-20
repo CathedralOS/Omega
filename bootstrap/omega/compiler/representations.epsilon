@@ -61,7 +61,6 @@ data OmegaRequestOwner {
     key_start: i32;
     key_end: i32;
     member: OmegaRelativeSpan;
-    has_build_edges: i32;
     role_offset: i32;
     snapshot_end: i32;
     installed: i32;
@@ -86,6 +85,10 @@ data OmegaRequestStructure {
     outcome_limit: i32;
     outcome_requested: i32;
     owners: [OmegaRequestOwner; 2048];
+    // Only the staged application currently replays Build edges. At most
+    // one default alias per supplier can match in this profile.
+    stage_count: i32;
+    stage_edges: [OmegaSourceDependency; 2048];
     first_key: [i32; 2048];
     anonymous_root: i32;
     has_build: i32;

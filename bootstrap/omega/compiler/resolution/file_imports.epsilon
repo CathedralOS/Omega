@@ -9,8 +9,27 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
     machine root(requester: i32) {
         transition self.span_equals(source, row.package_root.start, row.package_root.end, "omega") {
             1 -> toolchain()
-            _ -> self.dependency_file(source, requester, row.package_root, row.file_path)
+            _ -> external(requester)
         }
+    }
+    // Only the current Build can import its supplied libraries. A file
+    // in the same package still resolves its own Product dependencies.
+    machine external(requester: i32) {
+        transition (self.build.checking_scope == 1) && (owner == self.build.stage_unit) &&
+            (self.build.has_preparing_scope == 1) {
+            true -> supplier(requester, self.stage_supplier(source, row.package_root))
+            _ -> product(requester)
+        }
+    }
+    machine supplier(requester: i32, package: i32) {
+        transition package >= 0 {
+            true -> self.package_file(source, package, row.file_path)
+            _ -> product(requester)
+        }
+    }
+    // A Build can also designate a declaration of its Product.
+    machine product(requester: i32) {
+        return self.dependency_file(source, requester, row.package_root, row.file_path);
     }
     machine toolchain() {
         let start: i32 = row.file_path.start;

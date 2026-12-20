@@ -1150,6 +1150,39 @@ def ocreq_multifile_cases():
             invalid, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
             yield "refuse-local-build-staged-path", invalid, None
 
+            # The first Build supplies the successor. Only the final Build
+            # registers suppliers for run.omg, even with the same alias.
+            import_pkg = b"use {pkg}/mod.omg;"
+            dependency = b"use {omega}/build/dependency.omg;"
+            first = dependency + prepare(b"product.omg", registration)
+            successor = import_pkg + build.replace(registration, b"")
+            local = b"public machine start()->u8 {42}"
+            caller = app["snapshots"][-1][2][1]
+            stage_edge = (root, 2, alias, 1 - root)
+            both = [(root, 1, alias, 1 - root), stage_edge]
+            for case, initial, next_build, run, edges, status in (
+                ("local-build-scope-only", first, successor, local, [stage_edge], 42),
+                ("local-build-scope-both", first, import_pkg + build, caller, both, 42),
+                ("refuse-local-build-scope-unmatched", prepare(b"product.omg"), successor, local, [stage_edge], None),
+                ("refuse-local-build-scope-wrong-source", first.replace(b"../lib", b"../bad"),
+                 successor, local, [stage_edge], None),
+                ("refuse-local-build-scope-duplicate", dependency + prepare(b"product.omg", registration * 2),
+                 successor, local, [stage_edge], None),
+                ("refuse-local-build-scope-file", first, successor.replace(b"mod.omg", b"absent.omg"),
+                 local, [stage_edge], None),
+                ("refuse-local-build-scope-product-missing", first, import_pkg + build, caller, [stage_edge], None),
+                ("refuse-local-build-scope-build-missing", first, import_pkg + build, caller, both[:1], None),
+                ("refuse-product-uses-build-scope", first, successor, caller, [stage_edge], None),
+                ("refuse-local-build-scope-expired", first.replace(b"product.omg", b"next.omg"),
+                 successor, local, [stage_edge], None),
+            ):
+                app["snapshots"] = [(2, b"build.omg", (0, initial)),
+                                    (2, b"product.omg", (0, next_build)), (2, b"run.omg", (0, run))]
+                if b"next.omg" in initial:
+                    app["snapshots"].insert(1, (2, b"next.omg", (0, prepare(b"product.omg"))))
+                payload, _ = ocreq_multi_package_request(ordered, edges, root)
+                yield case, payload, status
+
     yield from _ocreq_service_cases(ws_lineage)
 
     # psi_artifact_codec registers a requirement and a fixture adapter

@@ -245,6 +245,13 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
     }
 
     machine prepare_builds() {
+        transition (self.structure.stage_count == 0) || ((self.structure.stage_count <= 2048) &&
+            (self.compiler.parser.sources.request_builds[self.structure.root_package].path.end > 0)) {
+            true -> activate()
+            _ -> build_incomplete()
+        }
+    }
+    machine activate() {
         transition self.structure.package_count > 1 {
             true -> shared_products()
             _ -> owner_build(self.structure.package_count)
@@ -272,9 +279,8 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
         }
     }
     machine local_build(next: i32, pkg: i32) {
-        transition (self.structure.owners[pkg].has_build_edges == 0) &&
-            (self.compiler.evaluate_request_build(request, pkg, pkg == self.structure.root_package, 0) == 1) {
-            true -> registrations(next, pkg, self.compiler.parser.sources.first_dependency[pkg],
+        transition self.compiler.evaluate_request_build(request, self.structure, pkg, 0) {
+            1 -> registrations(next, pkg, self.compiler.parser.sources.first_dependency[pkg],
                 self.compiler.build.registration_count)
             _ -> build_incomplete()
         }

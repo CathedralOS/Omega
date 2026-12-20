@@ -424,6 +424,7 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     self.section_end = 0;
     self.package_count = 0;
     self.edge_count = 0;
+    self.stage_count = 0;
     self.root_package = 0;
     self.root_role = 0;
     self.product = 0;
@@ -513,7 +514,6 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     machine owner_kind(index: i32) {
         self.owners[index].incoming = 0;
         self.owners[index].installed = 0;
-        self.owners[index].has_build_edges = 0;
         self.owners[index].first_edge = 0;
         self.owners[index].edge_end = 0;
         let owner: i32 = self.take_tag(request, 1, 2);
@@ -861,7 +861,6 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     machine edge_target(index: i32, requester: i32, scope: i32, start: i32) {
         self.requester = requester;
         self.scope = scope;
-        self.owners[requester].has_build_edges = (scope == 2) || (self.owners[requester].has_build_edges == 1);
         self.previous_path = start;
         self.previous_end = self.cursor;
         let target: i32 = self.take_tag(request, 0, self.package_count - 1);
@@ -881,6 +880,25 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     machine retain_edge(index: i32, target: i32) {
         self.owners[target].incoming = self.owners[target].incoming + 1;
         self.owners[self.requester].edge_end = self.cursor;
+        transition self.scope {
+            2 -> stage(index, target, self.stage_count)
+            _ -> edge_row(index + 1)
+        }
+    }
+    // Keep checking the wire even when this execution profile cannot
+    // represent more edges. Capacity alone does not prove malformed input.
+    machine stage(index: i32, target: i32, slot: i32) {
+        self.stage_count = slot + 1;
+        transition slot < 2048 {
+            true -> retain_stage(index, target, slot)
+            _ -> edge_row(index + 1)
+        }
+    }
+    machine retain_stage(index: i32, target: i32, slot: i32) {
+        self.stage_edges[slot].requester = self.requester;
+        self.stage_edges[slot].target = target;
+        self.stage_edges[slot].alias.start = self.previous_path;
+        self.stage_edges[slot].alias.end = self.previous_end;
         transition true { true -> edge_row(index + 1) }
     }
 

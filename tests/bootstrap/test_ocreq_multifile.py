@@ -27,6 +27,8 @@ class OcreqMultifileTests(unittest.TestCase):
                 "local-build-in-dep",
                 "local-build-path",
                 "local-build-staged-path",
+                "local-build-scope-only",
+                "local-build-scope-both",
                 "service-grant",
                 "service-grant-child",
                 "service-grant-transitive",
