@@ -21,7 +21,13 @@ machine Main::main(@mutable self) {
         11 -> literal_effects()
         12 -> missed_literal()
         13 -> literal_arms()
+        15 -> pr340_checked(6)
+        16 -> pr340_checked(2147483647)
         _ -> invalid_right_literal()
+    }
+    // An overflowing product must stop before the second observable call.
+    machine pr340_checked(value: i32) {
+        self.console.exit_process((8 - self.mark()) * value + self.mark() - 2);
     }
     machine normal() {
         let value: i32 = 0;

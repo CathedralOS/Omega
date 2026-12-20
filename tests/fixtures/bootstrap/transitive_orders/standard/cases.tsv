@@ -408,6 +408,8 @@ callee-without-exit-bound-refused	refuse	2
 transfer-weaker-exit-bound-refused	refuse	2
 sum-ceiling-slice-length-too-tight-refused	refuse	2
 slice-length-order-strict-from-inclusive-refused	refuse	2
+pr340_checked_arithmetic	exit	42
+pr340_product_overflow	refuse	2
 u8-literal-left-add-overflow-refused	refuse	2
 guard-to-entry-inclusive-cannot-prove-strict-refused	refuse	2
 wide-u64-sum-64bit-overflow-refused	refuse	2

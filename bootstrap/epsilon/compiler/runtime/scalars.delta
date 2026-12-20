@@ -5,3 +5,14 @@
     ((EpsilonEvaluatorScalarValue value) (EpsilonCompiledScalar value))
     ((EpsilonEvaluatorScalarTrapped kind) (EpsilonCompiledTrap kind))
     (EpsilonEvaluatorScalarInternal (EpsilonCompiledInternal 0))))
+
+; The exact i32 sum, difference and product fit in signed Delta Int.
+; Narrow after each operation, before evaluating the next operand.
+(def epsilon_compiled_add ((left Int) (right Int)) EpsilonCompiledOutcome
+  (epsilon_compiled_finish_scalar (epsilon_evaluator_i32_outcome (+ left right))))
+
+(def epsilon_compiled_subtract ((left Int) (right Int)) EpsilonCompiledOutcome
+  (epsilon_compiled_finish_scalar (epsilon_evaluator_i32_outcome (- left right))))
+
+(def epsilon_compiled_multiply ((left Int) (right Int)) EpsilonCompiledOutcome
+  (epsilon_compiled_finish_scalar (epsilon_evaluator_i32_outcome (* left right))))
