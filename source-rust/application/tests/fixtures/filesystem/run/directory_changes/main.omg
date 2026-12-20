@@ -1,22 +1,18 @@
-use {system}/filesystem/platforms/darwin/delta.omg;
 use {system}/filesystem/watch.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/process/process_exit.omg as exit;
 
-machine acknowledge(pending: @mutable |watch|::Watch, created: bool, native_events: bool) -> bool
+machine acknowledge(pending: @mutable |watch|::Watch, created: bool, names: bool) -> bool
     blocks?
     reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     mutable buffer: [u8; 1024];
     let short: |watch|::Batch = blocks? |watch|::DirectoryChanges::advance(pending, @mutable buffer[0..8]);
     let rejected: bool = short in |watch|::Batch::Error;
-    let count: u64 = match blocks? |watch|::DirectoryChanges::advance(pending, @mutable buffer[..]) {
-        |watch|::Batch::Entries { count as delivered } -> match native_events { true -> delivered, false -> 0 },
-        |watch|::Batch::Delta { count as observed } -> match native_events { true -> 0, false -> observed },
-        _ -> 0
-    };
-    transition count > 0 && count <= 1024 {
+    transition blocks? |watch|::DirectoryChanges::advance(pending, @mutable buffer[..]) {
+        |watch|::Batch::Rescan -> rejected && !names,
+        |watch|::Batch::Entries { count } -> match count <= 1024 {
             true -> match |watch|::entry(@buffer[0..count], 0) {
                 |watch|::Entry::Item { kind, start, length, next, .. } -> {
                     let correct: bool = match created {
@@ -28,11 +24,13 @@ machine acknowledge(pending: @mutable |watch|::Watch, created: bool, native_even
                 _ -> false
             },
             false -> false
+        },
+        _ -> false
     }
 }
 
 machine exercise(
-    armed: |watch|::Watch, native_events: bool
+    armed: |watch|::Watch, names: bool
 ) -> bool
     blocks?
     reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
@@ -41,13 +39,13 @@ machine exercise(
     let made: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir("omega-watch-étry" as + |paths|::Path);
     let changed: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 1000);
     let latched: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 0);
-    let advanced: bool = blocks? acknowledge(@mutable pending, true, native_events);
+    let advanced: bool = blocks? acknowledge(@mutable pending, true, names);
     let idle: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 0);
     transition made {
         |fs|::UnitResult::Ok -> {
             let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove_dir("omega-watch-étry" as + |paths|::Path);
             let again: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 1000);
-            let deletion: bool = blocks? acknowledge(@mutable pending, false, native_events);
+            let deletion: bool = blocks? acknowledge(@mutable pending, false, names);
             let closed: bool = blocks? |watch|::DirectoryChanges::close(pending);
             advanced && deletion && (idle in |watch|::Change::Timeout) && (again in |watch|::Change::Rescan) && (initial in |watch|::Change::Timeout) && (changed in |watch|::Change::Rescan) && (latched in |watch|::Change::Rescan) && closed && (removed in |fs|::UnitResult::Ok)
         },
@@ -58,40 +56,14 @@ machine exercise(
     }
 }
 
-machine delta_example() -> bool {
-    // Two names sharing an inode. Replace only 'b', reordering the records.
-    mutable before: [u8; 48];
-    before[0] = 7;
-    before[16] = 24;
-    before[18] = 1;
-    before[21] = 97;
-    before[24] = 7;
-    before[40] = 24;
-    before[42] = 1;
-    before[45] = 98;
-    mutable after: [u8; 48] = before;
-    after[21] = 98;
-    after[0] = 9;
-    after[45] = 97;
-    mutable buffer: [u8; 128];
-    let short: |watch|::Batch = |delta|::compare(@before[..], @after[..], @mutable buffer[0..32]);
-    let same: |watch|::Batch = |delta|::compare(@before[..], @before[..], @mutable buffer[..]);
-    let changed: |watch|::Batch = |delta|::compare(@before[..], @after[..], @mutable buffer[..]);
-    match changed {
-        |watch|::Batch::Delta { count } -> count == 34 && buffer[5] == 2 && buffer[16] == 98 && buffer[22] == 1 && buffer[33] == 98
-            && (short in |watch|::Batch::Rescan) && (same in |watch|::Batch::Rescan),
-        _ -> false
-    }
-}
-
-machine run(native_events: bool)
+machine run(names: bool)
     blocks?
     reaches |exit|::ProcessExit + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     let passed: bool = match blocks? |watch|::DirectoryChanges::arm("." as + |paths|::Path) {
-        |watch|::ArmResult::Ok { watch } -> blocks? exercise(watch, native_events),
+        |watch|::ArmResult::Ok { watch } -> blocks? exercise(watch, names),
         _ -> false
     };
-    transition passed && delta_example() {
+    transition passed {
         true -> |exit|::ProcessExit::exit_process(0),
         false -> |exit|::ProcessExit::exit_process(1)
     }
@@ -103,7 +75,7 @@ public machine main()
     blocks? run(true)
 }
 
-public machine observed()
+public machine rescan()
     blocks?
     reaches |exit|::ProcessExit + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     blocks? run(false)

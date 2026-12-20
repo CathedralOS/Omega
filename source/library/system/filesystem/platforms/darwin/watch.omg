@@ -1,4 +1,3 @@
-use filesystem/platforms/darwin/delta.omg;
 use filesystem/watch.omg;
 use filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
@@ -67,114 +66,6 @@ boundary trait Events {
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
 }
 
-// One fixed baseline per kqueue. Never follow the original pathname on
-// refresh: open "." relative to the watched descriptor for an independent
-// read position. Failure leaves the notification usable as a rescan hint.
-data Snapshot {
-    used: u64;
-    records: [u8; 8192];
-}
-
-boundary trait Samples {
-    machine directory(
-        fd: i32,
-        dot: @[u8; 2],
-        flags: i32
-    ) -> i32
-        requires dot[0] == 46 && dot[1] == 0 && flags == 17825792
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine allocate(
-        bytes: u64
-    ) -> u64
-        requires bytes == 8200
-        reaches none;
-
-    machine save(
-        destination: u64,
-        source: @Snapshot,
-        bytes: u64
-    ) -> u64
-        requires bytes == 8200
-        reaches none;
-
-    machine load(
-        destination: @mutable Snapshot,
-        source: u64,
-        bytes: u64
-    ) -> u64
-        requires bytes == 8200
-        reaches none;
-
-    machine release(
-        storage: u64
-    )
-        reaches none;
-}
-
-// 8193 means the complete listing was unavailable. Never compare a prefix.
-machine sample(
-    directory: i32,
-    snapshot: @mutable Snapshot
-)
-    blocks?
-    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-    let dot: [u8; 2] = [46, 0];
-    let stream: i32 = blocks? Samples::directory(directory, @dot, 17825792);
-    transition stream >= 0 {
-        true -> {
-            mutable position: i64;
-            let used: u64 = fill(stream, @mutable snapshot.records[..], @mutable position, 0);
-            _ = |raw|::PosixFilesystemHost::close(stream);
-            snapshot.used = used;
-        },
-        false -> {
-            snapshot.used = 8193;
-        }
-    }
-
-    machine fill(
-        stream: i32,
-        records: @mutable [u8],
-        position: @mutable i64,
-        used: u64
-    ) -> u64
-        requires records.length <= 8192 && used <= records.length
-        reaches |authority|::DirectoryEnumeration
-        terminates by records.length - used {
-        let capacity: u64 = records.length;
-        transition capacity - used >= 1024 {
-            true -> {
-                let received: i64 = |raw|::PosixFilesystemHost::read_dir(stream, @mutable records[used..capacity], capacity - used, position);
-                transition {
-                    received == 0 -> used,
-                    received > 0 && (received as u64) > 0 && (received as u64) <= capacity - used -> fill(stream, records, position, used + (received as u64)),
-                    _ -> 8193
-                }
-            },
-            false -> 8193
-        }
-    }
-}
-
-machine remember(
-    directory: i32
-) -> u64
-    blocks?
-    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-    let storage: u64 = Samples::allocate(8200);
-    transition storage != 0 {
-        true -> {
-            mutable snapshot: Snapshot;
-            blocks? sample(directory, @mutable snapshot);
-            _ = Samples::save(storage, @snapshot, 8200);
-            storage
-        },
-        false -> 0
-    }
-}
-
 public Notifications satisfies |watch|::DirectoryChanges {
     machine arm(
         path: @[u8] in |paths|::Path
@@ -212,7 +103,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
                                         |watch|::ArmResult::Ok {
                                             watch: |watch|::Watch {
                                                 subscription: |watch|::Subscription {
-                                                    request: blocks? remember(fd),
+                                                    request: 0,
                                                     handle: 0,
                                                     notification: queue,
                                                     directory: fd,
@@ -281,21 +172,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
         transition watch.subscription.signalled && buffer.length >= 272 {
             true -> {
                 watch.subscription.signalled = false;
-                let storage: u64 = watch.subscription.request;
-                transition storage != 0 {
-                    true -> {
-                        mutable before: Snapshot;
-                        mutable after: Snapshot;
-                        _ = Samples::load(@mutable before, storage, 8200);
-                        blocks? sample(watch.subscription.directory, @mutable after);
-                        _ = Samples::save(storage, @after, 8200);
-                        match before.used <= 8192 && after.used <= 8192 {
-                            true -> |delta|::compare(@before.records[0..before.used], @after.records[0..after.used], buffer),
-                            false -> |watch|::Batch::Rescan
-                        }
-                    },
-                    false -> |watch|::Batch::Rescan
-                }
+                |watch|::Batch::Rescan
             },
             false -> |watch|::Batch::Error
         }
@@ -306,7 +183,6 @@ public Notifications satisfies |watch|::DirectoryChanges {
     ) -> bool
         blocks?
         reaches none {
-        Samples::release(watch.subscription.request);
         let queue: i32 = watch.subscription.notification;
         let directory: i32 = watch.subscription.directory;
         let |watch|::Watch { subscription } = move watch;
