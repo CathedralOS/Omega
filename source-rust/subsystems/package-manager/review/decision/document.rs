@@ -176,21 +176,29 @@ impl<'a> RecoveryVerifier<'a> {
         Ok(line)
     }
 
-    fn verify_expected_line(&mut self, expected: &str) -> fmt::Result {
+    fn verify_expected_line(&mut self, final_fragment: &str) -> fmt::Result {
+        let fragmented = !self.current_line.is_empty();
+        if fragmented {
+            self.push_fragment(final_fragment)?;
+        }
         let actual_line = self.next_actual_line()?;
+        let expected = if fragmented {
+            self.current_line.as_str()
+        } else {
+            final_fragment
+        };
         // A mismatched `comparison ` line means the user is resuming a review
         // for a different change set, which callers report distinctly from
         // edited findings within the same comparison.
-        if expected.starts_with("comparison ") && actual_line != expected {
-            self.error = Some(PackagePolicyReviewError::Decisions(
-                PackagePolicyDecisionError::WrongComparison,
-            ));
-            return Err(fmt::Error);
-        }
         if actual_line != expected {
-            self.error = Some(PackagePolicyReviewError::ChangedFindings);
+            self.error = Some(if expected.starts_with("comparison ") {
+                PackagePolicyReviewError::Decisions(PackagePolicyDecisionError::WrongComparison)
+            } else {
+                PackagePolicyReviewError::ChangedFindings
+            });
             return Err(fmt::Error);
         }
+        self.current_line.clear();
         Ok(())
     }
 
@@ -226,24 +234,7 @@ impl Write for RecoveryVerifier<'_> {
     fn write_str(&mut self, mut value: &str) -> fmt::Result {
         self.charge_generated(value.len())?;
         while let Some((line_part, rest)) = value.split_once('\n') {
-            if self.current_line.is_empty() {
-                self.verify_expected_line(line_part)?;
-            } else {
-                self.push_fragment(line_part)?;
-                let actual_line = self.next_actual_line()?;
-                let expected = self.current_line.as_str();
-                if expected.starts_with("comparison ") && actual_line != expected {
-                    self.error = Some(PackagePolicyReviewError::Decisions(
-                        PackagePolicyDecisionError::WrongComparison,
-                    ));
-                    return Err(fmt::Error);
-                }
-                if actual_line != expected {
-                    self.error = Some(PackagePolicyReviewError::ChangedFindings);
-                    return Err(fmt::Error);
-                }
-                self.current_line.clear();
-            }
+            self.verify_expected_line(line_part)?;
             value = rest;
         }
         if !value.is_empty() {
@@ -672,6 +663,27 @@ fn optional<W: Write, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_and_fragmented_review_lines_report_the_same_mismatch() {
+        for (line, expected_error) in [
+            (
+                "comparison 07\n",
+                PackagePolicyReviewError::Decisions(PackagePolicyDecisionError::WrongComparison),
+            ),
+            (
+                "finding original\n",
+                PackagePolicyReviewError::ChangedFindings,
+            ),
+        ] {
+            for split in [0, 4, line.len() - 1] {
+                let mut verifier = RecoveryVerifier::new("changed\n", 4096);
+                verifier.write_str(&line[..split]).unwrap();
+                assert!(verifier.write_str(&line[split..]).is_err());
+                assert_eq!(verifier.error.as_ref(), Some(&expected_error));
+            }
+        }
+    }
 
     #[test]
     fn streaming_recovery_verifier_matches_split_writes_and_refusals() {

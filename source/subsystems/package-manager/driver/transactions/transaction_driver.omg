@@ -14,6 +14,7 @@ use driver/transactions/proposal_recovery.omg as proposal_codec;
 use driver/transactions/publication_lifecycle.omg as pub_lifecycle;
 use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lfw;
 use {package_manager_review_inspect}/reports/rendering.omg as review_render;
+use {package_review_decision}/model/decision_model.omg as review_decision;
 use {package_manager_transaction_primitives}/proposal_encode.omg as prop_encode;
 use {package_manager_transaction_primitives}/proposal_validation.omg as prop_val;
 use {package_manager_transaction_primitives}/transaction.omg as txe;
@@ -55,6 +56,7 @@ public const TX_ERR_JOURNAL_ENCODE: u8 = 6u8;
 public const TX_ERR_CONCURRENT_EDIT: u8 = 7u8;
 public const TX_ERR_COMPLETION_RECEIPT: u8 = 8u8;
 public const TX_ERR_RESUME_MISMATCH: u8 = 9u8;
+public const TX_ERR_REVIEW_MISSING: u8 = 10u8;
 
 public data TargetListOutcome [copy] {
     ok: bool;
@@ -96,6 +98,7 @@ public machine transaction_error_message(
         code == TX_ERR_PROPOSAL_ENCODE -> "omega packages: failed to encode canonical package proposal",
         code == TX_ERR_REVIEW_FORMAT -> "omega packages: failed to format package review document",
         code == TX_ERR_REVIEW_CORRUPT -> "omega packages: package review document is malformed or unreadable",
+        code == TX_ERR_REVIEW_MISSING -> "omega packages: missing review document, discard the proposal and regenerate findings",
         code == TX_ERR_REVIEW_REJECTED -> "omega packages: package review was rejected; accepted project files are unchanged",
         code == TX_ERR_LOCK_ENCODE -> "omega packages: failed to encode canonical omega.lock v4",
         code == TX_ERR_JOURNAL_ENCODE -> "omega packages: failed to encode publication commit-intent journal",
@@ -601,57 +604,79 @@ machine has_decision_value(
     }
 }
 
-machine inspect_decisions_loop(
-    doc: @[u8],
-    cursor: u64,
-    saw_header: bool,
-    saw_end: bool,
-    saw_rejected: bool,
-    saw_pending: bool
-) -> u64
-    requires cursor <= doc.length
-    terminates by doc.length - cursor {
-    transition cursor < doc.length {
-        false -> {
-            transition {
-                !saw_header || !saw_end -> |txn_state|::RECOVER_PARSE_ERROR,
-                saw_rejected -> |txn_state|::RECOVER_SOME_REJECTED,
-                saw_pending -> |txn_state|::RECOVER_UNRESOLVED,
-                _ -> |txn_state|::RECOVER_ALL_ACCEPTED
-            }
-        },
-        true -> {
-            let bounds: ReviewLine = review_line(doc, cursor);
-            let line: @[u8] = @doc[cursor..bounds.body_end];
-            let next_cursor: u64 = bounds.next_cursor;
-            transition {
-                cursor == 0u64 ->
-                    match |review_render|::bytes_eq(line, "omega-policy-decisions 2") {
-                        true -> inspect_decisions_loop(doc, next_cursor, true, false, false, false),
-                        false -> |txn_state|::RECOVER_PARSE_ERROR
-                    },
-                |review_render|::bytes_eq(line, "end") -> inspect_decisions_loop(doc, next_cursor, saw_header, true, saw_rejected, saw_pending),
-                starts_with(line, "decision ") -> {
-                    transition {
-                        has_decision_value(line, " accept") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, saw_pending),
-                        has_decision_value(line, " reject") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, true, saw_pending),
-                        has_decision_value(line, " pending") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, true),
-                        _ -> |txn_state|::RECOVER_PARSE_ERROR
-                    }
-                },
-                _ -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, saw_pending)
-            }
-        }
+// The hosted transaction currently renders one required root-role decision.
+// With a baseline, the three 64-byte hex digests and 98 framing bytes
+// include the longest disposition ("pending") and the final newline.
+public const ROOT_REVIEW_BYTES: u64 = 290u64;
+
+public data ReviewRecovery [copy] {
+    ok: bool;
+    outcome: u64;
+    edited_bytes: u64;
+}
+
+machine verify_root_review(
+    comparison: @[u8; 32],
+    template: @[u8],
+    actual: @[u8]
+) -> u64 {
+    let root: |review_decision|::PackagePolicyDecisionSubject = |review_decision|::zero_subject();
+    let subjects: [|review_decision|::PackagePolicyChangeSubjectSpec; 1] = [|review_decision|::PackagePolicyChangeSubjectSpec { subject: root, requires_decision: true }];
+    let ordered: [|review_decision|::PackagePolicyDecisionSubject; 1] = [root];
+    let verified: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+        $comparison,
+        @subjects[..],
+        template,
+        @ordered[..],
+        actual,
+        ROOT_REVIEW_BYTES
+    );
+    match verified.status {
+        |pm_driver|::ReviewVerificationStatus::Accepted -> REVIEW_ALL_ACCEPTED,
+        |pm_driver|::ReviewVerificationStatus::RejectedByReviewer -> REVIEW_SOME_REJECTED,
+        |pm_driver|::ReviewVerificationStatus::UnresolvedDecision -> REVIEW_UNRESOLVED,
+        _ -> REVIEW_PARSE_ERROR
     }
 }
 
-// Inspects a policy review document and returns a `RECOVER_*` outcome constant.
-public machine inspect_policy_review_document(
-    doc_bytes: @[u8]
-) -> u64 {
-    transition doc_bytes.length == 0u64 {
-        true -> |txn_state|::RECOVER_PARSE_ERROR,
-        false -> inspect_decisions_loop(doc_bytes, 0u64, false, false, false, false)
+// Regenerate the pending review before interpreting any user choice. Return
+// bytes to persist only when the explicit edit also verifies as accepted.
+public machine recover_root_review(
+    source_digest: @[u8; 32],
+    has_baseline: bool,
+    baseline_digest: @[u8; 32],
+    document: @[u8],
+    accept_all: bool,
+    edited: @mutable [u8]
+) -> ReviewRecovery
+    ensures result.edited_bytes <= edited.length {
+    mutable expected: [u8; ROOT_REVIEW_BYTES];
+    let length: u64 = render_policy_review_document(source_digest, has_baseline, baseline_digest, source_digest, false, @mutable expected[..]);
+    transition length == 0u64 {
+        true -> zero_value::<ReviewRecovery>(),
+        false -> {
+            let template: @[u8] = @expected[..length];
+            let outcome: u64 = verify_root_review(source_digest, template, document);
+            transition {
+                outcome == REVIEW_PARSE_ERROR -> zero_value::<ReviewRecovery>(),
+                !accept_all || outcome != REVIEW_UNRESOLVED -> ReviewRecovery { ok: true, outcome: outcome, edited_bytes: 0u64 },
+                _ -> {
+                    let edit: AcceptDecisionsOutcome = accept_pending_decisions_in_bytes(document, edited);
+                    transition edit.ok && edit.accepted_count == 1u64 && edit.written > 0u64 && verify_root_review(
+                            source_digest,
+                            template,
+                            @edited[..edit.written]
+                        ) == REVIEW_ALL_ACCEPTED {
+                        true -> ReviewRecovery {
+                                ok: true,
+                                outcome: REVIEW_ALL_ACCEPTED,
+                                edited_bytes: edit.written
+                            },
+                        false -> zero_value::<ReviewRecovery>()
+                    }
+                }
+            }
+        }
     }
 }
 

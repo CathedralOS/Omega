@@ -30,7 +30,7 @@ use {wire}/record_views.omg as views;
 // holds four such images plus its framing. A larger record stays pending.
 const FILE_LIMIT: u64 = 1048576;
 const INTENT_LIMIT: u64 = 4 * FILE_LIMIT + 256;
-const REVIEW_DOC_BUFFER: u64 = 65536;
+const REVIEW_DOC_BUFFER: u64 = |tx_driver|::ROOT_REVIEW_BYTES;
 
 data Workspace {
     intent: [u8; INTENT_LIMIT];
@@ -783,6 +783,69 @@ data ReviewCollection [copy] {
     outcomes: [u64; 8];
 }
 
+data TargetReview [copy] {
+    case Failed(code: u8);
+    case Verified(outcome: u64, length: u64, edited: bool);
+}
+
+// A fresh command writes the pending review. Resume requires that file and
+// persists only a verified automatic edit. Rejections stay untouched.
+machine read_target_review(
+    lease: @Lease,
+    target_id: u64,
+    accept_all: bool,
+    source_digest: @[u8; 32],
+    has_baseline: bool,
+    baseline_digest: @[u8; 32],
+    work: @mutable Workspace
+) -> TargetReview
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    mutable path: [u8; 128];
+    let formatted: |tx_driver|::PathWriteOutcome = |tx_driver|::format_review_document_rel_path(target_id, @mutable path[..]);
+    transition !formatted.ok || formatted.written == 0u64 || formatted.written > path.length {
+        true -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
+        false -> {
+            let name: @[u8] = @path[..formatted.written];
+            let observed: Observation = blocks? observe(@lease.root, name, @mutable work.review_doc[..]);
+            transition {
+                !observed.ok || observed.length > work.review_doc.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                !observed.present -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_MISSING },
+                _ -> {
+                    let review: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(
+                        source_digest,
+                        has_baseline,
+                        baseline_digest,
+                        @work.review_doc[..observed.length],
+                        accept_all,
+                        @mutable work.review_rewritten[..]
+                    );
+                    transition {
+                        !review.ok || review.edited_bytes > work.review_rewritten.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                        review.edited_bytes == 0u64 -> TargetReview::Verified {
+                                outcome: review.outcome,
+                                length: observed.length,
+                                edited: false
+                            },
+                        _ -> {
+                            let written: bool = blocks? write_state_record(lease, name, @work.review_rewritten[..review.edited_bytes], 0u64);
+                            match written {
+                                false -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                                true -> TargetReview::Verified {
+                                        outcome: review.outcome,
+                                        length: review.edited_bytes,
+                                        edited: true
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine collect_review_docs_loop(
     lease: @Lease,
     target_ids: @[u64],
@@ -792,111 +855,49 @@ machine collect_review_docs_loop(
     has_baseline: bool,
     baseline_digest: @[u8; 32],
     work: @mutable Workspace,
-    acc: ReviewCollection
+    reviews: ReviewCollection
 ) -> ReviewCollection
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    transition target_index < target_ids.length && target_index < 8u64 {
-        false -> acc,
-        true -> {
-            mutable rel_path_buf: [u8; 128];
-            let path_out: |tx_driver|::PathWriteOutcome = |tx_driver|::format_review_document_rel_path(target_ids[target_index], @mutable rel_path_buf[..]);
-            transition !path_out.ok || path_out.written == 0u64 || path_out.written > rel_path_buf.length {
-                true -> ReviewCollection { ok: false, error_code: |tx_driver|::TX_ERR_REVIEW_FORMAT, .. },
-                false -> {
-                    let rel_path: @[u8] = @rel_path_buf[0u64..path_out.written];
-                    let observed: Observation = blocks? observe(@lease.root, rel_path, @mutable work.review_doc[..]);
-                    transition !observed.ok || observed.length > work.review_doc.length {
-                        true -> ReviewCollection { ok: false, error_code: |tx_driver|::TX_ERR_REVIEW_CORRUPT, .. },
-                        false -> {
-                            let effective_len: u64 = match observed.present {
-                                true -> observed.length,
-                                false -> {
-                                    let rendered_len: u64 = |tx_driver|::render_policy_review_document(
-                                        source_digest,
-                                        has_baseline,
-                                        baseline_digest,
-                                        source_digest,
-                                        false,
-                                        @mutable work.review_doc[..]
-                                    );
-                                    let wrote: bool = match rendered_len > 0u64 && rendered_len <= work.review_doc.length {
-                                        true -> blocks? write_state_record(lease, rel_path, @work.review_doc[0u64..rendered_len], 0u64),
-                                        false -> false
-                                    };
-                                    match wrote {
-                                        true -> rendered_len,
-                                        false -> 0u64
-                                    }
-                                }
-                            };
-                            transition effective_len == 0u64 || effective_len > work.review_doc.length {
-                                true -> ReviewCollection { ok: false, error_code: |tx_driver|::TX_ERR_REVIEW_CORRUPT, .. },
-                                false -> {
-                                    mutable next_acc: ReviewCollection = acc;
-                                    let final_len: u64 = match !accept_all {
-                                        true -> effective_len,
-                                        false -> {
-                                            let accepted: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(
-                                                @work.review_doc[0u64..effective_len],
-                                                @mutable work.review_rewritten[..]
-                                            );
-                                            match !accepted.ok || accepted.accepted_count > 18446744073709551615u64 - next_acc.accepted_count
-                                                    || accepted.written > work.review_rewritten.length || accepted.written > work.review_doc.length {
-                                                true -> 0u64,
-                                                false -> {
-                                                    match accepted.accepted_count > 0u64 {
-                                                        true -> {
-                                                            let wrote_acc: bool = blocks? write_state_record(
-                                                                lease,
-                                                                rel_path,
-                                                                @work.review_rewritten[0u64..accepted.written],
-                                                                0u64
-                                                            );
-                                                            match wrote_acc {
-                                                                false -> 0u64,
-                                                                true -> {
-                                                                    copy_slice_bytes(
-                                                                        @mutable work.review_doc[..],
-                                                                        @work.review_rewritten[0u64..accepted.written],
-                                                                        0u64
-                                                                    );
-                                                                    next_acc.accepted_count = next_acc.accepted_count + accepted.accepted_count;
-                                                                    accepted.written
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> effective_len
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    };
-                                    transition final_len == 0u64 || final_len > work.review_doc.length {
-                                        true -> ReviewCollection { ok: false, error_code: |tx_driver|::TX_ERR_REVIEW_CORRUPT, .. },
-                                        false -> {
-                                            let outcome_tag: u64 = |tx_driver|::inspect_policy_review_document(@work.review_doc[0u64..final_len]);
-                                            next_acc.present[target_index] = true;
-                                            next_acc.bytes[target_index] = final_len;
-                                            next_acc.outcomes[target_index] = outcome_tag;
-                                            blocks? collect_review_docs_loop(
-                                                lease,
-                                                target_ids,
-                                                target_index + 1u64,
-                                                accept_all,
-                                                source_digest,
-                                                has_baseline,
-                                                baseline_digest,
-                                                work,
-                                                next_acc
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    transition {
+        target_index >= target_ids.length -> reviews,
+        target_index >= reviews.outcomes.length || reviews.accepted_count > target_index ->
+            ReviewCollection { ok: false, error_code: |tx_driver|::TX_ERR_REVIEW_CORRUPT, .. },
+        _ -> {
+            let review: TargetReview = blocks? read_target_review(
+                lease,
+                target_ids[target_index],
+                accept_all,
+                source_digest,
+                has_baseline,
+                baseline_digest,
+                work
+            );
+            match review {
+                TargetReview::Failed { code } -> ReviewCollection { ok: false, error_code: code, .. },
+                TargetReview::Verified { outcome, length, edited } -> {
+                    mutable next: ReviewCollection = reviews;
+                    next.present[target_index] = true;
+                    next.bytes[target_index] = length;
+                    next.outcomes[target_index] = outcome;
+                    match edited {
+                        true -> {
+                            next.accepted_count = reviews.accepted_count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    blocks? collect_review_docs_loop(
+                        lease,
+                        target_ids,
+                        target_index + 1u64,
+                        accept_all,
+                        source_digest,
+                        has_baseline,
+                        baseline_digest,
+                        work,
+                        next
+                    )
                 }
             }
         }
