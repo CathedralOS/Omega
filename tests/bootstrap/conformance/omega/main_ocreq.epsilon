@@ -399,7 +399,14 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
     }
 
     machine selected(entry: OmegaRelativeSpan) {
-        transition true { true -> compile(request[entry.start..entry.end]) }
+        transition entry.end {
+            0 -> missing_entry()
+            _ -> compile(request[entry.start..entry.end])
+        }
+    }
+    machine missing_entry() {
+        self.publish_frame(1, 0, 11, 0, 0, 0, 0, 0);
+        transition true { true -> halt(1) }
     }
 
     machine compile(entry: @[u8]) {

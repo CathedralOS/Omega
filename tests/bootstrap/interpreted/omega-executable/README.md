@@ -18,7 +18,10 @@ the Build and selects the exact Product file and machine bound to
 `alpha_bootstrap::ProgramEntry`. A preparing Build can select a literal
 `InterpretedBuild` entry in the same snapshot. Each handoff takes that
 file out of Product scope and gives the next stage a fresh plan. Missing
-files, cycles and invalid stages cannot fall back to `main`.
+files, cycles and invalid stages cannot fall back to `main`. After the
+compiler verifies the registrations and service inputs, an application
+without an executed Alpha binding reports `missing_entry` (Reject 11).
+A binding for another target or one in an unused helper cannot supply it.
 
 Default-build applications use the sole source file or `main.omg` and can
 reach dependencies through Product edges. Supplied Build inputs remain
@@ -229,7 +232,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 20,407 | `1003a5bb88a1baca01628a48027947e422101f5c88691998a03df40e763d5edd` |
+| `main_ocreq.epsilon` | 20,595 | `422d970a1e3062de54d179abfa9450d2cdfeb10a71e5d4b3cd9c3d8c771b526b` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |

@@ -1087,17 +1087,23 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         }
     }
     machine selected(name: OmegaRelativeSpan) {
-        transition name.end > name.start {
-            true -> product_owner(name, self.parser.sources.unit_at(name.start))
-            _ -> 0
+        // A checked Application may bind other targets only. Keep the
+        // empty selection until all request registrations have matched.
+        transition name.end {
+            0 -> 1
+            _ -> product_owner(name, self.parser.sources.unit_at(name.start))
         }
     }
     machine product_owner(name: OmegaRelativeSpan, unit: i32) {
         transition (unit >= 0) && (unit < config) &&
             (self.parser.sources.units[unit].package == self.build.product_subject_package) {
-            true -> bound(name)
+            true -> record_unit(name, unit)
             _ -> 0
         }
+    }
+    machine record_unit(name: OmegaRelativeSpan, unit: i32) {
+        self.entry_unit = unit;
+        transition true { true -> bound(name) }
     }
     machine compare_entry(entry_unit: i32, requested: OmegaRelativeSpan) {
         transition self.bound_entry_matches(source, selected_target, entry_unit, requested) {
