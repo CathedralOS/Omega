@@ -431,6 +431,181 @@ machine main() -> u8 {
 }
 """
 
+exit_not_equal_ok = """
+data Input [copy] { function_count: u64; }
+data Out [copy] { function_count: u64; }
+machine helper(x: u64) -> u8 { match x == 0u64 { true -> 0u8, _ -> 1u8 } }
+machine seal(input: @Input, out: @mutable Out) -> u8
+    requires input.function_count <= 16u64
+    ensures result != 0u8 || out.function_count <= 16u64
+{
+    let status: u8 = helper(input.function_count);
+    transition status == 0u8 {
+        true -> {
+            out.function_count = input.function_count;
+            0u8
+        },
+        _ -> status
+    }
+}
+machine not_three(x: u8) -> u8
+    ensures result != 3u8
+{
+    transition x == 3u8 {
+        true -> 4u8,
+        _ -> x
+    }
+}
+machine main() -> u8 {
+    let i0: Input = Input { function_count: 0u64 };
+    let i1: Input = Input { function_count: 9u64 };
+    mutable out: Out = Out { function_count: 99u64 };
+    let r0: u8 = seal(@i0, @mutable out);
+    let r1: u8 = seal(@i1, @mutable out);
+    let r2: u8 = not_three(3u8);
+    let r3: u8 = not_three(7u8);
+    match r0 == 0u8 && out.function_count == 0u64 && r1 == 1u8 && r2 == 4u8 && r3 == 7u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+exit_not_equal_unbounded_field_bad = exit_not_equal_ok.replace(
+    "requires input.function_count <= 16u64",
+    "requires input.function_count <= 17u64",
+)
+exit_not_equal_wrong_sentinel_bad = exit_not_equal_ok.replace(
+    "transition status == 0u8 {",
+    "transition status == 1u8 {",
+)
+exit_not_equal_overwritten_field_bad = exit_not_equal_ok.replace(
+    "out.function_count = input.function_count;",
+    "out.function_count = 99u64;",
+)
+
+result_field_diff_slice_ok = """
+data Meta [copy] { type_count: u64; dense_count: u64; }
+machine extend_meta(meta: Meta, total_len: u64, next_dense: u64, sparse: @[u64]) -> Meta
+    requires meta.dense_count <= meta.type_count
+    requires meta.type_count - meta.dense_count <= sparse.length
+    ensures result.dense_count <= result.type_count
+    ensures result.type_count - result.dense_count <= sparse.length
+{
+    let capacity_available: bool = next_dense <= total_len && total_len - next_dense <= sparse.length;
+    match capacity_available {
+        false -> Meta { type_count: meta.type_count, dense_count: meta.dense_count },
+        true -> Meta { type_count: total_len, dense_count: next_dense }
+    }
+}
+machine main() -> u8 {
+    let sp: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let s: @[u64] = @sp[..];
+    let m0: Meta = Meta { type_count: 5u64, dense_count: 3u64 };
+    match m0.dense_count <= m0.type_count && m0.type_count - m0.dense_count <= s.length {
+        true -> {
+            let r1: Meta = extend_meta(m0, 10u64, 7u64, s);
+            let r2: Meta = extend_meta(m0, 20u64, 2u64, s);
+            match r1.type_count == 10u64 && r1.dense_count == 7u64 && r2.type_count == 5u64 && r2.dense_count == 3u64 {
+                true -> 42u8,
+                _ -> 1u8
+            }
+        },
+        _ -> 1u8
+    }
+}
+"""
+result_field_diff_missing_req_bad = result_field_diff_slice_ok.replace(
+    "requires meta.type_count - meta.dense_count <= sparse.length",
+    "",
+)
+result_field_diff_swapped_bad = result_field_diff_slice_ok.replace(
+    "true -> Meta { type_count: total_len, dense_count: next_dense }",
+    "true -> Meta { type_count: next_dense, dense_count: total_len }",
+)
+result_field_diff_nonstrict_bad = result_field_diff_slice_ok.replace(
+    "ensures result.type_count - result.dense_count <= sparse.length",
+    "ensures result.type_count - result.dense_count < sparse.length",
+)
+result_field_diff_wrong_slice_bad = """
+data Meta [copy] { type_count: u64; dense_count: u64; }
+machine extend_bad(meta: Meta, total_len: u64, next_dense: u64, sparse: @[u64], other: @[u64]) -> Meta
+    requires meta.dense_count <= meta.type_count
+    requires meta.type_count - meta.dense_count <= sparse.length
+    ensures result.type_count - result.dense_count <= sparse.length
+{
+    let ok: bool = next_dense <= total_len && total_len - next_dense <= other.length;
+    match ok {
+        false -> Meta { type_count: meta.type_count, dense_count: meta.dense_count },
+        true -> Meta { type_count: total_len, dense_count: next_dense }
+    }
+}
+machine main() -> u8 {
+    let sp: [u64; 1] = [1u64];
+    let ot: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let s: @[u64] = @sp[..];
+    let m0: Meta = Meta { type_count: 1u64, dense_count: 1u64 };
+    match m0.dense_count <= m0.type_count && m0.type_count - m0.dense_count <= s.length {
+        true -> {
+            let r: Meta = extend_bad(m0, 5u64, 1u64, s, @ot[..]);
+            match r.type_count == 5u64 { true -> 42u8, _ -> 1u8 }
+        },
+        _ -> 1u8
+    }
+}
+"""
+
+equation_add_const_slice_ok = """
+machine record_next(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64
+    requires i <= fs.length && seen_len <= seen.length
+{ seen_len }
+machine walk(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64
+    requires i <= fs.length && fs.length <= 32u64 && seen_len <= seen.length && seen.length == 33u64 && seen_len == i + 1u64
+{
+    transition i < fs.length {
+        true -> {
+            seen[seen_len] = fs[i];
+            record_next(fs, i + 1u64, seen, seen_len + 1u64)
+        },
+        _ -> seen_len
+    }
+}
+machine main() -> u8 {
+    let fs: [u64; 3] = [10u64, 20u64, 30u64];
+    mutable seen: [u64; 33] = [
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+    ];
+    let count: u64 = walk(@fs[..], 0u64, @mutable seen[..], 1u64);
+    match count == 2u64 && seen[1] == 10u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+equation_add_const_short_slice_bad = equation_add_const_slice_ok.replace(
+    "seen.length == 33u64",
+    "seen.length == 32u64",
+)
+equation_add_const_missing_guard_bad = """
+machine bad_walk(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64
+    requires i <= fs.length && fs.length <= 32u64 && seen_len <= seen.length && seen.length == 33u64 && seen_len == i + 1u64
+{
+    seen[seen_len] = 1u64;
+    seen_len
+}
+machine main() -> u8 {
+    let fs: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable seen: [u64; 33] = [
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+    ];
+    match bad_walk(@fs[..], 0u64, @mutable seen[..], 1u64) == 1u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+equation_add_const_larger_offset_bad = equation_add_const_slice_ok.replace(
+    "seen_len == i + 1u64",
+    "seen_len == i + 2u64",
+)
+
 if __name__ == "__main__":
     # Cross the source-size threshold and the pooled expression capacity.
     # The caller and the provider then each have their own syntax-row numbers.
@@ -449,6 +624,9 @@ if __name__ == "__main__":
         ("guard-arith-monotone-order", guard_arith_monotone_ok, 42),
         ("projected-read-ceiling", projected_read_ceiling_ok, 42),
         ("sat-sub-match-ceiling", sat_sub_match_ceiling_ok, 42),
+        ("exit-not-equal-disjunction", exit_not_equal_ok, 42),
+        ("result-field-diff-slice-ensures", result_field_diff_slice_ok, 42),
+        ("equation-add-const-slice-index", equation_add_const_slice_ok, 42),
     ], [
         ("wrong-extent", (caller, provider.replace("[u8; 2]", "[u8; 3]").replace("[value, 7]", "[value, 7, 7]")), 1),
         ("wrong-element", (caller, provider.replace("u8", "u32")), 1),
@@ -472,4 +650,14 @@ if __name__ == "__main__":
         ("sat-sub-match-tight-cap", sat_sub_match_tight_cap_bad, 2),
         ("sat-sub-match-unguarded-fallback", sat_sub_match_unguarded_fallback_bad, 2),
         ("sat-sub-match-mutated-var", sat_sub_match_mutated_bad, 2),
+        ("exit-not-equal-unbounded-field", exit_not_equal_unbounded_field_bad, 2),
+        ("exit-not-equal-wrong-sentinel", exit_not_equal_wrong_sentinel_bad, 2),
+        ("exit-not-equal-overwritten-field", exit_not_equal_overwritten_field_bad, 1),
+        ("result-field-diff-missing-req", result_field_diff_missing_req_bad, 2),
+        ("result-field-diff-swapped-fields", result_field_diff_swapped_bad, 2),
+        ("result-field-diff-nonstrict-for-strict", result_field_diff_nonstrict_bad, 2),
+        ("result-field-diff-wrong-slice", result_field_diff_wrong_slice_bad, 2),
+        ("equation-add-const-short-slice", equation_add_const_short_slice_bad, 2),
+        ("equation-add-const-missing-guard", equation_add_const_missing_guard_bad, 2),
+        ("equation-add-const-larger-offset", equation_add_const_larger_offset_bad, 2),
     ])

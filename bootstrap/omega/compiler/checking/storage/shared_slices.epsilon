@@ -5098,14 +5098,16 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine check_extent_minimum(cursor: i32, row: OmegaEntryBound, term: i32, relation: OmegaSumRelation) {
         let min_len: i32 = self.equation_term_unsigned_min(term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
         transition (row.root == slot) && (row.offset == 8) && (row.field < 0) && (min_len >= strict) &&
-            (self.prove_bound(source, state_index, before, index, 0, min_len - strict, guard, truth) == 1) {
+            ((self.prove_bound(source, state_index, before, index, 0, min_len - strict, guard, truth) == 1) ||
+             (self.prove_word_ceiling(source, state_index, before, index, min_len - strict, 0, guard, truth) == 1)) {
             true -> 1
             _ -> next_bound(cursor + 1)
         }
     }
     machine check_minimum(cursor: i32, row: OmegaEntryBound) {
         transition (row.root == slot) && (row.offset == 8) && (row.field < 0) && (row.minimum >= strict) &&
-            (self.prove_bound(source, state_index, before, index, 0, row.minimum - strict, guard, truth) == 1) {
+            ((self.prove_bound(source, state_index, before, index, 0, row.minimum - strict, guard, truth) == 1) ||
+             (self.prove_word_ceiling(source, state_index, before, index, row.minimum - strict, 0, guard, truth) == 1)) {
             true -> 1
             _ -> next_bound(cursor + 1)
         }

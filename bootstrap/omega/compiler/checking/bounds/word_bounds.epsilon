@@ -687,6 +687,66 @@ machine OmegaScalarCompiler::prove_word_place(
             OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
                 check_cond_order(index, row, flag_slot, flag_want, bound_strict)
             OmegaEntryBoundKind::EqualOrder -> check_eq(index, row)
+            OmegaEntryBoundKind::Equation{term} -> check_equation(index, row, term)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_equation(index: i32, row: OmegaEntryBound, term: i32) {
+        transition (row.root == root) && (offset == 0) && (field < 0) && (term >= 0) && (self.derived_order_depth < 4) {
+            true -> check_eq_term(index, self.equation_terms[term])
+            _ -> next(index + 1)
+        }
+    }
+    machine check_eq_term(index: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} ->
+                check_eq_add_left(index, self.equation_terms[left], self.equation_terms[right])
+            _ -> next(index + 1)
+        }
+    }
+    machine check_eq_add_left(index: i32, lnode: OmegaEquationTerm, rnode: OmegaEquationTerm) {
+        transition lnode {
+            OmegaEquationTerm::Parameter{slot} -> check_eq_add_const(index, slot, 0, self.parameter_types[slot], rnode)
+            OmegaEquationTerm::SliceLength{slot} -> check_eq_add_const(index, slot, 8, 64, rnode)
+            OmegaEquationTerm::Constant{value} -> check_eq_add_right(index, value, rnode)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_eq_add_right(index: i32, k: i32, rnode: OmegaEquationTerm) {
+        transition rnode {
+            OmegaEquationTerm::Parameter{slot} -> check_eq_add_prove(index, slot, 0, self.parameter_types[slot], k)
+            OmegaEquationTerm::SliceLength{slot} -> check_eq_add_prove(index, slot, 8, 64, k)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_eq_add_const(index: i32, pslot: i32, poff: i32, pkind: i32, cnode: OmegaEquationTerm) {
+        transition cnode {
+            OmegaEquationTerm::Constant{value} -> check_eq_add_prove(index, pslot, poff, pkind, value)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_eq_add_prove(index: i32, pslot: i32, poff: i32, pkind: i32, k: i32) {
+        transition (k >= 0) && (pslot >= 0) &&
+            (omega_word_at_most(k, 0, maximum, cap_high) == 1) &&
+            (self.preserve_entry_place(state_index, before, pslot, poff) == 1) {
+            true -> check_eq_add_rem(index, pslot, poff, pkind,
+                omega_u64_sub_wide(OmegaWordUpper::AtMost(maximum, cap_high), k, 0))
+            _ -> next(index + 1)
+        }
+    }
+    machine check_eq_add_rem(index: i32, pslot: i32, poff: i32, pkind: i32, rem: OmegaWordUpper) {
+        transition rem {
+            OmegaWordUpper::AtMost{low, high} -> check_eq_add_call(index, pslot, poff, pkind, low, high)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_eq_add_call(index: i32, pslot: i32, poff: i32, pkind: i32, rem_low: i32, rem_high: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_word_place(source, state_index, before, pslot, poff, -1, pkind,
+            rem_low, rem_high, guard, truth);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
             _ -> next(index + 1)
         }
     }
