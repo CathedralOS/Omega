@@ -388,6 +388,7 @@ fn inspect_custody_declaration(
         | StructuralTypeShape::ByteSequence(_)
         | StructuralTypeShape::AtomicCell(_)
         | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
         | StructuralTypeShape::TargetSum { .. } => {
             return true;
         }
@@ -404,19 +405,18 @@ fn inspect_custody_declaration(
         | StructuralTypeShape::ElementView { element, .. } => pending.push(*element),
         StructuralTypeShape::Opaque
         | StructuralTypeShape::PrimitiveScalar(_)
-        | StructuralTypeShape::Record { .. }
-        | StructuralTypeShape::Mixed { .. } => {}
+        | StructuralTypeShape::Record { .. } => {}
     }
     for field in declaration.shape.fields() {
         match field.field_type {
             terminal_psi::StructuralFieldType::BoundedInteger(_)
             | terminal_psi::StructuralFieldType::RefinedScalar(_)
+            | terminal_psi::StructuralFieldType::Atomic(_)
+            | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
             | terminal_psi::StructuralFieldType::ByteSequence(_)
             | terminal_psi::StructuralFieldType::PredicateByteSequence { .. } => return true,
             terminal_psi::StructuralFieldType::Structural(child) => pending.push(child),
             terminal_psi::StructuralFieldType::Scalar(_)
-            | terminal_psi::StructuralFieldType::Atomic(_)
-            | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
             | terminal_psi::StructuralFieldType::IeeeFloat(_)
             | terminal_psi::StructuralFieldType::Erased { .. } => {}
         }
@@ -1181,5 +1181,155 @@ pub(crate) mod tests {
         assert!(bounded.structural_host_atoms.is_empty());
         assert!(bounded.structural_values.is_empty());
         assert_eq!(sponsor.live_storage_cells(), baseline_cells);
+    }
+
+    #[test]
+    fn mixed_sums_and_inline_atomic_fields_require_materialized_host_custody() {
+        use semantic_vocabulary::{
+            BoundedIntegerType, IntegerSign, IntegerType, IntegerValue, ScalarType,
+            StructuralCaseId, StructuralFieldId,
+        };
+        use terminal_psi::{
+            BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
+            StructuralFieldType, StructuralRecordStorage, TerminalIdentityIndex,
+        };
+
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let scalar_u64 = ScalarType::Integer(u64_type);
+        let bounded = BoundedIntegerType::new(
+            u64_type,
+            IntegerValue::Unsigned(0),
+            IntegerValue::Unsigned(100),
+        )
+        .unwrap();
+        let make_field = |id, field_type| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: BindingRelevance::Relevant,
+            field_type,
+            storage: None,
+        };
+        let make_decl = |id, shape| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+        };
+
+        let mut program = empty_program();
+        let types = &mut Arc::get_mut(&mut program)
+            .unwrap()
+            .fixture_module_mut()
+            .types
+            .structural_types;
+        // 1: Plain scalar record (does NOT require materialized custody).
+        types.push(make_decl(
+            1,
+            StructuralTypeShape::Record {
+                fields: vec![make_field(1, StructuralFieldType::Scalar(scalar_u64))],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+        // 2: Mixed sum with only plain scalar common/payload fields (MUST require custody).
+        types.push(make_decl(
+            2,
+            StructuralTypeShape::Mixed {
+                fields: vec![make_field(2, StructuralFieldType::Scalar(scalar_u64))],
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(10),
+                    fields: vec![make_field(3, StructuralFieldType::Scalar(scalar_u64))],
+                }],
+            },
+        ));
+        // 3: Record with inline Atomic field (MUST require custody).
+        types.push(make_decl(
+            3,
+            StructuralTypeShape::Record {
+                fields: vec![make_field(4, StructuralFieldType::Atomic(scalar_u64))],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+        // 4: Record with inline AtomicBoundedInteger field (MUST require custody).
+        types.push(make_decl(
+            4,
+            StructuralTypeShape::Record {
+                fields: vec![make_field(
+                    5,
+                    StructuralFieldType::AtomicBoundedInteger(Box::new(bounded)),
+                )],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+
+        let decls = program.structural_types();
+        assert!(!requires_materialized_host_custody(
+            &decls,
+            StructuralTypeId::new(1).unwrap()
+        ));
+        assert!(requires_materialized_host_custody(
+            &decls,
+            StructuralTypeId::new(2).unwrap()
+        ));
+        assert!(requires_materialized_host_custody(
+            &decls,
+            StructuralTypeId::new(3).unwrap()
+        ));
+        assert!(requires_materialized_host_custody(
+            &decls,
+            StructuralTypeId::new(4).unwrap()
+        ));
+
+        // Verify commit_boundary_result accepts opaque Structural for plain record (1)
+        // and rejects opaque Structural for Mixed (2), Atomic (3), and AtomicBoundedInteger (4).
+        for (raw_id, should_accept) in [(1, true), (2, false), (3, false), (4, false)] {
+            let ty = StructuralTypeId::new(raw_id).unwrap();
+            let mut execution = TerminalExecution::start_with_program(
+                Arc::clone(&program),
+                &[],
+                crate::TerminalStructuralInputs::default(),
+                None,
+                None,
+            )
+            .unwrap();
+            let decl = terminal_psi::StructuralOperationResult {
+                place: PlaceId::new(1).unwrap(),
+                structural_type: ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                claims: Vec::new(),
+                qualification_establishments: Vec::new(),
+            };
+            let expected = BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
+                structural_type: ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+            });
+            let result = execution.commit_boundary_result(
+                &OperationResult::Structural(Box::new(decl)),
+                &expected,
+                TerminalEffectResult::Structural(TerminalStructuralValue::minted(
+                    7,
+                    ty,
+                    Vec::new(),
+                )),
+            );
+            assert_eq!(result.is_ok(), should_accept, "type {raw_id}: {result:?}");
+        }
     }
 }
