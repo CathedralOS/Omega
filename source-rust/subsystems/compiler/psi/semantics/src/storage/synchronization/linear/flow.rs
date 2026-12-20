@@ -231,13 +231,19 @@ impl State {
     }
 }
 
+type CallbackProgram<'a> = (
+    crate::callable_values::CallableValueProgram<'a>,
+    Option<terminal_psi::execution::callable_reach::ReachableCallableInvocations>,
+);
+
 struct Analysis<'a> {
     slots: MachineSlots,
     module: &'a TerminalModule,
+    entry: Option<MachineId>,
     resolve: Resolver<'a>,
     summaries: Vec<Option<TokenSummary>>,
     offsets: Vec<usize>,
-    callable_values: std::cell::OnceCell<Option<crate::callable_values::CallableValueProgram<'a>>>,
+    callable_values: std::cell::OnceCell<Option<CallbackProgram<'a>>>,
 }
 
 impl Analysis<'_> {
@@ -333,11 +339,75 @@ impl Analysis<'_> {
             return Some(vec![callback]);
         }
         let call = operation.kind.callable_invocation()?;
-        let program = self
+        let (program, reachable) = self
             .callable_values
-            .get_or_init(|| crate::callable_values::terminal_callable_values(self.module).ok())
+            .get_or_init(|| {
+                let implementations: Vec<_> = self
+                    .module
+                    .interfaces
+                    .boundary_machines
+                    .iter()
+                    .filter_map(|boundary| {
+                        let machine = match (self.resolve)(boundary.id) {
+                            Some(TokenCall::Local(machine)) => machine,
+                            Some(TokenCall::PendingProvider) => {
+                                let bodies =
+                                    crate::descriptor_results::selected_checked_provider_bodies(
+                                        self.module,
+                                        boundary,
+                                    )?;
+                                match bodies.as_slice() {
+                                    [machine] => *machine,
+                                    [] | [_, _, ..] => return None,
+                                }
+                            }
+                            Some(TokenCall::Imported(_) | TokenCall::UnresolvedImport) | None => {
+                                return None;
+                            }
+                        };
+                        Some(crate::callable_values::CallableBoundaryImplementation {
+                            boundary: boundary.id,
+                            machine,
+                        })
+                    })
+                    .collect();
+                let program = if implementations.is_empty() {
+                    crate::callable_values::terminal_callable_values(self.module).ok()?
+                } else {
+                    crate::callable_values::terminal_callable_values_with_boundary_implementations(
+                        self.module,
+                        &implementations,
+                    )
+                    .ok()?
+                };
+                let reachable = self.entry.and_then(|entry_id| {
+                    crate::callable_values::reachable_callable_invocations(&program, [entry_id])
+                        .ok()
+                });
+                Some((program, reachable))
+            })
             .as_ref()?;
-        let descriptors = program.closed_descriptors(machine.id, call.callee, call.contract)?;
+        let descriptors =
+            program
+                .closed_descriptors(machine.id, call.callee, call.contract)
+                .or_else(|| {
+                    let summary = reachable.as_ref()?;
+                    let reached = program
+                        .checked_operation(summary, machine.id, operation.id)
+                        .ok()??;
+                    if !reached.targets_are_resolved() {
+                        return None;
+                    }
+                    match &reached.target {
+                    terminal_psi::execution::callable_reach::ReachedCallableTarget::Callable(
+                        values,
+                    ) => Some(values.descriptors.clone()),
+                    terminal_psi::execution::callable_reach::ReachedCallableTarget::Declaration(_)
+                    | terminal_psi::execution::callable_reach::ReachedCallableTarget::Opaque => {
+                        None
+                    }
+                }
+                })?;
         let mut machines = Vec::with_capacity(descriptors.len());
         for descriptor in descriptors {
             let selected = self.module.execution.callables.descriptor(descriptor)?;
@@ -1088,6 +1158,7 @@ pub(super) fn collect(
     let mut analysis = Analysis {
         slots,
         module,
+        entry,
         resolve,
         summaries: vec![None; module.machines.len()],
         offsets,

@@ -475,20 +475,43 @@ fn local_provider_choice(
                 Some(terminal_psi::CheckedBoundaryExecution::Provider)
             )
     };
-    local(boundary)
-        && boundary
+    // Walk transitive synchronous entries fail-closed: every reachable
+    // requirement must be a local checked provider and the graph must be acyclic.
+    let mut visited = Vec::new();
+    let mut visiting = Vec::new();
+    fn visit_entries(
+        module: &TerminalModule,
+        requirement: &terminal_psi::BoundaryMachineDeclaration,
+        local: &dyn Fn(&terminal_psi::BoundaryMachineDeclaration) -> bool,
+        visited: &mut Vec<BoundaryMachineId>,
+        visiting: &mut Vec<BoundaryMachineId>,
+    ) -> bool {
+        if visited.contains(&requirement.id) {
+            return true;
+        }
+        if visiting.contains(&requirement.id) || !local(requirement) {
+            return false;
+        }
+        visiting.push(requirement.id);
+        let ok = requirement
             .published_synchronous_entries
             .iter()
             .all(|&service| {
-                let mut requirements = module
-                    .interfaces
-                    .boundary_machines
-                    .iter()
-                    .filter(|requirement| requirement.owning_service == Some(service));
                 module.service(service).is_some()
-                    && requirements
-                        .all(|leaf| leaf.published_synchronous_entries.is_empty() && local(leaf))
-            })
+                    && module
+                        .interfaces
+                        .boundary_machines
+                        .iter()
+                        .filter(|child| child.owning_service == Some(service))
+                        .all(|child| visit_entries(module, child, local, visited, visiting))
+            });
+        visiting.pop();
+        if ok {
+            visited.push(requirement.id);
+        }
+        ok
+    }
+    visit_entries(module, boundary, &local, &mut visited, &mut visiting)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
