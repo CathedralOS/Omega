@@ -137,9 +137,22 @@ public machine prepare_terminal_root_request(
     req: TerminalRootRequest
 ) -> TerminalRootRequest {
     transition req.decl_kind == ROOT_DECL_AVAILABLE {
-        false -> req,
         true -> {
-            transition declaration_has_portable_owner(req.declaration) {
+            transition !declaration_has_portable_owner(req.declaration) {
+                true -> TerminalRootRequest {
+                        decl_kind: ROOT_DECL_UNAVAILABLE,
+                        declaration: req.declaration
+                    },
+                false -> {
+                    transition req.declaration.full_identity_hash == 0u64 {
+                        true -> TerminalRootRequest { decl_kind: ROOT_DECL_MISSING, declaration: req.declaration },
+                        false -> req
+                    }
+                }
+            }
+        },
+        false -> {
+            transition req.decl_kind == ROOT_DECL_MISSING || req.decl_kind == ROOT_DECL_UNAVAILABLE {
                 true -> req,
                 false -> TerminalRootRequest {
                         decl_kind: ROOT_DECL_UNAVAILABLE,
@@ -196,8 +209,18 @@ public machine retained_root_resolve(
                 true -> RetainedRootResult { status: RETAINED_MISSING_DECL, machine_id: 0u32 },
                 false -> {
                     transition req.decl_kind == ROOT_DECL_AVAILABLE {
-                        true -> retained_resolve_step(machines, 0u64, machines_count, req.declaration.full_identity_hash, false, 0u32),
-                        false -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 }
+                        false -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
+                        true -> {
+                            transition !declaration_has_portable_owner(req.declaration) {
+                                true -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
+                                false -> {
+                                    transition req.declaration.full_identity_hash == 0u64 {
+                                        true -> RetainedRootResult { status: RETAINED_MISSING_DECL, machine_id: 0u32 },
+                                        false -> retained_resolve_step(machines, 0u64, machines_count, req.declaration.full_identity_hash, false, 0u32)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
