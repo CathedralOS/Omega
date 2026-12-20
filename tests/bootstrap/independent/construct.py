@@ -3983,8 +3983,15 @@ def alpha_request(packages, dependencies, sources, builds):
     workspace = hashlib.sha256(b''.join(identities)).digest()
     core, = [index for index, (_, _, role) in enumerate(packages) if role == 1]
     default = hashlib.sha256(snapshots[core][b'defaults/build.omg']).digest()
+    # The closed set captures the implicit toolchain as a supplier. Its
+    # snapshot still binds every owner above, but it is not a second root.
+    # Preserve explicit edges and let the receiver check graph reachability.
+    implicit_core = core != 0 and not any(owner == core or target == core
+                                          for owner, target, _ in dependencies)
     ordered = []
     for index, (name, directory, _) in enumerate(packages):
+        if index == core and implicit_core:
+            continue
         member = directory.encode()
         lineage = b'\x03' + workspace + struct.pack('<I', len(member)) + member
         rows = snapshots[index]
