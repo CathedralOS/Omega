@@ -1504,3 +1504,204 @@ public machine test_aggregate_plans_unbounded_stacks_with_scratch()
         4096u64
     ));
 }
+
+public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap {
+    // 1. memory_ordering_and_layouts: unknown target architecture fails closed.
+    let corrupted_env: |mol|::MemoryOrderingEnvironment = |mol|::MemoryOrderingEnvironment { target_architecture: 99u8 };
+    require_true(!|mol|::memory_ordering_accepts_target(corrupted_env, |mol|::TARGET_ARCH_X86_64));
+    require_true(!|mol|::memory_ordering_accepts_target(corrupted_env, |mol|::TARGET_ARCH_AARCH64));
+    require_true(!|mol|::memory_ordering_supports_fence(corrupted_env, 99u8));
+
+    // 2. adapters_and_observations: unknown parameter_kind rejected in single and multi-element selector tables.
+    let bad_single_sel: [|aao|::CallObservationSelector; 1] = [|aao|::CallObservationSelector { caller_machine_id: 1u64, operation_id: 2u64, callee_machine_id: 3u64, argument_position: 0u32, parameter_kind: 99u8, carrier_index: 0u64 }];
+    require_true(!|aao|::verify_call_observation_selectors_unique_sorted(@bad_single_sel[..], 1u64));
+    let bad_pair_sel: [|aao|::CallObservationSelector; 2] = [
+        |aao|::CallObservationSelector {
+            caller_machine_id: 1u64,
+            operation_id: 2u64,
+            callee_machine_id: 3u64,
+            argument_position: 0u32,
+            parameter_kind: |aao|::PARAM_KIND_SCALAR,
+            carrier_index: 0u64
+        },
+        |aao|::CallObservationSelector {
+            caller_machine_id: 1u64,
+            operation_id: 2u64,
+            callee_machine_id: 3u64,
+            argument_position: 1u32,
+            parameter_kind: 99u8,
+            carrier_index: 0u64
+        }
+    ];
+    require_true(!|aao|::verify_call_observation_selectors_unique_sorted(@bad_pair_sel[..], 2u64));
+
+    // 3. result_custody_and_entry_results:
+    //    (a) unknown slot_kind fails closed;
+    mutable residents: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let bad_slot_res: |rcer|::CustodyTotals = |rcer|::record_resident_slot_custody(|rcer|::new_custody_totals(), @mutable residents[..], 7u64, 99u8, 1u64);
+    require_true(bad_slot_res.status == |rcer|::CUSTODY_STATUS_MALFORMED_PROVIDER_SLOT && residents[0u64] == 0u64);
+
+    //    (b) measure_byte_binding_rows_single_pass is atomic on sorted_backings when a later row overflows.
+    mutable backings_atomic: [u64; 2] = [777u64, 888u64];
+    let overflow_rows: [|rcer|::ByteBindingRow; 2] = [
+        |rcer|::ByteBindingRow {
+            backing_identity: 10u64,
+            retained_payload_bytes: 18446744073709551610u64,
+            has_retained_backing: true
+        },
+        |rcer|::ByteBindingRow {
+            backing_identity: 20u64,
+            retained_payload_bytes: 10u64,
+            has_retained_backing: true
+        }
+    ];
+    let atomic_overflow: |rcer|::CustodyTotals = |rcer|::measure_byte_binding_rows_single_pass(
+        |rcer|::new_custody_totals(),
+        @overflow_rows[..],
+        2u64,
+        @mutable backings_atomic[..]
+    );
+    require_true(atomic_overflow.status == |rcer|::CUSTODY_STATUS_COUNTER_OVERFLOW && atomic_overflow.backing_count == 0u64);
+    require_true(backings_atomic[0u64] == 777u64 && backings_atomic[1u64] == 888u64);
+
+    //    (c) build_entry_result_table_single_pass clears reused matched_flags scratch across calls!
+    let empty_slot: |rcer|::EntryResultSlot = zero_value::<|rcer|::EntryResultSlot>();
+    mutable slots_reuse: [|rcer|::EntryResultSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
+    mutable dirty_matched: [bool; 4] = [true, true, true, true];
+    let req1: [|rcer|::EntryResultCarrier; 1] = [|rcer|::EntryResultCarrier { value_id: 5u32, scalar_carrier_tag: 2u32 }];
+    let ops1: [|rcer|::EntryResultCarrier; 1] = [|rcer|::EntryResultCarrier { value_id: 5u32, scalar_carrier_tag: 2u32 }];
+    let empty_checks: [|rcer|::EntryResultCarrier; 0] = [];
+    let built_dirty: |rcer|::EntryTableBuildResult = |rcer|::build_entry_result_table_single_pass(
+        true,
+        false,
+        1u32,
+        1u32,
+        0u64,
+        @req1[..],
+        1u64,
+        @empty_checks[..],
+        0u64,
+        @ops1[..],
+        1u64,
+        @mutable slots_reuse[..],
+        @mutable dirty_matched[..]
+    );
+    require_true(built_dirty.status == |rcer|::ENTRY_RESULT_OK && built_dirty.slot_count == 1u64);
+
+    // 4. aggregate_plans:
+    //    (a) unknown field_kind fails summarize_record_aggregate_single_pass;
+    let empty_nodes: [|ap|::IndexedNodeSummary; 0] = [];
+    let bad_rec_fields: [|ap|::RecordFieldDescriptor; 1] = [|ap|::RecordFieldDescriptor { field_kind: 99u8, child_structural_type_id: 0u64, is_erased: false }];
+    require_true(!|ap|::summarize_record_aggregate_single_pass(@bad_rec_fields[..], 1u64, @empty_nodes[..], 0u64).is_valid);
+
+    //    (b) aggregate_plan_is_scalar rejects non-scalar AGGREGATE_NODE_ARRAY;
+    let non_scalar_arr: [|ap|::AggregatePlanNode; 1] = [|ap|::AggregatePlanNode { decl_index: 0u64, node_kind: |ap|::AGGREGATE_NODE_ARRAY, has_count: true, leaf_count: 1u64, requires_erased_establishment: false, is_scalar_only: false, element_node_index: 0u64, array_length: 1u64 }];
+    require_true(!|ap|::aggregate_plan_is_scalar(@non_scalar_arr[..], 1u64));
+
+    //    (c) identity_node_table_insert updates duplicate type_id in place and clears stale slots before rehash;
+    mutable id_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    id_table.slots[0u64] = 99u16;
+    require_true(|ap|::identity_node_table_insert(@mutable id_table, 42u64, 1u64));
+    require_true(|ap|::identity_node_table_insert(@mutable id_table, 42u64, 7u64));
+    require_true(id_table.entry_count == 1u64);
+    let updated_hit: |ap|::IdentityNodeLookup = |ap|::identity_node_table_get(@id_table, 42u64);
+    require_true(updated_hit.found && updated_hit.node_index == 7u64);
+
+    //    (d) unknown restriction_kind on primitive scalar fails plan construction;
+    mutable bad_restr_decls: [|ap|::AggregateTypeDecl; 1] = [make_decl(1u64, |ap|::AGGREGATE_SHAPE_PRIMITIVE_SCALAR)];
+    bad_restr_decls[0u64].scalar_type_tag = |ap|::SCALAR_TAG_U8;
+    bad_restr_decls[0u64].has_scalar_restriction = true;
+    bad_restr_decls[0u64].restriction_scalar_type_tag = |ap|::SCALAR_TAG_U8;
+    bad_restr_decls[0u64].restriction_kind = 99u8;
+    let empty_decl_fields: [|ap|::AggregateFieldDecl; 0] = [];
+    let empty_decl_cases: [|ap|::AggregateCaseDecl; 0] = [];
+    mutable plan_nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
+    mutable plan_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    require_true(!|ap|::build_aggregate_plan(
+        @bad_restr_decls[..],
+        1u64,
+        @empty_decl_fields[..],
+        @empty_decl_cases[..],
+        0u64,
+        false,
+        @mutable plan_nodes[..],
+        @mutable plan_table
+    ).is_valid);
+
+    //    (e) set_aggregate_declared_scalar_storage is atomic on supplied_fields when a later field fails!
+    mutable atomic_decls: [|ap|::AggregateTypeDecl; 2] = [
+        make_decl(1u64, |ap|::AGGREGATE_SHAPE_RECORD),
+        make_decl(2u64, |ap|::AGGREGATE_SHAPE_SUM)
+    ];
+    atomic_decls[0u64].field_start = 0u64;
+    atomic_decls[0u64].field_count = 2u64;
+    atomic_decls[1u64].case_start = 0u64;
+    atomic_decls[1u64].case_count = 1u64;
+    mutable atomic_fields: [|ap|::AggregateFieldDecl; 2] = [
+        make_scalar_field(1u64, |ap|::SCALAR_TAG_I64),
+        make_scalar_field(2u64, |ap|::SCALAR_TAG_I64)
+    ];
+    atomic_fields[0u64].has_stored_scalar = true;
+    atomic_fields[0u64].stored_scalar_type_tag = |ap|::SCALAR_TAG_I8;
+    atomic_fields[1u64].has_stored_scalar = true;
+    atomic_fields[1u64].stored_scalar_type_tag = |ap|::SCALAR_TAG_I8;
+    let atomic_cases: [|ap|::AggregateCaseDecl; 1] = [|ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 2u64 }];
+    let segs2: [|ap|::CanonicalPathSegment; 2] = [
+        |ap|::CanonicalPathSegment { kind: |ap|::AGGREGATE_PATH_FIELD, value: 1u64 },
+        |ap|::CanonicalPathSegment { kind: |ap|::AGGREGATE_PATH_FIELD, value: 2u64 }
+    ];
+    mutable supplied_fail_second: [|ap|::SuppliedScalarField; 2] = [
+        |ap|::SuppliedScalarField {
+            path_start: 0u64,
+            path_len: 1u64,
+            is_scalar_contents: true,
+            logical_scalar_type_tag: |ap|::SCALAR_TAG_I64,
+            stored_scalar_type_tag: |ap|::SCALAR_TAG_I64,
+            is_signed: true,
+            unsigned_value: 0u64,
+            signed_value: 10i64
+        },
+        |ap|::SuppliedScalarField {
+            path_start: 1u64,
+            path_len: 1u64,
+            is_scalar_contents: true,
+            logical_scalar_type_tag: |ap|::SCALAR_TAG_I64,
+            stored_scalar_type_tag: |ap|::SCALAR_TAG_I64,
+            is_signed: true,
+            unsigned_value: 0u64,
+            signed_value: 500i64
+        }
+    ];
+    // Record path: field 1 overflows i8 -> field 0 must keep its original SCALAR_TAG_I64.
+    require_true(!|ap|::set_aggregate_declared_scalar_storage(
+        @atomic_decls[..],
+        2u64,
+        @atomic_fields[..],
+        @atomic_cases[..],
+        0u64,
+        1u64,
+        false,
+        0u64,
+        @mutable supplied_fail_second[..],
+        2u64,
+        @segs2[..]
+    ));
+    require_true(supplied_fail_second[0u64].stored_scalar_type_tag == |ap|::SCALAR_TAG_I64);
+    // Sum case path: field 1 overflows i8 -> field 0 must also keep its original SCALAR_TAG_I64.
+    require_true(!|ap|::set_aggregate_declared_scalar_storage(
+        @atomic_decls[..],
+        2u64,
+        @atomic_fields[..],
+        @atomic_cases[..],
+        1u64,
+        2u64,
+        true,
+        1u64,
+        @mutable supplied_fail_second[..],
+        2u64,
+        @segs2[..]
+    ));
+    require_true(supplied_fail_second[0u64].stored_scalar_type_tag == |ap|::SCALAR_TAG_I64);
+}

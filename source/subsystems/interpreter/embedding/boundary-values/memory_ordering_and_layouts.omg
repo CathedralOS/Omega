@@ -63,7 +63,11 @@ public machine memory_ordering_accepts_target(
 ) -> bool {
     match environment.target_architecture == FENCE_ARCH_X86_64 {
         true -> architecture == TARGET_ARCH_X86_64,
-        false -> architecture == TARGET_ARCH_AARCH64
+        false ->
+            match environment.target_architecture == FENCE_ARCH_AARCH64 {
+                true -> architecture == TARGET_ARCH_AARCH64,
+                false -> false
+            }
     }
 }
 
@@ -71,7 +75,7 @@ public machine memory_ordering_supports_fence(
     environment: MemoryOrderingEnvironment,
     fence_architecture: u8
 ) -> bool {
-    environment.target_architecture == fence_architecture
+    (environment.target_architecture == FENCE_ARCH_X86_64 || environment.target_architecture == FENCE_ARCH_AARCH64) && environment.target_architecture == fence_architecture
 }
 
 public data NativeCodeRegion [copy] {

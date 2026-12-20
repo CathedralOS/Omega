@@ -234,6 +234,12 @@ machine selector_strictly_less_than(
     }
 }
 
+machine selector_has_valid_parameter_kind(
+    selector: CallObservationSelector
+) -> bool {
+    selector.parameter_kind == PARAM_KIND_SCALAR || selector.parameter_kind == PARAM_KIND_STRUCTURAL
+}
+
 machine verify_selectors_strictly_sorted_loop(
     selectors: @[CallObservationSelector],
     last_pair_index: u64,
@@ -244,10 +250,10 @@ machine verify_selectors_strictly_sorted_loop(
     requires selector_index <= last_pair_index
     terminates by last_pair_index - selector_index {
     match selector_index < last_pair_index {
-        false -> true,
+        false -> selector_has_valid_parameter_kind(selectors[last_pair_index]),
         true -> {
             let next_index: u64 = selector_index + 1u64;
-            match selector_strictly_less_than(selectors[selector_index], selectors[next_index]) {
+            match selector_has_valid_parameter_kind(selectors[selector_index]) && selector_strictly_less_than(selectors[selector_index], selectors[next_index]) {
                 false -> false,
                 true -> verify_selectors_strictly_sorted_loop(selectors, last_pair_index, next_index)
             }
@@ -261,9 +267,13 @@ public machine verify_call_observation_selectors_unique_sorted(
 ) -> bool
     requires selector_count <=
     selectors.length {
-    match selector_count <= 1u64 {
+    match selector_count == 0u64 {
         true -> true,
-        false -> verify_selectors_strictly_sorted_loop(selectors, selector_count - 1u64, 0u64)
+        false ->
+            match selector_count == 1u64 {
+                true -> selector_has_valid_parameter_kind(selectors[0u64]),
+                false -> verify_selectors_strictly_sorted_loop(selectors, selector_count - 1u64, 0u64)
+            }
     }
 }
 

@@ -371,7 +371,7 @@ public machine record_resident_slot_custody(
                             match probe.found {
                                 true -> totals,
                                 false ->
-                                    match slot_kind == RESIDENT_SLOT_EMPTY {
+                                    match slot_kind != RESIDENT_SLOT_LIVE && slot_kind != RESIDENT_SLOT_PLAIN_ELEMENTS {
                                         true ->
                                             CustodyTotals {
                                                 cell_count: totals.cell_count,
@@ -473,6 +473,101 @@ machine measure_byte_binding_rows_single_pass_loop(
     }
 }
 
+machine prior_byte_row_has_backing(
+    rows: @[ByteBindingRow],
+    stop_index: u64,
+    check_index: u64,
+    backing_identity: u64
+) -> bool
+    requires stop_index <= rows.length
+    requires check_index <= stop_index
+    terminates by stop_index - check_index {
+    match check_index < stop_index {
+        false -> false,
+        true -> {
+            let prior: ByteBindingRow = rows[check_index];
+            match prior.has_retained_backing && prior.backing_identity == backing_identity {
+                true -> true,
+                false -> prior_byte_row_has_backing(rows, stop_index, check_index + 1u64, backing_identity)
+            }
+        }
+    }
+}
+
+machine preflight_byte_binding_rows_loop(
+    rows: @[ByteBindingRow],
+    row_count: u64,
+    row_index: u64,
+    sorted_backings: @[u64],
+    initial_backing_count: u64,
+    available_slots: u64,
+    added_backings: u64,
+    running_payload_bytes: u64
+) -> u8
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    requires initial_backing_count <= sorted_backings.length
+    requires added_backings <= available_slots
+    terminates by row_count - row_index {
+    match row_index < row_count {
+        false -> CUSTODY_STATUS_OK,
+        true -> {
+            let row: ByteBindingRow = rows[row_index];
+            match !row.has_retained_backing {
+                true ->
+                    preflight_byte_binding_rows_loop(
+                        rows,
+                        row_count,
+                        row_index + 1u64,
+                        sorted_backings,
+                        initial_backing_count,
+                        available_slots,
+                        added_backings,
+                        running_payload_bytes
+                    ),
+                false -> {
+                    let probe: SortedSetProbe = probe_sorted_u64_for_insert(sorted_backings, initial_backing_count, row.backing_identity);
+                    let already_seen: bool = probe.found || prior_byte_row_has_backing(rows, row_index, 0u64, row.backing_identity);
+                    match already_seen {
+                        true ->
+                            preflight_byte_binding_rows_loop(
+                                rows,
+                                row_count,
+                                row_index + 1u64,
+                                sorted_backings,
+                                initial_backing_count,
+                                available_slots,
+                                added_backings,
+                                running_payload_bytes
+                            ),
+                        false ->
+                            match added_backings < available_slots {
+                                false -> CUSTODY_STATUS_CAPACITY_EXHAUSTED,
+                                true -> {
+                                    let remaining_bytes: u64 = 18446744073709551615u64 - running_payload_bytes;
+                                    match row.retained_payload_bytes > remaining_bytes {
+                                        true -> CUSTODY_STATUS_COUNTER_OVERFLOW,
+                                        false ->
+                                            preflight_byte_binding_rows_loop(
+                                                rows,
+                                                row_count,
+                                                row_index + 1u64,
+                                                sorted_backings,
+                                                initial_backing_count,
+                                                available_slots,
+                                                added_backings + 1u64,
+                                                running_payload_bytes + row.retained_payload_bytes
+                                            )
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine measure_byte_binding_rows_single_pass(
     totals: CustodyTotals,
     rows: @[ByteBindingRow],
@@ -480,7 +575,60 @@ public machine measure_byte_binding_rows_single_pass(
     sorted_backings: @mutable [u64]
 ) -> CustodyTotals
     requires row_count <= rows.length {
-    measure_byte_binding_rows_single_pass_loop(totals, rows, row_count, 0u64, sorted_backings, 0u64)
+    match totals.status != CUSTODY_STATUS_OK {
+        true -> totals,
+        false ->
+            match totals.backing_count > sorted_backings.length {
+                true ->
+                    CustodyTotals {
+                        cell_count: totals.cell_count,
+                        payload_byte_count: totals.payload_byte_count,
+                        backing_count: totals.backing_count,
+                        allocation_count: totals.allocation_count,
+                        resident_count: totals.resident_count,
+                        status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
+                    },
+                false -> {
+                    let available_slots: u64 = sorted_backings.length - totals.backing_count;
+                    let backing_preflight: u8 = preflight_byte_binding_rows_loop(
+                        rows,
+                        row_count,
+                        0u64,
+                        @sorted_backings[..],
+                        totals.backing_count,
+                        available_slots,
+                        0u64,
+                        totals.payload_byte_count
+                    );
+                    match backing_preflight != CUSTODY_STATUS_OK {
+                        true ->
+                            CustodyTotals {
+                                cell_count: totals.cell_count,
+                                payload_byte_count: totals.payload_byte_count,
+                                backing_count: totals.backing_count,
+                                allocation_count: totals.allocation_count,
+                                resident_count: totals.resident_count,
+                                status: backing_preflight
+                            },
+                        false -> {
+                            let remaining_cells: u64 = 18446744073709551615u64 - totals.cell_count;
+                            match row_count > remaining_cells {
+                                true ->
+                                    CustodyTotals {
+                                        cell_count: totals.cell_count,
+                                        payload_byte_count: totals.payload_byte_count,
+                                        backing_count: totals.backing_count,
+                                        allocation_count: totals.allocation_count,
+                                        resident_count: totals.resident_count,
+                                        status: CUSTODY_STATUS_COUNTER_OVERFLOW
+                                    },
+                                false -> measure_byte_binding_rows_single_pass_loop(totals, rows, row_count, 0u64, sorted_backings, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
 }
 
 // Entry result observation request validation and lifecycle (mirrors `entry_results.rs`).
@@ -775,6 +923,23 @@ machine match_machine_operations_single_pass_loop(
     }
 }
 
+machine clear_matched_flags_loop(
+    matched_flags: @mutable [bool],
+    slot_count: u64,
+    flag_index: u64
+)
+    requires slot_count <= matched_flags.length
+    requires flag_index <= slot_count
+    terminates by slot_count - flag_index {
+    transition flag_index < slot_count {
+        false -> {},
+        true -> {
+            matched_flags[flag_index] = false;
+            clear_matched_flags_loop(matched_flags, slot_count, flag_index + 1u64)
+        }
+    }
+}
+
 public machine build_entry_result_table_single_pass(
     entry_storage_open: bool,
     already_installed: bool,
@@ -834,6 +999,7 @@ public machine build_entry_result_table_single_pass(
                                             match merged_build.slot_count <= sorted_slots.length {
                                                 false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_CAPACITY_EXHAUSTED },
                                                 true -> {
+                                                    clear_matched_flags_loop(matched_flags, merged_build.slot_count, 0u64);
                                                     let matched_count: u64 = match_machine_operations_single_pass_loop(
                                                         machine_scalar_operations,
                                                         operation_count,
