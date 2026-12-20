@@ -1,0 +1,27 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+
+data Header [copy] {
+    count: u64;
+    work: u64;
+}
+
+machine fuse(header: @mutable Header, extra: u64, ok: bool) -> bool {
+    let work_fits: bool = header.work <= MAX_U64 - extra;
+    match ok && work_fits {
+        true -> {
+            header.count = 1u64;
+            header.work = header.work + extra;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: Header = Header { count: 0u64, work: 12u64 };
+    let fused: bool = fuse(@mutable h, 30u64, true);
+    transition fused && (h.count == 1u64) && (h.work == 42u64) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
