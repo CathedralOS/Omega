@@ -1,5 +1,6 @@
 // Keep command synopses in sync with source-rust/application/src/arguments/.
 use arguments/invocation.omg as request;
+use {source_rewrite}/rules.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg as err;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -167,12 +168,59 @@ public machine complexity(
     write_usage(text, error)
 }
 
+public machine rewrite_rule_error(
+    reason: @[u8],
+    argument: @[u8],
+    length: u64
+)
+    reaches |process|::StandardOutput + |process|::StandardError {
+    |err|::ErrorConsole::write(reason);
+    |err|::ErrorConsole::write(" rewrite rule `");
+    match length <= argument.length {
+        true -> |err|::ErrorConsole::write(@argument[..length]),
+        false -> {}
+    };
+    |err|::ErrorConsole::write_line("`");
+    rewrite(true);
+}
+
 public machine rewrite(
     error: bool
 )
     reaches |process|::StandardOutput + |process|::StandardError {
-    let text: @[u8] = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:\n  redundant-call-markers - remove redundant suspends/blocks call-site acknowledgements\n  redundant-terminates - remove unnecessary terminates? clauses on private terminating machines\n  redundant-effect-clauses - remove unnecessary crashes?/blocks?/suspends? clauses on private machines\n  redundant-invokes - remove unnecessary invokes clauses on private machines";
-    write_usage(text, error)
+    write_usage("usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:", error);
+    write_rules(error, 0)
+
+    machine write_rules(
+        error: bool,
+        index: u64
+    )
+        reaches |process|::StandardOutput + |process|::StandardError
+        requires index <= |rules|::RULE_COUNT
+        terminates by |rules|::RULE_COUNT - index {
+        transition index < |rules|::RULE_COUNT {
+            false -> {},
+            true -> {
+                let rule: u8 = index as u8;
+                write_part("  ", error);
+                write_part(|rules|::rewrite_rule_name(rule), error);
+                write_part(" - ", error);
+                write_usage(|rules|::rewrite_rule_description(rule), error);
+                write_rules(error, index + 1)
+            }
+        }
+    }
+
+    machine write_part(
+        text: @[u8],
+        error: bool
+    )
+        reaches |process|::StandardOutput + |process|::StandardError {
+        match error {
+            true -> |err|::ErrorConsole::write(text),
+            false -> |console|::Console::write(text)
+        };
+    }
 }
 
 public machine psi_inspect(

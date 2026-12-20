@@ -92,6 +92,7 @@ pub(crate) enum Invocation {
     AuditSource(SourceArguments),
     AuditPackages(PackageInspectionOptions),
     Help(&'static str),
+    RewriteHelp,
     Version,
 }
 
@@ -641,8 +642,10 @@ mod tests {
             &["source", "complexity", "--help"],
             &["source", "rewrite", "--help"],
         ] {
-            let Ok(Invocation::Help(help)) = parse_slice(invocation) else {
-                panic!("{invocation:?} should return Help");
+            let help = match parse_slice(invocation) {
+                Ok(Invocation::Help(text)) => text.to_owned(),
+                Ok(Invocation::RewriteHelp) => super::source::RewriteUsage.to_string(),
+                _ => panic!("{invocation:?} should return help"),
             };
             assert!(
                 !help.to_ascii_lowercase().contains("terminal psi"),
@@ -1267,7 +1270,7 @@ mod tests {
         );
         assert!(matches!(
             parse_slice(&["source", "rewrite", "all", "main.omg", "--help"]),
-            Ok(Invocation::Help(_))
+            Ok(Invocation::RewriteHelp)
         ));
     }
 

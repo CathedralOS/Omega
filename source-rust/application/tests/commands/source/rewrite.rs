@@ -1,6 +1,7 @@
 // We test `omega source rewrite` across redundant-terminates, effect-clause,
 // call-marker, and invokes rules, `--check` dry runs, and distinct error exit codes.
 
+use omega_source::RewriteRule;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 use std::path::Path;
@@ -12,6 +13,53 @@ fn run_omega(cwd: &Path, args: &[&str]) -> Output {
         .current_dir(cwd)
         .output()
         .expect("spawn omega")
+}
+
+#[test]
+fn rewrite_help_and_errors_list_every_registered_rule_in_order() {
+    let hosted = std::env::var_os("OMEGA_HOSTED_CLI").map(std::path::PathBuf::from);
+    for binary in std::iter::once(Path::new(env!("CARGO_BIN_EXE_omega"))).chain(hosted.as_deref()) {
+        let invoke = |options: &[&str]| {
+            Command::new(binary)
+                .args(["source", "rewrite"])
+                .args(options)
+                .output()
+                .expect("run source rewrite")
+        };
+        let help = invoke(&["--help"]);
+        assert!(help.status.success() && help.stderr.is_empty(), "{help:?}");
+        let usage = String::from_utf8(help.stdout).unwrap();
+        let mut lines = usage.lines();
+        assert_eq!(
+            lines.next(),
+            Some(
+                "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>"
+            )
+        );
+        assert_eq!(lines.next(), Some(""));
+        assert_eq!(lines.next(), Some("Registered rules:"));
+        for rule in RewriteRule::ALL {
+            let row = format!("  {} - {}", rule.name(), rule.description());
+            assert_eq!(lines.next(), Some(row.as_str()));
+        }
+        assert_eq!(lines.next(), None);
+        for (options, reason) in [
+            (&[][..], ""),
+            (&["unknown", "main.omg"], "unknown rewrite rule `unknown`\n"),
+            (
+                &["redundant-invokes", "redundant-invokes", "main.omg"],
+                "duplicate rewrite rule `redundant-invokes`\n",
+            ),
+        ] {
+            let error = invoke(options);
+            assert_eq!(error.status.code(), Some(2), "{error:?}");
+            assert!(error.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8_lossy(&error.stderr),
+                format!("{reason}{usage}")
+            );
+        }
+    }
 }
 
 #[test]

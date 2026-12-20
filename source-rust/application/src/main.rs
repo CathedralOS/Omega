@@ -63,6 +63,7 @@ fn main() -> ExitCode {
     };
     match invocation {
         Invocation::Help(usage) => println!("{usage}"),
+        Invocation::RewriteHelp => println!("{}", arguments::source::RewriteUsage),
         Invocation::Version => println!(
             "omega {} ({}; {})",
             env!("OMEGA_VERSION"),
@@ -130,6 +131,7 @@ fn run_on_execution_budget(
             Invocation::AuditPackages(request) => commands::packages::run_audit(request),
             Invocation::Run(_)
             | Invocation::Help(_)
+            | Invocation::RewriteHelp
             | Invocation::Version
             | Invocation::ParseSource(_)
             | Invocation::FormatSource { .. }

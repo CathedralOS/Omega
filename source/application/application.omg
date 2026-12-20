@@ -299,34 +299,18 @@ machine execute(
             };
         },
         |args|::Invocation::RewriteHelp -> {
-            |rewrite_cmd|::write_roster_usage(false);
+            |usage|::rewrite(false);
         },
         |args|::Invocation::RewriteUsage -> {
-            |rewrite_cmd|::write_roster_usage(true);
+            |usage|::rewrite(true);
             |process_exit|::ProcessExit::exit_process(2);
         },
         |args|::Invocation::RewriteUnknownRule { length } -> {
-            |err|::ErrorConsole::write("unknown rewrite rule `");
-            match length <= work.argument.length {
-                true -> {
-                    |err|::ErrorConsole::write(@work.argument[0..length]);
-                },
-                false -> {}
-            };
-            |err|::ErrorConsole::write_line("`");
-            |rewrite_cmd|::write_roster_usage(true);
+            |usage|::rewrite_rule_error("unknown", @work.argument[..], length);
             |process_exit|::ProcessExit::exit_process(2);
         },
         |args|::Invocation::RewriteDuplicateRule { length } -> {
-            |err|::ErrorConsole::write("duplicate rewrite rule `");
-            match length <= work.argument.length {
-                true -> {
-                    |err|::ErrorConsole::write(@work.argument[0..length]);
-                },
-                false -> {}
-            };
-            |err|::ErrorConsole::write_line("`");
-            |rewrite_cmd|::write_roster_usage(true);
+            |usage|::rewrite_rule_error("duplicate", @work.argument[..], length);
             |process_exit|::ProcessExit::exit_process(2);
         },
         |args|::Invocation::RewriteSource { request } -> {

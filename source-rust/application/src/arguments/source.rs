@@ -3,12 +3,24 @@ use super::{Arguments, FormatInput, Invocation, RewriteSourceArguments, UsageErr
 use compiler::SourceRewriteQuery;
 use omega_source::RewriteRule;
 use std::ffi::OsStr;
+use std::fmt;
 use std::path::PathBuf;
 
 const PARSE: &str = "usage: omega source parse [--] <file>";
 const FORMAT: &str = "usage: omega source format [--check] (--stdin | [--] <path>...)";
 const SOURCE: &str = "usage: omega source parse [--] <file>\n       omega source format [--check] (--stdin | [--] <path>...)\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
-const REWRITE: &str = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:\n  redundant-call-markers - remove redundant suspends/blocks call-site acknowledgements\n  redundant-terminates - remove unnecessary terminates? clauses on private terminating machines\n  redundant-effect-clauses - remove unnecessary crashes?/blocks?/suspends? clauses on private machines\n  redundant-invokes - remove unnecessary invokes clauses on private machines";
+
+pub(crate) struct RewriteUsage;
+
+impl fmt::Display for RewriteUsage {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str("usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:")?;
+        for rule in RewriteRule::ALL {
+            write!(output, "\n  {rule} - {}", rule.description())?;
+        }
+        Ok(())
+    }
+}
 
 pub(super) fn parse(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     let action = arguments.next_argument();
@@ -131,7 +143,7 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
 // unlike top-level commands that use `USAGE_ERROR_EXIT` (64).
 fn rewrite_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     let usage = || UsageError {
-        message: REWRITE.to_owned(),
+        message: RewriteUsage.to_string(),
         exit: 2,
     };
     let mut check = false;
@@ -154,7 +166,7 @@ fn rewrite_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                     saw_double_dash = true;
                     continue;
                 }
-                Some("--help") => return Ok(Invocation::Help(REWRITE)),
+                Some("--help") => return Ok(Invocation::RewriteHelp),
                 Some("--check") => {
                     if check {
                         return Err(usage());
@@ -209,7 +221,7 @@ fn select_rewrite_rule(query: &mut SourceRewriteQuery, name: &OsStr) -> Result<(
         None => {
             return Err(UsageError {
                 message: format!(
-                    "unknown rewrite rule `{}`\n{REWRITE}",
+                    "unknown rewrite rule `{}`\n{RewriteUsage}",
                     name.to_string_lossy()
                 ),
                 exit: 2,
@@ -219,7 +231,7 @@ fn select_rewrite_rule(query: &mut SourceRewriteQuery, name: &OsStr) -> Result<(
     if *selected {
         return Err(UsageError {
             message: format!(
-                "duplicate rewrite rule `{}`\n{REWRITE}",
+                "duplicate rewrite rule `{}`\n{RewriteUsage}",
                 name.to_string_lossy()
             ),
             exit: 2,
