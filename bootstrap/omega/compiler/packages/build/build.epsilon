@@ -46,6 +46,16 @@ data GroundProductProvider {
     implementation: OmegaRelativeSpan;
 }
 
+// Product-wide terminal selections. Keep conflicts on every target and
+// the resolved Alpha declarations, independently of process entry authority.
+data GroundProcessChoices {
+    exit_targets: i32;
+    console_targets: i32;
+    slot: OmegaRelativeSpan;
+    provider: OmegaRelativeSpan;
+    primitive: OmegaRelativeSpan;
+}
+
 // Diagnostics and obligations that can outlive one Build. Intermediate
 // declaration lookups cannot publish them into the next pass.
 data GroundBuildCheckpoint {
@@ -113,6 +123,7 @@ data ConstructionBuildResult {
     machine_end: i32;
     // Build helpers follow the retained Product signatures in machine_items.
     calls_active: [i32; 65536];
+    process_choices: GroundProcessChoices;
     selected_targets: [i32; 17];
     selected_console_targets: [i32; 17];
     // The resolved Product declaration for each concrete ProgramEntry.
@@ -610,6 +621,53 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
         self.build.primitive_definition = self.declaration_name(OmegaDeclarationKind::BoundaryMachine, self.exit_primitive);
         return 1;
     }
+}
+
+machine OmegaScalarCompiler::reset_process_choices(@mutable self) {
+    self.build.process_choices.exit_targets = 0;
+    self.build.process_choices.console_targets = 0;
+    self.build.process_choices.slot.start = 0;
+    self.build.process_choices.slot.end = 0;
+    self.build.process_choices.provider.start = 0;
+    self.build.process_choices.provider.end = 0;
+    self.build.process_choices.primitive.start = 0;
+    self.build.process_choices.primitive.end = 0;
+}
+
+machine OmegaScalarCompiler::collect_process_choices(@mutable self) -> i32 {
+    transition true { true -> next(0, 1) }
+    machine next(target: i32, bit: i32) {
+        transition target < omega_build_target_count() { true -> choice(target, bit) _ -> alpha() }
+    }
+    machine choice(target: i32, bit: i32) {
+        let exit_bit: i32 = self.build.selected_targets[target] * bit;
+        let console_bit: i32 = self.build.selected_console_targets[target] * bit;
+        transition ((self.build.process_choices.exit_targets & exit_bit) == 0) && ((self.build.process_choices.console_targets & console_bit) == 0) {
+            true -> keep(target, bit, exit_bit, console_bit)
+            _ -> 0
+        }
+    }
+    machine keep(target: i32, bit: i32, exit_bit: i32, console_bit: i32) {
+        self.build.process_choices.exit_targets = self.build.process_choices.exit_targets | exit_bit;
+        self.build.process_choices.console_targets = self.build.process_choices.console_targets | console_bit;
+        transition true { true -> next(target + 1, bit * 2) }
+    }
+    machine alpha() {
+        transition self.build.slot_definition.end > 0 { true -> save() _ -> 1 }
+    }
+    machine save() {
+        self.build.process_choices.slot = self.build.slot_definition;
+        self.build.process_choices.provider = self.build.provider_definition;
+        self.build.process_choices.primitive = self.build.primitive_definition;
+        return 1;
+    }
+}
+
+machine OmegaScalarCompiler::publish_process_choices(@mutable self) {
+    self.build.slot_definition = self.build.process_choices.slot;
+    self.build.provider_definition = self.build.process_choices.provider;
+    self.build.primitive_definition = self.build.process_choices.primitive;
+    self.build.console_installed = self.build.process_choices.console_targets & 1;
 }
 
 // Check a single-entry file in its supplied source scope. The preparing

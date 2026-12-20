@@ -58,13 +58,8 @@ data Main {
     root_heads: [i32; 2048];
     root_links: [i32; 2048];
     // Process choices accumulate across independently evaluated package Builds.
-    deployment_exit_targets: i32;
-    deployment_console_targets: i32;
     deployment_entry: OmegaRelativeSpan;
     deployment_optimizations: GroundOptimizationProfile;
-    deployment_slot: OmegaRelativeSpan;
-    deployment_provider: OmegaRelativeSpan;
-    deployment_primitive: OmegaRelativeSpan;
     // Graph activation tracks package visits (0 unvisited, 1 active, 2 done)
     // using an explicit stack so transitive dependency replay detects cycles.
     package_state: [i32; 2048];
@@ -891,13 +886,13 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
     machine save_entry() {
         transition application {
             1 -> keep_entry()
-            _ -> self.collect_choices()
+            _ -> self.compiler.collect_process_choices()
         }
     }
     machine keep_entry() {
         self.deployment_entry = self.compiler.build.entry_definition;
         self.deployment_optimizations = self.compiler.build.optimizations;
-        return self.collect_choices();
+        return self.compiler.collect_process_choices();
     }
 }
 
@@ -976,16 +971,9 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     }
     machine start_replay() {
         self.compiler.dependency_reach.service_count = 0;
-        self.deployment_exit_targets = 0;
-        self.deployment_console_targets = 0;
+        self.compiler.reset_process_choices();
         self.deployment_entry.start = 0;
         self.deployment_entry.end = 0;
-        self.deployment_slot.start = 0;
-        self.deployment_slot.end = 0;
-        self.deployment_provider.start = 0;
-        self.deployment_provider.end = 0;
-        self.deployment_primitive.start = 0;
-        self.deployment_primitive.end = 0;
         self.package_state[owner] = 1;
         transition self.activate_package(source, roots, owner, 1) {
             1 -> push_root()
@@ -1057,40 +1045,8 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     machine publish() {
         self.compiler.build.entry_definition = self.deployment_entry;
         self.compiler.build.optimizations = self.deployment_optimizations;
-        self.compiler.build.slot_definition = self.deployment_slot;
-        self.compiler.build.provider_definition = self.deployment_provider;
-        self.compiler.build.primitive_definition = self.deployment_primitive;
-        self.compiler.build.console_installed = self.deployment_console_targets & 1;
+        self.compiler.publish_process_choices();
         self.compiler.dependency_reach.active = 1;
-        return 1;
-    }
-}
-
-machine Main::collect_choices(@mutable self) -> i32 {
-    transition true { true -> next(0, 1) }
-    machine next(target: i32, bit: i32) {
-        transition target < omega_build_target_count() { true -> choice(target, bit) _ -> alpha() }
-    }
-    machine choice(target: i32, bit: i32) {
-        let exit_bit: i32 = self.compiler.build.selected_targets[target] * bit;
-        let console_bit: i32 = self.compiler.build.selected_console_targets[target] * bit;
-        transition ((self.deployment_exit_targets & exit_bit) == 0) && ((self.deployment_console_targets & console_bit) == 0) {
-            true -> keep(target, bit, exit_bit, console_bit)
-            _ -> 0
-        }
-    }
-    machine keep(target: i32, bit: i32, exit_bit: i32, console_bit: i32) {
-        self.deployment_exit_targets = self.deployment_exit_targets | exit_bit;
-        self.deployment_console_targets = self.deployment_console_targets | console_bit;
-        transition true { true -> next(target + 1, bit * 2) }
-    }
-    machine alpha() {
-        transition self.compiler.build.slot_definition.end > 0 { true -> save() _ -> 1 }
-    }
-    machine save() {
-        self.deployment_slot = self.compiler.build.slot_definition;
-        self.deployment_provider = self.compiler.build.provider_definition;
-        self.deployment_primitive = self.compiler.build.primitive_definition;
         return 1;
     }
 }
