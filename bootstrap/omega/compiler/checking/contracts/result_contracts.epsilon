@@ -16995,7 +16995,13 @@ machine OmegaScalarCompiler::call_forwards_exit_predicate(
     machine owner(callee: i32) {
         transition self.construction.active {
             0 -> local(callee, self.parser, callee)
-            1 -> file(callee, self.parser.sources.unit_at(self.state_name_start(callee)))
+            1 -> owner_machine(callee, self.state_owners[callee])
+            _ -> 0
+        }
+    }
+    machine owner_machine(callee: i32, machine_index: i32) {
+        transition (machine_index >= 0) && (machine_index < 16384) {
+            true -> file(callee, self.construction.machines[machine_index].unit)
             _ -> 0
         }
     }
