@@ -6,6 +6,7 @@ use super::platform::{
 };
 #[cfg(test)]
 use super::publication::direct_cache_child_name;
+use super::publication::validate_direct_child_name;
 use super::tree::{StorageCustodyKind, cache_custody_invalid, verify_cache_custody_root};
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::limits::PROCESS_POLL_INTERVAL;
@@ -42,6 +43,12 @@ impl StorageEntryLock {
         lock_name: &OsStr,
         path: &Path,
     ) -> Result<(File, CapabilityDirectory, OsString), SourceResolveError> {
+        validate_direct_child_name(
+            kind,
+            parent_path,
+            lock_name,
+            "cache lock name is not a direct child of its retained parent",
+        )?;
         let parent = retained_parent.try_clone().at(parent_path)?;
         verify_retained_cache_parent_path(kind, parent_path, &parent)?;
         let file = open_verified_cache_lock(kind, path, &parent, lock_name)?;

@@ -45,6 +45,23 @@ pub(crate) fn publish_cache_directory(
     )
 }
 
+pub(crate) fn validate_direct_child_name(
+    kind: StorageCustodyKind,
+    parent: &Path,
+    name: &OsStr,
+    context: &'static str,
+) -> Result<(), SourceResolveError> {
+    let bytes = name.as_encoded_bytes();
+    if bytes.is_empty() || bytes.contains(&0) || bytes.contains(&b'/') || bytes.contains(&b'\\') {
+        return Err(cache_custody_invalid(kind, &parent.join(name), context));
+    }
+    let mut components = Path::new(name).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(()),
+        _ => Err(cache_custody_invalid(kind, &parent.join(name), context)),
+    }
+}
+
 pub(crate) fn direct_cache_child_name<'a>(
     kind: StorageCustodyKind,
     parent: &Path,
@@ -99,6 +116,18 @@ pub(crate) fn publish_cache_directory_from_open_parent(
     expected_staged: Option<&CapabilityMetadata>,
     on_renamed: impl FnOnce(),
 ) -> Result<(), SourceResolveError> {
+    validate_direct_child_name(
+        kind,
+        parent,
+        staged_name,
+        "cache publication stage is not a direct child of its retained parent",
+    )?;
+    validate_direct_child_name(
+        kind,
+        parent,
+        publication_name,
+        "cache publication destination is not a direct child of its retained parent",
+    )?;
     let staged_path = parent.join(staged_name);
     let publication_path = parent.join(publication_name);
     let staged_metadata = directory.symlink_metadata(staged_name).at(&staged_path)?;
@@ -377,6 +406,13 @@ pub(crate) fn retain_private_cache_directory(
     name: &OsStr,
     path: &Path,
 ) -> Result<CapabilityDirectory, SourceResolveError> {
+    let parent_path = path.parent().unwrap_or(path);
+    validate_direct_child_name(
+        kind,
+        parent_path,
+        name,
+        "private cache directory name is not a direct child of its retained parent",
+    )?;
     let classified = parent.symlink_metadata(name).at(path)?;
     let directory = parent
         .open_dir_nofollow(name)
@@ -390,6 +426,10 @@ pub(crate) fn retain_private_cache_directory(
             "private cache directory changed while being retained",
         ));
     }
+    // Verify ownership and refuse group/other-writable directories BEFORE any
+    // permission tightening so an externally writable pre-existing directory is
+    // never silently laundered back to 0700.
+    verify_capability_cache_node_owner_and_mode(kind, path, &opened)?;
     #[cfg(unix)]
     {
         if opened.mode() & 0o777 != 0o700 {

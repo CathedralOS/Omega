@@ -1,7 +1,9 @@
 // Retained private directory custody (`RetainedStorageRoot` and `RetainedStorageLane`) beneath `<cache_base>/CathedralOS/Omega/source/v1`.
 
 use super::SourceResolveError;
-use super::custody::publication::{create_private_cache_directory, retain_private_cache_directory};
+use super::custody::publication::{
+    create_private_cache_directory, retain_private_cache_directory, validate_direct_child_name,
+};
 use super::custody::tree::{StorageCustodyKind, verify_retained_cache_custody_root};
 use crate::source_acquisition::tree::filesystem::{
     IoResultAt, io_error, open_absolute_directory_nofollow,
@@ -93,6 +95,12 @@ impl RetainedStorageLane {
         name: &str,
         kind: StorageCustodyKind,
     ) -> Result<Self, SourceResolveError> {
+        validate_direct_child_name(
+            kind,
+            root,
+            OsStr::new(name),
+            "private storage lane name is not a direct child of its retained parent",
+        )?;
         let path = root.join(name);
         match create_private_cache_directory(root_directory, name) {
             Ok(()) => {}
@@ -197,15 +205,25 @@ fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
     })
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
-fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
-    match std::env::var_os("XDG_CACHE_HOME") {
-        Some(value) => absolute_path_from_environment("XDG_CACHE_HOME", value),
-        None => absolute_environment_path("HOME").map(|mut home| {
+#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+fn resolve_xdg_storage_base(
+    xdg_home: Option<OsString>,
+    home_dir: impl FnOnce() -> Result<PathBuf, SourceResolveError>,
+) -> Result<PathBuf, SourceResolveError> {
+    match xdg_home {
+        Some(value) if !value.is_empty() => absolute_path_from_environment("XDG_CACHE_HOME", value),
+        _ => home_dir().map(|mut home| {
             home.push(".cache");
             home
         }),
     }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
+    resolve_xdg_storage_base(std::env::var_os("XDG_CACHE_HOME"), || {
+        absolute_environment_path("HOME")
+    })
 }
 
 #[cfg(all(not(unix), not(target_os = "windows")))]
@@ -234,5 +252,133 @@ pub(super) fn absolute_path_from_environment(
         Err(SourceResolveError::PrivateStorageUnavailable {
             message: format!("host location `{name}` is not absolute"),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retain_child_rejects_non_direct_child_names_and_accepts_normal_names() {
+        let base = crate::source_acquisition::test_support::temp_root("storage-lane-child-name");
+        let root = RetainedStorageRoot::create_beneath(&base).expect("create storage root");
+        let lane = root
+            .create_lane("valid-lane", StorageCustodyKind::LocalSnapshot)
+            .expect("create valid lane");
+
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "nested/child",
+            "nested\\child",
+            "/absolute",
+            "bad\0name",
+        ] {
+            let error = lane
+                .retain_child(invalid)
+                .expect_err(&format!("invalid child `{invalid:?}` must fail"));
+            assert!(
+                matches!(error, SourceResolveError::LocalSnapshotInvalid { .. }),
+                "{invalid:?}: {error:?}"
+            );
+        }
+
+        let child = lane
+            .retain_child("valid-child")
+            .expect("valid direct child must succeed");
+        assert_eq!(child.path(), lane.path().join("valid-child"));
+
+        drop(child);
+        drop(lane);
+        drop(root);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retain_private_cache_directory_refuses_group_or_other_writable_preexisting_directories() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = crate::source_acquisition::test_support::temp_root("storage-writable-existing");
+        let root = RetainedStorageRoot::create_beneath(&base).expect("create storage root");
+        let lane = root
+            .create_lane("tampered-lane", StorageCustodyKind::Git)
+            .expect("create lane");
+        let lane_path = lane.path().to_path_buf();
+        drop(lane);
+        drop(root);
+
+        // Tamper the pre-existing lane to 0777 before cold reopen.
+        std::fs::set_permissions(&lane_path, std::fs::Permissions::from_mode(0o777))
+            .expect("make lane world-writable");
+
+        let reopened = RetainedStorageRoot::create_beneath(&base).expect("reopen storage root");
+        let error = reopened
+            .create_lane("tampered-lane", StorageCustodyKind::Git)
+            .expect_err("externally writable pre-existing lane must be refused before chmod");
+        assert!(
+            matches!(
+                error,
+                SourceResolveError::GitCacheInvalid { ref message, .. }
+                    if message.contains("writable by group or other users")
+            ),
+            "{error:?}"
+        );
+        // Mode must not have been silently laundered back to 0700.
+        let mode = std::fs::metadata(&lane_path)
+            .expect("read tampered lane metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o777);
+
+        // A user-owned non-externally-writable 0755 directory is still tightened to 0700.
+        std::fs::set_permissions(&lane_path, std::fs::Permissions::from_mode(0o755))
+            .expect("set non-writable 0755 mode");
+        let tightened = reopened
+            .create_lane("tampered-lane", StorageCustodyKind::Git)
+            .expect("non-externally-writable 0755 lane should tighten to 0700");
+        let tightened_mode = std::fs::metadata(tightened.path())
+            .expect("read tightened lane metadata")
+            .permissions()
+            .mode();
+        assert_eq!(tightened_mode & 0o777, 0o700);
+
+        drop(tightened);
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn xdg_storage_base_falls_back_to_home_when_unset_or_empty_and_rejects_relative() {
+        let home = std::env::temp_dir().join("omega-xdg-home");
+        let explicit = std::env::temp_dir().join("omega-xdg-storage");
+
+        assert_eq!(
+            resolve_xdg_storage_base(None, || Ok(home.clone())).expect("unset XDG_CACHE_HOME"),
+            home.join(".cache")
+        );
+        assert_eq!(
+            resolve_xdg_storage_base(Some(OsString::new()), || Ok(home.clone()))
+                .expect("empty XDG_CACHE_HOME falls back to HOME/.cache"),
+            home.join(".cache")
+        );
+        assert_eq!(
+            resolve_xdg_storage_base(Some(explicit.as_os_str().to_os_string()), || {
+                Ok(home.clone())
+            })
+            .expect("absolute XDG_CACHE_HOME"),
+            explicit
+        );
+        let relative_error = resolve_xdg_storage_base(
+            Some(OsString::from("relative/storage")),
+            || Ok(home.clone()),
+        )
+        .expect_err("relative XDG_CACHE_HOME must fail");
+        assert!(matches!(
+            relative_error,
+            SourceResolveError::PrivateStorageUnavailable { .. }
+        ));
     }
 }
