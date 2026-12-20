@@ -300,6 +300,28 @@ impl<'a> Analysis<'a> {
         let declaration = self
             .root(root)?
             .ok_or(Error::malformed("untracked affine root"))?;
+        // Only an incoming exclusive view lends its elements as windows of
+        // this root. An owned descriptor or a view stored inside a record
+        // never owns the backing collection.
+        if declaration.exclusive
+            && !declaration.owned
+            && let [
+                StructuralPathSegment::RuntimeIndex { index, .. },
+                suffix @ ..,
+            ] = path
+            && let Some(StructuralTypeShape::ElementView {
+                element,
+                access: None | Some(StructuralAccess::MutableBorrow),
+            }) = self
+                .type_index
+                .find(declaration.structural_type)
+                .map(|record| &record.shape)
+            && let Some(mut selected) =
+                canonical_affine_inline_region(self.type_index, *element, suffix)
+        {
+            selected.insert(0, AffineSegment::RuntimeIndex(*index));
+            return Ok(selected);
+        }
         canonical_affine_inline_region(self.type_index, declaration.structural_type, path).ok_or(
             Error::unsupported("affine projection outside the static structural vocabulary"),
         )

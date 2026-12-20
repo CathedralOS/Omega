@@ -52,3 +52,43 @@ fn a_computed_store_in_a_match_arm_keeps_its_checked_selector() {
         "{report}"
     );
 }
+
+#[test]
+fn a_linear_slice_move_must_restore_the_same_selector() {
+    let source = r#"data Token [linear] { id: u32; }
+machine repair(items: @mutable [Token], index: u64, other: u64)
+requires index < items.length
+requires other < items.length
+{
+    let token: Token = move items[index];
+    items[index] = move token;
+}
+machine main() crashes? Trap {
+    mutable row: [Token; 2] = [Token { id: 11u32 }, Token { id: 22u32 }];
+    repair(@mutable row[..], 1u64, 0u64);
+    let Token { id as first } = move row[0];
+    let Token { id as second } = move row[1];
+    match first == 11u32 && second == 22u32 {
+        true -> {}, false -> { crash Trap; },
+    }
+}
+"#;
+    program::assert_silent_return(source);
+    for (invalid, reason) in [
+        (
+            source.replace("items[index] =", "items[other] ="),
+            "open vacancy",
+        ),
+        (
+            source.replace("@mutable ", "@"),
+            "non-mutable borrowed storage",
+        ),
+    ] {
+        let (output, report) = program::invoke(&invalid, &["--check"]);
+        assert_eq!(output.status.code(), Some(1), "{report}");
+        assert!(
+            report.contains(reason) && !report.contains("ForeignIdentity"),
+            "{report}"
+        );
+    }
+}

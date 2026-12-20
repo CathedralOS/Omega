@@ -1,4 +1,4 @@
-// Forward and backward known-bit propagation for refuting impossible fixed-width bitwise equalities.
+// Forward and backward known-bit propagation for refuting fixed-width comparisons.
 //
 // Only fixed-width integers up to 128 bits are tracked. If premises themselves
 // imply conflicting known bits on any value, the path is contradictory and
@@ -19,27 +19,34 @@ struct KnownBits {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BitConflict {
-    index: u32,             // Lowest differing bit position (0-indexed from LSB).
-    required: Option<bool>, // Bit value required by a literal side, or `None` when two non-literals differ.
+pub(crate) enum BitConflict {
+    Equality { index: u32, required: Option<bool> },
+    UnsignedOrder { minimum: u128, maximum: u128 },
 }
 
 impl std::fmt::Display for BitConflict {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(required) = self.required {
-            write!(
-                f,
-                "bit {} is {} where the equality requires {}",
-                self.index,
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::Equality {
+                index,
+                required: Some(required),
+            } => write!(
+                formatter,
+                "bit {index} is {} where the equality requires {}",
                 u8::from(!required),
                 u8::from(required)
-            )
-        } else {
-            write!(
-                f,
-                "the two sides of the required equality differ at bit {}",
-                self.index
-            )
+            ),
+            Self::Equality {
+                index,
+                required: None,
+            } => write!(
+                formatter,
+                "the two sides of the required equality differ at bit {index}"
+            ),
+            Self::UnsignedOrder { minimum, maximum } => write!(
+                formatter,
+                "known bits force the left operand to be at least {minimum} and the right operand to be at most {maximum}"
+            ),
         }
     }
 }
@@ -662,10 +669,24 @@ fn conflicting_bit(goal: &Proposition, table: &KnownBitTable<'_>) -> Option<BitC
                 (None, Some(_)) => Some(rhs),
                 _ => None,
             };
-            Some(BitConflict {
+            Some(BitConflict::Equality {
                 index,
                 required: literal.map(|bits| bits.value & (1u128 << index) != 0),
             })
+        }
+        Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
+            let ScalarType::Integer(integer) = left.scalar_type() else {
+                return None;
+            };
+            if integer.sign() != IntegerSign::Unsigned || left.scalar_type() != right.scalar_type()
+            {
+                return None;
+            }
+            let minimum = eval_term_bits(left, table)?.known_ones();
+            let upper = eval_term_bits(right, table)?;
+            let maximum = all_bits(upper.width) & !upper.known_zeros();
+            (minimum > maximum || (minimum == maximum && matches!(goal, Proposition::LessThan(..))))
+                .then_some(BitConflict::UnsignedOrder { minimum, maximum })
         }
         Proposition::Conjunction(parts) => {
             parts.iter().find_map(|part| conflicting_bit(part, table))
@@ -674,8 +695,6 @@ fn conflicting_bit(goal: &Proposition, table: &KnownBitTable<'_>) -> Option<BitC
         | Proposition::Falsehood
         | Proposition::Atom(_)
         | Proposition::CpuSupports(_)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
         | Proposition::IntegerMathEqual(..)
         | Proposition::IntegerMathLessThan(..)
         | Proposition::IntegerMathLessOrEqual(..)
@@ -858,16 +877,14 @@ fn propagate_equalities(
     Ok(())
 }
 
-fn goal_has_scalar_equality(goal: &Proposition) -> bool {
+fn goal_has_scalar_comparison(goal: &Proposition) -> bool {
     match goal {
-        Proposition::Equal(_, _) => true,
-        Proposition::Conjunction(parts) => parts.iter().any(goal_has_scalar_equality),
+        Proposition::Equal(..) | Proposition::LessThan(..) | Proposition::LessOrEqual(..) => true,
+        Proposition::Conjunction(parts) => parts.iter().any(goal_has_scalar_comparison),
         Proposition::Truth
         | Proposition::Falsehood
         | Proposition::Atom(_)
         | Proposition::CpuSupports(_)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
         | Proposition::IntegerMathEqual(..)
         | Proposition::IntegerMathLessThan(..)
         | Proposition::IntegerMathLessOrEqual(..)
@@ -891,9 +908,9 @@ fn goal_has_scalar_equality(goal: &Proposition) -> bool {
 }
 
 impl Prover<'_> {
-    /// Identify a bit that differs between the two sides of a required equality.
+    /// Refute an equality or unsigned ordering from forced bits on its operands.
     pub(crate) fn known_bit_conflict(&self, goal: &Proposition) -> Option<BitConflict> {
-        if !goal_has_scalar_equality(goal) {
+        if !goal_has_scalar_comparison(goal) {
             return None;
         }
         let mut equalities = Vec::new();
@@ -929,9 +946,6 @@ impl Prover<'_> {
                 | Proposition::PortWritten { .. }
                 | Proposition::ModelSpecificWritten { .. } => {}
             }
-        }
-        if equalities.is_empty() && disjunctions.is_empty() {
-            return None;
         }
         let mut table = KnownBitTable::new(
             self.definitions.like(None),
@@ -1116,6 +1130,30 @@ mod tests {
         )
         .unwrap();
         let mut activity = ProofSearchActivity::default();
+
+        // A forced bit gives a lower bound, not an exact value.
+        let update = ScalarTerm::IntegerBitwiseOr {
+            scalar_type: u64_ty,
+            left: Box::new(v(snapshot)),
+            right: Box::new(lit(128)),
+        };
+        let equations = [Proposition::Equal(v(local), update)];
+        let prover = Prover::new(&context, &[], &equations, &values, &mut activity);
+        assert!(
+            prover
+                .known_bit_conflict(&Proposition::LessOrEqual(v(local), lit(100)))
+                .is_some()
+        );
+        assert!(
+            prover
+                .known_bit_conflict(&Proposition::LessThan(v(local), lit(128)))
+                .is_some()
+        );
+        assert!(
+            prover
+                .known_bit_conflict(&Proposition::LessOrEqual(v(local), lit(128)))
+                .is_none()
+        );
 
         // `(snapshot & 2261) == 85` and `local == snapshot ^ 1` refutes `(local & 2261) == 85`,
         // does not refute `(local & 2261) == 84`, and does not refute flipping an unmasked bit (2).

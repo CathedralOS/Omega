@@ -322,26 +322,6 @@ pub(super) fn reference_observations(
     }
 }
 
-pub(super) fn parameter_carrier(
-    context: &SideTableContext<'_>,
-    concrete_type_id: TypeId,
-) -> TypeId {
-    // A direct mutable slice parameter carries borrow access on the
-    // parameter itself rather than inside the slice type (canonical
-    // `ElementView { access: None }` / `BorrowedView { access: None }`),
-    // matching `terminal_semantics::view_descriptor_parameter` and
-    // native `target-lowering` ABI expectations.
-    if context.slice_reference_access(concrete_type_id)
-        == Some(language_core::ReferenceAccess::Mutable)
-        && let Some(ref_row) = context.typed.type_pool.row(concrete_type_id)
-        && let Some(inner_slice_id) = TypeId::new(ref_row.data_first)
-    {
-        inner_slice_id
-    } else {
-        concrete_type_id
-    }
-}
-
 pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -648,11 +628,10 @@ pub(super) fn lower_machine_signature_with_args(
                 raw_type_id,
                 &spec_type_args,
             );
-            let parameter_type_id = parameter_carrier(context, concrete_type_id);
-            let Some(mut value_type) = context.lower_type_for_reference(
+            let Some(mut value_type) = context.lower_parameter_carrier(
                 machine_id,
                 param.type_reference,
-                parameter_type_id,
+                concrete_type_id,
                 &spec_type_args,
             )?
             else {

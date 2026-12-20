@@ -138,6 +138,12 @@ machine checked_value() -> u64 ensures result > 0u64 {{ {value} }}"#
         let report = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.success(), accepted, "{report}");
         if accepted {
+            for machine in ["first", "second", "checked_value"] {
+                assert!(
+                    !report.contains(&format!("unused machine `{machine}`")),
+                    "{report}"
+                );
+            }
             assert!(
                 report.contains("cohorts=1 cohort_tests=2 single_tests=0"),
                 "{report}"

@@ -3139,7 +3139,16 @@ impl<'input> SideTableTyper<'input> {
                 {
                     return None;
                 }
+                let literal_comparison = self.typed.type_pool.is_integer(left_type)
+                    && self.typed.type_pool.is_integer(right_type)
+                    && [left_handle, right_handle].into_iter().any(|operand| {
+                        matches!(
+                            self.ast.expressions.expression(operand),
+                            ExpressionNode::Integer(_)
+                        )
+                    });
                 if self.needs_declared_operator(operator, left_handle, right_handle)
+                    && !literal_comparison
                     && self
                         .lookup_operator_machine_return(
                             operator,

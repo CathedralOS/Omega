@@ -200,8 +200,20 @@ impl<'a> Lowering<'a> {
             continuing!(self.capture_place_as(destination, opened_type));
         self.require_path_access(root, &steps, source, StructuralAccess::WriteOnlyBorrow)?;
         let (root, steps, place) = self.capture_stored_referent(root, steps, place, source)?;
-        let (root, steps, place) =
-            self.capture_view_element(root, steps, place, StructuralAccess::MutableBorrow, source)?;
+        // An incoming exclusive slice keeps its descriptor for the entire loan.
+        // Retain the evaluated selector on the store itself: forwarding the
+        // element as a new mutable loan would require it to be occupied even
+        // when this store repairs a hole left by MoveStructuralField.
+        let direct_element = matches!(expected, ValueType::Record(..))
+            && self.root_loan_access(root) == Some(StructuralAccess::MutableBorrow)
+            && matches!(steps.as_slice(), [Step::Index { owner, fixed: None, .. }]
+                if matches!(self.record_type(*owner)?.shape, StorageShape::ElementView { .. }));
+        let (root, steps, place) = if direct_element {
+            self.require_path_access(root, &steps, source, StructuralAccess::MutableBorrow)?;
+            (root, steps, place)
+        } else {
+            self.capture_view_element(root, steps, place, StructuralAccess::MutableBorrow, source)?
+        };
         self.name_passed_clauses(root, &steps)?;
         if value.result.map(ValueType::erased) != Some(expected.erased()) {
             return Err(self.internal("a replacement has another type than its destination"));
@@ -264,6 +276,9 @@ impl<'a> Lowering<'a> {
             }
             ValueType::Record(stored, _, _) => {
                 let constructed = continuing!(self.record(value));
+                if direct_element {
+                    self.measure_indexed_views(root, &steps, source)?;
+                }
                 let operation = self.operation_identity(source);
 
                 let mut storage =

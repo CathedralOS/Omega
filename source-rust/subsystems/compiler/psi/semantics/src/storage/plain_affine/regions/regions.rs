@@ -831,7 +831,14 @@ pub(super) fn affine_path_tip<'a>(
                 if case_fields.is_some() {
                     return None;
                 }
-                let StructuralTypeShape::FixedArray { element, .. } = declaration.shape else {
+                // An authenticated view selector may already have resolved
+                // to a constant by the time we classify the receiving region.
+                let (StructuralTypeShape::FixedArray { element, .. }
+                | StructuralTypeShape::ElementView {
+                    element,
+                    access: None | Some(terminal_psi::StructuralAccess::MutableBorrow),
+                }) = declaration.shape
+                else {
                     return None;
                 };
                 root = element;

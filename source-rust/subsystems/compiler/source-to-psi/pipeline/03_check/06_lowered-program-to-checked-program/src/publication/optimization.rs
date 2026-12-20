@@ -57,7 +57,7 @@ pub(super) fn apply_closure(
                     cleanup_control_flow(machine, tables);
                 }
                 PsiOptimization::SparseConditionalConstantPropagation => {
-                    propagate_constants(machine, tables);
+                    propagate_constants(machine, tables, scalar_qualifications);
                 }
                 PsiOptimization::CopyPropagation => {
                     propagate_copies(machine, tables, scalar_qualifications);
@@ -1229,6 +1229,7 @@ impl<'a> Propagation<'a> {
 fn propagate_constants(
     machine: &mut TerminalMachine,
     tables: &terminal_check_tables::MachineTables,
+    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
     if machine.blocks.is_empty() {
         return;
@@ -1271,6 +1272,9 @@ fn propagate_constants(
         }
         propagation.values
     };
+    // The declared coercion source must retain the operation that computes
+    // the installed atomic resident, even when its bits are constant.
+    let protected = protected_values(machine, tables, scalar_qualifications);
     for block in &mut machine.blocks {
         for operation in &mut block.operations {
             let Some(result) = operation.result.scalar() else {
@@ -1284,6 +1288,7 @@ fn propagate_constants(
                 }
                 Some(Fact::Integer(value))
                     if result.qualifications == ScalarQualificationSetId::ZERO
+                        && !protected.contains(result.id)
                         && is_dead_eliminable_pure_scalar(&operation.kind)
                         && result
                             .scalar_type

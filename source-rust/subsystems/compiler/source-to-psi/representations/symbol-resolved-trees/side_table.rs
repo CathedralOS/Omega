@@ -1129,11 +1129,11 @@ impl ResolvedSideTable {
         }
     }
 
-    pub fn static_machine_symbols(&self) -> impl Iterator<Item = SymbolId> + '_ {
+    pub fn static_machine_uses(&self) -> impl Iterator<Item = (SourceSpan, SymbolId)> + '_ {
         self.static_descriptors
             .iter()
-            .filter_map(|(_, descriptor)| match *descriptor {
-                StaticDescriptor::Machine(symbol) => Some(symbol),
+            .filter_map(|&(span, descriptor)| match descriptor {
+                StaticDescriptor::Machine(symbol) => Some((span, symbol)),
                 StaticDescriptor::Declaration(_)
                 | StaticDescriptor::Data(_)
                 | StaticDescriptor::Conformance { .. } => None,

@@ -289,7 +289,7 @@ pub(crate) fn scan_split_radix_chunks(
     mut emit_chunk: impl FnMut(usize, u64),
 ) -> Result<usize, LexError> {
     let bytes = source.as_bytes();
-    let mut scanner = ByteScanner::at(source, 0);
+    let mut scanner = ByteScanner::new(source);
     let mut chunk_idx = 0;
     let mut starts = 0;
     let mut count = 0;
@@ -324,6 +324,9 @@ fn scan_bitmask_into_buf_aarch64(
     source: &str,
     starts_masks: &mut Vec<u64>,
 ) -> Result<Option<usize>, LexError> {
+    if source.starts_with('\u{feff}') {
+        return Ok(None);
+    }
     let bytes = source.as_bytes();
     let len = bytes.len();
     if len == 0 {
@@ -723,6 +726,9 @@ pub(crate) fn scan_bitmask_chunks<F>(
 where
     F: FnMut(usize, u64),
 {
+    if source.starts_with('\u{feff}') {
+        return Ok(None);
+    }
     let bytes = source.as_bytes();
     let len = bytes.len();
     if len == 0 {

@@ -427,6 +427,31 @@ impl<'a> Analysis<'a> {
                     }
                 }
             }
+            // A view retains its descriptor while an element is vacant.
+            // Measuring it must still require a live, established descriptor,
+            // but does not read the contents of any indexed child.
+            Op::ElementViewLength { source }
+                if source.path.is_empty()
+                    && self.root(source.place)?.is_some_and(|root| {
+                        !root.owned
+                            && root.exclusive
+                            && self
+                                .type_index
+                                .find(root.structural_type)
+                                .is_some_and(|record| {
+                                    matches!(record.shape, StructuralTypeShape::ElementView { .. })
+                                })
+                    }) =>
+            {
+                let live = state
+                    .regions
+                    .get(index(source.place.get())?)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|region| region.mode == Mode::Value && region.base);
+                if !live {
+                    self.read(state, source.place, &[], site)?;
+                }
+            }
             Op::StoreStructuralField { value, .. } => {
                 if partial_source.is_none() {
                     self.argument(state, value, site, false)?;

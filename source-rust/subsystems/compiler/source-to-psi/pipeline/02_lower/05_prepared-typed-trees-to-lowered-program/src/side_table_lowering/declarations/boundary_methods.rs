@@ -88,10 +88,10 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         let param = context.syntax.items.state_parameter(param_handle);
         let raw_ty = context.type_reference_type(param.type_reference)?;
         let raw_ty = substitute_generic_param_type(context, raw_ty, type_args);
-        let Ok(Some(mut value_type)) = context.lower_type_for_reference(
+        let Ok(Some(mut value_type)) = context.lower_parameter_carrier(
             bootstrap_machine,
             param.type_reference,
-            parameter_carrier(context, raw_ty),
+            raw_ty,
             type_args,
         ) else {
             return None;

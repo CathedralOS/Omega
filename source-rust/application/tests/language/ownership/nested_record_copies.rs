@@ -10,3 +10,41 @@ fn unchanged_records_cross_nested_states_when_interpreted_and_built() {
             .join("source-rust/application/tests/fixtures/views/run/nested_record_copies"),
     );
 }
+
+#[test]
+fn copy_cannot_duplicate_linear_contents() {
+    let source = r#"data Token [copy] { id: u32; }
+data Wrapper [copy] { token: Token; }
+machine main() { let item: Wrapper = Wrapper { token: Token { id: 1u32 } }; }
+"#;
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    let invalid = source.replacen("[copy]", "[linear]", 1);
+    let (output, report) = program::invoke(&invalid, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("main.omg:2:")
+            && report.contains("[copy]")
+            && report.contains("[linear]")
+            && !report.contains("ForeignIdentity"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_reachable_drop_hook_and_its_helper_are_used() {
+    let source = r#"data Ticket dropped by destroy { id: u32; }
+machine destroy(value: Ticket) { let Ticket { id as _ } = move value; helper(); }
+machine helper() {}
+machine unused() {}
+machine main() { let ticket: Ticket = Ticket { id: 1u32 }; }
+"#;
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("unused machine `unused`")
+            && !report.contains("unused machine `destroy`")
+            && !report.contains("unused machine `helper`"),
+        "{report}"
+    );
+}

@@ -1165,3 +1165,22 @@ fn bench_wave5_sol_roofline() {
         clean_ns[0] as f64 / 1e6,
     );
 }
+
+#[test]
+fn only_initial_bom_is_trivia_and_offsets_remain_file_relative() {
+    let source = "\u{feff}machine main() {}";
+    let scalar = lex_unit_scalar_oracle(source, &mut TokenScratch::default()).unwrap();
+    assert_eq!(scalar.iter().next().unwrap().span.start, 3);
+    let fast = lex_unit_reusing(source, &mut TokenScratch::default()).unwrap();
+    assert_eq!(fingerprint_stream(&fast), fingerprint_stream(&scalar));
+    let index = index_unit_bitmask_reusing(source, &mut BitmaskTokenScratch::default()).unwrap();
+    assert_bitmask_matches_scalar(&index, &scalar, source);
+    let offsets =
+        lex_unit_simd_compact_offsets_reusing(source, &mut SimdCompactOffsetsScratch::default())
+            .unwrap();
+    assert_simd_compact_matches_scalar(&offsets, &scalar, source);
+    for invalid in [" \u{feff}", "\u{feff}\u{feff}"] {
+        assert!(lex_unit_reusing(invalid, &mut TokenScratch::default()).is_err());
+        assert!(index_unit_bitmask_reusing(invalid, &mut BitmaskTokenScratch::default()).is_err());
+    }
+}

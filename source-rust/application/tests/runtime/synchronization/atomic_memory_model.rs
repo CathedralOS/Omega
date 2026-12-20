@@ -201,6 +201,14 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
         String::from_utf8_lossy(&psi_run.stderr),
     );
 
+    let warnings = String::from_utf8_lossy(&psi_run.stderr);
+    for target in ["fence_producer", "fence_consumer"] {
+        assert!(
+            !warnings.contains(&format!("unused machine `{target}`")),
+            "{warnings}"
+        );
+    }
+
     // 2. Native execution on host (exit 0)
     let native =
         program::project::build_and_run_command(omega_cmd(dir.path()).args(["build", "build.omg"]));
@@ -670,4 +678,25 @@ machine main() { infinite_countdown(0); }
         rank_diag.contains("termination ranking requires a finite-width integer carrier"),
         "{rank_diag}"
     );
+}
+
+#[test]
+fn atomic_resident_forced_high_bit_refuses_the_update() {
+    let source = r#"
+domain u32::AtMost100 requires self <= 100u32;
+data Box { cell: Atomic<u32 in u32::AtMost100>; }
+machine main() {
+    mutable box: Box;
+    _ = box.cell.fetch_or(128u32, ReceivePublish);
+}
+"#;
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("atomic update") && !report.contains("Incomplete"),
+        "{report}"
+    );
+    let safe = source.replace("fetch_or(128u32", "fetch_and(0u32");
+    let (output, report) = program::invoke(&safe, &["--check"]);
+    assert!(output.status.success(), "{report}");
 }

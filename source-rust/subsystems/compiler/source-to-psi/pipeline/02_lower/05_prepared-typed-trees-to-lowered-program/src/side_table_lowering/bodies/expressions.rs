@@ -935,6 +935,44 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 )?;
                 self.coerce_accessor_read_any(&mut left)?;
                 self.coerce_accessor_read_any(&mut right)?;
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::Equal | BinaryOperator::NotEqual
+                ) {
+                    for operand in [&left, &right] {
+                        if let Some(ValueType::Record(_, qualification, _)) = operand.result {
+                            for domain in qualification.domains.members() {
+                                if let Some(handle) = self
+                                    .context
+                                    .item_for_symbol(domain.declaration.arena_index())
+                                    && let syntax_trees::item::Item::Domain(definition) =
+                                        self.context.syntax.items.item(handle)
+                                    && let Some(plan) = super::super::access::domain_policy_plan(
+                                        self.context,
+                                        definition,
+                                    )
+                                    && (plan
+                                        .observations
+                                        .iter()
+                                        .any(|(_, demand)| demand.is_none())
+                                        || plan
+                                            .readers
+                                            .iter()
+                                            .any(|(_, readers)| readers.is_empty()))
+                                {
+                                    return Err(crate::reject(
+                                        self.machine_id,
+                                        source,
+                                        format!(
+                                            "equality reads the whole value, but the access policy of `{}` makes part of it inaccessible",
+                                            definition.name.as_str(self.context.syntax)
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Some(target_ty) = expected_scalar {
                     let is_untyped_literal = |expr_handle: ExpressionHandle| match self
                         .context

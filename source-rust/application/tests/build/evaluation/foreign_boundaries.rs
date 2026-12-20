@@ -159,7 +159,11 @@ machine main() {}"#;
         let report = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.success(), accepted, "{anchor}: {report}");
         if !accepted {
-            assert!(report.contains("BorrowTarget"), "{report}");
+            assert!(
+                report.contains("cannot return a borrow of local `local`")
+                    && !report.contains("BorrowTarget"),
+                "{report}"
+            );
         }
     }
 }
