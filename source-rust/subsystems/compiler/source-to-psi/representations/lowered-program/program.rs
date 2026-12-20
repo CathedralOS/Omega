@@ -793,6 +793,13 @@ pub fn self_place() -> Option<semantic_vocabulary::PlaceId> {
 }
 
 impl Elaboration {
+    /// An implicit machine may anchor diagnostics without being an executable
+    /// root. Its service requirements still belong to the machine itself.
+    pub fn clear_program_entry(&mut self) {
+        self.module.entry = None;
+        self.module.interfaces.root_service_reach = Default::default();
+    }
+
     /// The callee binder whose requirement row is `callee` and the caller
     /// binder whose requirement row is `caller`, when they differ: a clause
     /// over the callee's binder reads as the same clause over the caller's.

@@ -2593,7 +2593,7 @@ fn compile_product_for_extent_target(
     // A native export inventory has no program entry. The free machine
     // Stage 05 used for diagnostics need not even be externally callable.
     if entry_specialization.is_none() && !review_all && !exports.is_empty() {
-        elaboration.module.entry = None;
+        elaboration.clear_program_entry();
         elaboration
             .private_helpers
             .retain(|helper| !exports.iter().any(|export| export.machine == *helper));
