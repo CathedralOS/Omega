@@ -144,7 +144,8 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
     machine borrowed(place: i32) {
         transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
             true -> base(self.place_roots[place], self.place_offsets[place] + bound.right_offset)
-            _ -> 0
+            _ -> (strict == 0) && (self.index_plans[place].schema != 0) &&
+                (self.indexed_record_field_snapshot_local(state, before, place, bound.right_field, left) == 1)
         }
     }
     machine base(root: i32, offset: i32) {
@@ -796,7 +797,8 @@ machine OmegaScalarCompiler::prove_field_scalar_order(
     machine left_borrow(place: i32) {
         transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
             true -> check_right(self.place_roots[place], self.place_offsets[place] + bound.offset)
-            _ -> 0
+            _ -> (strict == 0) && (self.index_plans[place].schema != 0) &&
+                (self.indexed_record_field_snapshot_local(state, before, place, bound.field, right) == 1)
         }
     }
     machine check_right(lroot: i32, loff: i32) {

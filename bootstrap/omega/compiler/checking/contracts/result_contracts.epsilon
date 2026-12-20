@@ -6299,6 +6299,20 @@ machine OmegaScalarCompiler::prove_slice_arg_upper(
         }
     }
     machine descriptor(slot: i32) {
+        transition (slot >= 65536) && (slot < 81920) {
+            true -> local_descriptor(slot - 65536, self.parser.local_data_statements[slot - 65536])
+            _ -> param_descriptor(slot)
+        }
+    }
+    machine local_descriptor(lslot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+            true -> self.prove_slice_arg_upper(source, state_index, self.local_befores[lslot],
+                lrow.initial_value, param, is_slice_len, need_strict,
+                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], depth - 1)
+            _ -> 0
+        }
+    }
+    machine param_descriptor(slot: i32) {
         transition is_slice_len {
             1 -> ((slot == param) && (need_strict == 0)) ||
                 (self.parameter_order(source, state_index, before, slot, 8, param, 8, guard, truth, need_strict) == 1)
