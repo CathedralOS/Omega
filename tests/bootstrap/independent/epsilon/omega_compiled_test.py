@@ -36,6 +36,8 @@ def check_refusal(label, observation):
     # Epsilon wraps the exit status in five bytes. Unassigned compiler
     # diagnostics have no wire code and must leave the output empty.
     assert observation[:5] in (b"\x00\x01\x00\x00\x00", b"\x00\x02\x00\x00\x00"), label
+    if label == "installed-stream-without-grant":
+        assert observation == b"\0\1\0\0\0", (label, observation[:40].hex())
     frame = observation[5:]
     if label.startswith("refuse-local-build-"):
         assert frame, label
@@ -125,7 +127,7 @@ def installed_controls(closure, evaluator):
         writer = (b'use {system}/streams.omg;use {omega}/language/core/authority/process_authority.omg as process;'
                   b'public machine entry_start() reaches |process|::StandardOutput {relay();}'
                   b'machine relay() reaches |process|::StandardOutput {|streams|::Streams::write(65u8);}')
-        yield "installed-stream-without-domain", capture(writer), None
+        yield "installed-stream-without-grant", capture(writer), None
         # Recapture a valid subject while leaving the embedding unchanged.
         supplier.write_bytes(supplier.read_bytes() + b" ")
         yield "unrecognized-system-row", capture(pure), None

@@ -47,7 +47,13 @@ def deployments():
         return 'stream-' + name, wire, b'pkg/app\0pkg/system\0pkg/core\0', expected
 
     yield case('bytes')
-    yield case('other-target', build=supplier.replace(b'alpha_bootstrap', b'linux_x86_64'),
+    # The entry itself uses no primitive. An indirect call must still
+    # require a stream domain on the exact deployment target.
+    relay = (b'use {omega}/language/core/authority/process_authority.omg as process;'
+             b'use {omega}/language/core/alpha_primitives.omg as p;'
+             b'public machine entry_start() reaches |process|::StandardOutput {relay();}'
+             b'machine relay() reaches |process|::StandardOutput {|p|::AlphaConsoleWriteBytePrimitive(65u8);}')
+    yield case('other-target', body=relay, build=supplier.replace(b'alpha_bootstrap', b'linux_x86_64'),
                refusal=(2, 0, b'public machine entry_start'))
     yield case('wrong-declaration', core=primitives.replace(b'byte: u8', b'byte: i8'),
                refusal=(1, 3, b'AlphaConsoleWriteBytePrimitive'))
