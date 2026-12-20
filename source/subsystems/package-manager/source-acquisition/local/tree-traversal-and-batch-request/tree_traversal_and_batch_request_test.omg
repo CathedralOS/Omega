@@ -98,6 +98,49 @@ public machine test_batch_request_identity_and_retry_budget()
     };
     assert_eq_u64(|ttbr|::verify_batch_request_identity(bad_mode), |ttbr|::ERR_REQUEST_MODE_INVALID);
 
+    // Special mode bits (sticky 01600, setgid 02600, setuid 04600) must be rejected;
+    // regular-file type bits above 0o7777 (0100600 = 33152) are accepted.
+    let sticky_mode: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
+        named_is_symlink: false,
+        named_is_file: true,
+        opened_is_file: true,
+        same_expected_named: true,
+        same_opened_expected: true,
+        mode_bits: 896u64,
+        has_macos_allow_acl: false
+    };
+    assert_eq_u64(|ttbr|::verify_batch_request_identity(sticky_mode), |ttbr|::ERR_REQUEST_MODE_INVALID);
+    let setgid_mode: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
+        named_is_symlink: false,
+        named_is_file: true,
+        opened_is_file: true,
+        same_expected_named: true,
+        same_opened_expected: true,
+        mode_bits: 1408u64,
+        has_macos_allow_acl: false
+    };
+    assert_eq_u64(|ttbr|::verify_batch_request_identity(setgid_mode), |ttbr|::ERR_REQUEST_MODE_INVALID);
+    let setuid_mode: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
+        named_is_symlink: false,
+        named_is_file: true,
+        opened_is_file: true,
+        same_expected_named: true,
+        same_opened_expected: true,
+        mode_bits: 2432u64,
+        has_macos_allow_acl: false
+    };
+    assert_eq_u64(|ttbr|::verify_batch_request_identity(setuid_mode), |ttbr|::ERR_REQUEST_MODE_INVALID);
+    let regular_0600: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
+        named_is_symlink: false,
+        named_is_file: true,
+        opened_is_file: true,
+        same_expected_named: true,
+        same_opened_expected: true,
+        mode_bits: 33152u64,
+        has_macos_allow_acl: false
+    };
+    assert_eq_u64(|ttbr|::verify_batch_request_identity(regular_0600), |ttbr|::STATUS_OK);
+
     let symlink_swap: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
         named_is_symlink: true,
         named_is_file: true,

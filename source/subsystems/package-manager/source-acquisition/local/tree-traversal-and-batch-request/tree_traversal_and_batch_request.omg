@@ -200,7 +200,7 @@ public machine verify_batch_request_identity(
     transition (bad_identity) {
         true -> ERR_REQUEST_IDENTITY_MISMATCH,
         false -> {
-            let mode_ok: bool = (info.mode_bits & 511u64) == PRIVATE_FILE_MODE_0600;
+            let mode_ok: bool = (info.mode_bits & 4095u64) == PRIVATE_FILE_MODE_0600;
             transition (!mode_ok || info.has_macos_allow_acl) {
                 true -> ERR_REQUEST_MODE_INVALID,
                 false -> STATUS_OK

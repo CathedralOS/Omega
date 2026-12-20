@@ -174,7 +174,7 @@ fn verify_git_batch_request_identity(
     verify_capability_cache_node_owner_and_mode(StorageCustodyKind::Git, path, &named)?;
     #[cfg(unix)]
     {
-        if named.mode() & 0o777 != 0o600 {
+        if named.mode() & 0o7777 != 0o600 || opened.mode() & 0o7777 != 0o600 {
             return Err(cache_invalid(
                 path,
                 "Git batch-request file does not have exact private mode 0600",
@@ -232,5 +232,43 @@ pub(super) struct TemporaryFileGuard {
 impl Drop for TemporaryFileGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod mode_tests {
+    use super::PendingGitBatchRequest;
+    use crate::source_acquisition::test_support::temp_root;
+    use platform_custody::capability::ambient_authority;
+    use platform_custody::capability::fs::Dir as CapabilityDirectory;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn batch_request_identity_rejects_special_mode_bits_on_01600_file() {
+        let root = temp_root("git-batch-request-01600");
+        std::fs::create_dir_all(&root).expect("create fixture root");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod fixture root");
+        let directory = CapabilityDirectory::open_ambient_dir(&root, ambient_authority())
+            .expect("open fixture root");
+        let mut pending =
+            PendingGitBatchRequest::create(&directory, &root).expect("create batch request");
+        pending
+            .file()
+            .set_permissions(std::fs::Permissions::from_mode(0o1600))
+            .expect("set sticky bit on batch request");
+        let error = pending
+            .verify_current()
+            .expect_err("sticky bit on 01600 batch request must fail");
+        assert!(
+            error.to_string().contains("exact private mode 0600"),
+            "unexpected error: {error}"
+        );
+        pending
+            .file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .expect("restore 0600 mode");
+        pending.remove().expect("remove batch request");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
