@@ -1,3 +1,45 @@
+// A proved range may start at any byte. Alpha load reads an unaligned
+// little-endian word. A u32 must stay inside its four-byte view.
+machine OmegaScalarCompiler::emit_word_address(@mutable self, parameter: i32) -> i32 {
+    return (self.emit_value_load(parameter) == 1) && (self.tape.emit_rr(10, 2, 0) == 1) &&
+        (self.emit_value_load(parameter + 1) == 1) && (self.tape.emit_rr(3, 2, 0) == 1);
+}
+
+machine OmegaScalarCompiler::emit_word_load(@mutable self, parameter: i32, width: i32) -> i32 {
+    transition self.emit_word_address(parameter) {
+        1 -> load()
+        _ -> 0
+    }
+    machine load() {
+        transition width {
+            8 -> (self.tape.emit_rr(10, 0, 2) == 1) && (self.tape.emit_ret() == 1)
+            4 -> narrow()
+            _ -> 0
+        }
+    }
+    machine narrow() {
+        transition (self.tape.emit_imm(1, 3, 0) == 1) && (self.tape.emit_rr(3, 2, 1) == 1) &&
+            (self.tape.emit_imm(1, 1, 0) == 1) && (self.tape.emit_imm(3, 256, 0) == 1) &&
+            (self.tape.emit_rr(8, 0, 2) == 1) {
+            true -> remaining(3)
+            _ -> 0
+        }
+    }
+    machine remaining(count: i32) {
+        transition count {
+            0 -> self.tape.emit_ret()
+            _ -> append(count)
+        }
+    }
+    machine append(count: i32) {
+        transition (self.tape.emit_rr(4, 2, 1) == 1) && (self.tape.emit_rr(8, 4, 2) == 1) &&
+            (self.tape.emit_rr(5, 0, 3) == 1) && (self.tape.emit_rr(3, 0, 4) == 1) {
+            true -> remaining(count - 1)
+            _ -> 0
+        }
+    }
+}
+
 // The ordinary parameter cell contains the shared descriptor (address, length).
 // No byte is read until the remaining length has been checked.
 machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByteObservation, parameter: i32) -> i32 {
@@ -8,6 +50,8 @@ machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByt
         OmegaByteObservation::LeadingZerosU32 -> self.emit_integer_bit_primitive(kind, parameter)
         OmegaByteObservation::SwapBytesU64 -> self.emit_integer_bit_primitive(kind, parameter)
         OmegaByteObservation::SwapBytesU32 -> self.emit_integer_bit_primitive(kind, parameter)
+        OmegaByteObservation::LoadU32Le -> self.emit_word_load(parameter, 4)
+        OmegaByteObservation::LoadU64Le -> self.emit_word_load(parameter, 8)
         _ -> slice_observation()
     }
     machine slice_observation() {

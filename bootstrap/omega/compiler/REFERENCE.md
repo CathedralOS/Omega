@@ -1357,9 +1357,12 @@ use zero-initialized storage and the same checked selectors and element stride
 as a record field. Shared and mutable array parameters retain the declaring
 identity of a record element across package boundaries.
 
-The toolchain's `collections/byte_observation.omg` supplies four bodyless
+The toolchain's `collections/byte_observation.omg` supplies six bodyless
 machines over a shared byte slice. `valid_utf8`, `no_nul`, `ascii_only` and
-`non_empty` inspect the selected range. Resolution verifies the toolchain
+`non_empty` inspect the selected range. For `load_u32_le` and `load_u64_le`,
+each call must prove that the offset plus four or eight bytes fits the
+actual view, using mathematical addition. Alpha reads just those bytes in
+little-endian order, including at unaligned offsets. Resolution verifies the toolchain
 package role, logical file path and complete source contents before selecting
 an implementation. An authored machine with a body and the same name follows
 ordinary resolution. [Byte observation cases](../../../tests/bootstrap/independent/cases/byte_observations/main.omg)
