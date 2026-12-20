@@ -13,7 +13,9 @@ use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
 #[cfg(test)]
 use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
-use platform_custody::capability::fs::Dir as CapabilityDirectory;
+use platform_custody::capability::fs::{
+    Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
+};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -26,7 +28,8 @@ pub(crate) struct PendingMaterializedSnapshot {
     pub(crate) root: PathBuf, // Display path of the stage directory (updated to publication path once renamed).
     pub(crate) parent: CapabilityDirectory, // Retained handle to the `snapshots` parent directory.
     pub(crate) directory: Option<CapabilityDirectory>, // Open stage handle; `None` once dropped for Windows rename or cleanup.
-    pub(crate) stage_name: OsString,                   // Direct child entry name inside `parent`.
+    pub(crate) retained_identity: CapabilityMetadata, // Verified inode/file-index identity of the stage so drop cleanup never deletes a foreign directory.
+    pub(crate) stage_name: OsString,                  // Direct child entry name inside `parent`.
     pub(crate) kind: StorageCustodyKind,
     pub(crate) published: bool, // Suppresses `Drop` cleanup once atomic publication succeeds.
 }
@@ -98,6 +101,7 @@ impl PendingMaterializedSnapshot {
                         root,
                         parent,
                         directory: Some(directory),
+                        retained_identity: opened,
                         stage_name,
                         kind,
                         published: false,
@@ -186,7 +190,12 @@ impl PendingMaterializedSnapshot {
 impl Drop for PendingMaterializedSnapshot {
     fn drop(&mut self) {
         if !self.published {
-            remove_unpublished(self.directory.take(), &self.parent, &self.stage_name);
+            remove_unpublished(
+                self.directory.take(),
+                &self.parent,
+                &self.stage_name,
+                Some(&self.retained_identity),
+            );
         }
     }
 }

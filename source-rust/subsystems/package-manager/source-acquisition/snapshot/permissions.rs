@@ -466,13 +466,26 @@ pub(crate) fn remove_unpublished(
     directory: Option<CapabilityDirectory>,
     parent: &CapabilityDirectory,
     stage_name: &std::ffi::OsStr,
+    expected_identity: Option<&CapabilityMetadata>,
 ) {
     if let Some(directory) = directory {
         make_open_tree_owner_writable(&directory);
         let _ = directory.remove_open_dir_all();
-    } else {
-        let _ = parent.remove_dir_all(stage_name);
+        return;
     }
+    let Ok(opened) = parent.open_dir_nofollow(stage_name) else {
+        return;
+    };
+    if let Some(expected) = expected_identity {
+        let Ok(opened_metadata) = opened.dir_metadata() else {
+            return;
+        };
+        if !same_capability_file_identity(expected, &opened_metadata) {
+            return;
+        }
+    }
+    make_open_tree_owner_writable(&opened);
+    let _ = opened.remove_open_dir_all();
 }
 
 #[cfg(all(test, unix))]
@@ -576,5 +589,72 @@ mod tests {
 
         make_open_tree_owner_writable(&fifo_root);
         let _ = std::fs::remove_dir_all(&fifo_root_path);
+    }
+
+    #[test]
+    fn remove_unpublished_without_handle_verifies_identity_and_clears_read_only_stages() {
+        use std::os::unix::fs::symlink;
+
+        let root_path = temp_root("remove-unpublished-identity");
+        std::fs::create_dir(&root_path).expect("create parent root");
+        let parent = CapabilityDirectory::open_ambient_dir(&root_path, ambient_authority())
+            .expect("open parent");
+
+        let sealed_stage_path = root_path.join("sealed-stage");
+        std::fs::create_dir_all(sealed_stage_path.join("nested")).expect("create sealed stage");
+        std::fs::write(sealed_stage_path.join("nested/data.txt"), b"payload")
+            .expect("write stage file");
+        let sealed_dir = parent
+            .open_dir_nofollow("sealed-stage")
+            .expect("open sealed stage");
+        let sealed_identity = sealed_dir.dir_metadata().expect("sealed stage identity");
+        make_open_snapshot_read_only(
+            StorageCustodyKind::LocalSnapshot,
+            &sealed_dir,
+            &sealed_stage_path,
+        )
+        .expect("seal stage read-only");
+        drop(sealed_dir);
+
+        // Matching identity must clear read-only modes and remove the stage cleanly.
+        remove_unpublished(
+            None,
+            &parent,
+            std::ffi::OsStr::new("sealed-stage"),
+            Some(&sealed_identity),
+        );
+        assert!(!sealed_stage_path.exists());
+
+        // A foreign directory occupying the same name must never be removed when
+        // expected_identity does not match.
+        let foreign_path = root_path.join("published-slot");
+        std::fs::create_dir(&foreign_path).expect("create foreign directory");
+        std::fs::write(foreign_path.join("keep.txt"), b"keep").expect("write foreign file");
+        remove_unpublished(
+            None,
+            &parent,
+            std::ffi::OsStr::new("published-slot"),
+            Some(&sealed_identity),
+        );
+        assert_eq!(
+            std::fs::read(foreign_path.join("keep.txt")).expect("foreign directory preserved"),
+            b"keep"
+        );
+
+        // A symlink at the stage name must never be followed or have its target deleted.
+        let link_path = root_path.join("link-slot");
+        symlink(&foreign_path, &link_path).expect("create symlink");
+        remove_unpublished(
+            None,
+            &parent,
+            std::ffi::OsStr::new("link-slot"),
+            Some(&sealed_identity),
+        );
+        assert_eq!(
+            std::fs::read(foreign_path.join("keep.txt")).expect("symlink target preserved"),
+            b"keep"
+        );
+
+        let _ = std::fs::remove_dir_all(&root_path);
     }
 }

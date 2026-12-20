@@ -177,6 +177,7 @@ pub(crate) struct PendingCacheEntry {
     pub(crate) root: PathBuf,
     pub(crate) parent: CapabilityDirectory,
     pub(crate) directory: Option<CapabilityDirectory>, // Taken before rename so Windows does not hold an open handle on the staged dir.
+    pub(crate) retained_identity: CapabilityMetadata, // Verified inode/file-index identity of the stage so drop cleanup never deletes a foreign directory.
     pub(crate) stage_name: OsString,
     pub(crate) published: bool, // When false on drop, `stage_name` is removed as an unpublished leftover.
 }
@@ -209,11 +210,13 @@ impl PendingCacheEntry {
                         &stage_name,
                         &root,
                     )?;
+                    let retained_identity = directory.dir_metadata().at(&root)?;
                     provisional.disarm();
                     return Ok(Self {
                         root,
                         parent,
                         directory: Some(directory),
+                        retained_identity,
                         stage_name,
                         published: false,
                     });
@@ -340,7 +343,12 @@ impl Drop for ProvisionalCacheDirectory<'_> {
 impl Drop for PendingCacheEntry {
     fn drop(&mut self) {
         if !self.published {
-            remove_unpublished(self.directory.take(), &self.parent, &self.stage_name);
+            remove_unpublished(
+                self.directory.take(),
+                &self.parent,
+                &self.stage_name,
+                Some(&self.retained_identity),
+            );
         }
     }
 }

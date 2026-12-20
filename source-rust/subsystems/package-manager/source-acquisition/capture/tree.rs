@@ -223,9 +223,12 @@ impl CapturedSourceTree {
         if self.resolve_direct(path).is_some() {
             return Ok(path.to_path_buf());
         }
-        let mut remaining = relative_components(path)?;
+        let mut remaining = relative_components_with_directory_marker(path)?;
         let mut lexical_depth = 0usize;
         for component in &remaining {
+            if component == "." {
+                continue;
+            }
             if component == ".." {
                 lexical_depth = lexical_depth.checked_sub(1).ok_or_else(|| {
                     path_error(
@@ -241,6 +244,9 @@ impl CapturedSourceTree {
         let mut resolved = PathBuf::new();
         let mut link_traversals = 0usize;
         while let Some(component) = remaining.pop_front() {
+            if component == "." {
+                continue;
+            }
             if component == ".." {
                 if !resolved.pop() {
                     return Err(path_error(
@@ -279,7 +285,8 @@ impl CapturedSourceTree {
                             "captured symlink target is empty",
                         ));
                     }
-                    let mut target_components = relative_components(target).map_err(|_| {
+                    let mut target_components = relative_components_with_directory_marker(target)
+                        .map_err(|_| {
                         path_error(
                             io::ErrorKind::PermissionDenied,
                             &resolved,
@@ -530,6 +537,33 @@ fn validate_entry_path(path: &Path) -> io::Result<()> {
     }
 }
 
+fn path_requires_directory(path: &Path) -> bool {
+    #[cfg(not(windows))]
+    {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        bytes.ends_with(b"/") || bytes.ends_with(b"/.")
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+        let is_separator = |unit: u16| unit == u16::from(b'/') || unit == u16::from(b'\\');
+        match units.as_slice() {
+            [.., last] if is_separator(*last) => true,
+            [.., previous, last] if is_separator(*previous) && *last == u16::from(b'.') => true,
+            _ => false,
+        }
+    }
+}
+
+fn relative_components_with_directory_marker(path: &Path) -> io::Result<VecDeque<OsString>> {
+    let mut components = relative_components(path)?;
+    if path_requires_directory(path) {
+        components.push_back(OsString::from("."));
+    }
+    Ok(components)
+}
+
 fn relative_components(path: &Path) -> io::Result<VecDeque<OsString>> {
     if path.as_os_str().as_encoded_bytes().contains(&0) {
         return Err(path_error(
@@ -680,5 +714,59 @@ mod tests {
                 .kind(),
             ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn canonicalize_enforces_trailing_directory_markers_on_files_and_symlink_targets() {
+        use super::{CapturedSourceNode, CapturedSourceTree};
+        use std::io::ErrorKind;
+        use std::path::{Path, PathBuf};
+        use std::sync::Arc;
+
+        let tree = CapturedSourceTree::new([
+            (PathBuf::from("src"), CapturedSourceNode::Directory),
+            (
+                PathBuf::from("src/a.omg"),
+                CapturedSourceNode::File {
+                    bytes: Arc::from(b"alpha".as_slice()),
+                    executable: false,
+                },
+            ),
+            (
+                PathBuf::from("src/file_with_slash"),
+                CapturedSourceNode::Symlink {
+                    target: PathBuf::from("a.omg/"),
+                },
+            ),
+            (
+                PathBuf::from("src/dir_link"),
+                CapturedSourceNode::Symlink {
+                    target: PathBuf::from("."),
+                },
+            ),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            tree.canonicalize(Path::new("src/")).unwrap(),
+            PathBuf::from("src")
+        );
+        assert_eq!(
+            tree.canonicalize(Path::new("src/.")).unwrap(),
+            PathBuf::from("src")
+        );
+        assert_eq!(
+            tree.canonicalize(Path::new("src/dir_link/")).unwrap(),
+            PathBuf::from("src")
+        );
+        for bad in ["src/a.omg/", "src/a.omg/.", "src/file_with_slash"] {
+            assert_eq!(
+                tree.canonicalize(Path::new(bad)).unwrap_err().kind(),
+                ErrorKind::NotADirectory,
+                "{bad} must fail with NotADirectory"
+            );
+            assert!(!tree.is_file(Path::new(bad)));
+            assert!(!tree.exists(Path::new(bad)));
+        }
     }
 }
