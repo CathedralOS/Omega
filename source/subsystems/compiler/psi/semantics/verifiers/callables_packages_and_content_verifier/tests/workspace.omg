@@ -1,0 +1,39 @@
+use {callable_refinement}/callable_refinement.omg;
+use {callable_solver}/callable_solver.omg;
+use {package_field_paths}/package_field_paths.omg;
+use {package_witnesses}/package_witnesses.omg;
+use {membership_contracts}/membership_contracts.omg;
+use {omega_bignum}/bignum.omg;
+use {psi_closed_predicates}/evaluators/budget.omg as predicate_budget;
+
+public data VerifierScratch {
+    // Cluster 1 scratch buffers.
+    reachable_selected_masks: [u64; 8];
+    reachable_unresolved_flags: [bool; 8];
+    refinement_value_pairs: [|callable_refinement|::IdPair; 8];
+    refinement_place_pairs: [|callable_refinement|::IdPair; 8];
+    refinement_actual_lanes: [|callable_refinement|::EvidenceLane; 8];
+    solver_slots: [|callable_solver|::QuerySlot; 8];
+    solver_lookup: [u64; 8];
+    caller_required_closure: [u64; 16];
+    caller_delivered_closure: [u64; 16];
+
+    // Cluster 2 scratch buffers.
+    field_path_pairs: [|package_field_paths|::PathPair; 16];
+    field_path_pool: [|package_field_paths|::PathSeg; 32];
+    witness_occurrences: [|package_witnesses|::WitnessOccurrence; 16];
+    witness_types: [u64; 16];
+    witness_states: [|package_witnesses|::OpeningWitnessState; 8];
+    witness_observations: [|package_witnesses|::AnchorObservation; 8];
+    witness_bindings: [|package_witnesses|::WitnessBinding; 8];
+    service_reach_rows: [u64; 8];
+
+    // Cluster 3 scratch buffers.
+    membership_bound_path: [u64; 8];
+    membership_restored_facts: [|membership_contracts|::EmittedFact; 8];
+    quotient_visited: [bool; 8];
+    quotient_stack: [u64; 8];
+    predicate_work_stack: [|predicate_budget|::BudgetWorkItem; 64];
+    predicate_val_stack: [|bignum|::BigInt; 136];
+    predicate_float_scratch: [|bignum|::ExactFloat; 8];
+}
