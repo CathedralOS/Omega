@@ -560,6 +560,58 @@ diff --git a/source-rust/tests/ok.rs b/source-rust/tests/ok.rs
     }
 
     #[test]
+    fn unsafe_scanner_resists_char_literal_comment_and_test_brace_bypasses() {
+        let scratch = std::env::temp_dir().join(format!(
+            "omega-audit-unsafe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source_path = scratch.join("source-rust/bar.rs");
+        fs::create_dir_all(source_path.parent().unwrap()).unwrap();
+        let source = concat!(
+            "let quote = '\"'; unsafe { 1 };\n",
+            "/* \" */ unsafe fn after_comment() {}\n",
+            "/* unsafe */ let raw_c = cr#\"unsafe\"#;\n",
+            "#[cfg(test)]\n",
+            "mod tests {\n",
+            "    const OPEN: &str = \"{\";\n",
+            "    const CLOSE: char = '}';\n",
+            "    unsafe fn test_only() {}\n",
+            "}\n",
+            "unsafe fn prod_after_test_mod() {}\n",
+        );
+        fs::write(&source_path, source).unwrap();
+
+        let diff = concat!(
+            "diff --git a/source-rust/bar.rs b/source-rust/bar.rs\n",
+            "--- a/source-rust/bar.rs\n",
+            "+++ b/source-rust/bar.rs\n",
+            "@@ -0,0 +1,10 @@\n",
+            "+let quote = '\"'; unsafe { 1 };\n",
+            "+/* \" */ unsafe fn after_comment() {}\n",
+            "+/* unsafe */ let raw_c = cr#\"unsafe\"#;\n",
+            "+#[cfg(test)]\n",
+            "+mod tests {\n",
+            "+    const OPEN: &str = \"{\";\n",
+            "+    const CLOSE: char = '}';\n",
+            "+    unsafe fn test_only() {}\n",
+            "+}\n",
+            "+unsafe fn prod_after_test_mod() {}\n",
+        );
+
+        let hits = scan_added_unsafe(Some(&scratch), diff);
+        let _ = fs::remove_dir_all(&scratch);
+
+        assert_eq!(hits.len(), 3, "{hits:?}");
+        assert!(hits[0].contains("source-rust/bar.rs:1"));
+        assert!(hits[1].contains("source-rust/bar.rs:2"));
+        assert!(hits[2].contains("source-rust/bar.rs:10"));
+    }
+
+    #[test]
     fn audit_diff_detects_stale_upstream_file_overlap_in_scratch_git_repo() {
         let scratch = std::env::temp_dir().join(format!(
             "omega-audit-diff-{}-{}",

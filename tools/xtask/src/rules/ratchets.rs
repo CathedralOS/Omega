@@ -116,26 +116,27 @@ pub(crate) fn is_product_rel_path(rel: &str) -> bool {
 
 /// 1-based inclusive line ranges of `#[cfg(test)] mod ... { ... }` blocks in `text`.
 pub(crate) fn test_module_line_ranges(text: &str) -> Vec<(usize, usize)> {
+    let masked = super::diff_hygiene::mask_rust_comments_and_literals(text);
     let mut ranges = Vec::new();
-    let bytes = text.as_bytes();
+    let bytes = masked.as_bytes();
     let mut offset = 0usize;
-    while let Some((rel_start, rel_open_after)) = find_test_module(&text[offset..]) {
-        let start = offset + rel_start;
-        let open_after = offset + rel_open_after;
-        let mut depth = 1i32;
-        let mut pos = open_after;
-        while depth > 0 && pos < bytes.len() {
-            match bytes[pos] {
-                b'{' => depth += 1,
-                b'}' => depth -= 1,
+    while let Some((relative_start, relative_open_after)) = find_test_module(&masked[offset..]) {
+        let start = offset + relative_start;
+        let open_after = offset + relative_open_after;
+        let mut brace_depth = 1i32;
+        let mut scan_index = open_after;
+        while brace_depth > 0 && scan_index < bytes.len() {
+            match bytes[scan_index] {
+                b'{' => brace_depth += 1,
+                b'}' => brace_depth -= 1,
                 _ => {}
             }
-            pos += 1;
+            scan_index += 1;
         }
-        let start_line = text[..start].bytes().filter(|&b| b == b'\n').count() + 1;
-        let end_line = text[..pos].bytes().filter(|&b| b == b'\n').count() + 1;
+        let start_line = masked[..start].bytes().filter(|&b| b == b'\n').count() + 1;
+        let end_line = masked[..scan_index].bytes().filter(|&b| b == b'\n').count() + 1;
         ranges.push((start_line, end_line));
-        offset = pos;
+        offset = scan_index;
     }
     ranges
 }

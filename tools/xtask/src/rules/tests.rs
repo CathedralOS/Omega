@@ -792,6 +792,138 @@ fn anticheat_diff_scan_flags_ignore_allow_warnings_and_prod_dead_code() {
 }
 
 #[test]
+fn anticheat_scanner_handles_char_literals_block_comments_raw_c_strings_and_utf8() {
+    use super::diff_hygiene::{diff_anticheat_violations, strip_line_comments_and_strings};
+
+    let diff = concat!(
+        "diff --git a/source-rust/tests/edge_cases.rs b/source-rust/tests/edge_cases.rs\n",
+        "--- a/source-rust/tests/edge_cases.rs\n",
+        "+++ b/source-rust/tests/edge_cases.rs\n",
+        "@@ -1,0 +1,11 @@\n",
+        "+let quote = '\"'; #[ignore]\n",
+        "+let byte_quote = b'\"'; #[allow(warnings)]\n",
+        "+/* \" */ #[allow(clippy::all)]\n",
+        "+#/* hidden */[ignore]\n",
+        "+let escaped = '\\'' ; #[ignore = \"reason with ] bracket\"]\n",
+        "+/* #[ignore] /* nested #[allow(warnings)] */ */\n",
+        "+let raw_c = cr#\"#[ignore] #[allow(warnings)]\"#;\n",
+        "+let raw_bytes = br#\"#[allow(clippy::all)]\"#;\n",
+        "+let c_string = c\"#[ignore]\";\n",
+        "+fn borrows<'a, 'static_like>(value: &'a str) -> &'a str { value }\n",
+        "+let unicode = '🦀'; /* café */ let résumé = 1;\n",
+    );
+
+    let violations = diff_anticheat_violations(None, diff);
+    assert_eq!(violations.len(), 5, "{violations:?}");
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("edge_cases.rs:1") && v.contains("ignore"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("edge_cases.rs:2") && v.contains("warnings"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("edge_cases.rs:3") && v.contains("clippy::all"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("edge_cases.rs:4") && v.contains("ignore"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("edge_cases.rs:5") && v.contains("ignore"))
+    );
+
+    let preserved = strip_line_comments_and_strings(
+        "fn borrows<'a>(value: &'a str) -> &'a str { let résumé = '🦀'; value }",
+    );
+    assert!(preserved.contains("fn borrows<'a>(value: &'a str) -> &'a str"));
+    assert!(preserved.contains("résumé"));
+    assert!(!preserved.contains('🦀'));
+}
+
+#[test]
+fn test_module_ranges_ignore_braces_and_fake_headers_in_strings_and_comments() {
+    use super::diff_hygiene::diff_anticheat_violations;
+    use super::ratchets::test_module_line_ranges;
+
+    let source = concat!(
+        "const FAKE_ONE: &str = \"#[cfg(test)] mod fake {\";\n",
+        "// #[cfg(test)] mod commented_fake {\n",
+        "#[allow(dead_code)]\n",
+        "fn leaked_before() {}\n",
+        "#[cfg(test)]\n",
+        "// comment between attribute and module\n",
+        "mod tests {\n",
+        "    const OPEN: &str = \"{\";\n",
+        "    const CLOSE: &str = \"}\";\n",
+        "    const OPEN_CHAR: char = '{';\n",
+        "    const CLOSE_BYTE: u8 = b'}';\n",
+        "    const RAW_OPEN: &str = r#\"{\"#;\n",
+        "    // { unbalanced comment brace\n",
+        "    /* } /* nested } */ */\n",
+        "    #[allow(dead_code)]\n",
+        "    fn allowed_test_helper() {}\n",
+        "}\n",
+        "#[allow(dead_code)]\n",
+        "fn leaked_after() {}\n",
+    );
+
+    assert_eq!(test_module_line_ranges(source), vec![(5, 17)]);
+
+    let repo = ScratchRepository::new();
+    let product_path = repo.root.join("source-rust/prod_braces.rs");
+    fs::create_dir_all(product_path.parent().unwrap()).unwrap();
+    fs::write(&product_path, source).unwrap();
+
+    let diff = concat!(
+        "diff --git a/source-rust/prod_braces.rs b/source-rust/prod_braces.rs\n",
+        "--- a/source-rust/prod_braces.rs\n",
+        "+++ b/source-rust/prod_braces.rs\n",
+        "@@ -0,0 +1,19 @@\n",
+        "+const FAKE_ONE: &str = \"#[cfg(test)] mod fake {\";\n",
+        "+// #[cfg(test)] mod commented_fake {\n",
+        "+#[allow(dead_code)]\n",
+        "+fn leaked_before() {}\n",
+        "+#[cfg(test)]\n",
+        "+// comment between attribute and module\n",
+        "+mod tests {\n",
+        "+    const OPEN: &str = \"{\";\n",
+        "+    const CLOSE: &str = \"}\";\n",
+        "+    const OPEN_CHAR: char = '{';\n",
+        "+    const CLOSE_BYTE: u8 = b'}';\n",
+        "+    const RAW_OPEN: &str = r#\"{\"#;\n",
+        "+    // { unbalanced comment brace\n",
+        "+    /* } /* nested } */ */\n",
+        "+    #[allow(dead_code)]\n",
+        "+    fn allowed_test_helper() {}\n",
+        "+}\n",
+        "+#[allow(dead_code)]\n",
+        "+fn leaked_after() {}\n",
+    );
+
+    let violations = diff_anticheat_violations(Some(&repo.root), diff);
+    assert_eq!(violations.len(), 2, "{violations:?}");
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("prod_braces.rs:3") && v.contains("dead_code"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("prod_braces.rs:18") && v.contains("dead_code"))
+    );
+}
+
+#[test]
 fn single_pass_ratchet_scan_matches_per_ratchet_counts() {
     use super::ratchets::compute_all_ratchet_counts;
 
