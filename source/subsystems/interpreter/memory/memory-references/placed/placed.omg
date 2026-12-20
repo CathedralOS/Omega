@@ -275,10 +275,13 @@ public machine authorize_ram_transfer(
                         true -> PLACED_ERR_MALFORMED,
                         false -> {
                             let width_bytes: u64 = (requested_width_bits / 8u16) as u64;
+                            let supported_region_width: bool = requested_width_bits == 8u16 || requested_width_bits == 16u16 || requested_width_bits == 32u16
+                                || requested_width_bits == 64u16;
                             let footprint_ok: bool = match slot.has_field_region {
                                 true -> {
-                                    requested_byte_offset >= slot.region_byte_offset && requested_byte_offset <= PLACED_U64_MAX - width_bytes
-                                        && slot.region_byte_offset <= PLACED_U64_MAX - slot.region_byte_length && requested_byte_offset + width_bytes <= slot.region_byte_offset + slot.region_byte_length
+                                    supported_region_width && width_bytes != 0u64 && requested_byte_offset % width_bytes == 0u64 && requested_byte_offset >= slot.region_byte_offset
+                                        && requested_byte_offset <= PLACED_U64_MAX - width_bytes && slot.region_byte_offset <= PLACED_U64_MAX - slot.region_byte_length
+                                        && requested_byte_offset + width_bytes <= slot.region_byte_offset + slot.region_byte_length
                                 },
                                 false -> {
                                     requested_byte_offset == slot.field_byte_offset && requested_width_bits == slot.expected_width_bits

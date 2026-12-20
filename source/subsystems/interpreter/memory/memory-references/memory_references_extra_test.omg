@@ -1731,3 +1731,141 @@ public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
     let over_owner_rows: [|projection|::CapturedByteOwnerRow; 1] = [|projection|::CapturedByteOwnerRow { opaque_identity: 11u64, structural_type: 22u64, path_length: 5u64, segment_0: 1u64, segment_1: 2u64, segment_2: 3u64, segment_3: 4u64, has_byte_owner: true, byte_owner_binding_id: 77u64 }];
     assert_condition(!|projection|::captured_byte_owner_binding_at_slice(@over_owner_rows[..], 1u64, 11u64, 22u64, 5u64, 1u64, 2u64, 3u64, 4u64).found);
 }
+
+public machine test_ram_transfer_alignment_width_and_wrapping_bounds()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap {
+    // 1. authorize_ram_transfer enforces 8/16/32/64-bit widths and natural alignment on region projections.
+    mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
+    ram_ref.storage_kind = |placed|::ACCESS_STORAGE_RAM;
+    ram_ref.ram_home_kind = |placed|::RAM_HOME_FRAME;
+    ram_ref.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
+    ram_ref.source_byte_length = 32u64;
+
+    mutable region_slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
+    region_slot.access_slot = 0u32;
+    region_slot.has_field_region = true;
+    region_slot.region_byte_offset = 0u64;
+    region_slot.region_byte_length = 32u64;
+    region_slot.observation = |placed|::OBSERVATION_STABLE;
+
+    // Positive: power-of-two aligned region transfers succeed.
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 1u64, 8u16) == |placed|::PLACED_ERR_OK);
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 2u64, 16u16) == |placed|::PLACED_ERR_OK);
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 4u64, 32u16) == |placed|::PLACED_ERR_OK);
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 8u64, 64u16) == |placed|::PLACED_ERR_OK);
+
+    // Negative: non-power-of-two byte widths (24-bit, 48-bit, 128-bit) and misaligned offsets fail closed.
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 0u64, 24u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 0u64, 48u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 0u64, 128u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 1u64, 16u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 2u64, 32u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    assert_condition(|placed|::authorize_ram_transfer(ram_ref, region_slot, |placed|::ACCESSOR_READ, 4u64, 64u16) == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+
+    // 2. plan_placed_scalar_execution_slice rejects wrapping reference.byte_offset + selected_offset + width_bytes.
+    let scalar_row: |placed|::AccessRamFieldRow = |placed|::AccessRamFieldRow {
+        source_field: 1u64,
+        byte_offset: 0u64,
+        logical_scalar: 32u64,
+        stored_scalar: 32u64,
+        structural_value_type: 0u64,
+        access_slot: 0u32,
+        transfer_width_bits: 32u16,
+        codec_is_structural: false
+    };
+    let scalar_rows: [|placed|::AccessRamFieldRow; 1] = [scalar_row];
+    mutable wrapping_ref: |placed|::AccessReference = ram_ref;
+    wrapping_ref.byte_offset = |placed|::PLACED_U64_MAX - 2u64;
+    let wrap_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        true,
+        false,
+        false,
+        |placed|::ACCESSOR_READ,
+        wrapping_ref,
+        region_slot,
+        @scalar_rows[..],
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        true,
+        0u64,
+        0u64,
+        true
+    );
+    assert_condition(!wrap_plan.ok && wrap_plan.error_code == |placed|::PLACED_ERR_MALFORMED);
+
+    // Exact upper boundary (byte_offset == U64_MAX - 4, offset 0, width 4) still succeeds.
+    mutable boundary_ref: |placed|::AccessReference = ram_ref;
+    boundary_ref.byte_offset = |placed|::PLACED_U64_MAX - 4u64;
+    let boundary_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        true,
+        false,
+        false,
+        |placed|::ACCESSOR_READ,
+        boundary_ref,
+        region_slot,
+        @scalar_rows[..],
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        true,
+        0u64,
+        0u64,
+        true
+    );
+    assert_condition(boundary_plan.ok && boundary_plan.error_code == |placed|::PLACED_ERR_OK);
+
+    // 3. validate_aggregate_storage_view rejects wrapping projected_view_offset + projected_view_length.
+    let wrapping_view: |capture|::AggregateStorageViewCheck = |capture|::validate_aggregate_storage_view(
+        false,
+        true,
+        false,
+        true,
+        true,
+        4u64,
+        false,
+        0u64,
+        0u64,
+        false,
+        0u64,
+        false,
+        true,
+        true,
+        true,
+        |capture|::CAPTURE_U64_MAX - 2u64,
+        8u64,
+        true
+    );
+    assert_condition(!wrapping_view.ok && wrapping_view.error_code == |capture|::CAPTURE_ERR_MALFORMED);
+
+    let boundary_view: |capture|::AggregateStorageViewCheck = |capture|::validate_aggregate_storage_view(
+        false,
+        true,
+        false,
+        true,
+        true,
+        4u64,
+        false,
+        0u64,
+        0u64,
+        false,
+        0u64,
+        false,
+        true,
+        true,
+        true,
+        |capture|::CAPTURE_U64_MAX - 8u64,
+        8u64,
+        true
+    );
+    assert_condition(boundary_view.ok && boundary_view.effective_byte_offset == |capture|::CAPTURE_U64_MAX - 8u64);
+}
