@@ -1,6 +1,7 @@
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use declarations/record_casts.omg as rec_casts;
 use expressions/finish_expression.omg as finish;
+use expressions/call_resolution.omg as calls;
 use types/type_declarations.omg;
 use types/record_fields.omg as records;
 use types/input_indices.omg;
@@ -806,6 +807,57 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
     |type_declarations|::set_sym_type(@mutable typed, parameter, wide_load);
     |typer|::type_machine_body("cell.load", @tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_NOT_CALLABLE);
+}
+
+public machine test_direct_overloads_at_the_end_of_the_argument_pool()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "accept");
+    let text: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 6);
+    let bytes: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 6, 12);
+    require_ok(text > 0 && bytes > 0 && text != bytes && (text as u64) <= |rside|::MAX_SYMBOLS && (bytes as u64) <= |rside|::MAX_SYMBOLS);
+    let text_slot: u64 = (text - 1) as u64;
+    let bytes_slot: u64 = (bytes - 1) as u64;
+    resolved.machine_overloads[text_slot].group = text;
+    resolved.machine_overloads[bytes_slot].group = text;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::String { byte_start: 8, byte_end: 11 };
+    tables.expressions.count = 3;
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.handle_count = 1;
+    let call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        target: make_ident(0, 6),
+        callee: make_handle(1),
+        arguments: make_span(0, 1),
+        ..
+    };
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    typed.expr_types[0] = |tside|::TYPE_STR;
+    let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 3 });
+    let last: u64 = |tside|::MAX_TYPE_ARGS - 1;
+    typed.pool.args[last - 1] = |tside|::TYPE_STR;
+    typed.pool.args[last] = array;
+    typed.pool.args_count = |tside|::MAX_TYPE_ARGS as u32;
+    let text_signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, (last - 1) as u32, 1, |tside|::TYPE_U8);
+    let bytes_signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, last as u32, 1, |tside|::TYPE_U8);
+    |type_declarations|::set_sym_type(@mutable typed, text, text_signature);
+    |type_declarations|::set_sym_type(@mutable typed, bytes, bytes_signature);
+
+    // Prefer exact identity. A different result key leaves only the array conversion.
+    let exact: u32 = |calls|::select_direct_call(@tables, @resolved, text, call, 0, 2, 0, 13, @mutable typed);
+    require_ok(exact == text && typed.call_targets[2] == text && typed.expr_types[1] == text_signature);
+    require_ok(bytes_slot < typed.binding_domains.length);
+    typed.binding_domains[bytes_slot] = 7;
+    let converted: u32 = |calls|::select_direct_call(@tables, @resolved, text, call, 7, 2, 0, 13, @mutable typed);
+    require_ok(converted == bytes && typed.call_targets[2] == bytes && typed.expr_types[1] == bytes_signature);
+    require_ok(|tside|::is_ok(@typed) && (typed.pool.args_count as u64) == |tside|::MAX_TYPE_ARGS);
+    typed.pool.args_count = last as u32;
+    let truncated: u32 = |calls|::select_direct_call(@tables, @resolved, text, call, 7, 2, 0, 13, @mutable typed);
+    require_ok(truncated == |rside|::SYMBOL_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
 }
 
 public machine test_call_arguments_use_their_parameter_destinations()
