@@ -235,10 +235,11 @@ pub(crate) fn emit_direct_executable_image_signed(
     let final_image_symbol_digest = image::final_image_symbol_digest(&image);
     let output = match artifact.target.object_format {
         ObjectFormat::Elf => crate::image_elf::emit_elf_executable(image),
-        ObjectFormat::MachO => match code_signature_identifier {
-            Some(identifier) => image_macho::emit_macho_executable_signed(image, identifier),
-            None => image_macho::emit_macho_executable(image),
-        },
+        ObjectFormat::MachO => image_macho::emit_macho_program(
+            image,
+            code_signature_identifier,
+            macho_stack_size(artifact)?,
+        ),
         ObjectFormat::Coff => {
             image_pe::emit_pe_executable(image, subsystem, pe_stack_reserve(artifact)?)
         }
@@ -558,6 +559,23 @@ fn emit_foreign_shared_library_image(
         final_image_symbol_digest,
         foreign_shared_library: Some(shared),
         output,
+    })
+}
+
+pub(super) fn macho_stack_size(artifact: &ObjectArtifact) -> Result<u64, Diagnostic> {
+    let frames = artifact
+        .hosted_entry
+        .as_ref()
+        .filter(|entry| {
+            matches!(
+                entry.context().backing,
+                physical_recipes::hosted_program::HostedStackBacking::Loader
+            )
+        })
+        .map_or(0, |entry| entry.context().demand.known_stack_bytes());
+    artifact.target.macho_stack_size(frames).ok_or_else(|| {
+        Diagnostic::error("Mach-O main stack size overflows")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
     })
 }
 

@@ -4,9 +4,8 @@
 // `prepare` checks installed root stack provisions and dispatches to `physical_entry::prepare` or
 // `hosted_program::prepare`. After final image emission, `validate_unit_shim` splits by stack
 // custody: `owned_stack` verifies fixed BSS-backed stack switches when `StackDemand` has a
-// finite ceiling, while `loader_stack` verifies shims that stay on the OS loader stack (an
-// ordinary hosted import has no finite foreign-stack bound, so we cannot switch onto a fixed
-// BSS stack sized only for checked Omega frames).
+// finite ceiling. `loader_stack` verifies OS entry shims, including Linux
+// guarded stacks with separate space for hosted calls.
 //
 // `pe_entry_points_to`, `elf_entry_points_to`, and `main_points_to` independently parse the
 // emitted container headers to confirm the OS loader enters at the exact shim offset and bytes.

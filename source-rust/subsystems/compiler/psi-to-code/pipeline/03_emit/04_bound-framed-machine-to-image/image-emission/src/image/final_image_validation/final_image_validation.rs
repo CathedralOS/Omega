@@ -61,6 +61,7 @@ pub(crate) fn validate_terminal_image(
             &output.final_data_bytes,
             output.bss_bytes,
             artifact.target(),
+            super::image_output::macho_stack_size(artifact)?,
         )?;
         image_macho::validate_macho_object_fixups(
             object,

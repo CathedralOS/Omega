@@ -514,7 +514,8 @@ public machine write_macho_load_dylinker_command(
 public machine write_macho_main_command(
     out: @mutable [u8],
     pos: u64,
-    entry_offset: u64
+    entry_offset: u64,
+    stack_size: u64
 ) -> u64
     requires out.length >= 24u64 && pos <= out.length - 24u64
     ensures result == pos + 24u64
@@ -523,7 +524,7 @@ public machine write_macho_main_command(
     let p0: u64 = write_le_u32_at(out, pos, LC_MAIN);
     let p1: u64 = write_le_u32_at(out, p0, 24u32);
     let p2: u64 = write_le_u64_at(out, p1, entry_offset);
-    write_le_u64_at(out, p2, 0u64)
+    write_le_u64_at(out, p2, stack_size)
 }
 
 public machine write_macho_executable_build_version_command(

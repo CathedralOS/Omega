@@ -1,6 +1,5 @@
-// We verify loader-stack reservation on Windows PE32+ images, fixed 8 MiB stack
-// overflow refusal on macOS, and owned-stack retention for Linux syscall-only
-// child launches (`wiki/spec/build/entry_roots.md`, `wiki/spec/resources/storage.md`).
+// Check PE stack reserves and Linux guarded startup against the
+// demand of the emitted program (wiki/spec/resources/storage.md).
 
 #[path = "../support/project.rs"]
 mod project;
@@ -92,10 +91,120 @@ fn a_windows_image_reserves_the_stack_its_frames_need() {
     }
 }
 
-// Linux child-process calls only need syscalls; a libc import just to obtain an
-// argument buffer address would force the caller onto the fixed loader stack.
+// Inspect the actual ELF entry, independent of section names and image base.
+fn elf_entry(image: &[u8]) -> &[u8] {
+    let word = |offset: usize| u64::from_le_bytes(image[offset..offset + 8].try_into().unwrap());
+    let entry = word(24);
+    let phoff = word(32) as usize;
+    let stride = u16::from_le_bytes(image[54..56].try_into().unwrap()) as usize;
+    let count = u16::from_le_bytes(image[56..58].try_into().unwrap()) as usize;
+    for index in 0..count {
+        let header = phoff + index * stride;
+        let address = word(header + 16);
+        if image[header..header + 4] == 1u32.to_le_bytes()
+            && (address..address + word(header + 32)).contains(&entry)
+        {
+            return &image[(word(header + 8) + entry - address) as usize..];
+        }
+    }
+    panic!("missing ELF entry load segment");
+}
+
+fn check_linux_entry(target: &str, entry: &[u8], mapped: bool) {
+    match (target, mapped) {
+        ("linux_x86_64", false) => assert_eq!(entry[0], 0xe8), // CALL body
+        ("linux_arm64", false) => assert_eq!(entry[3] >> 2, 0b100101), // BL body
+        ("linux_x86_64", true) => {
+            assert!(entry.starts_with(&[0x57, 0x56, 0x31, 0xff, 0x48, 0xbe]))
+        }
+        ("linux_arm64", true) => assert!(entry.starts_with(&0xa9bf_07e0u32.to_le_bytes())),
+        _ => unreachable!(),
+    }
+}
+
 #[test]
-fn linux_child_process_calls_keep_the_owned_stack() {
+fn linux_uses_a_guarded_mapping_only_above_the_loader_budget() {
+    for target in ["linux_x86_64", "linux_arm64"] {
+        for (bytes, mapped) in [(4096, false), (9_000_000, true)] {
+            let (status, report, scratch) = build("linux-stack", target, bytes);
+            assert_eq!(status, Some(0), "{report}");
+            let executable = scratch.path().join("out/omega-program");
+            let image = std::fs::read(&executable).unwrap();
+            let entry = elf_entry(&image);
+            check_linux_entry(target, entry, mapped);
+            if cfg!(target_os = "linux")
+                && ((target == "linux_x86_64" && cfg!(target_arch = "x86_64"))
+                    || (target == "linux_arm64" && cfg!(target_arch = "aarch64")))
+            {
+                let output = std::process::Command::new(&executable).output().unwrap();
+                assert!(output.status.success(), "{output:?}");
+                assert_eq!(output.stdout, b"A\n");
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn linux_large_cli_entry_preserves_the_argument_view() {
+    let main = r#"machine start(arguments: @[@[u8]]) crashes? Trap {
+        mutable input: [u8; 9000000];
+        transition {
+            arguments.length == 2 && arguments[1].length == 1 -> {
+                input[8999999] = arguments[1][0];
+                transition input[8999999] == 65 { true -> {}, false -> { crash Trap; } }
+            },
+            _ -> { crash Trap; }
+        }
+    }"#;
+    let build = include_str!("../fixtures/arguments/run/linux_cli_entry/build.omg");
+    let scratch = project::stage(
+        "large-cli-stack",
+        &[("build.omg", build), ("main.omg", main)],
+    );
+    let target = if cfg!(target_arch = "x86_64") {
+        "linux_x86_64"
+    } else {
+        "linux_arm64"
+    };
+    let output = project::omega(
+        scratch.path(),
+        &[
+            "build",
+            "--no-opt",
+            "--target",
+            target,
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let executable = scratch.path().join("out/omega-program");
+    let image = std::fs::read(&executable).unwrap();
+    let prefix: &[u8] = if cfg!(target_arch = "x86_64") {
+        &[0x57, 0x56, 0x31, 0xff, 0x48, 0xbe]
+    } else {
+        &[0xe0, 7, 0xbf, 0xa9, 0, 0, 0x80, 0xd2]
+    };
+    assert!(
+        elf_entry(&image)
+            .windows(prefix.len())
+            .any(|window| window == prefix)
+    );
+    let output = std::process::Command::new(executable)
+        .arg("A")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+// A child launch with a large argument buffer also needs guarded startup.
+#[test]
+fn linux_child_process_calls_use_the_guarded_stack() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/program_launch.omg;
@@ -159,16 +268,8 @@ public machine main()
             "{target}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        let image =
+            std::fs::read(scratch.path().join(format!("out-{target}/omega-program"))).unwrap();
+        check_linux_entry(target, elf_entry(&image), true);
     }
-}
-
-#[test]
-fn a_frame_larger_than_the_macos_main_thread_stack_is_refused() {
-    let (status, report, _) = build("loader-stack-overflow", "macos_arm64", 9_000_000);
-    assert_ne!(status, Some(0), "{report}");
-    assert!(
-        report.contains("stack frames on call path machine ")
-            && report.contains("the macos_arm64 loader stack supplies 8388608 bytes"),
-        "{report}"
-    );
 }

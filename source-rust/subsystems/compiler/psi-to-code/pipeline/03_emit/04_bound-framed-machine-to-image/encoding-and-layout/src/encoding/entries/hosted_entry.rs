@@ -27,6 +27,9 @@ pub fn encode_hosted_entry<Origin>(
     let mut failed = None;
     for operation in operations {
         match operation {
+            Operation::MapLinuxStack { mapping_bytes } => {
+                linux_stack::encode(contract.target, mapping_bytes, &mut bytes)?;
+            }
             Operation::X86Fixed(template) => encode_x86_template(template, &mut bytes),
             Operation::X86Reference {
                 operation,
@@ -406,3 +409,5 @@ fn encode_a64_template(template: A64Template, bytes: &mut Vec<u8>) {
 
 #[path = "linux_argument_views.rs"]
 mod linux_argument_views;
+#[path = "linux_stack.rs"]
+mod linux_stack;

@@ -1,15 +1,7 @@
-// Select and validate the hosted program entry wrapper once reachable physical
-// frames and stack demands have closed.
-//
-// We verify that the `PhysicalFrameProgram`, `StackDemand`, and any
-// `AdmittedHostedReceiver` agree on Psi identity, target, entry machine, and
-// profile. From those we choose one of four `HostedEntryMode`s: `LinuxArguments`
-// for Linux CLI schemas, `Receiver` when a hosted receiver binding is present,
-// `LoaderStack` when foreign calls force execution onto the OS loader stack, or
-// `OwnedStack` when the entire call graph fits in a private fixed stack. Modes
-// running on the loader stack are checked against the target's supply minus
-// `LOADER_STACK_HEADROOM_BYTES`; owned-stack modes reserve a 16-byte-aligned
-// stack plus aligned private-RAM extents.
+// Select a hosted entry after closing the physical call graph. Linux keeps
+// its initial stack for small programs and maps a guarded stack for large
+// programs. Argument capture always precedes the switch. Other targets retain
+// their loader, owned BSS and installed receiver backing contracts.
 //
 // This module does not assign concrete BSS addresses. `plan_storage` only proves
 // that the stack and receiver extents fit without overflow starting from origin
@@ -137,6 +129,8 @@ pub fn plan_hosted_program_entry_for_machine(
         )).with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed));
     }
     let receiver = input.receiver;
+    let linux = target == target::NativeTarget::linux_x64()
+        || target == target::NativeTarget::linux_arm64();
     let mode = if receiver.as_ref().is_some_and(|binding| {
         binding.source().target_slot().schema == target::ProgramEntrySchema::LinuxCliApplication
     }) {
@@ -153,6 +147,8 @@ pub fn plan_hosted_program_entry_for_machine(
             .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed));
         }
         HostedEntryMode::LoaderStack
+    } else if linux || target.object_format == target::ObjectFormat::MachO {
+        HostedEntryMode::LoaderStack
     } else {
         HostedEntryMode::OwnedStack
     };
@@ -167,22 +163,34 @@ pub fn plan_hosted_program_entry_for_machine(
             runtime_position: recipe.input().runtime_position,
         })
         .collect::<Vec<_>>();
-    let entry_program =
-        crate::hosted_entry::plan_hosted_entry(target, mode, &storage).map_err(|message| {
-            Diagnostic::error(message)
-                .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
-        })?;
-    if matches!(
+    let linux_stack = if matches!(
         mode,
         HostedEntryMode::LoaderStack | HostedEntryMode::LinuxArguments
-    ) {
-        check_loader_stack_supply(&input.demand, entry_program.call_overhead())?;
-    }
-    let backing = if mode == HostedEntryMode::LinuxArguments {
-        HostedStackBacking::LinuxArguments(
-            receiver.expect("selected argument arrival carries its checked binding"),
+    ) && linux
+    {
+        Some(
+            machine_code::hosted_entry::LinuxStack::plan(
+                target,
+                input.demand.known_stack_bytes(),
+                crate::hosted_entry::loader_call_overhead(target, mode),
+                input.demand.requires_host_stack(),
+            )
+            .ok_or_else(|| {
+                entry_planning_error("hosted native entry: Linux stack mapping extent overflows")
+            })?,
         )
+    } else {
+        None
+    };
+    let entry_program = crate::hosted_entry::plan_with_stack(target, mode, &storage, linux_stack)
+        .map_err(entry_planning_error)?;
+    let backing = if let Some(stack) = linux_stack {
+        HostedStackBacking::Linux {
+            arguments: receiver,
+            stack,
+        }
     } else if mode == HostedEntryMode::LoaderStack {
+        check_loader_stack_supply(&input.demand, entry_program.call_overhead())?;
         HostedStackBacking::Loader
     } else {
         let layout = plan_storage(
@@ -221,6 +229,11 @@ pub fn plan_hosted_program_entry_for_machine(
     ))
 }
 
+fn entry_planning_error(message: &'static str) -> Diagnostic {
+    Diagnostic::error(message)
+        .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
+}
+
 /// A hosted import runs on the loader's stack, so the checked Omega frames
 /// must fit in it with headroom for the frames they cannot see.
 fn check_loader_stack_supply(demand: &StackDemand, adapter_bytes: u64) -> Result<(), Diagnostic> {
@@ -248,8 +261,7 @@ fn check_loader_stack_supply(demand: &StackDemand, adapter_bytes: u64) -> Result
     Err(Diagnostic::error(format!(
         "hosted native entry: the stack frames on call path {path} need {needed} bytes, but \
          the {target} loader stack supplies {supply} bytes and keeps {HEADROOM} of them for \
-         loader and host-call frames; shrink the large locals on that path, because the \
-         build cannot choose a larger stack"
+         loader and host-call frames. The requested reserve cannot be represented"
     ))
     .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed))
 }

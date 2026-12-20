@@ -162,7 +162,32 @@ fn validate_mapping(output: &image::ExecutableImageOutput) -> Result<(), diagnos
         &output.final_data_bytes,
         output.bss_bytes,
         target::NativeTarget::macos_arm64(),
+        0,
     )
+}
+
+#[test]
+fn main_stack_rounds_once_and_validation_requires_the_planned_size() {
+    let target = target::NativeTarget::macos_arm64();
+    let last = 8 * 1024 * 1024 - target::LOADER_STACK_HEADROOM_BYTES;
+    assert_eq!(target.macho_stack_size(last), Some(0));
+    assert_eq!(target.macho_stack_size(last + 1), Some(8_454_144));
+    assert_eq!(target.macho_stack_size(u64::MAX), None);
+    let output = super::emit_macho_program(storage_image(0, 0, 16), None, 8_454_144).unwrap();
+    assert!(
+        validate_mapping(&output).is_err(),
+        "a nondefault reserve must match the plan"
+    );
+    super::validate_macho_loader_mapping(
+        &output.bytes,
+        output.final_image_layout,
+        &output.final_text_bytes,
+        &output.final_data_bytes,
+        output.bss_bytes,
+        target,
+        8_454_144,
+    )
+    .unwrap();
 }
 
 fn x86_64_storage_image(data_size: usize, bss_size: usize, bss_alignment: usize) -> FinalImage {
@@ -185,6 +210,7 @@ fn validate_x86_64_mapping(
         &output.final_data_bytes,
         output.bss_bytes,
         target::NativeTarget::macos_x64(),
+        0,
     )
 }
 

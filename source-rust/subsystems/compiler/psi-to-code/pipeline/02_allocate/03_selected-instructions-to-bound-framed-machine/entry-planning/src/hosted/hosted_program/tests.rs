@@ -35,3 +35,38 @@ fn fixed_stack_closes_overhead_alignment_and_minimum_storage() {
         assert!(plan_storage(target, Some(1), 40, [bad].into_iter()).is_err());
     }
 }
+
+#[test]
+fn linux_stack_selection_includes_the_wrapper_and_fails_closed_on_overflow() {
+    use machine_code::hosted_entry::LinuxStack;
+    for target in [
+        target::NativeTarget::linux_x64(),
+        target::NativeTarget::linux_arm64(),
+    ] {
+        for mode in [
+            HostedEntryMode::LoaderStack,
+            HostedEntryMode::LinuxArguments,
+        ] {
+            let overhead = crate::hosted_entry::loader_call_overhead(target, mode);
+            let limit = target.loader_stack_supply_bytes(0).unwrap()
+                - target::LOADER_STACK_HEADROOM_BYTES
+                - overhead;
+            for hosted in [true, false] {
+                let plan = |frames| LinuxStack::plan(target, frames, overhead, hosted);
+                assert_eq!(plan(limit), Some(LinuxStack::Initial));
+                let Some(LinuxStack::Mapped { mapping_bytes }) = plan(limit + 1) else {
+                    panic!("expected guarded mapping")
+                };
+                assert_eq!(mapping_bytes % LinuxStack::GUARD, 0);
+                let margin = if hosted {
+                    8 << 20
+                } else {
+                    target::LOADER_STACK_HEADROOM_BYTES
+                };
+                assert!(mapping_bytes > limit + overhead + margin + LinuxStack::GUARD);
+                assert_eq!(plan(u64::MAX), None);
+                assert_eq!(plan(i64::MAX as u64), None);
+            }
+        }
+    }
+}

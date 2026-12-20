@@ -785,6 +785,186 @@ machine emit_a64_env_bytes_loop(
     }
 }
 
+// The direct ELF body ends in exit_group. A tail branch preserves its
+// aligned kernel arrival convention without adding another return address.
+public machine encode_linux_entry(
+    arch: u64,
+    mapping_bytes: u64,
+    out: @mutable [u8],
+    pos: u64,
+    body: u64
+) -> EncodeResult {
+    let failed: EncodeResult = EncodeResult { ok: false, next_pos: pos };
+    let setup: EncodeResult = encode_linux_stack(arch, mapping_bytes, out, pos);
+    let site: u64 = setup.next_pos;
+    let distance: u64 = site -| body;
+    transition {
+        !setup.ok || mapping_bytes == 0 || body >= pos || site < pos -> failed,
+        arch == ARCH_X86_64 && distance <= 2147483643u64 && out.length >= 5 && site <= out.length - 5 -> {
+            out[site] = 0xe9;
+            write_u32_le(out, site + 1, 0u32 -% ((distance + 5) as u32));
+            EncodeResult { ok: true, next_pos: site + 5 }
+        },
+        arch == ARCH_AARCH64 && distance <= 134217728 && ((body | site) & 3) == 0 && out.length >= 4 && site <= out.length - 4 -> {
+            let delta: u32 = 0u32 -% ((distance >> 2u64) as u32);
+            write_u32_le(out, site, 0x14000000u32 | (delta & 0x03ffffffu32));
+            EncodeResult { ok: true, next_pos: site + 4 }
+        },
+        _ -> failed
+    }
+}
+
+// Map a process-lifetime RW stack, protect its low 64 KiB, and restore
+// the argument registers before switching SP. Both syscall failures take
+// exit_group(127). The caller emits the continuation on the new stack.
+public machine encode_linux_stack(
+    arch: u64,
+    mapping_bytes: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> EncodeResult {
+    transition {
+        arch != ARCH_X86_64 && arch != ARCH_AARCH64 -> EncodeResult { ok: false, next_pos: pos },
+        mapping_bytes == 0 -> EncodeResult { ok: pos <= out.length, next_pos: pos },
+        mapping_bytes <= 65536 || mapping_bytes > 9223372036854775807u64 || (mapping_bytes & 65535) != 0 -> EncodeResult { ok: false, next_pos: pos },
+        arch == ARCH_X86_64 -> {
+            mutable code: [u8; 97] = [
+                0x57u8,
+                0x56u8,
+                0x31u8,
+                0xffu8,
+                0x48u8,
+                0xbeu8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0xbau8,
+                0x3u8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0x41u8,
+                0xbau8,
+                0x22u8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0x49u8,
+                0xc7u8,
+                0xc0u8,
+                0xffu8,
+                0xffu8,
+                0xffu8,
+                0xffu8,
+                0x45u8,
+                0x31u8,
+                0xc9u8,
+                0xb8u8,
+                0x9u8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0xfu8,
+                0x5u8,
+                0x48u8,
+                0x3du8,
+                0x1u8,
+                0xf0u8,
+                0xffu8,
+                0xffu8,
+                0x73u8,
+                0x21u8,
+                0x4cu8,
+                0x8du8,
+                0x14u8,
+                0x30u8,
+                0x48u8,
+                0x89u8,
+                0xc7u8,
+                0xbeu8,
+                0x0u8,
+                0x0u8,
+                0x1u8,
+                0x0u8,
+                0x31u8,
+                0xd2u8,
+                0xb8u8,
+                0xau8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0xfu8,
+                0x5u8,
+                0x48u8,
+                0x85u8,
+                0xc0u8,
+                0x75u8,
+                0x7u8,
+                0x5eu8,
+                0x5fu8,
+                0x4cu8,
+                0x89u8,
+                0xd4u8,
+                0xebu8,
+                0xeu8,
+                0xbfu8,
+                0x7fu8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0xb8u8,
+                0xe7u8,
+                0x0u8,
+                0x0u8,
+                0x0u8,
+                0xfu8,
+                0x5u8,
+                0xfu8,
+                0xbu8
+            ];
+            write_u32_le(@mutable code[..], 6, (mapping_bytes & 4294967295u64) as u32);
+            write_u32_le(@mutable code[..], 10, (mapping_bytes >> 32u64) as u32);
+            append_bytes(@code[..], out, pos)
+        },
+        _ -> {
+            let code: [u32; 26] = [
+                0xa9bf07e0u32,
+                0xd2800000u32,
+                0xd2a00001u32 | ((((mapping_bytes >> 16u64) & 65535u64) as u32) << 5u32),
+                0xf2c00001u32 | ((((mapping_bytes >> 32u64) & 65535u64) as u32) << 5u32),
+                0xf2e00001u32 | ((((mapping_bytes >> 48u64) & 65535u64) as u32) << 5u32),
+                0xd2800062u32,
+                0xd2800443u32,
+                0x92800004u32,
+                0xd2800005u32,
+                0xd2801bc8u32,
+                0xd4000001u32,
+                0xb13ffc1fu32,
+                0x54000142u32,
+                0x8b010009u32,
+                0xd2a00021u32,
+                0xd2800002u32,
+                0xd2801c48u32,
+                0xd4000001u32,
+                0xb5000080u32,
+                0xa8c107e0u32,
+                0x9100013fu32,
+                0x14000005u32,
+                0xd2800fe0u32,
+                0xd2800bc8u32,
+                0xd4000001u32,
+                0xd4200000u32
+            ];
+            append_u32_words_loop(@code[..], out, pos, 0)
+        }
+    }
+}
+
 // Mirrors `hosted_entry.rs::encode_x86_template` and `linux_argument_views::X86_64`.
 public machine encode_hosted_x86_template(
     template: u8,

@@ -417,6 +417,7 @@ public machine emit_macho_executable_image(
     bss_size: u64,
     bss_alignment: u64,
     entry_symbol_offset: u64,
+    stack_size: u64,
     rebase_bytes: @[u8],
     bind_bytes: @[u8],
     import_count: u64,
@@ -467,10 +468,8 @@ public machine emit_macho_executable_image(
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
     let bad_symtab_pair: bool = (nsyms == 0u64 && strtab_bytes.length != 0u64) || (nsyms > 0u64 && strtab_bytes.length == 0u64);
     match !p.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || nsyms > 4294967295u64 || symtab_bytes.length != nsyms * 16u64
-            || bad_symtab_pair || entry_symbol_offset >= text_bytes.length || !dylibs_valid(dylib_pool, dylibs, 0u64) || slice_has_nul(
-            code_sig_identifier,
-            0u64
-        ) {
+            || bad_symtab_pair || stack_size > 9223372036854775807u64 || (stack_size & 65535) != 0 || entry_symbol_offset >= text_bytes.length
+            || !dylibs_valid(dylib_pool, dylibs, 0u64) || slice_has_nul(code_sig_identifier, 0u64) {
         true -> MachoEmitResult { status: EMIT_ERR_INVALID_INPUT, bytes_written: 0u64, plan: p },
         false ->
             match p.code_signature_size > out.length || p.code_signature_offset > out.length - p.code_signature_size || p.code_signature_size > sig_scratch.length
@@ -505,7 +504,7 @@ public machine emit_macho_executable_image(
                     let h4: u64 = |mlc|::write_macho_load_dylinker_command(out, h3);
                     let h5: u64 = |mlc|::write_macho_uuid_command(out, h4);
                     let h6: u64 = |mlc|::write_macho_executable_build_version_command(out, h5);
-                    let h7: u64 = |mlc|::write_macho_main_command(out, h6, p.text_offset + entry_symbol_offset);
+                    let h7: u64 = |mlc|::write_macho_main_command(out, h6, p.text_offset + entry_symbol_offset, stack_size);
                     let h8: u64 = write_dylibs(out, h7, dylib_pool, dylibs, 0u64);
                     match out.length >= 256u64 && h8 <= out.length - 256u64 {
                         false -> MachoEmitResult {

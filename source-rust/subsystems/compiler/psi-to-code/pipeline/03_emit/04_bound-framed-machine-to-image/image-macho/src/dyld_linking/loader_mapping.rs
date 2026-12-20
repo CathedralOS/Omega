@@ -96,6 +96,7 @@ pub fn validate_macho_loader_mapping(
     final_data: &[u8],
     bss_bytes: usize,
     target: target::NativeTarget,
+    stack_size: u64,
 ) -> Result<(), Diagnostic> {
     validate_macho_container_mapping(
         bytes,
@@ -104,7 +105,7 @@ pub fn validate_macho_loader_mapping(
         final_data,
         bss_bytes,
         crate::isa::macho_isa_for(target)?,
-        None,
+        crate::Container::Executable { stack_size },
     )
 }
 
@@ -115,8 +116,9 @@ pub(crate) fn validate_macho_container_mapping(
     final_data: &[u8],
     bss_bytes: usize,
     isa: MachoIsa,
-    identity: Option<&crate::dyld_linking::load_commands::MachoDylib>,
+    container: crate::Container<'_>,
 ) -> Result<(), Diagnostic> {
+    let identity = container.identity();
     let page_size = isa.page_size();
     if word(bytes, 0)? != 0xfeed_facf
         || word(bytes, 4)? != isa.cpu_type()
@@ -221,7 +223,11 @@ pub(crate) fn validate_macho_container_mapping(
                     return Err(invalid());
                 }
                 if kind == 0x8000_0028 {
-                    if wide(command, 16)? != 0 {
+                    let stack_size = wide(command, 16)?;
+                    if stack_size != container.stack_size()
+                        || !stack_size.is_multiple_of(target::LOADER_STACK_HEADROOM_BYTES)
+                        || stack_size > i64::MAX as u64
+                    {
                         return Err(invalid());
                     }
                     entry_file_offset = Some(wide(command, 8)?);

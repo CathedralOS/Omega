@@ -2,7 +2,7 @@
 // call stack overhead, and conservative register/state effects for a hosted binary.
 //
 // Each `HostedEntryMode` maps to a target-specific sequence of `Operation`s:
-// `LoaderStack` invokes the body directly on the OS loader stack (and exits via
+// `LoaderStack` invokes the body on the selected process stack (and exits via
 // `ExitProcess` on Windows so lingering worker threads cannot keep the process
 // alive); `LinuxArguments` prepends Linux initial-stack argv/envp extraction;
 // `OwnedStack` switches to a private BSS stack and restores the loader stack on
@@ -36,12 +36,27 @@ use recipes::HostedEntryInstructions;
 pub use recipes::{A64Template, FailureCondition, Operation, X86Reference, X86Template};
 pub type HostedEntryProgram = recipes::HostedEntryProgram<crate::PhysicalRecipeOrigin>;
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn plan_hosted_entry(
     target: NativeTarget,
     mode: HostedEntryMode,
     storage: &[ReceiverStorage],
 ) -> Result<HostedEntryProgram, &'static str> {
-    if !crate::hosted_program::supports_unit_entry(target)
+    plan_with_stack(target, mode, storage, None)
+}
+
+pub(super) fn plan_with_stack(
+    target: NativeTarget,
+    mode: HostedEntryMode,
+    storage: &[ReceiverStorage],
+    stack: Option<machine_code::hosted_entry::LinuxStack>,
+) -> Result<HostedEntryProgram, &'static str> {
+    if (stack.is_some()
+        && !matches!(
+            mode,
+            HostedEntryMode::LoaderStack | HostedEntryMode::LinuxArguments
+        ))
+        || !crate::hosted_program::supports_unit_entry(target)
         || mode != HostedEntryMode::Receiver && !storage.is_empty()
         || mode == HostedEntryMode::Receiver && storage.is_empty()
     {
@@ -50,8 +65,9 @@ pub fn plan_hosted_entry(
     let mut operations = Vec::new();
     let mut imports = Vec::new();
     let call_overhead = match mode {
-        HostedEntryMode::LoaderStack => 0,
-        HostedEntryMode::LinuxArguments => 16,
+        HostedEntryMode::LoaderStack | HostedEntryMode::LinuxArguments => {
+            loader_call_overhead(target, mode)
+        }
         HostedEntryMode::Receiver if target == NativeTarget::windows_x64() => 72,
         HostedEntryMode::OwnedStack if target == NativeTarget::windows_x64() => 40,
         HostedEntryMode::OwnedStack | HostedEntryMode::Receiver
@@ -62,15 +78,19 @@ pub fn plan_hosted_entry(
         HostedEntryMode::OwnedStack | HostedEntryMode::Receiver => 0,
     };
     match mode {
-        HostedEntryMode::LoaderStack => plan_loader(target, &mut operations, &mut imports)?,
-        HostedEntryMode::LinuxArguments => {
-            operations.push(if target == NativeTarget::linux_x64() {
-                Operation::X86Fixed(X86Template::LinuxArgumentViews)
-            } else if target == NativeTarget::linux_arm64() {
-                Operation::A64Fixed(A64Template::LinuxArgumentViews)
-            } else {
-                return Err("kernel argument views require the Linux initial-stack ABI");
-            });
+        HostedEntryMode::LoaderStack | HostedEntryMode::LinuxArguments => {
+            if mode == HostedEntryMode::LinuxArguments {
+                operations.push(if target == NativeTarget::linux_x64() {
+                    Operation::X86Fixed(X86Template::LinuxArgumentViews)
+                } else if target == NativeTarget::linux_arm64() {
+                    Operation::A64Fixed(A64Template::LinuxArgumentViews)
+                } else {
+                    return Err("kernel argument views require the Linux initial-stack ABI");
+                });
+            }
+            if let Some(machine_code::hosted_entry::LinuxStack::Mapped { mapping_bytes }) = stack {
+                operations.push(Operation::MapLinuxStack { mapping_bytes });
+            }
             plan_loader(target, &mut operations, &mut imports)?;
         }
         HostedEntryMode::OwnedStack if target.architecture == Architecture::X86_64 => {
@@ -137,6 +157,22 @@ pub fn plan_hosted_entry(
             call_overhead,
         },
     ))
+}
+
+// The CLI descriptor pair lives on the arrival stack. Keep its existing
+// allowance and include the return address pushed by a Linux x86 CALL.
+pub(super) fn loader_call_overhead(target: NativeTarget, mode: HostedEntryMode) -> u64 {
+    let arguments = if mode == HostedEntryMode::LinuxArguments {
+        16
+    } else {
+        0
+    };
+    arguments
+        + if target == NativeTarget::linux_x64() {
+            8
+        } else {
+            0
+        }
 }
 
 const MAX_RUNTIME_SLOTS: usize = 8;
@@ -665,6 +701,28 @@ fn operation_effects(architecture: Architecture, operations: &[Operation]) -> St
     let mut clobbered = MachineStateSet::empty();
     for operation in operations {
         match operation {
+            Operation::MapLinuxStack { .. } => {
+                add_state(&mut used, S::StackPointer);
+                add_states(&mut clobbered, [S::StackPointer, S::Flags]);
+                if architecture == Architecture::X86_64 {
+                    reads.extend([R::X86Rsp, R::X86Rdi, R::X86Rsi]);
+                    writes.extend([
+                        R::X86Rsp,
+                        R::X86Rax,
+                        R::X86Rcx,
+                        R::X86Rdx,
+                        R::X86Rdi,
+                        R::X86Rsi,
+                        R::X86R8,
+                        R::X86R9,
+                        R::X86R10,
+                        R::X86R11,
+                    ]);
+                } else {
+                    reads.extend([R::Aarch64X(0), R::Aarch64X(1)]);
+                    writes.extend((0..=5).chain([8, 9]).map(R::Aarch64X));
+                }
+            }
             Operation::X86Reference { operation, .. } => match operation {
                 X86Reference::StoreRsp => {
                     reads.push(R::X86Rsp);
