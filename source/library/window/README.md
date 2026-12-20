@@ -20,6 +20,13 @@ For X11 use `X11WindowHost` from `{window}/platforms/linux/linux.omg`. Select se
 
 ## Software windows
 
+`window.display_size` is independent of the client area and pixel buffer. On
+Windows and macOS it reports the primary display at open. On X11 it reports
+the default screen, which can span monitors. Wayland has no primary output:
+poll to receive the first advertised output's current mode in pixels, not
+scaled surface coordinates. Zero dimensions mean unavailable, including
+before a mode arrives, after output removal and after close.
+
 - Start with zero-initialized `Window` storage. Open on the UI thread with dimensions from 1 to 8192 on each axis. Treat the fields as provider state: do not edit them, duplicate the handles or transfer them to another thread.
 - Use `poll` to process native messages without waiting. A true result supplies an event. False means no portable event was delivered; continue pumping on subsequent ticks. Handle `REDRAW`, `CLOSE_REQUESTED` and `DISCONNECTED`. A `RESIZED` notification reports a suggested size; it does not reallocate the fixed-size pixel surface. Keyboard and pointer input use this same event stream.
 - On Windows, `poll` reports the latest positive client width and height after a resize. It skips zero-size clients and combines changes between polls into one notification. Keep using the dimensions passed to `open` for the pixel buffer.

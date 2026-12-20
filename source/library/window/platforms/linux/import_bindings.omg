@@ -96,6 +96,16 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::X64Imports::default_depth>(builder, linux_x86_64, x64_default_depth);
+    let x64_display_width: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::display_width::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::display_width>(builder, linux_x86_64, x64_display_width);
+    let x64_display_height: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::display_height::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::display_height>(builder, linux_x86_64, x64_display_height);
     let x64_default_gc: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::X64Imports::default_gc::table),
         field: |reflect|::field(|imports|::Entry::target)
@@ -202,6 +212,16 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::Arm64Imports::default_depth>(builder, linux_arm64, arm64_default_depth);
+    let arm64_display_width: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::display_width::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::display_width>(builder, linux_arm64, arm64_display_width);
+    let arm64_display_height: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::display_height::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::display_height>(builder, linux_arm64, arm64_display_height);
     let arm64_default_gc: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::Arm64Imports::default_gc::table),
         field: |reflect|::field(|imports|::Entry::target)

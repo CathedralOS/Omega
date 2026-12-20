@@ -1,3 +1,4 @@
+use {system}/window/desktop.omg;
 use {system}/input/platforms/windows/input.omg as native;
 use platforms/windows/input.omg as events;
 use input.omg;
@@ -30,6 +31,7 @@ public machine open_client(
                     mutable fresh: |input|::State;
                     window.input = fresh;
                     window.win32_dispatched = false;
+                    window.display_size = |desktop|::Desktop::primary_display();
                     window.backend = 3;
                     true
                 }
@@ -97,6 +99,8 @@ public Win32WindowHost satisfies |api|::WindowHost {
                 };
                 window.handle = 0;
                 window.win32_dispatched = false;
+                window.display_size.width = 0;
+                window.display_size.height = 0;
                 window.backend = 0;
             },
             false -> {}

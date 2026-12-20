@@ -276,6 +276,10 @@ machine record_global(
     words: @[u32; 1024]
 ) {
     transition {
+        // wl_output (Wayland defines no primary output)
+        words[1] == 0x200000 && words[3] == 10 && words[4] == 0x6F5F6C77 && words[5] == 0x75707475 && (words[6] & 65535) == 0x74 && words[7] > 0 && window.output_global == 0 -> {
+            window.output_global = words[2];
+        },
         // wl_seat (one seat for this connection)
         words[1] == 0x1C0000 && words[3] == 8 && words[4] == 0x735F6C77 && words[5] == 0x746165 && words[6] > 0 && window.seat == 0 -> {
             window.seat = words[2];
@@ -344,11 +348,50 @@ machine configure(
     Transport::send(window.descriptor, @packet, 156, 16384) == 156
 }
 
-// Allocate seat 13 after the pool and buffers 10..12, never leaving an ID gap.
-// WSL and other compositors may advertise wl_seat only after the first frame.
-machine bind_seat(
-    window: @|api|::Window
+// Allocate optional protocol objects consecutively after the two buffers.
+// Seats and outputs can appear in either order, including after the first commit.
+machine new_object(
+    window: @mutable |api|::Window
+) -> u32 {
+    let identity: u32 = window.next_object;
+    transition identity >= 13 && identity < 0xFF000000 {
+        true -> {
+            window.next_object = identity + 1;
+            identity
+        },
+        false -> 0
+    }
+}
+
+machine bind_globals(
+    window: @mutable |api|::Window
 ) -> bool {
+    (window.seat == 0 || window.seat_id != 0 || bind_seat(window)) && (window.output_global == 0 || window.output_id != 0 || bind_output(window))
+}
+
+machine bind_output(
+    window: @mutable |api|::Window
+) -> bool {
+    mutable packet: [u32; 64];
+    let identity: u32 = new_object(window);
+    window.output_id = identity;
+    packet[0] = 2;
+    packet[1] = 0x240000;
+    packet[2] = window.output_global;
+    packet[3] = 10;
+    packet[4] = 0x6F5F6C77;
+    packet[5] = 0x75707475;
+    packet[6] = 0x74;
+    packet[7] = 1;
+    packet[8] = identity;
+    identity != 0 && Transport::send(window.descriptor, @packet, 36, 16384) == 36
+}
+
+machine bind_seat(
+    window: @mutable |api|::Window
+) -> bool {
+    let identity: u32 = new_object(window);
+    window.seat_id = identity;
     mutable packet: [u32; 64];
     packet[0] = 2;
     packet[1] = 0x200000;
@@ -357,8 +400,8 @@ machine bind_seat(
     packet[4] = 0x735F6C77;
     packet[5] = 0x746165;
     packet[6] = 1;
-    packet[7] = 13;
-    Transport::send(window.descriptor, @packet, 32, 16384) == 32
+    packet[7] = identity;
+    identity != 0 && Transport::send(window.descriptor, @packet, 32, 16384) == 32
 }
 
 machine reply(
@@ -406,16 +449,28 @@ machine handle(
     words: @[u32; 1024]
 ) {
     transition {
-        words[0] == 2 && window.seat == 0 && (words[1] & 65535) == 0 -> {
+        words[0] == 2 && (words[1] & 65535) == 0 -> {
             record_global(window, words);
-            transition window.pool >= 0 && window.seat != 0 && !bind_seat(window) {
+            transition window.pool >= 0 && !bind_globals(window) {
                 true -> {
                     event.kind = |api|::DISCONNECTED;
                 },
                 false -> {}
             }
         },
-        words[0] == 13 && words[1] == 0xC0000 -> {
+        // A removed output is no longer usable even if a mode event was queued.
+        words[0] == 2 && words[1] == 0xC0001 && words[2] == window.output_global -> {
+            window.display_size.width = 0;
+            window.display_size.height = 0;
+            window.output_global = 0;
+            window.output_id = 0;
+        },
+        // wl_output.mode with WL_OUTPUT_MODE_CURRENT and positive pixel dimensions.
+        window.output_id != 0 && words[0] == window.output_id && words[1] == 0x180001 && (words[2] & 1) != 0 && words[3] > 0 && words[3] <= 2147483647 && words[4] > 0 && words[4] <= 2147483647 -> {
+            window.display_size.width = words[3] as u64;
+            window.display_size.height = words[4] as u64;
+        },
+        window.seat_id != 0 && words[0] == window.seat_id && words[1] == 0xC0000 -> {
             capabilities(window, event, words[2]);
         },
         window.pointer_id != 0 && words[0] == window.pointer_id -> {
@@ -601,6 +656,8 @@ public machine wayland_close(
             |linux_input|::finish(window);
             close_keymap(window);
             _ = Transport::close(window.descriptor);
+            window.display_size.width = 0;
+            window.display_size.height = 0;
             window.backend = 0;
             transition window.pool >= 0 {
                 true -> {
@@ -626,6 +683,10 @@ public machine wayland_open(
             transition descriptor >= 0 {
                 true -> {
                     window.keymap_fd = -1;
+                    window.next_object = 13;
+                    window.seat_id = 0;
+                    window.output_id = 0;
+                    window.output_global = 0;
                     window.seat = 0;
                     window.pointer_inside = false;
                     window.pointer_id = 0;
@@ -651,7 +712,7 @@ public machine wayland_open(
                             @mutable event,
                             true,
                             128
-                        ) && window.configured && allocate(window) && (window.seat == 0 || bind_seat(window)) {
+                        ) && window.configured && allocate(window) && bind_globals(window) {
                         true -> true,
                         false -> {
                             wayland_close(window);
@@ -748,27 +809,21 @@ machine capabilities(
     // If the seat is keyboard-only the keyboard must get the next ID.
     let pointer: bool = window.pointer_id == 0 && (available & 1) != 0;
     let keys: bool = window.keyboard_id == 0 && (available & 2) != 0;
-    window.pointer_id = match pointer {
-        true ->
-            match window.keyboard_id == 0 {
-                true -> 14,
-                false -> 15
-            },
+    let pointer_id: u32 = match pointer {
+        true -> new_object(window),
         false -> window.pointer_id
     };
-    window.keyboard_id = match keys {
-        true ->
-            match window.pointer_id == 0 {
-                true -> 14,
-                false -> 15
-            },
+    window.pointer_id = pointer_id;
+    let keyboard_id: u32 = match keys {
+        true -> new_object(window),
         false -> window.keyboard_id
     };
+    window.keyboard_id = keyboard_id;
     transition {
-        pointer && !reply(window.descriptor, 13, 0, window.pointer_id) -> {
+        pointer && (window.pointer_id == 0 || !reply(window.descriptor, window.seat_id, 0, window.pointer_id)) -> {
             event.kind = |api|::DISCONNECTED;
         },
-        keys && !reply(window.descriptor, 13, 1, window.keyboard_id) -> {
+        keys && (window.keyboard_id == 0 || !reply(window.descriptor, window.seat_id, 1, window.keyboard_id)) -> {
             event.kind = |api|::DISCONNECTED;
         },
         _ -> {}

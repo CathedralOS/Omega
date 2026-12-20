@@ -1,3 +1,4 @@
+use {system}/window/desktop.omg;
 use input.omg;
 use {system}/input/platforms/darwin/input.omg as native;
 use platforms/darwin/input.omg as events;
@@ -28,6 +29,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
                         window.text_index = 0;
                         window.text_length = 0;
                         |native|::configure(@mutable window.selectors, window.handle);
+                        window.display_size = |desktop|::Desktop::primary_display();
                         window.backend = 4;
                         true
                     }
@@ -81,6 +83,8 @@ public AppKitWindowHost satisfies |api|::WindowHost {
                 mutable empty: |cocoa|::Window;
                 window.mac = empty;
                 |cocoa|::macos_window_destroy(previous);
+                window.display_size.width = 0;
+                window.display_size.height = 0;
                 window.backend = 0;
             },
             false -> {}

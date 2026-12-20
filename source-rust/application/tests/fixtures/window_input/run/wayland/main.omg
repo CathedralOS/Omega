@@ -90,7 +90,7 @@ machine receive_layout(
     _ = |api|::WindowHost::poll(window, @mutable event);
     transition {
         event.kind == |api|::DISCONNECTED -> false,
-        window.key_state != 0 -> true,
+        window.key_state != 0 && window.display_size.width > 0 && window.display_size.height > 0 -> true,
         remaining == 0 -> false,
         _ -> {
             _ = blocks? Pause::sleep_test(20000);

@@ -23,9 +23,11 @@ public machine main()
             let busy: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
             mutable event: |api|::Event;
             _ = |api|::WindowHost::poll(@mutable window, @mutable event);
-            let correct: bool = event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
+            let reported: bool = (window.display_size.width > 0 && window.display_size.height > 0) || (window.backend == 1 && window.display_size.width == 0
+                && window.display_size.height == 0);
+            let correct: bool = reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
-            transition correct && window.backend == 0 {
+            transition correct && window.backend == 0 && window.display_size.width == 0 && window.display_size.height == 0 {
                 true -> {},
                 false -> {
                     crash Trap;

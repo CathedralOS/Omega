@@ -119,6 +119,17 @@ machine setup(
                     _ = |imports|::Calls::select_input(display, window.handle, 2261071, symbols);
                     _ = |imports|::Calls::map_window(display, window.handle, symbols);
                     _ = |imports|::Calls::flush(display, symbols);
+                    let screen_width: i32 = |imports|::Calls::display_width(display, screen, symbols);
+                    let screen_height: i32 = |imports|::Calls::display_height(display, screen, symbols);
+                    let known: bool = screen_width > 0 && screen_height > 0;
+                    window.display_size.width = match known {
+                        true -> screen_width as u64,
+                        false -> 0
+                    };
+                    window.display_size.height = match known {
+                        true -> screen_height as u64,
+                        false -> 0
+                    };
                     window.width = width;
                     window.height = height;
                     |events|::begin(window);
@@ -182,6 +193,8 @@ machine x_close(
             window.cache = |imports|::Cache::Empty;
             |imports|::unload(window.library);
             |events|::finish(window);
+            window.display_size.width = 0;
+            window.display_size.height = 0;
             window.backend = 0;
         },
         _ -> {}
