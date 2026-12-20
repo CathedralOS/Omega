@@ -1,0 +1,106 @@
+// A disabled engine has no observation. An optional engine may be
+// unavailable before startup, but a started test must always finish.
+use engine_plan.omg;
+use stream_expectations.omg as expectations;
+use comparison_diagnostic.omg as diagnostic;
+use {build_evaluation_host_results}/group_streams.omg as streams;
+use {build_registered_tests_observations}/result_assessment.omg as assess;
+use {omega_interpreter}/engine.omg;
+use {backend_target}/target_profile.omg as targets;
+
+public data Psi [copy] {
+    case Disabled;
+    case Ran(capture: |engine|::CapturedExecution);
+}
+
+public data Native [copy] {
+    case Disabled;
+    case Unavailable;
+    case Unsupported;
+    case EmissionFailed;
+    case StageFailed;
+    case SpawnFailed;
+    case Incomplete;
+    case Observed(status: |assess|::ProcessExitObservation, stdout_length: u64, stderr_length: u64);
+}
+
+public machine judge(
+    expected: @|streams|::Expectations,
+    registration: u64,
+    plan: |engine_plan|::Plan,
+    compare: bool,
+    host: u8,
+    psi: Psi,
+    native: Native,
+    psi_stdout: @[u8],
+    psi_stderr: @[u8],
+    native_stdout: @[u8],
+    native_stderr: @[u8]
+) -> |diagnostic|::Failure {
+    transition {
+        plan.psi != (psi in Psi::Ran) || (compare && !plan.psi) -> |diagnostic|::Failure::PsiFailed,
+        (compare || plan.native_required) && !plan.native -> |diagnostic|::Failure::NativeUnavailable,
+        _ -> {
+            let psi_result: |diagnostic|::Failure = match psi {
+                Psi::Disabled -> |diagnostic|::Failure::None,
+                Psi::Ran { capture } -> |expectations|::psi(expected, registration, capture, psi_stdout, psi_stderr)
+            };
+            match native {
+                Native::Disabled ->
+                    match plan.native_disabled && !plan.native && plan.psi {
+                        true -> psi_result,
+                        false -> |diagnostic|::Failure::NativeUnavailable
+                    },
+                Native::Unavailable -> optional(plan, compare, psi_result, |diagnostic|::Failure::NativeUnavailable),
+                Native::Unsupported -> optional(plan, compare, psi_result, |diagnostic|::Failure::NativeUnsupported),
+                Native::SpawnFailed -> optional(plan, compare, psi_result, |diagnostic|::Failure::NativeSpawnFailed),
+                Native::EmissionFailed -> |diagnostic|::Failure::NativeEmissionFailed,
+                Native::StageFailed -> |diagnostic|::Failure::NativeStageFailed,
+                Native::Incomplete -> |diagnostic|::Failure::NativeIncomplete,
+                Native::Observed { status, stdout_length, stderr_length } -> {
+                    let exits: bool = match psi {
+                        Psi::Disabled -> false,
+                        Psi::Ran { capture } -> capture.can_exit
+                    };
+                    let term: |assess|::NativeTermination = |assess|::NativeTermination { target_profile: host, status: status, can_exit: exits };
+                    transition {
+                        !plan.native -> |diagnostic|::Failure::NativeUnavailable,
+                        compare ->
+                            match psi {
+                                Psi::Disabled -> |diagnostic|::Failure::PsiFailed,
+                                Psi::Ran { capture } ->
+                                    |expectations|::compare(
+                                        expected,
+                                        registration,
+                                        capture,
+                                        psi_stdout,
+                                        psi_stderr,
+                                        term,
+                                        stdout_length,
+                                        stderr_length,
+                                        native_stdout,
+                                        native_stderr,
+                                        host,
+                                        host != |targets|::PROFILE_WINDOWS_X64 && host != |targets|::PROFILE_WINDOWS_ARM64
+                                    )
+                            },
+                        !(psi_result in |diagnostic|::Failure::None) -> psi_result,
+                        _ -> |expectations|::native(expected, registration, term, stdout_length, stderr_length, native_stdout, native_stderr)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine optional(
+    plan: |engine_plan|::Plan,
+    compare: bool,
+    psi_result: |diagnostic|::Failure,
+    unavailable: |diagnostic|::Failure
+) -> |diagnostic|::Failure {
+    match plan.psi && !compare && !plan.native_required {
+        true -> psi_result,
+        false -> unavailable
+    }
+}

@@ -8,7 +8,7 @@ use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/dependency_ceilings.omg as ceilings;
 use {application_test_groups}/entries.omg as test_entries;
 use {application_test_groups}/comparison_diagnostic.omg;
-use project_build/compare_tests.omg as test_compare;
+use project_build/build_tests.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {build_entry}/product/group_imports.omg;
 use {build_entry}/product/product_imports.omg as deferred;
@@ -5026,6 +5026,31 @@ machine test_group_failure(
     TestGroupOutcome::Failed
 }
 
+machine report_registered_tests(
+    command: SourceCommand,
+    display_path: @[u8],
+    groups: @|registrations|::Executed,
+    product: @|frontend|::Stage06Workspace,
+    target: u8,
+    outcome: |test_entries|::GroupRunResult
+) -> TestGroupOutcome
+    reaches |process|::StandardError {
+    transition outcome {
+        |test_entries|::GroupRunResult::AdmissionRefused { .. } -> {
+            source_error(command, "", display_path, "", ": ", "registered test group admission refused");
+            TestGroupOutcome::Failed
+        },
+        |test_entries|::GroupRunResult::DiscoveryFailed -> {
+            source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
+            TestGroupOutcome::Failed
+        },
+        |test_entries|::GroupRunResult::Incomplete { group, reason } ->
+            test_group_failure(command, display_path, groups, group, target, "", |preflight|::message(reason)),
+        |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure } ->
+            finish_registered_tests(command, display_path, groups, product, target, admitted_groups, totals, last_failure)
+    }
+}
+
 machine finish_registered_tests(
     command: SourceCommand,
     path: @[u8],
@@ -5116,29 +5141,7 @@ public machine run_registered_test_groups(
                 work_budget,
                 execution
             );
-            transition result_run {
-                |test_entries|::GroupRunResult::AdmissionRefused { .. } -> {
-                    source_error(command, "", display_path, "", ": ", "registered test group admission refused");
-                    TestGroupOutcome::Failed
-                },
-                |test_entries|::GroupRunResult::DiscoveryFailed -> {
-                    source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
-                    TestGroupOutcome::Failed
-                },
-                |test_entries|::GroupRunResult::Incomplete { group, reason } ->
-                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, "", |preflight|::message(reason)),
-                |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure } ->
-                    finish_registered_tests(
-                        command,
-                        display_path,
-                        @execution.dependencies.groups,
-                        @product.checked,
-                        target,
-                        admitted_groups,
-                        totals,
-                        last_failure
-                    )
-            }
+            report_registered_tests(command, display_path, @execution.dependencies.groups, @product.checked, target, result_run)
         }
     }
 }
@@ -5222,9 +5225,10 @@ machine execute_page_groups_from_slabs(
     }
 }
 
-// Compile, execute, and compare registered Build test groups across both the
-// Psi interpreter and the native host executable (`omega build --compare-tests`).
-machine compare_registered_test_groups(
+// The Build command always has an emission workspace. The requested mode
+// determines whether agreement is mandatory for each selected test.
+machine build_registered_test_groups(
+    compare: bool,
     command: SourceCommand,
     display_path: @[u8],
     outcome: BuildInputResult,
@@ -5265,7 +5269,8 @@ machine compare_registered_test_groups(
         ) {
         TestStart::Complete { result } -> result,
         TestStart::Ready -> {
-            let compared: |test_compare|::CompareGroupResult = blocks? compare_page_groups_from_slabs(
+            let suite: |test_entries|::GroupRunResult = blocks? build_page_groups_from_slabs(
+                compare,
                 @selected[..],
                 @inputs.pool[..],
                 @inputs.files[0],
@@ -5283,34 +5288,13 @@ machine compare_registered_test_groups(
                 work_budget,
                 execution
             );
-            transition compared {
-                |test_compare|::CompareGroupResult::AdmissionRefused { .. } -> {
-                    source_error(command, "", display_path, "", ": ", "registered test group admission refused");
-                    TestGroupOutcome::Failed
-                },
-                |test_compare|::CompareGroupResult::DiscoveryFailed -> {
-                    source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
-                    TestGroupOutcome::Failed
-                },
-                |test_compare|::CompareGroupResult::Incomplete { group, reason } ->
-                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, "", |preflight|::message(reason)),
-                |test_compare|::CompareGroupResult::Completed { admitted_groups, totals, last_failure } ->
-                    finish_registered_tests(
-                        command,
-                        display_path,
-                        @execution.dependencies.groups,
-                        @product.checked,
-                        target,
-                        admitted_groups,
-                        totals,
-                        last_failure
-                    )
-            }
+            report_registered_tests(command, display_path, @execution.dependencies.groups, @product.checked, target, suite)
         }
     }
 }
 
-machine compare_page_groups_from_slabs(
+machine build_page_groups_from_slabs(
+    compare: bool,
     selected: @[bool],
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -5327,16 +5311,17 @@ machine compare_page_groups_from_slabs(
     emission: @mutable |executable|::Workspace,
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace
-) -> |test_compare|::CompareGroupResult
+) -> |test_entries|::GroupRunResult
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
     transition typed_pages.length == 0 {
-        true -> |test_compare|::CompareGroupResult::DiscoveryFailed,
+        true -> |test_entries|::GroupRunResult::DiscoveryFailed,
         false ->
-            blocks? |test_compare|::compare_page_groups(
+            blocks? |build_tests|::run_page_groups(
+                compare,
                 @execution.dependencies,
                 selected,
                 build_pool,
@@ -5485,46 +5470,25 @@ public machine plan_target(
                 },
                 request.tests || request.compare_tests -> {
                     let budget: u64 = |test_schedule|::resolve_test_work_budget(request.has_psi_work_budget, request.psi_work_budget);
-                    let test_outcome: TestGroupOutcome = match request.compare_tests {
-                        true ->
-                            blocks? compare_registered_test_groups(
-                                SourceCommand::Build { verbose: request.verbose },
-                                display_path,
-                                outcome,
-                                @project.build_inputs,
-                                @project.workspace,
-                                @mutable project.execution,
-                                @mutable project.emission,
-                                directory,
-                                inventory,
-                                prefix,
-                                directory.target,
-                                budget,
-                                project.child.library_count != 0,
-                                @mutable project.child.query.inputs,
-                                @mutable slabs.query,
-                                @mutable project.bound
-                            ),
-                        false ->
-                            blocks? run_registered_test_groups(
-                                SourceCommand::Build { verbose: request.verbose },
-                                display_path,
-                                outcome,
-                                @project.build_inputs,
-                                @project.workspace,
-                                @mutable project.execution,
-                                @mutable project.emission.publication,
-                                @mutable project.emission.artifact[..],
-                                inventory,
-                                prefix,
-                                directory.target,
-                                budget,
-                                project.child.library_count != 0,
-                                @mutable project.child.query.inputs,
-                                @mutable slabs.query,
-                                @mutable project.bound
-                            )
-                    };
+                    let test_outcome: TestGroupOutcome = blocks? build_registered_test_groups(
+                        request.compare_tests,
+                        SourceCommand::Build { verbose: request.verbose },
+                        display_path,
+                        outcome,
+                        @project.build_inputs,
+                        @project.workspace,
+                        @mutable project.execution,
+                        @mutable project.emission,
+                        directory,
+                        inventory,
+                        prefix,
+                        directory.target,
+                        budget,
+                        project.child.library_count != 0,
+                        @mutable project.child.query.inputs,
+                        @mutable slabs.query,
+                        @mutable project.bound
+                    );
                     transition test_outcome {
                         TestGroupOutcome::Failed -> false,
                         _ -> {

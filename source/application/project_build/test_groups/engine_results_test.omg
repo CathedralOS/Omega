@@ -1,0 +1,111 @@
+use engine_results.omg as results;
+use comparison_diagnostic.omg as diagnostic;
+use engine_plan.omg;
+use {omega_interpreter}/engine.omg;
+use {build_registered_tests_observations}/result_assessment.omg as assess;
+use {backend_target}/target_profile.omg as targets;
+use {build_evaluation_host_results}/group_streams.omg as streams;
+
+public trait EngineResultTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine returned(
+) -> |results|::Psi {
+    |results|::Psi::Ran {
+        capture: |engine|::CapturedExecution { event: |engine|::RunEvent::CompleteUnit, stdout_length: 2, .. }
+    }
+}
+
+machine observed(
+    code: i32
+) -> |results|::Native {
+    |results|::Native::Observed {
+        status: |assess|::ProcessExitObservation { kind: |assess|::EXIT_OBS_EXITED, code_or_signal: code },
+        stdout_length: 2,
+        stderr_length: 0
+    }
+}
+
+machine outcome(
+    plan: |engine_plan|::Plan,
+    compare: bool,
+    psi: |results|::Psi,
+    native: |results|::Native
+) -> |diagnostic|::Failure {
+    mutable expected: |streams|::Expectations;
+    |streams|::clear(@mutable expected);
+    |results|::judge(@expected, 0, plan, compare, |targets|::PROFILE_LINUX_X64, psi, native, "42", "", "99", "")
+}
+
+public machine only_comparison_requires_equal_observations()
+    satisfies EngineResultTests::run
+    crashes? Trap {
+    let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
+    check(outcome(plan, false, returned(), observed(0i32)) in |diagnostic|::Failure::None);
+    check(outcome(plan, true, returned(), observed(0i32)) in |diagnostic|::Failure::StdoutDiffers);
+    check(outcome(plan, true, returned(), |results|::Native::SpawnFailed) in |diagnostic|::Failure::NativeSpawnFailed);
+}
+
+public machine optional_does_not_hide_a_started_failure()
+    satisfies EngineResultTests::run
+    crashes? Trap {
+    let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
+    check(outcome(plan, false, returned(), |results|::Native::SpawnFailed) in |diagnostic|::Failure::None);
+    check(outcome(plan, false, returned(), |results|::Native::Incomplete) in |diagnostic|::Failure::NativeIncomplete);
+    check(outcome(plan, false, returned(), |results|::Native::EmissionFailed) in |diagnostic|::Failure::NativeEmissionFailed);
+    check(outcome(plan, false, returned(), observed(1i32)) in |diagnostic|::Failure::NativeFailed);
+    let bad: |results|::Psi = |results|::Psi::Ran {
+        capture: |engine|::CapturedExecution { event: |engine|::RunEvent::Crashed { cause: 1u8 }, .. }
+    };
+    check(outcome(plan, false, bad, observed(0i32)) in |diagnostic|::Failure::PsiCrashed);
+}
+
+public machine native_only_checks_authored_bytes()
+    satisfies EngineResultTests::run
+    crashes? Trap {
+    let plan: |engine_plan|::Plan = |engine_plan|::Plan { native: true, .. };
+    check(outcome(plan, false, |results|::Psi::Disabled, observed(0i32)) in |diagnostic|::Failure::None);
+    check(outcome(plan, false, |results|::Psi::Disabled, |results|::Native::SpawnFailed) in |diagnostic|::Failure::NativeSpawnFailed);
+    mutable expected: |streams|::Expectations;
+    |streams|::clear(@mutable expected);
+    check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, "42"));
+    let mismatch: |diagnostic|::Failure = |results|::judge(
+        @expected,
+        0,
+        plan,
+        false,
+        |targets|::PROFILE_LINUX_X64,
+        |results|::Psi::Disabled,
+        observed(0i32),
+        "",
+        "",
+        "99",
+        ""
+    );
+    check(mismatch in |diagnostic|::Failure::NativeExpectations);
+}
+
+public machine required_and_disabled_engines_stay_distinct()
+    satisfies EngineResultTests::run
+    crashes? Trap {
+    let must: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, native_required: true, .. };
+    check(outcome(must, false, returned(), |results|::Native::SpawnFailed) in |diagnostic|::Failure::NativeSpawnFailed);
+    check(outcome(must, false, returned(), |results|::Native::Unsupported) in |diagnostic|::Failure::NativeUnsupported);
+    let psi: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native_disabled: true, .. };
+    check(outcome(psi, false, returned(), |results|::Native::Disabled) in |diagnostic|::Failure::None);
+    check(outcome(psi, false, returned(), observed(0i32)) in |diagnostic|::Failure::NativeUnavailable);
+}

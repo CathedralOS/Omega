@@ -121,3 +121,26 @@ machine psi_failure_reason(
         _ -> |diagnostic|::Failure::PsiFailed
     }
 }
+
+public machine native(
+    expected: @|streams|::Expectations,
+    registration: u64,
+    term: |assess|::NativeTermination,
+    out_len: u64,
+    err_len: u64,
+    stdout: @[u8],
+    stderr: @[u8]
+) -> |diagnostic|::Failure {
+    let status: u8 = |assess|::native_expect_return(term);
+    transition {
+        out_len > stdout.length || err_len > stderr.length || status == |assess|::ENGINE_INCOMPLETE -> |diagnostic|::Failure::NativeIncomplete,
+        status != |assess|::ENGINE_OK -> |diagnostic|::Failure::NativeFailed,
+        _ -> {
+            let wrong: |diagnostic|::Mismatch = mismatch(expected, registration, @stdout[..out_len], @stderr[..err_len]);
+            match wrong.stdout || wrong.stderr {
+                true -> |diagnostic|::Failure::NativeExpectations { wrong: wrong },
+                false -> |diagnostic|::Failure::None
+            }
+        }
+    }
+}

@@ -1,220 +1,51 @@
-use {build_evaluation_host_results}/group_streams.omg as streams;
-use {application_test_groups}/stream_expectations.omg;
-use {application_test_groups}/preflight.omg;
-use {application_test_groups}/counts.omg;
-// Compile, execute, and compare registered Build test entries across the Psi
-// interpreter and the native host executable (`omega build --compare-tests`).
-// Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/{native.rs, observation.rs, result.rs}`.
-
+// Both Build modes share discovery and publication. Ordinary builds run
+// each scheduled engine. Explicit comparison requires both observations.
+// The interpreter-only run command lives in test_groups/entries.omg.
+use project_build/build_directory.omg as output;
+use project_build/host_target.omg as hosted;
+use project_build/native_test.omg;
 use {application_source_to_native}/application_image.omg as executable;
+use {application_test_groups}/comparison_diagnostic.omg as diagnostic;
+use {application_test_groups}/counts.omg;
+use {application_test_groups}/engine_plan.omg;
+use {application_test_groups}/engine_results.omg as results;
 use {application_test_groups}/entries.omg as test_entries;
+use {application_test_groups}/native_admission.omg;
+use {application_test_groups}/preflight.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/host/installed_requests.omg as installed;
-use {build_registered_tests_observations}/result_assessment.omg as assess;
+use {build_evaluation_host_results}/group_streams.omg as streams;
+use {build_planning}/observations.omg as limits;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/memory/storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {omega_interpreter}/engine.omg;
-use {omega_interpreter}/memory/storage.omg;
-use {product_publication}/components_wasm.omg as names;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {system}/time/time_host.omg;
-use {system}/console_process/console_process.omg as cp;
 use {system}/console/stderr.omg as err;
+use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {application_test_groups}/comparison_diagnostic.omg as diagnostic;
-use project_build/build_directory.omg as output;
-use project_build/host_target.omg as hosted;
-use project_build/native_capture.omg;
-use {build_planning}/observations.omg as limits;
-use read_file.omg as input;
 
-const INITIAL_TEST_IMAGE_BYTES: u64 = 65536u64;
-
-public data CompareGroupResult [copy] {
-    case AdmissionRefused(status: u8);
-    case DiscoveryFailed;
-    case Incomplete(group: u64, reason: |preflight|::Reason);
-    case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |diagnostic|::Failure);
-}
-
-data NativeRunResult [copy] {
-    case Unavailable;
-    case EmissionFailed;
-    case StageFailed;
-    case SpawnFailed;
-    case Incomplete;
-    case Observed(status: |assess|::ProcessExitObservation, stdout_length: u64, stderr_length: u64);
-}
-
-data CompareStep [copy] {
+data GroupStep [copy] {
     group: |counts|::Group;
     last_failure: |diagnostic|::Failure;
 }
 
-machine u32_to_i32(
-    value: u32
-) -> i32 {
-    match value <= 2147483647u32 {
-        true -> value as i32,
-        false -> {
-            let distance: u32 = 4294967295u32 - value;
-            0i32 - (distance as i32) - 1i32
-        }
-    }
-}
-
-machine native_observation(
-    captured: |native_capture|::Result
-) -> NativeRunResult {
-    match captured {
-        |native_capture|::Result::SpawnFailed -> NativeRunResult::SpawnFailed,
-        |native_capture|::Result::Incomplete -> NativeRunResult::Incomplete,
-        |native_capture|::Result::Observed { status, stdout_length, stderr_length } -> {
-            let exit_obs: |assess|::ProcessExitObservation = match status {
-                |cp|::ExitStatus::Exited { code } -> |assess|::ProcessExitObservation {
-                        kind: |assess|::EXIT_OBS_EXITED,
-                        code_or_signal: u32_to_i32(code)
-                    },
-                |cp|::ExitStatus::Signaled { signal } ->
-                    |assess|::ProcessExitObservation {
-                        kind: |assess|::EXIT_OBS_SIGNALED,
-                        code_or_signal: u32_to_i32(signal)
-                    },
-                |cp|::ExitStatus::Unknown -> |assess|::ProcessExitObservation { kind: |assess|::EXIT_OBS_TERMINATED, code_or_signal: 0i32 }
-            };
-            NativeRunResult::Observed {
-                status: exit_obs,
-                stdout_length: stdout_length,
-                stderr_length: stderr_length
-            }
-        }
-    }
-}
-
-machine next_test_image_size(
-    outcome: |executable|::Outcome,
-    current_size: u64
-) -> u64 {
-    transition (outcome in |executable|::Outcome::ImageBufferTooSmall) && current_size > 0 && current_size <= 9223372036854775807u64 {
-        true -> current_size * 2,
-        false -> 0
-    }
-}
-
-machine emit_and_execute_native(
-    directory: @|output|::Directory,
-    target: u8,
-    artifact_length: u64,
-    entry_machine_id: u64,
-    fingerprint: [u8; 32],
-    emission: @mutable |executable|::Workspace,
-    image_size: u64,
-    native_stdout: @mutable [u8],
-    native_stderr: @mutable [u8]
-) -> NativeRunResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    transition |input|::allocate(image_size) {
-        |input|::Allocation::Failed -> NativeRunResult::EmissionFailed,
-        |input|::Allocation::Ready { buffer as owned } -> {
-            mutable buffer: |input|::Buffer = move owned;
-            let emitted: |executable|::Outcome = |executable|::emit_published_image(
-                artifact_length,
-                target,
-                entry_machine_id,
-                fingerprint,
-                emission,
-                |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable buffer.storage)
-            );
-            let retry_size: u64 = next_test_image_size(emitted, image_size);
-            transition retry_size != 0 {
-                true -> {
-                    |input|::release(move buffer);
-                    blocks? emit_and_execute_native(
-                        directory,
-                        target,
-                        artifact_length,
-                        entry_machine_id,
-                        fingerprint,
-                        emission,
-                        retry_size,
-                        native_stdout,
-                        native_stderr
-                    )
-                },
-                false -> {
-                    let result: NativeRunResult = match emitted {
-                        |executable|::Outcome::Ready { length, wit_length as _ } -> {
-                            let bytes: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-                            match length > 0 && length <= bytes.length {
-                                false -> NativeRunResult::EmissionFailed,
-                                true -> blocks? stage_and_run_native(directory, target, @bytes[..length], native_stdout, native_stderr)
-                            }
-                        },
-                        _ -> NativeRunResult::EmissionFailed
-                    };
-                    |input|::release(move buffer);
-                    result
-                }
-            }
-        }
-    }
-}
-
-machine stage_and_run_native(
-    directory: @|output|::Directory,
-    target: u8,
-    image: @[u8],
-    native_stdout: @mutable [u8],
-    native_stderr: @mutable [u8]
-) -> NativeRunResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    terminates? {
-    mutable staged_storage: [u8; 16896];
-    let staged: |names|::WriteNameResult = blocks? |output|::stage_test_executable(directory, target, image, @mutable staged_storage[..]);
-    transition staged.ok && staged.len > 0 && staged.len <= staged_storage.length {
-        false -> NativeRunResult::StageFailed,
-        true -> {
-            let executable_path: @[u8] = @staged_storage[..staged.len];
-            let dir_len: u64 = match directory.destination {
-                |output|::Destination::Native { file as _, directory_end, marker_end as _ } ->
-                    match directory_end <= directory.storage.length {
-                        true -> directory_end,
-                        false -> 0u64
-                    },
-                _ -> 0u64
-            };
-            let captured: |native_capture|::Result = blocks? |native_capture|::run(executable_path, @directory.storage[..dir_len], native_stdout, native_stderr);
-            let outcome: NativeRunResult = native_observation(captured);
-            blocks? |output|::remove_test_executable(executable_path);
-            outcome
-        }
-    }
-}
-
-// Admit all executed registrations on a checked single-page Product, discover
-// every concrete direct test satisfying each enabled group requirement, run
-// each test on both the Psi interpreter and the native host executable, and
-// verify that termination, stdout, stderr, and outputs agree.
-public machine compare_page_groups(
+public machine run_page_groups(
+    compare: bool,
     session: @|installed|::Session,
     selected: @[bool],
     build_pool: @[u8],
@@ -236,7 +67,7 @@ public machine compare_page_groups(
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm_state: @mutable |storage|::InterpreterState
-) -> CompareGroupResult
+) -> |test_entries|::GroupRunResult
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -244,10 +75,14 @@ public machine compare_page_groups(
     crashes? Abort {
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
     mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
+    let route: |preflight|::Route = match compare {
+        true -> |preflight|::Route::Compare,
+        false -> |preflight|::Route::Available { host: |hosted|::HostTarget::profile() }
+    };
     transition |test_entries|::admit_and_discover(
             selected,
             target,
-            |preflight|::Route::Compare,
+            route,
             session,
             build_pool,
             build,
@@ -262,16 +97,17 @@ public machine compare_page_groups(
             @mutable rows[..],
             @mutable discovered[..]
         ) {
-        |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> CompareGroupResult::AdmissionRefused { status: status },
-        |test_entries|::DiscoveryOutcome::DiscoveryFailed -> CompareGroupResult::DiscoveryFailed,
-        |test_entries|::DiscoveryOutcome::Incomplete { group, reason } -> CompareGroupResult::Incomplete { group: group, reason: reason },
+        |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> |test_entries|::GroupRunResult::AdmissionRefused { status: status },
+        |test_entries|::DiscoveryOutcome::DiscoveryFailed -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        |test_entries|::DiscoveryOutcome::Incomplete { group, reason } -> |test_entries|::GroupRunResult::Incomplete { group: group, reason: reason },
         |test_entries|::DiscoveryOutcome::Ready { admitted_count } -> {
             let start: u64 = file.source.start;
             let len: u64 = file.source.len;
             transition admitted_count > rows.length || admitted_count > selected.length || start > product_pool.length || len > product_pool.length - start {
-                true -> CompareGroupResult::DiscoveryFailed,
+                true -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 false ->
-                    blocks? allocate_and_compare_groups(
+                    blocks? allocate_and_run(
+                        compare,
                         session,
                         selected,
                         @rows[..admitted_count],
@@ -303,7 +139,8 @@ data StreamBuffers {
     native_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
 }
 
-machine allocate_and_compare_groups(
+machine allocate_and_run(
+    compare: bool,
     session: @|installed|::Session,
     selected: @[bool],
     rows: @[|policy|::AdmittedTestGroupRow],
@@ -320,7 +157,7 @@ machine allocate_and_compare_groups(
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm_state: @mutable |storage|::InterpreterState
-) -> CompareGroupResult
+) -> |test_entries|::GroupRunResult
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 512
@@ -330,14 +167,15 @@ machine allocate_and_compare_groups(
     let size: u64 = size_of::<StreamBuffers>();
     let capacity: u64 = |vm|::page_round_up_4k(size);
     transition capacity >= size && capacity > 0u64 {
-        false -> CompareGroupResult::DiscoveryFailed,
+        false -> |test_entries|::GroupRunResult::DiscoveryFailed,
         true -> {
             transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> CompareGroupResult::DiscoveryFailed,
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<StreamBuffers in StreamBuffers::Storage, StreamBuffers> in |run|::Run::Live<StreamBuffers in StreamBuffers::Storage, StreamBuffers> = |run|::Run::initialize_zeroed::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move extent);
                     let slots: @mutable [StreamBuffers] = |run|::Run::as_mut_slice::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(@mutable storage);
-                    let comparison: CompareGroupResult = blocks? compare_groups_loop(
+                    let result: |test_entries|::GroupRunResult = blocks? run_groups_loop(
+                        compare,
                         session,
                         selected,
                         rows,
@@ -361,14 +199,15 @@ machine allocate_and_compare_groups(
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move storage);
                     |vm|::VirtualMemoryHost::deallocate(move retired);
-                    comparison
+                    result
                 }
             }
         }
     }
 }
 
-machine compare_groups_loop(
+machine run_groups_loop(
+    compare: bool,
     session: @|installed|::Session,
     selected: @[bool],
     rows: @[|policy|::AdmittedTestGroupRow],
@@ -389,7 +228,7 @@ machine compare_groups_loop(
     group_index: u64,
     totals: |counts|::Totals,
     last_failure: |diagnostic|::Failure
-) -> CompareGroupResult
+) -> |test_entries|::GroupRunResult
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires group_index <= rows.length && rows.length <= totals.unmatched.length
@@ -397,15 +236,16 @@ machine compare_groups_loop(
     crashes? Trap
     crashes? Abort {
     transition {
-        slots.length == 0u64 -> CompareGroupResult::DiscoveryFailed,
-        group_index == rows.length -> CompareGroupResult::Completed {
+        slots.length == 0u64 -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        group_index == rows.length -> |test_entries|::GroupRunResult::Completed {
                 admitted_groups: rows.length,
                 totals: totals,
                 last_failure: last_failure
             },
-        group_index >= session.groups.rows.length || group_index >= selected.length -> CompareGroupResult::DiscoveryFailed,
+        group_index >= session.groups.rows.length || group_index >= selected.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
         !selected[group_index] || session.groups.rows[group_index].disabled ->
-            blocks? compare_groups_loop(
+            blocks? run_groups_loop(
+                compare,
                 session,
                 selected,
                 rows,
@@ -429,11 +269,22 @@ machine compare_groups_loop(
             ),
         // Preflight rejects the whole run before execution. Keep the
         // representability proof local to the exact cast as well.
-        rows[group_index].requirement_symbol_id > 4294967295 -> CompareGroupResult::DiscoveryFailed,
+        rows[group_index].requirement_symbol_id > 4294967295 -> |test_entries|::GroupRunResult::DiscoveryFailed,
         _ -> {
             let requirement: u32 = rows[group_index].requirement_symbol_id as u32;
             let root_count: u64 = product.parsed.roots.count;
-            let step: CompareStep = blocks? compare_group_entries(
+            let plan: |engine_plan|::Plan = match compare {
+                true -> |engine_plan|::Plan {
+                        psi: true,
+                        native: true,
+                        native_required: true,
+                        native_disabled: false
+                    },
+                false -> |engine_plan|::available(@session.groups.rows[group_index], target, |hosted|::HostTarget::profile())
+            };
+            let step: GroupStep = blocks? run_group_entries(
+                compare,
+                plan,
                 @session.groups.streams,
                 group_index,
                 source,
@@ -460,7 +311,8 @@ machine compare_groups_loop(
                 true -> step.last_failure,
                 false -> last_failure
             };
-            blocks? compare_groups_loop(
+            blocks? run_groups_loop(
+                compare,
                 session,
                 selected,
                 rows,
@@ -486,7 +338,9 @@ machine compare_groups_loop(
     }
 }
 
-machine compare_group_entries(
+machine run_group_entries(
+    compare: bool,
+    plan: |engine_plan|::Plan,
     expected: @|streams|::Expectations,
     registration: u64,
     source: @[u8],
@@ -508,16 +362,18 @@ machine compare_group_entries(
     root_count: u64,
     group: |counts|::Group,
     last_failure: |diagnostic|::Failure
-) -> CompareStep
+) -> GroupStep
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
     transition {
-        root_index >= root_count || root_index >= discovered.length -> CompareStep { group: group, last_failure: last_failure },
+        root_index >= root_count || root_index >= discovered.length -> GroupStep { group: group, last_failure: last_failure },
         discovered[root_index].symbol == 0 || discovered[root_index].requirement != requirement ->
-            blocks? compare_group_entries(
+            blocks? run_group_entries(
+                compare,
+                plan,
                 expected,
                 registration,
                 source,
@@ -542,7 +398,9 @@ machine compare_group_entries(
             ),
         _ -> {
             let symbol: u32 = discovered[root_index].symbol;
-            let failure: |diagnostic|::Failure = blocks? compare_single_entry(
+            let failure: |diagnostic|::Failure = blocks? run_single_entry(
+                compare,
+                plan,
                 expected,
                 registration,
                 source,
@@ -569,7 +427,9 @@ machine compare_group_entries(
                 true -> last_failure,
                 false -> failure
             };
-            blocks? compare_group_entries(
+            blocks? run_group_entries(
+                compare,
+                plan,
                 expected,
                 registration,
                 source,
@@ -596,7 +456,9 @@ machine compare_group_entries(
     }
 }
 
-machine compare_single_entry(
+machine run_single_entry(
+    compare: bool,
+    plan: |engine_plan|::Plan,
     expected: @|streams|::Expectations,
     registration: u64,
     source: @[u8],
@@ -636,71 +498,84 @@ machine compare_single_entry(
     transition !published.ok || published.written == 0 || published.written > emission.artifact.length || published.entry_machine_id == 0 {
         true -> |diagnostic|::Failure::PsiFailed,
         false -> {
-            vm_state.cpu_observations = |storage|::CpuFeatureObservations::Absent;
-            let psi_run: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
-                @emission.artifact[..published.written],
-                published.fingerprint,
-                published.entry_machine_id,
-                |targets|::profile_target_name(target),
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                vm_state,
-                psi_stdout,
-                psi_stderr
-            );
-            let host_profile: u8 = |hosted|::HostTarget::profile();
-            let host_is_unix: bool = host_profile != |targets|::PROFILE_WINDOWS_X64 && host_profile != |targets|::PROFILE_WINDOWS_ARM64;
-            let native_run: NativeRunResult = match target == host_profile {
-                false -> NativeRunResult::Unavailable,
-                true ->
-                    blocks? emit_and_execute_native(
-                        directory,
-                        target,
-                        published.written,
-                        published.entry_machine_id,
+            let host: u8 = |hosted|::HostTarget::profile();
+            let psi: |results|::Psi = match plan.psi {
+                false -> |results|::Psi::Disabled,
+                true -> {
+                    vm_state.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+                    let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
+                        @emission.artifact[..published.written],
                         published.fingerprint,
-                        emission,
-                        INITIAL_TEST_IMAGE_BYTES,
-                        native_stdout,
-                        native_stderr
-                    )
-            };
-            match native_run {
-                NativeRunResult::Unavailable -> |diagnostic|::Failure::NativeUnavailable,
-                NativeRunResult::EmissionFailed -> |diagnostic|::Failure::NativeEmissionFailed,
-                NativeRunResult::StageFailed -> |diagnostic|::Failure::NativeStageFailed,
-                NativeRunResult::SpawnFailed -> |diagnostic|::Failure::NativeSpawnFailed,
-                NativeRunResult::Incomplete -> |diagnostic|::Failure::NativeIncomplete,
-                NativeRunResult::Observed { status as native_exit, stdout_length as native_out_len, stderr_length as native_err_len } -> {
-                    let native_term: |assess|::NativeTermination = |assess|::NativeTermination {
-                        target_profile: target,
-                        status: native_exit,
-                        can_exit: psi_run.can_exit
-                    };
-                    let failure: |diagnostic|::Failure = |stream_expectations|::compare(
-                        expected,
-                        registration,
-                        psi_run,
+                        published.entry_machine_id,
+                        |targets|::profile_target_name(target),
+                        work_budget,
+                        identities,
+                        declarations,
+                        metadata,
+                        tables,
+                        vm_state,
                         psi_stdout,
-                        psi_stderr,
-                        native_term,
-                        native_out_len,
-                        native_err_len,
-                        native_stdout,
-                        native_stderr,
-                        host_profile,
-                        host_is_unix
+                        psi_stderr
                     );
-                    match failure in |diagnostic|::Failure::None {
-                        true -> |err|::ErrorConsole::write_line("passed on Psi interpreter, native; native/Psi comparison agrees"),
-                        false -> {}
-                    };
-                    failure
+
+                    |results|::Psi::Ran { capture: capture }
                 }
-            }
+            };
+            let native: |results|::Native = match {
+                plan.native_disabled -> |results|::Native::Disabled,
+                !plan.native || target != host -> |results|::Native::Unavailable,
+                compare -> blocks? |native_test|::run(directory, target, published, emission, native_stdout, native_stderr),
+                _ -> {
+                    let admission: |native_admission|::Result = |native_admission|::inspect(
+                        @emission.artifact[..published.written],
+                        published,
+                        @emission.publication,
+                        identities,
+                        declarations,
+                        metadata,
+                        tables
+                    );
+                    match admission {
+                        |native_admission|::Result::Invalid -> |results|::Native::EmissionFailed,
+                        |native_admission|::Result::Unsupported -> |results|::Native::Unsupported,
+                        |native_admission|::Result::Direct -> blocks? |native_test|::run(directory, target, published, emission, native_stdout, native_stderr)
+                    }
+                }
+            };
+            let failure: |diagnostic|::Failure = |results|::judge(
+                expected,
+                registration,
+                plan,
+                compare,
+                host,
+                psi,
+                native,
+                psi_stdout,
+                psi_stderr,
+                native_stdout,
+                native_stderr
+            );
+            match failure in |diagnostic|::Failure::None {
+                true -> |err|::ErrorConsole::write_line(passed_on(plan, compare, native)),
+                false -> {}
+            };
+            failure
         }
+    }
+}
+
+machine passed_on(
+    plan: |engine_plan|::Plan,
+    compare: bool,
+    native: |results|::Native
+) -> @[u8] {
+    transition {
+        compare -> "passed on Psi interpreter, native; native/Psi comparison agrees",
+        !plan.psi -> "passed on native, Psi interpreter explicitly disabled",
+        native in |results|::Native::Observed -> "passed on Psi interpreter, native",
+        native in |results|::Native::Disabled -> "passed on Psi interpreter, native explicitly disabled",
+        native in |results|::Native::Unsupported -> "passed on Psi interpreter, native unavailable (unsupported test services or termination)",
+        native in |results|::Native::SpawnFailed -> "passed on Psi interpreter, native unavailable (could not start executable)",
+        _ -> "passed on Psi interpreter, native unavailable (cross target)"
     }
 }

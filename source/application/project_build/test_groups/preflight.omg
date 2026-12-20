@@ -1,6 +1,7 @@
 // Check the actual execution path once after discovery, before either
 // runner starts a test. Only selected groups with concrete entries require
 // an engine. An empty group still belongs in the zero-match report.
+use engine_plan.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/group_engines.omg as engines;
 use {build_evaluation_host_test_groups}/test_groups.omg as settings;
@@ -10,6 +11,7 @@ use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as tests;
 public data Route [copy] {
     case Psi;
     case Compare;
+    case Available(host: u8);
 }
 
 public data Reason [copy] {
@@ -18,6 +20,8 @@ public data Reason [copy] {
     case PsiDisabled;
     case NativeDisabled;
     case NativeRequired;
+    case NativeUnavailable;
+    case NoEngine;
 }
 
 public data Result [copy] {
@@ -34,7 +38,9 @@ public machine message(
         Reason::PrivateFilesystem -> "registered test group requires an unsupported private filesystem",
         Reason::PsiDisabled -> "test execution incomplete because the Build group explicitly disabled Psi",
         Reason::NativeDisabled -> "test comparison incomplete because the Build group explicitly disabled native execution",
-        Reason::NativeRequired -> "test execution incomplete because the Build group requires native execution on a Psi-only path"
+        Reason::NativeRequired -> "test execution incomplete because the Build group requires native execution on a Psi-only path",
+        Reason::NativeUnavailable -> "test execution incomplete because native execution is required by the Build group but unavailable",
+        Reason::NoEngine -> "test execution incomplete because the Build group has no runnable engine"
     }
 }
 
@@ -122,12 +128,26 @@ public machine evaluate(
     route: Route,
     index: u64
 ) -> Result {
-    let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
-    transition {
-        choice.psi == |settings|::ENGINE_POLICY_DISABLED -> Result::Incomplete { group: index, reason: Reason::PsiDisabled },
-        route in Route::Compare && choice.native == |settings|::ENGINE_POLICY_DISABLED -> Result::Incomplete { group: index, reason: Reason::NativeDisabled },
-        route in Route::Psi && choice.native == |settings|::ENGINE_POLICY_REQUIRED -> Result::Incomplete { group: index, reason: Reason::NativeRequired },
-        _ -> Result::Ready
+    transition route {
+        Route::Available { host } -> {
+            let plan: |engine_plan|::Plan = |engine_plan|::available(registration, target, host);
+            transition {
+                plan.native_required && !plan.native -> Result::Incomplete { group: index, reason: Reason::NativeUnavailable },
+                !plan.psi && !plan.native -> Result::Incomplete { group: index, reason: Reason::NoEngine },
+                _ -> Result::Ready
+            }
+        },
+        _ -> {
+            let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
+            transition {
+                choice.psi == |settings|::ENGINE_POLICY_DISABLED -> Result::Incomplete { group: index, reason: Reason::PsiDisabled },
+                route in Route::Compare && choice.native == |settings|::ENGINE_POLICY_DISABLED ->
+                    Result::Incomplete { group: index, reason: Reason::NativeDisabled },
+                route in Route::Psi && choice.native == |settings|::ENGINE_POLICY_REQUIRED ->
+                    Result::Incomplete { group: index, reason: Reason::NativeRequired },
+                _ -> Result::Ready
+            }
+        }
     }
 }
 

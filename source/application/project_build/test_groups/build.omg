@@ -1,3 +1,4 @@
+use engine_results_test.omg as verdicts;
 use stream_expectations_test.omg as streams;
 use preflight_test.omg as engines;
 use comparison_diagnostic_test.omg as comparison;
@@ -81,4 +82,5 @@ machine build(
     _ = builder.tests.group::<|tests|::RegistrationTests::run>();
     _ = builder.tests.group::<|counts|::GroupCountsTests::run>();
     _ = builder.tests.group::<|engines|::EnginePolicyTests::run>();
+    _ = builder.tests.group::<|verdicts|::EngineResultTests::run>();
 }
