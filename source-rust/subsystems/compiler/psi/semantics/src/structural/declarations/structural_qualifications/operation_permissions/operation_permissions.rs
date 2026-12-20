@@ -1859,13 +1859,23 @@ impl<'a> Permissions<'_, 'a> {
         // A result stored entirely inline cannot return a loan of an
         // operand. The caller still checks result domains and scalar policy
         // in ungoverned_boundary_call.
+        let plain_result = |result: &terminal_psi::BoundaryStructuralResultDeclaration| {
+            let disposable = match result.multiplicity {
+                terminal_psi::StructuralMultiplicity::Unrestricted => true,
+                terminal_psi::StructuralMultiplicity::Affine => types
+                    .find(result.structural_type)
+                    .is_some_and(|declaration| {
+                        declaration.no_code_affine_cleanup
+                            && declaration.descriptor_cleanup
+                            && !declaration.owns_linear_claim
+                            && declaration.nominal_cleanup.is_none()
+                    }),
+                terminal_psi::StructuralMultiplicity::Linear => false,
+            };
+            disposable && boundary_accesses::inline_data(types, result.structural_type)
+        };
         let requires_installation = match &header.result {
-            terminal_psi::BoundaryMachineResult::Structural(result)
-                if result.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
-                    && boundary_accesses::inline_data(types, result.structural_type) =>
-            {
-                true
-            }
+            terminal_psi::BoundaryMachineResult::Structural(result) if plain_result(result) => true,
             terminal_psi::BoundaryMachineResult::Structural(_) => return false,
             terminal_psi::BoundaryMachineResult::Unit
             | terminal_psi::BoundaryMachineResult::Scalar(_) => {
