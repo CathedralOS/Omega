@@ -232,7 +232,17 @@ machine OmegaScalarCompiler::resolve_declaration(
 }
 
 machine OmegaScalarCompiler::validate_imports(@mutable self, source: @[u8], build_unit: i32) -> i32 {
-    transition true { true -> import(0, -1, 0) }
+    transition true { true -> clear(self.parser.use_count) }
+    machine clear(remaining: i32) {
+        transition remaining > 0 {
+            true -> empty(remaining - 1)
+            _ -> import(0, -1, 0)
+        }
+    }
+    machine empty(bucket: i32) {
+        self.names.alias_heads[bucket] = -1;
+        transition true { true -> clear(bucket) }
+    }
     // Each parsed file contributes one contiguous run of imports, in both
     // pooled and per-unit construction. A new owner starts a fresh alias scope.
     machine import(index: i32, previous_owner: i32, first: i32) {
@@ -267,22 +277,40 @@ machine OmegaScalarCompiler::validate_imports(@mutable self, source: @[u8], buil
     }
     machine scope(index: i32, row: OmegaUseSyntax, previous_owner: i32, owner: i32, first: i32) {
         transition owner == previous_owner {
-            true -> prior(index, row, owner, first, first)
-            _ -> import(index + 1, owner, index)
+            true -> alias_name(index, row, owner, first)
+            _ -> alias_name(index, row, owner, index)
         }
     }
-    machine prior(index: i32, row: OmegaUseSyntax, owner: i32, first: i32, previous: i32) {
-        transition previous < index {
-            true -> prior_name(index, row, owner, first, previous, self.parser.uses[previous])
+    machine alias_name(index: i32, row: OmegaUseSyntax, owner: i32, first: i32) {
+        let name: OmegaRelativeSpan = self.parser.members[row.first_member + row.member_count - 1];
+        transition true { true -> hash(index, owner, first, name, name.start, 0) }
+    }
+    // Keep the multiply in i32. A bucket selects candidates only.
+    machine hash(index: i32, owner: i32, first: i32, name: OmegaRelativeSpan, cursor: i32, key: i32) {
+        transition cursor < name.end {
+            true -> hash(index, owner, first, name, cursor + 1, (key * 31 + source[cursor]) & 16777215)
+            _ -> link(index, owner, first, name, key % self.parser.use_count)
+        }
+    }
+    machine link(index: i32, owner: i32, first: i32, name: OmegaRelativeSpan, bucket: i32) {
+        let previous: i32 = self.names.alias_heads[bucket];
+        self.names.alias_links[index] = previous;
+        self.names.alias_heads[bucket] = index;
+        transition true { true -> prior(index, owner, first, name, previous) }
+    }
+    // Descending links stop at the current file boundary even when the
+    // same alias was already imported by another file in the pool.
+    machine prior(index: i32, owner: i32, first: i32, name: OmegaRelativeSpan, previous: i32) {
+        transition previous >= first {
+            true -> compare_alias(index, owner, first, name, previous, self.parser.uses[previous])
             _ -> import(index + 1, owner, first)
         }
     }
-    machine prior_name(index: i32, row: OmegaUseSyntax, owner: i32, first: i32, previous: i32, other: OmegaUseSyntax) {
-        transition self.parser.sources.equal_name(source,
-            self.parser.members[row.first_member + row.member_count - 1],
+    machine compare_alias(index: i32, owner: i32, first: i32, name: OmegaRelativeSpan, previous: i32, other: OmegaUseSyntax) {
+        transition self.parser.sources.equal_name(source, name,
             self.parser.members[other.first_member + other.member_count - 1]) {
-            1 -> fail(row.start)
-            _ -> prior(index, row, owner, first, previous + 1)
+            1 -> fail(self.parser.uses[index].start)
+            _ -> prior(index, owner, first, name, self.names.alias_links[previous])
         }
     }
     machine fail(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
