@@ -305,9 +305,26 @@ public machine test_unbounded_slice_canonical_path_and_frozen_summary_48()
     assert_true(ok_res.component_heap_allocs == 0u64);
     assert_true(|views|::view_bytes_equal(@out[..], |views|::field_span_new(0u64, ok_res.len), @expected[..]));
 
-    // Undersized destination fails closed instead of truncating.
-    let small_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into(@raw[..], @mutable out[0u64..78u64]);
+    // Undersized destination fails closed without mutating caller buffer sentinels.
+    mutable sentinel_out: [u8; 78];
+    fill_sentinel_loop(@mutable sentinel_out[..], 165u8, 0u64);
+    let small_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into(@raw[..], @mutable sentinel_out[..]);
     assert_true(!small_res.ok && small_res.len == 0u64);
+    assert_true(all_sentinel_loop(@sentinel_out[..], 165u8, 0u64));
+
+    // Exact-fit destination (79 bytes) succeeds.
+    mutable exact_out: [u8; 79];
+    fill_sentinel_loop(@mutable exact_out[..], 165u8, 0u64);
+    let exact_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into(@raw[..], @mutable exact_out[..]);
+    assert_true(exact_res.ok && exact_res.len == 79u64);
+    assert_true(|views|::view_bytes_equal(@exact_out[..], |views|::field_span_new(0u64, exact_res.len), @expected[..]));
+
+    // 1-byte-short on a separator+byte boundary ("ab/c" = 4 bytes into 3-byte buffer) preserves sentinels.
+    mutable sep_short: [u8; 3];
+    fill_sentinel_loop(@mutable sep_short[..], 90u8, 0u64);
+    let sep_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into("ab/c", @mutable sep_short[..]);
+    assert_true(!sep_res.ok && sep_res.len == 0u64);
+    assert_true(all_sentinel_loop(@sep_short[..], 90u8, 0u64));
 
     // 48 frozen entries (> legacy 4-entry cap): 12 dirs + 36 files * 50 bytes = 1800 bytes
     mutable entries: [|lc|::FrozenEntry; 48];
@@ -321,4 +338,60 @@ public machine test_unbounded_slice_canonical_path_and_frozen_summary_48()
 
     let over_budget: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[..], 1799u64);
     assert_true(over_budget.err == |lc|::ID_TOO_MANY_BYTES);
+    assert_true(over_budget.file_count == 0u64);
+    assert_true(over_budget.byte_count == 0u64);
+    assert_true(!over_budget.cached_selection_identity);
+    assert_true(over_budget.commitment == 0u64);
+
+    // Over-cap fixed-array helper also fails closed with cached_selection_identity == false.
+    let fixed4: [|lc|::FrozenEntry; 4] = [entries[0u64], entries[1u64], entries[2u64], entries[3u64]];
+    let over_count: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@fixed4, 5u64, 2000u64);
+    assert_true(over_count.err == |lc|::ID_UNSORTED);
+    assert_true(!over_count.cached_selection_identity);
+    assert_true(over_count.commitment == 0u64);
+
+    // Invalid entry span in tree_inventory::sort fails closed before mutating entries in place.
+    let inv_paths: @[u8] = "za";
+    mutable mixed_entries: [|inv|::Entry; 3] = [
+        |inv|::Entry { start: 0u64, end: 1u64, directory: false },
+        |inv|::Entry { start: 0u64, end: 9u64, directory: false },
+        |inv|::Entry { start: 1u64, end: 2u64, directory: false }
+    ];
+    assert_true(!|inv|::sort(@mutable mixed_entries[..], inv_paths));
+    assert_true(mixed_entries[0u64].start == 0u64 && mixed_entries[0u64].end == 1u64);
+    assert_true(mixed_entries[1u64].start == 0u64 && mixed_entries[1u64].end == 9u64);
+    assert_true(mixed_entries[2u64].start == 1u64 && mixed_entries[2u64].end == 2u64);
+}
+
+machine fill_sentinel_loop(
+    buf: @mutable [u8],
+    value: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = value;
+            fill_sentinel_loop(buf, value, idx + 1u64)
+        }
+    }
+}
+
+machine all_sentinel_loop(
+    buf: @[u8],
+    expected: u8,
+    idx: u64
+) -> bool
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    transition idx < buf.length {
+        false -> true,
+        true ->
+            match buf[idx] == expected {
+                false -> false,
+                true -> all_sentinel_loop(buf, expected, idx + 1u64)
+            }
+    }
 }
