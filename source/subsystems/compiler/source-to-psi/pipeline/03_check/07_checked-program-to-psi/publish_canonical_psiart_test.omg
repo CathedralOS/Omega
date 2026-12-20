@@ -9,6 +9,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use publish_canonical_psiart.omg as canonical_stage07;
 use cleanup.omg;
 use production/build_requests.omg as requests;
+use production/storage_types.omg;
 use production/root_bindings.omg as roots;
 use production/provider_options.omg as options;
 use production/provider_bindings.omg as providers;
@@ -598,6 +599,31 @@ machine check_destination(
     program.insts[9].op = |lowered_ir|::OP_LOAD_LOCAL;
     program.insts[9].arg_a = destination;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_sized_booleans_do_not_publish_as_plain_truth()
+    satisfies PublishCanonicalPsiartTests::scalar_views
+    crashes? Trap
+{
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    |typed_table|::init_typed_side_table(@mutable typed);
+    require_ok(|scalar_body|::is_boolean(|storage_types|::scalar_type_for_type_id(@typed, |typed_table|::TYPE_BOOL)));
+    refuse(@mutable typed, 1);
+    refuse(@mutable typed, 8);
+    refuse(@mutable typed, 24);
+    refuse(@mutable typed, 18446744073709551615u64);
+
+    machine refuse(
+        table: @mutable |typed_table|::TypedSyntaxSideTable,
+        width: u64
+    )
+        crashes? Trap
+    {
+        let id: u32 = |typed_table|::intern_boolean(@mutable table.pool, width);
+        require_ok(id != |typed_table|::TYPE_NONE);
+        let scalar: |scalar_body|::ScalarType = |storage_types|::scalar_type_for_type_id(table, id);
+        require_ok(scalar.tag == |scalar_body|::unknown_type().tag);
+    }
 }
 
 public machine test_scalar_call_carriers_survive_signatures_and_edges()
