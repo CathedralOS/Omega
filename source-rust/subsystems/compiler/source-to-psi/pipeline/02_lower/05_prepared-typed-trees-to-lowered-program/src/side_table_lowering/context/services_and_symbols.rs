@@ -362,6 +362,10 @@ impl<'a> SideTableContext<'a> {
             {
                 Some(u64::from(row.data_second) | (u64::from(row.data_third) << 32))
             }
+            TypeKind::GenericParam => self
+                .active_const_overrides
+                .iter()
+                .find_map(|&(slot, value)| (slot == row.data_second as usize).then_some(value)),
             TypeKind::Data => {
                 let symbol_id = row.data_first;
                 if let Some(val) = self.prepared.symbol_const_value(symbol_id) {

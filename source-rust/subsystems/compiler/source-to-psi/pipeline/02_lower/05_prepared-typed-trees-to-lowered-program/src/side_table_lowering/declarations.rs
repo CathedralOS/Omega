@@ -347,6 +347,11 @@ pub(crate) fn lower_declarations_and_signatures(
         if is_imported_data && (declaration_roots || definition.cleanup_selection.is_none()) {
             continue;
         }
+        if !reachability::collect_array_extent_machine_symbols_in_data(context, definition)
+            .is_empty()
+        {
+            continue;
+        }
         if let Err(err) = lower_monomorphic_data_topological(
             context,
             bootstrap_machine,
@@ -1008,13 +1013,60 @@ pub(crate) fn lower_declarations_and_signatures(
                 ordered_slots.push(slot);
             }
         }
+        let extent_symbols =
+            reachability::collect_array_extent_machine_symbols_in_root_items(context);
+        let mut extent_planned = false;
         for spec_slot in ordered_slots {
+            if !extent_planned && Some(spec_slot) != selected {
+                extent_planned = true;
+                for &extent_sym in &extent_symbols {
+                    if let Some(ext_source) = context.machine_source_for_symbol(extent_sym.raw())
+                        && !context
+                            .machine_plans
+                            .iter()
+                            .any(|plan| plan.source == ext_source)
+                        && let Some(decl) = context.machine_decl(ext_source)
+                        && decl.type_parameters.is_empty()
+                        && !decl.bodyless
+                        && !decl.boundary
+                    {
+                        let ext_spec = context
+                            .prepared
+                            .find_monomorphic_specialization(extent_sym.raw());
+                        plan_machine_states(
+                            context,
+                            &mut signatures,
+                            ext_source,
+                            ext_spec,
+                            None,
+                            extent_sym.raw(),
+                            true,
+                        )?;
+                    }
+                }
+            }
             let spec_id = SpecId::from_zero_based(spec_slot);
             let entry = context.prepared.specs[spec_slot];
             let Some(source) = context.machine_source_for_symbol(entry.declaration_symbol_id)
             else {
                 continue;
             };
+            if entry.type_args.is_empty()
+                && context
+                    .machine_plans
+                    .iter()
+                    .any(|plan| plan.source == source)
+            {
+                if let Some(existing) = context
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.source == source)
+                    .map(|plan| plan.machine_id)
+                {
+                    context.bind_spec_machine(spec_id, existing);
+                }
+                continue;
+            }
             if let Some(reachable) = reachable_sources
                 && !reachable.contains(&source)
             {

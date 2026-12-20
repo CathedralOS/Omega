@@ -181,7 +181,20 @@ impl<'a> SideTableContext<'a> {
                                     .type_pool
                                     .arguments_slice(prow.data_second, prow.data_third)
                                     .iter()
-                                    .filter_map(|&raw| self.resolve_raw_const_arg_u64(raw))
+                                    .filter_map(|&raw| {
+                                        self.resolve_raw_const_arg_u64(raw).or_else(|| {
+                                            let arg_ty = TypeId::new(raw)?;
+                                            let arg_row = self.typed.type_pool.row(arg_ty)?;
+                                            if arg_row.kind == TypeKind::GenericParam {
+                                                let slot = arg_row.data_second as usize;
+                                                spec_type_args.get(slot).and_then(|&spec_arg| {
+                                                    self.resolve_raw_const_arg_u64(spec_arg)
+                                                })
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                    })
                                     .collect()
                             } else {
                                 Vec::new()

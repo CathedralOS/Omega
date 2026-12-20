@@ -3675,13 +3675,22 @@ impl<'a> SideTableContext<'a> {
                         let resolved_const = SymbolId::new(symbol_slot).and_then(|symbol| {
                             self.extent_for_symbol(machine_id, symbol, spec_type_args)
                         });
-                        terminal_psi::ArrayExtent::Literal(resolved_const.ok_or_else(|| {
-                            refuse(
+                        if let Some(length) = resolved_const {
+                            terminal_psi::ArrayExtent::Literal(length)
+                        } else if let Some(callee_machine) = SymbolId::new(symbol_slot)
+                            .and_then(|symbol| self.selected_machine_id(symbol))
+                            .or_else(|| self.machine_for_symbol(symbol_slot))
+                        {
+                            let app_id = self
+                                .intern_evaluate_scalar_application(machine_id, callee_machine)?;
+                            terminal_psi::ArrayExtent::Application(app_id)
+                        } else {
+                            return Err(refuse(
                                 machine_id,
                                 Construct::Machine,
                                 Unserved::Type("unresolved const-parameter array extent"),
-                            )
-                        })?)
+                            ));
+                        }
                     }
                 }
                 FixedArrayExtent::Expression {
@@ -3718,7 +3727,36 @@ impl<'a> SideTableContext<'a> {
                         && call.arguments.is_empty()
                         && let Some(callee_sym) = self
                             .resolved
-                            .expression_symbol(self.dense_index, call.callee)
+                            .expression_symbol(self.dense_index, handle)
+                            .or_else(|| {
+                                call.callee
+                                    .is_valid()
+                                    .then(|| {
+                                        self.resolved
+                                            .expression_symbol(self.dense_index, call.callee)
+                                    })
+                                    .flatten()
+                            })
+                            .or_else(|| {
+                                let target_name = call.target.as_str(self.syntax);
+                                let target_src = call.target.source_span().source_id;
+                                self.syntax.root_item_handles().iter().copied().find_map(
+                                    |item_handle| {
+                                        let syntax_trees::item::Item::Machine(machine) =
+                                            self.syntax.items.item(item_handle)
+                                        else {
+                                            return None;
+                                        };
+                                        (machine.name.as_str(self.syntax) == target_name
+                                            && machine.name.source_span().source_id == target_src)
+                                            .then(|| {
+                                                self.resolved
+                                                    .item_symbol(self.dense_index, item_handle)
+                                            })
+                                            .flatten()
+                                    },
+                                )
+                            })
                         && let Some(callee_machine) = self
                             .selected_machine_id(callee_sym)
                             .or_else(|| self.machine_for_symbol(callee_sym.raw()))

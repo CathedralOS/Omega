@@ -1383,6 +1383,270 @@ pub fn settle_layout_storage_plans_from_side_tables(
     )
 }
 
+/// One concrete or const-overridden `LayoutStorage<Value, Policy>` demand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemandedLayoutStorage {
+    pub layout_type_id: TypeId,
+    pub policy_const_overrides: Vec<(usize, u64)>,
+}
+
+/// Returns the authored data name of a `LayoutStorage<Value, Policy>` type.
+pub fn layout_storage_data_name(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    layout_type_id: TypeId,
+) -> Option<String> {
+    let row = typed.type_pool.row(layout_type_id)?;
+    let &[value_raw, _] = typed
+        .type_pool
+        .arguments_slice(row.data_second, row.data_third)
+    else {
+        return None;
+    };
+    let value_row = typed.type_pool.row(TypeId::new(value_raw)?)?;
+    let value_symbol_id = match value_row.kind {
+        TypeKind::Data | TypeKind::GenericInstance => value_row.data_first,
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::GenericParam
+        | TypeKind::Reference
+        | TypeKind::Slice
+        | TypeKind::Array
+        | TypeKind::Tuple
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::PolicyInteger
+        | TypeKind::ConstInteger => return None,
+    };
+    syntax.roots.items.iter().copied().find_map(|item_handle| {
+        let Item::Data(data) = syntax.items.item(item_handle) else {
+            return None;
+        };
+        (resolved
+            .item_symbol(dense_index, item_handle)
+            .map(|sym| sym.raw())
+            == Some(value_symbol_id))
+        .then(|| data.name.as_str(syntax).to_owned())
+    })
+}
+
+fn types_equal_with_policy_subst(
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    expected_ty: TypeId,
+    declared_ty: TypeId,
+    conformance_type_params: &[syntax_trees::item::TypeParameter],
+    raw_policy_args: &[u32],
+    depth: usize,
+) -> bool {
+    if depth > 16 {
+        return true;
+    }
+    let Some(declared_row) = typed.type_pool.row(declared_ty) else {
+        return true;
+    };
+    let substituted_ty = if declared_row.kind == TypeKind::GenericParam {
+        let matched = conformance_type_params
+            .iter()
+            .enumerate()
+            .find_map(|(idx, param)| {
+                let param_sym = resolved.parameter_symbol(param.name.source_span())?;
+                (param_sym.raw() == declared_row.data_first)
+                    .then(|| raw_policy_args.get(idx).copied().and_then(TypeId::new))
+                    .flatten()
+            })
+            .or_else(|| {
+                raw_policy_args
+                    .get(declared_row.data_second as usize)
+                    .copied()
+                    .and_then(TypeId::new)
+            });
+        let Some(actual) = matched else {
+            return true;
+        };
+        actual
+    } else {
+        declared_ty
+    };
+    if substituted_ty == expected_ty {
+        return true;
+    }
+    let (Some(exp_row), Some(sub_row)) = (
+        typed.type_pool.row(expected_ty),
+        typed.type_pool.row(substituted_ty),
+    ) else {
+        return true;
+    };
+    if exp_row.kind == TypeKind::GenericParam || sub_row.kind == TypeKind::GenericParam {
+        return true;
+    }
+    match (exp_row.kind, sub_row.kind) {
+        (TypeKind::Data, TypeKind::Data) => exp_row.data_first == sub_row.data_first,
+        (TypeKind::GenericInstance, TypeKind::GenericInstance) => {
+            if exp_row.data_first != sub_row.data_first {
+                return false;
+            }
+            let exp_args = typed
+                .type_pool
+                .arguments_slice(exp_row.data_second, exp_row.data_third);
+            let sub_args = typed
+                .type_pool
+                .arguments_slice(sub_row.data_second, sub_row.data_third);
+            if exp_args.len() != sub_args.len() {
+                return false;
+            }
+            exp_args.iter().zip(sub_args).all(|(&e_raw, &s_raw)| {
+                let (Some(e_id), Some(s_id)) = (TypeId::new(e_raw), TypeId::new(s_raw)) else {
+                    return e_raw == s_raw;
+                };
+                types_equal_with_policy_subst(
+                    resolved,
+                    typed,
+                    e_id,
+                    s_id,
+                    conformance_type_params,
+                    raw_policy_args,
+                    depth + 1,
+                )
+            })
+        }
+        _ => {
+            exp_row.kind == sub_row.kind
+                && exp_row.data_first == sub_row.data_first
+                && exp_row.data_second == sub_row.data_second
+                && exp_row.data_third == sub_row.data_third
+        }
+    }
+}
+
+/// Validates that every `LayoutStorage<Value, Policy>` application in `typed`
+/// pairs `Value` with a `Policy` conformance whose `Layout<Target>` application
+/// matches `Value`, even when no target currently demands the layout's geometry.
+pub fn validate_layout_storage_applications_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+) -> Result<(), Vec<Diagnostic>> {
+    if resolved.layout_storage_symbols.is_empty() {
+        return Ok(());
+    }
+    for row_index in 0..typed.type_pool.rows.len() {
+        let row = typed.type_pool.rows[row_index];
+        if row.kind != TypeKind::GenericInstance
+            || !resolved
+                .layout_storage_symbols
+                .iter()
+                .any(|sym| sym.raw() == row.data_first)
+        {
+            continue;
+        }
+        let &[value_raw, policy_raw] = typed
+            .type_pool
+            .arguments_slice(row.data_second, row.data_third)
+        else {
+            continue;
+        };
+        let (Some(value_ty), Some(policy_ty)) = (TypeId::new(value_raw), TypeId::new(policy_raw))
+        else {
+            continue;
+        };
+        let (Some(value_row), Some(policy_row)) = (
+            typed.type_pool.row(value_ty),
+            typed.type_pool.row(policy_ty),
+        ) else {
+            continue;
+        };
+        if value_row.kind == TypeKind::GenericParam || policy_row.kind == TypeKind::GenericParam {
+            continue;
+        }
+        let (policy_symbol_id, raw_policy_args): (u32, Vec<u32>) = match policy_row.kind {
+            TypeKind::Data => (policy_row.data_first, Vec::new()),
+            TypeKind::GenericInstance => (
+                policy_row.data_first,
+                typed
+                    .type_pool
+                    .arguments_slice(policy_row.data_second, policy_row.data_third)
+                    .to_vec(),
+            ),
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::Tuple
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => continue,
+        };
+        let Some(conformance) = syntax.roots.items.iter().copied().find_map(|item_handle| {
+            let Item::Conformance(conformance) = syntax.items.item(item_handle) else {
+                return None;
+            };
+            (resolved
+                .item_symbol(dense_index, item_handle)
+                .map(|sym| sym.raw())
+                == Some(policy_symbol_id))
+            .then_some(conformance)
+        }) else {
+            continue;
+        };
+        let trait_args = syntax
+            .type_references
+            .type_reference_handles(conformance.trait_arguments);
+        let &[target_ref] = trait_args else {
+            continue;
+        };
+        let Some(target_slot) = dense_index.type_reference_slot(target_ref) else {
+            continue;
+        };
+        let Some(declared_target_ty) = typed.type_reference_type(target_slot) else {
+            continue;
+        };
+        let type_params = syntax.items.type_parameters(conformance.type_parameters);
+        if !types_equal_with_policy_subst(
+            resolved,
+            typed,
+            value_ty,
+            declared_target_ty,
+            type_params,
+            &raw_policy_args,
+            0,
+        ) {
+            let policy_name = conformance
+                .alias
+                .as_ref()
+                .map(|id| id.as_str(syntax))
+                .unwrap_or("policy");
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "policy `{policy_name}` does not supply the declared `Layout` application of `LayoutStorage`"
+                ))
+                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+            ]);
+        }
+    }
+    Ok(())
+}
+
 /// Evaluates closed `LayoutStorage<Value, Policy>` fixed-layout policies in
 /// topological dependency order, restricted to `demanded_types` when provided
 /// (consumer builds) or all closed `LayoutStorage` types when `None` (library
@@ -1416,8 +1680,12 @@ pub fn settle_demanded_layout_storage_plans_from_side_tables(
             {
                 continue;
             }
-            if !candidates.contains(&type_id) {
-                candidates.push(type_id);
+            let item = DemandedLayoutStorage {
+                layout_type_id: type_id,
+                policy_const_overrides: Vec::new(),
+            };
+            if !candidates.contains(&item) {
+                candidates.push(item);
             }
         }
     } else {
@@ -1437,7 +1705,10 @@ pub fn settle_demanded_layout_storage_plans_from_side_tables(
             if type_has_unresolved_generic_param(typed, type_id, 0) {
                 continue;
             }
-            candidates.push(type_id);
+            candidates.push(DemandedLayoutStorage {
+                layout_type_id: type_id,
+                policy_const_overrides: Vec::new(),
+            });
         }
     }
     if candidates.is_empty() {
@@ -1448,24 +1719,80 @@ pub fn settle_demanded_layout_storage_plans_from_side_tables(
         crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
     )> = Vec::new();
     for target in targets {
-        let mut visiting = Vec::new();
-        for &layout_type_id in &candidates {
-            settle_one_layout_storage_type(
-                syntax,
-                dense_index,
-                resolved,
-                typed,
-                prepared,
-                target,
-                layout_type_id,
-                &mut visiting,
-                &mut compiled_plans,
-            )?;
-        }
+        settle_demanded_layout_storage_plans_for_target_with_cache(
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            prepared,
+            target,
+            &candidates,
+            &mut compiled_plans,
+        )?;
     }
     Ok(())
 }
 
+/// Evaluates demanded `LayoutStorage<Value, Policy>` plans (including const-generic
+/// overrides from specialized provider calls) for one specific target profile.
+pub fn settle_demanded_layout_storage_plans_for_target_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    target: &LayoutTargetFacts,
+    demanded: &[DemandedLayoutStorage],
+) -> Result<(), Vec<Diagnostic>> {
+    if resolved.layout_storage_symbols.is_empty() || demanded.is_empty() {
+        return Ok(());
+    }
+    let mut compiled_plans = Vec::new();
+    settle_demanded_layout_storage_plans_for_target_with_cache(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        prepared,
+        target,
+        demanded,
+        &mut compiled_plans,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settle_demanded_layout_storage_plans_for_target_with_cache(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    target: &LayoutTargetFacts,
+    candidates: &[DemandedLayoutStorage],
+    compiled_plans: &mut Vec<(
+        prepared_source::side_table::SpecId,
+        crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
+    )>,
+) -> Result<(), Vec<Diagnostic>> {
+    let mut visiting = Vec::new();
+    for demand in candidates {
+        settle_one_layout_storage_type(
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            prepared,
+            target,
+            demand.layout_type_id,
+            &demand.policy_const_overrides,
+            &mut visiting,
+            compiled_plans,
+        )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn settle_one_layout_storage_type(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -1474,15 +1801,18 @@ fn settle_one_layout_storage_type(
     prepared: &mut PreparedSideTable,
     target: &LayoutTargetFacts,
     layout_type_id: TypeId,
+    policy_const_overrides: &[(usize, u64)],
     visiting: &mut Vec<u32>,
     compiled_plans: &mut Vec<(
         prepared_source::side_table::SpecId,
         crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
     )>,
 ) -> Result<(), Vec<Diagnostic>> {
-    if prepared.fixed_layouts.iter().any(|entry| {
-        entry.layout_storage_type == layout_type_id.raw() && entry.target_name == target.profile
-    }) {
+    if policy_const_overrides.is_empty()
+        && prepared.fixed_layouts.iter().any(|entry| {
+            entry.layout_storage_type == layout_type_id.raw() && entry.target_name == target.profile
+        })
+    {
         return Ok(());
     }
     if visiting.contains(&layout_type_id.raw()) {
@@ -1571,6 +1901,7 @@ fn settle_one_layout_storage_type(
                 prepared,
                 target,
                 nested_ty,
+                &[],
                 visiting,
                 compiled_plans,
             )?;
@@ -1624,43 +1955,92 @@ fn settle_one_layout_storage_type(
     let mut policy_const_args = Vec::new();
     let mut expected_policy_args: Vec<(Option<u64>, u32)> =
         Vec::with_capacity(raw_policy_args.len());
-    for &raw_arg in &raw_policy_args {
-        if let Some(arg_ty) = TypeId::new(raw_arg)
+    for (arg_index, &raw_arg) in raw_policy_args.iter().enumerate() {
+        if let Some(&(_, override_u64)) = policy_const_overrides
+            .iter()
+            .find(|&&(idx, _)| idx == arg_index)
+        {
+            policy_const_args.push(override_u64);
+            expected_policy_args.push((Some(override_u64), raw_arg));
+        } else if let Some(arg_ty) = TypeId::new(raw_arg)
             && let Some(const_u64) = typed.type_pool.const_u64_value(arg_ty)
         {
             policy_const_args.push(const_u64);
             expected_policy_args.push((Some(const_u64), raw_arg));
         } else {
+            if let Some(arg_ty) = TypeId::new(raw_arg)
+                && type_has_unresolved_generic_param(typed, arg_ty, 0)
+            {
+                visiting.pop();
+                return Ok(());
+            }
             expected_policy_args.push((None, raw_arg));
         }
     }
+    if prepared.fixed_layouts.iter().any(|entry| {
+        entry.value_symbol_id == value_symbol_id
+            && entry.policy_symbol_id == policy_symbol_id
+            && entry.policy_const_args == policy_const_args
+            && entry.target_name == target.profile
+    }) {
+        visiting.pop();
+        return Ok(());
+    }
 
     let plan_spec_id = if expected_policy_args.is_empty() {
-        prepared.find_monomorphic_specialization(plan_symbol_id)
+        prepared
+            .find_monomorphic_specialization(plan_symbol_id)
+            .or_else(|| {
+                let decl_index = dense_index.item_slot(conformance_item).unwrap_or(0);
+                prepared.register_specialization(plan_symbol_id, decl_index, false, &[], 0, 0)
+            })
     } else {
         // Match const u64 arguments by value because `push_const_value` does
         // not deduplicate `PreparedConstValue::Uint`.
-        (0..prepared.specialization_count()).find_map(|slot| {
-            let spec_id = SpecId::from_zero_based(slot);
-            let spec = prepared.specialization(spec_id)?;
-            if spec.declaration_symbol_id != plan_symbol_id {
-                return None;
-            }
-            let spec_args = prepared.specialization_type_args(spec_id);
-            if spec_args.len() != expected_policy_args.len() {
-                return None;
-            }
-            let matches = spec_args.iter().zip(&expected_policy_args).all(
-                |(&spec_arg, &(expected_const, raw_arg))| match expected_const {
-                    Some(expected_u64) => {
-                        decode_spec_const_value(spec_arg).and_then(|cid| prepared.const_value(cid))
-                            == Some(PreparedConstValue::Uint(expected_u64))
+        (0..prepared.specialization_count())
+            .find_map(|slot| {
+                let spec_id = SpecId::from_zero_based(slot);
+                let spec = prepared.specialization(spec_id)?;
+                if spec.declaration_symbol_id != plan_symbol_id {
+                    return None;
+                }
+                let spec_args = prepared.specialization_type_args(spec_id);
+                if spec_args.len() != expected_policy_args.len() {
+                    return None;
+                }
+                let matches = spec_args.iter().zip(&expected_policy_args).all(
+                    |(&spec_arg, &(expected_const, raw_arg))| match expected_const {
+                        Some(expected_u64) => {
+                            decode_spec_const_value(spec_arg)
+                                .and_then(|cid| prepared.const_value(cid))
+                                == Some(PreparedConstValue::Uint(expected_u64))
+                        }
+                        None => spec_arg == raw_arg,
+                    },
+                );
+                matches.then_some(spec_id)
+            })
+            .or_else(|| {
+                let mut encoded_args = Vec::with_capacity(expected_policy_args.len());
+                for &(expected_const, raw_arg) in &expected_policy_args {
+                    if let Some(const_u64) = expected_const {
+                        let cid = prepared.push_const_value(PreparedConstValue::Uint(const_u64));
+                        encoded_args
+                            .push(prepared_source::side_table::encode_spec_const_value(cid));
+                    } else {
+                        encoded_args.push(raw_arg);
                     }
-                    None => spec_arg == raw_arg,
-                },
-            );
-            matches.then_some(spec_id)
-        })
+                }
+                let decl_index = dense_index.item_slot(conformance_item).unwrap_or(0);
+                prepared.register_specialization(
+                    plan_symbol_id,
+                    decl_index,
+                    false,
+                    &encoded_args,
+                    0,
+                    0,
+                )
+            })
     };
     let Some(plan_spec_id) = plan_spec_id else {
         visiting.pop();
@@ -1722,8 +2102,11 @@ fn settle_one_layout_storage_type(
     )
     .map_err(|reason| {
         vec![
-            Diagnostic::error(format!("layout policy for `{data_name}`: {reason}"))
-                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+            Diagnostic::error(format!(
+                "layout policy for `{data_name}` on `{}`: {reason}",
+                target.profile
+            ))
+            .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
         ]
     })?;
     if let Item::Conformance(conformance) = syntax.items.item(conformance_item)

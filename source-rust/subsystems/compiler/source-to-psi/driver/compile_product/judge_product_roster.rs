@@ -55,6 +55,7 @@ pub fn prepare_roster_from_side_tables(
     direct_bindings: &[SideTableRootBinding],
     explicit_providers: &[SideTableProviderSelection],
     default_providers: &[SideTableProviderSelection],
+    all_default_providers: &[SideTableProviderSelection],
     native_supplies: &[SideTableNativeBuildSupply],
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     targets: &[super::entries::source_targets::SourceTarget],
@@ -70,7 +71,7 @@ pub fn prepare_roster_from_side_tables(
             requirement: supply.selection.resolved.member,
         })
         .collect();
-    let layout_scopes = layout_target_scopes_from_side_tables(
+    let mut layout_scopes = layout_target_scopes_from_side_tables(
         syntax,
         dense_index,
         resolved,
@@ -82,6 +83,75 @@ pub fn prepare_roster_from_side_tables(
         targets,
         calling_targets,
     )?;
+    // Ensure every target named by an explicit selection or unoverridden dependency
+    // default has a layout scope (even when outside `--target`, per wiki/spec/layouts/plans.md).
+    let ensure_scope = |scopes: &mut Vec<SideTableFixedLayoutTargetScope>,
+                        target_name: &str|
+     -> Result<(), Vec<Diagnostic>> {
+        if scopes.iter().any(|scope| scope.target == target_name) {
+            return Ok(());
+        }
+        let profile = super::entries::source_targets::target_named(targets, target_name)
+            .map_err(|error| vec![error])?;
+        scopes.push(SideTableFixedLayoutTargetScope {
+            target: profile.name.to_owned(),
+            facts: profile.layout.clone(),
+            checks_subject: calling_targets.contains(&profile.name),
+            entry_declarations: Vec::new(),
+            provider_declarations: Vec::new(),
+            side_table_providers: Vec::new(),
+        });
+        Ok(())
+    };
+    for explicit in explicit_providers {
+        if let Some(target) = explicit.target {
+            ensure_scope(&mut layout_scopes, target.canonical_name())?;
+        }
+    }
+    for default in all_default_providers {
+        if let Some(target) = default.target {
+            let target_name = target.canonical_name();
+            if !targets.iter().any(|profile| profile.name == target_name) {
+                continue;
+            }
+            let overridden = explicit_providers.iter().any(|explicit| {
+                explicit.subject.symbol == default.subject.symbol
+                    && explicit
+                        .target
+                        .is_none_or(|t| t.canonical_name() == target_name)
+            });
+            if !overridden {
+                ensure_scope(&mut layout_scopes, target_name)?;
+            }
+        }
+    }
+    for scope in &mut layout_scopes {
+        for explicit in explicit_providers {
+            if explicit
+                .target
+                .is_none_or(|t| t.canonical_name() == scope.target)
+                && !scope.side_table_providers.contains(explicit)
+            {
+                scope.side_table_providers.push(explicit.clone());
+            }
+        }
+        for default in all_default_providers {
+            if default
+                .target
+                .is_none_or(|t| t.canonical_name() == scope.target)
+            {
+                let overridden = explicit_providers.iter().any(|explicit| {
+                    explicit.subject.symbol == default.subject.symbol
+                        && explicit
+                            .target
+                            .is_none_or(|t| t.canonical_name() == scope.target)
+                });
+                if !overridden && !scope.side_table_providers.contains(default) {
+                    scope.side_table_providers.push(default.clone());
+                }
+            }
+        }
+    }
     let external_roots = program_roots_from_side_tables(direct_bindings);
     let entry_shapes = bound_program_entry_shapes_from_side_tables(
         syntax,

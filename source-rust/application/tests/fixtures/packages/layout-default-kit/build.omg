@@ -6,10 +6,13 @@
 
 use main/layouts.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "layout_default_kit" };
     Build::select_provider::<|layouts|::Measure, |layouts|::PairMeasure>(builder, linux_x86_64);
     Build::select_provider::<|layouts|::Measure, |layouts|::PairMeasure>(builder, linux_arm64);
     Build::select_provider::<|layouts|::Measure, |layouts|::PairMeasure>(builder, macos_arm64);
+    Build::select_provider::<|layouts|::Measure, |layouts|::PairMeasure>(builder, macos_x86_64);
     Build::select_provider::<|layouts|::Measure, |layouts|::OverlappingMeasure>(builder, windows_x86_64);
 }

@@ -4425,6 +4425,48 @@ fn lower_from_side_tables_internal(
         &mut names,
     )?;
 
+    let mut deferred_const_declarations = Vec::new();
+    let deferred_consts = std::mem::take(&mut context.deferred_const_initializers);
+    for (_, const_item, obs_index) in deferred_consts {
+        use crate::body::{Ceiling, CrashCeiling, Signature, Termination};
+        let syntax_trees::item::Item::Const(constant) = input.syntax.items.item(const_item) else {
+            continue;
+        };
+        let u64_type = crate::body::ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64"),
+        ));
+        let mut signature = Signature::unread();
+        signature.result = Some(u64_type);
+        signature.crashes = CrashCeiling::DeclaredNone;
+        signature.reaches = Ceiling::Authored(Vec::new());
+        signature.invokes = Ceiling::Authored(Vec::new());
+        signature.operational.suspension = Some(false);
+        signature.operational.blocking = Some(false);
+        signature.termination = Termination::Promised;
+        let init_id = signatures.push(signature);
+        let body = bodies::lower_const_initializer_body(
+            &mut context,
+            &signatures,
+            init_id,
+            const_item,
+            constant.value(),
+            u64_type,
+        )?;
+        bodies.push(body);
+        let name = constant.name.as_str(input.syntax);
+        names.push(crate::MachineNames {
+            machine: name.to_owned(),
+            state: String::from("initializer"),
+            declared: Some(constant.name.source_span()),
+            ..Default::default()
+        });
+        if let Some(slot) = context.layout_observations.get_mut(obs_index) {
+            *slot = context::ScalarAppEntry::Evaluate(init_id);
+        }
+        deferred_const_declarations.push((init_id, name, constant.name.source_span()));
+    }
+
     let (entry, initializer_name) = if let EntryScope::Initializer(item) = scope {
         use crate::body::{Ceiling, CrashCeiling, Signature, Termination};
         let syntax_trees::item::Item::Const(constant) = input.syntax.items.item(item) else {
@@ -4688,6 +4730,17 @@ fn lower_from_side_tables_internal(
             name,
             state,
             nominal,
+        });
+    }
+    for (init_id, name, span) in deferred_const_declarations {
+        declarations.push(PlannedDeclaration {
+            member_path: None,
+            machine: init_id,
+            origin: Some(crate::SourceOrigin::of(span)),
+            name,
+            state: "initializer",
+            scalar: None,
+            nominal: None,
         });
     }
     if let Some(name) = initializer_name {
@@ -5074,7 +5127,12 @@ fn lower_from_side_tables_internal(
                     && entry.policy_const_args == layout_row.policy_const_args
             })
             .collect();
-        if matching_entries.is_empty() {
+        // On an executable product, uncalled primary-file helpers lowered only for
+        // source checking may carry undemanded layouts; do not attach an unclosed
+        // `TargetLayoutApplication` that target realization would reject. On a
+        // declaration product (entryless library), emit a pending application with
+        // empty `target_inputs` and `realizations`.
+        if matching_entries.is_empty() && !is_declaration_product {
             continue;
         }
         // Terminal Psi wire validation and `admit_target_layouts` binary search
@@ -5085,9 +5143,29 @@ fn lower_from_side_tables_internal(
         let app_id = terminal_psi::LayoutApplicationId(
             (elaboration.module.layouts.target_layout_applications.len() + 1) as u32,
         );
+        let (policy_name, plan_name) = if let Some(first) = matching_entries.first() {
+            (first.policy_identity.clone(), first.plan_identity.clone())
+        } else {
+            let alias = context
+                .item_for_symbol(layout_row.policy_symbol_id)
+                .and_then(|item| {
+                    let syntax_trees::item::Item::Conformance(conformance) =
+                        context.syntax.items.item(item)
+                    else {
+                        return None;
+                    };
+                    conformance
+                        .alias
+                        .as_ref()
+                        .map(|id| id.as_str(context.syntax).to_owned())
+                })
+                .unwrap_or_else(|| format!("policy@{}", layout_row.policy_symbol_id));
+            let plan = format!("{alias}::plan");
+            (alias, plan)
+        };
         let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
-        let policy_identity = identities.intern(matching_entries[0].policy_identity.as_str());
-        let plan_identity = identities.intern(matching_entries[0].plan_identity.as_str());
+        let policy_identity = identities.intern(policy_name.as_str());
+        let plan_identity = identities.intern(plan_name.as_str());
         elaboration.module.identities = identities.build();
         let mut target_inputs = Vec::with_capacity(matching_entries.len());
         let mut realizations = Vec::with_capacity(matching_entries.len());

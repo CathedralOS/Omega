@@ -19,6 +19,7 @@ pub struct SideTableFixedLayoutTargetScope {
     pub checks_subject: bool,
     pub entry_declarations: Vec<SymbolId>, // Deduplicated entry, boundary schema, and claimed native root symbols.
     pub provider_declarations: Vec<ProviderSelection>, // Target-matching explicit and chosen-default providers.
+    pub side_table_providers: Vec<super::super::provider_declarations::SideTableProviderSelection>, // Target-matching explicit and unoverridden default side-table providers.
 }
 
 /// Side-table native binding layout root pairing a target with its Stage 02 subject
@@ -216,6 +217,7 @@ pub fn layout_target_scopes_from_side_tables(
                     checks_subject,
                     entry_declarations,
                     provider_declarations,
+                    side_table_providers: Vec::new(),
                 }
             },
         )

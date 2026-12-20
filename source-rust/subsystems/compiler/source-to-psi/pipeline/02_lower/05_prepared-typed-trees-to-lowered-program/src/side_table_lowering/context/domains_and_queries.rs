@@ -1191,6 +1191,45 @@ impl<'a> SideTableContext<'a> {
             })
     }
 
+    pub(crate) fn intern_deferred_const_scalar_application(
+        &mut self,
+        machine_id: MachineId,
+        const_symbol_id: u32,
+        item_handle: ItemHandle,
+    ) -> Checked<semantic_vocabulary::ScalarApplicationId> {
+        if let Some(&(_, _, obs_index)) = self
+            .deferred_const_initializers
+            .iter()
+            .find(|&&(sym, _, _)| sym == const_symbol_id)
+        {
+            return u64::try_from(obs_index + 1)
+                .ok()
+                .and_then(semantic_vocabulary::ScalarApplicationId::new)
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Call("scalar application identity overflow"),
+                    )
+                });
+        }
+        let obs_index = self.layout_observations.len();
+        self.layout_observations
+            .push(ScalarAppEntry::Evaluate(machine_id));
+        self.deferred_const_initializers
+            .push((const_symbol_id, item_handle, obs_index));
+        u64::try_from(obs_index + 1)
+            .ok()
+            .and_then(semantic_vocabulary::ScalarApplicationId::new)
+            .ok_or_else(|| {
+                refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Call("scalar application identity overflow"),
+                )
+            })
+    }
+
     pub(crate) fn intern_evaluate_scalar_application(
         &mut self,
         machine_id: MachineId,

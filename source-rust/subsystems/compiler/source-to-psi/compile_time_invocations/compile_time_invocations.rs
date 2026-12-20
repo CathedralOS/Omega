@@ -26,13 +26,15 @@ mod calls;
 pub(crate) use self::calls::side_table::{evaluate_provider_constant_fields, execute_initializer};
 pub(crate) mod side_table;
 pub use side_table::{
-    ConstantProviderInputs, SideTableContext, SideTableEvaluatedValues, SideTableExecutionRequest,
-    SideTableSettledValues, build_time_value_to_prepared_const,
+    ConstantProviderInputs, DemandedLayoutStorage, SideTableContext, SideTableEvaluatedValues,
+    SideTableExecutionRequest, SideTableSettledValues, build_time_value_to_prepared_const,
     decode_access_plan_from_side_tables, evaluate_demanded_values_from_side_tables,
-    execute_invocation_from_side_tables, lower_invocation_from_side_tables,
-    prepare_constants_from_side_tables, prepare_constants_from_side_tables_with_providers,
+    execute_invocation_from_side_tables, layout_storage_data_name,
+    lower_invocation_from_side_tables, prepare_constants_from_side_tables,
+    prepare_constants_from_side_tables_with_providers,
     prepare_domain_access_plans_from_side_tables, prepare_fixed_layouts_from_side_tables,
+    settle_demanded_layout_storage_plans_for_target_from_side_tables,
     settle_demanded_layout_storage_plans_from_side_tables,
     settle_layout_storage_plans_from_side_tables, settle_side_table_demands,
-    validate_layout_from_side_tables,
+    validate_layout_from_side_tables, validate_layout_storage_applications_from_side_tables,
 };
