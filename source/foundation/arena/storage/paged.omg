@@ -58,16 +58,21 @@ public machine span_since_frontier(
     frontier: PagedArenaFrontier,
     end: PagedArenaFrontier
 ) -> |h|::HandleSpan {
-    let start: u32 = match frontier.generation == end.generation {
-        true -> frontier.next_arena_index,
-        false -> 1u32
-    };
-    match end.next_arena_index > start {
+    match frontier_is_valid(frontier) && frontier_is_valid(end) && frontier.generation <= end.generation {
+        false -> |h|::span_empty(),
         true -> {
-            let count: u32 = end.next_arena_index - start;
-            |h|::span_from_parts(|h|::handle_from_parts(start, end.generation), count)
-        },
-        false -> |h|::span_empty()
+            let start: u32 = match frontier.generation == end.generation {
+                true -> frontier.next_arena_index,
+                false -> 1u32
+            };
+            match end.next_arena_index > start {
+                true -> {
+                    let count: u32 = end.next_arena_index - start;
+                    |h|::span_from_parts(|h|::handle_from_parts(start, end.generation), count)
+                },
+                false -> |h|::span_empty()
+            }
+        }
     }
 }
 
@@ -361,7 +366,7 @@ public machine remember_page_position(
     generation: u32,
     page_index: u64
 ) -> bool {
-    match page_base > 0u32 && generation >= page_base && page_index < 0xFFFF_FFFEu64 {
+    match page_base > 0u32 && generation >= page_base && page_index < 0xFFFF_FFFEu64 && $positions_len <= page_positions.length {
         false -> false,
         true -> {
             let offset: u64 = (generation - page_base) as u64;
@@ -400,7 +405,7 @@ public machine insert_page_sorted(
     entry: PageEntry
 ) -> bool {
     let count: u64 = $additional_count;
-    match entry.generation > first_generation {
+    match first_generation > 0u32 && entry.generation > first_generation && $positions_len <= page_positions.length {
         false -> false,
         true ->
             match count < additional_pages.length {
@@ -439,7 +444,8 @@ public machine insert_page_sorted(
                                             },
                                         false -> {
                                             let base: u32 = $page_base;
-                                            match base > 0u32 && entry.generation >= base && ((entry.generation - base) as u64) < page_positions.length
+                                            let first_gen: u32 = additional_pages[0u64].generation;
+                                            match base == first_gen && base > 0u32 && entry.generation >= base && ((entry.generation - base) as u64) < page_positions.length
                                                     && count < 0xFFFF_FFFEu64 {
                                                 false -> false,
                                                 true -> {
@@ -536,7 +542,7 @@ public machine take_pages_from(
     taken_page_base: @mutable u32
 ) -> SplitPagesResult {
     let count: u64 = $additional_count;
-    match split_generation > first_generation {
+    match first_generation > 0u32 && split_generation > first_generation {
         false -> SplitPagesResult {
                 ok: false,
                 kept_count: count,
@@ -610,7 +616,8 @@ public machine take_pages_from(
                                                             let kept_first_gen: u32 = additional_pages[0u64].generation;
                                                             let kept_last_gen: u32 = additional_pages[split_index - 1u64].generation;
                                                             let base: u32 = $page_base;
-                                                            let fast_ok: bool = base > 0u32 && kept_last_gen >= base && ((kept_last_gen - base) as u64) + 1u64 <= $positions_len;
+                                                            let fast_ok: bool = base > 0u32 && base == kept_first_gen && kept_last_gen >= base
+                                                                && $positions_len <= page_positions.length && ((kept_last_gen - base) as u64) + 1u64 <= $positions_len;
                                                             let rebuild_ok: bool = kept_last_gen >= kept_first_gen && ((kept_last_gen - kept_first_gen) as u64) + 1u64 <= page_positions.length
                                                                 && split_index <= 0xFFFF_FFFEu64;
                                                             fast_ok || rebuild_ok
@@ -640,9 +647,10 @@ public machine take_pages_from(
                                                                     true
                                                                 },
                                                                 false -> {
+                                                                    let kept_first_gen: u32 = additional_pages[0u64].generation;
                                                                     let kept_last_gen: u32 = additional_pages[split_index - 1u64].generation;
                                                                     let base: u32 = $page_base;
-                                                                    match base > 0u32 && kept_last_gen >= base {
+                                                                    match base > 0u32 && base == kept_first_gen && kept_last_gen >= base && $positions_len <= page_positions.length {
                                                                         true -> {
                                                                             let kept_span: u64 = ((kept_last_gen - base) as u64) + 1u64;
                                                                             match kept_span <= $positions_len {
