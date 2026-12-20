@@ -1,0 +1,61 @@
+use {omega}/language/core/authority/network_authority.omg as authority;
+use {omega}/language/core/process/process_exit.omg as process;
+use {system}/network/network.omg as net;
+
+public machine main()
+    blocks?
+    reaches |authority|::Network + |authority|::NetworkInitiateContact + |authority|::NetworkSend + |process|::ProcessExit
+{
+    let local: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 0);
+    let bound: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::bind_datagram(local);
+    transition bound {
+        |net|::DatagramSocketOutcome::Error { .. } -> |process|::ProcessExit::exit_process(1),
+        |net|::DatagramSocketOutcome::Ok { socket } -> blocks? connect(socket)
+    }
+}
+
+machine connect(
+    socket: |net|::DatagramSocket
+)
+    blocks?
+    reaches |authority|::Network + |authority|::NetworkInitiateContact + |authority|::NetworkSend + |process|::ProcessExit
+{
+    let rejected: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram(@socket, "unconnected");
+    let invalid: bool = match rejected {
+        |net|::TransferOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::InvalidInput,
+        |net|::TransferOutcome::Ok { .. } -> false
+    };
+    let peer: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 43210);
+    let connected: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::connect_datagram(socket, peer);
+    transition connected {
+        |net|::DatagramSocketOutcome::Error { .. } -> |process|::ProcessExit::exit_process(2),
+        |net|::DatagramSocketOutcome::Ok { socket } -> blocks? send_message(socket, invalid)
+    }
+}
+
+machine send_message(
+    socket: |net|::DatagramSocket,
+    invalid: bool
+)
+    blocks?
+    reaches |authority|::Network + |authority|::NetworkSend + |process|::ProcessExit
+{
+    mutable payload: [u8; 65537];
+    payload[0] = 17;
+    payload[16384] = 91;
+    let oversized: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram(@socket, @payload[..]);
+    let refused: bool = match oversized {
+        |net|::TransferOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::BufferTooSmall,
+        |net|::TransferOutcome::Ok { .. } -> false
+    };
+    let sent: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram(@socket, @payload[0..16385]);
+    let complete: bool = match sent {
+        |net|::TransferOutcome::Ok { count } -> count == 16385,
+        |net|::TransferOutcome::Error { .. } -> false
+    };
+    let closed: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_datagram(socket);
+    transition invalid && refused && complete && (closed in |net|::NetworkUnitOutcome::Ok) {
+        true -> |process|::ProcessExit::exit_process(0),
+        false -> |process|::ProcessExit::exit_process(3)
+    }
+}
