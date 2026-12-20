@@ -1805,10 +1805,18 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         }
     }
     machine difference_path_member(slot: i32, kind: i32, lhs_expr: i32, lhs: OmegaExpressionSyntax, scale: i32, acc_offset: i32) {
-        transition (lhs.payload1 == 2) && (lhs.payload2 == 0) && (lhs.payload3 == 1) {
-            true -> difference_slice_length(slot, kind, self.parser.members[lhs.payload0],
-                self.parser.members[lhs.payload0 + 1], scale, acc_offset)
-            _ -> difference_path_member_const(slot, kind, lhs_expr, scale, acc_offset)
+        transition (lhs.payload1 >= 2) && (lhs.payload2 == 0) && (lhs.payload3 == 1) {
+            true -> difference_member_root(slot, kind, lhs_expr, scale, acc_offset, self.parser.members[lhs.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine difference_member_root(slot: i32, kind: i32, expr: i32,
+        scale: i32, acc_offset: i32, name: OmegaRelativeSpan) {
+        let root: i32 = self.value_cell(source, state, 0, name.start, name.end);
+        let first: i32 = self.state_first_parameter(state);
+        transition (root >= first) && (root < first + self.state_parameter_count(state)) && (root != slot) {
+            true -> difference_member_type(slot, kind, expr, root, scale, acc_offset)
+            _ -> unsupported()
         }
     }
     machine difference_path_member_const(slot: i32, kind: i32, lhs_expr: i32, scale: i32, acc_offset: i32) {
@@ -1835,65 +1843,24 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
             _ -> unsupported()
         }
     }
-    machine difference_slice_length(
-        slot: i32, kind: i32, slice_name: OmegaRelativeSpan, member: OmegaRelativeSpan,
-        scale: i32, acc_offset: i32
-    ) {
-        let slice_slot: i32 = self.value_cell(source, state, 0, slice_name.start, slice_name.end);
-        let first: i32 = self.state_first_parameter(state);
-        transition (kind == 64) && (self.span_equals(source, member.start, member.end, "length") == 1) &&
-            (slice_slot >= first) && (slice_slot < first + self.state_parameter_count(state)) &&
-            (omega_slice_element(self.parameter_type(source, slice_slot)) > 0) {
-            true -> remember(slot, 5, slice_slot, scale, acc_offset)
-            _ -> difference_record_field(slot, kind, slice_slot, member, scale, acc_offset)
+    machine difference_member_type(slot: i32, kind: i32, expr: i32, root: i32, scale: i32, acc_offset: i32) {
+        transition (kind == 64) && (self.rank_slice_length_slot(source, state, expr) == root) {
+            true -> remember(slot, 5, root, scale, acc_offset)
+            _ -> difference_record_field(slot, kind, root, expr, scale, acc_offset)
         }
     }
-    machine difference_record_field(
-        slot: i32, kind: i32, rec_slot: i32, member: OmegaRelativeSpan,
-        scale: i32, acc_offset: i32
-    ) {
-        let first: i32 = self.state_first_parameter(state);
-        transition (rec_slot >= first) && (rec_slot < first + self.state_parameter_count(state)) &&
-            (rec_slot != slot) {
-            true -> difference_record_type(slot, kind, rec_slot, self.parameter_type(source, rec_slot), member, scale, acc_offset)
-            _ -> unsupported()
+    machine difference_record_field(counter: i32, expected: i32, root: i32, expr: i32, scale: i32, acc_offset: i32) {
+        transition self.rank_record_path(source, root, self.parser.expressions[expr]) {
+            OmegaEntryParamField::Match{slot, field, offset, kind} ->
+                difference_record_leaf(counter, expected, slot, field, offset, kind, scale, acc_offset)
+            // A fixed array's .length is a constant, not a scalar record field.
+            _ -> difference_path_member_const(counter, expected, expr, scale, acc_offset)
         }
     }
-    machine difference_record_type(
-        slot: i32, kind: i32, rec_slot: i32, ptype: i32, member: OmegaRelativeSpan,
-        scale: i32, acc_offset: i32
-    ) {
-        transition (ptype >= 100000) && (ptype < 104096) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(rec_slot)].is_mutable == 0) {
-            true -> difference_record_lookup(slot, kind, rec_slot, ptype - 100000, member, scale, acc_offset)
-            _ -> difference_shared_record(slot, kind, rec_slot, ptype, member, scale, acc_offset)
-        }
-    }
-    machine difference_shared_record(
-        slot: i32, kind: i32, rec_slot: i32, ptype: i32, member: OmegaRelativeSpan,
-        scale: i32, acc_offset: i32
-    ) {
-        transition (((ptype >= 400000) && (ptype < 404096) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(rec_slot)].is_mutable == 0)) ||
-            ((ptype >= 500000) && (ptype < 504096))) {
-            true -> difference_record_lookup(slot, kind, rec_slot, ptype % 100000, member, scale, acc_offset)
-            _ -> unsupported()
-        }
-    }
-    machine difference_record_lookup(
-        slot: i32, kind: i32, rec_slot: i32, rec_id: i32, member: OmegaRelativeSpan,
-        scale: i32, acc_offset: i32
-    ) {
-        transition self.has_known_layout(rec_id) {
-            1 -> difference_record_member(slot, kind, rec_slot, self.resolve_field(source, rec_id, member.start, member.end), scale, acc_offset)
-            _ -> unsupported()
-        }
-    }
-    machine difference_record_member(
-        slot: i32, kind: i32, rec_slot: i32, field: i32, scale: i32, acc_offset: i32
-    ) {
-        transition (field >= 0) && (self.field_types[field] == kind) {
-            true -> remember_record_field(slot, rec_slot, self.field_offsets[field], field, scale, acc_offset)
+    machine difference_record_leaf(slot: i32, kind: i32, root: i32, field: i32, offset: i32, leaf: i32,
+        scale: i32, acc_offset: i32) {
+        transition leaf == kind {
+            true -> remember_record_field(slot, root, offset, field, scale, acc_offset)
             _ -> unsupported()
         }
     }
@@ -2005,6 +1972,46 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         return 1;
     }
     machine unsupported() { self.record_incomplete(4, self.parser.machine_clauses[clause].start); return 0; }
+}
+
+// Ranks precede entry-bound decoding, so read the parameter signature here.
+// Each intermediate member must be an inline record with a known layout.
+// Keep the accumulated offset: sibling records can share the same leaf field.
+machine OmegaScalarCompiler::rank_record_path(
+    @mutable self, source: @[u8], root: i32, path: OmegaExpressionSyntax
+) -> OmegaEntryParamField {
+    let kind: i32 = self.parameter_type(source, root);
+    transition ((((kind >= 100000) && (kind < 104096)) || ((kind >= 400000) && (kind < 404096))) &&
+        (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+        ((kind >= 500000) && (kind < 504096)) {
+        true -> record(kind % 100000, 1, 0)
+        _ -> OmegaEntryParamField::Absent()
+    }
+    machine record(decl: i32, index: i32, base: i32) {
+        transition (index < path.payload1) && (self.has_known_layout(decl) == 1) {
+            true -> member(decl, index, base, self.parser.members[path.payload0 + index])
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine member(decl: i32, index: i32, base: i32, name: OmegaRelativeSpan) {
+        let field: i32 = self.resolve_field(source, decl, name.start, name.end);
+        transition field >= 0 {
+            true -> step(index + 1, base + self.field_offsets[field], field, self.field_types[field])
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
+    machine step(index: i32, offset: i32, field: i32, member_type: i32) {
+        transition index == path.payload1 {
+            true -> OmegaEntryParamField::Match(root, field, offset, member_type)
+            _ -> inner(index, offset, member_type)
+        }
+    }
+    machine inner(index: i32, offset: i32, member_type: i32) {
+        transition (member_type >= 100000) && (member_type < 104096) {
+            true -> record(member_type - 100000, index, offset)
+            _ -> OmegaEntryParamField::Absent()
+        }
+    }
 }
 
 machine OmegaScalarCompiler::rank_param_slot(
