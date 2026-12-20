@@ -213,6 +213,62 @@ fn dispatch_in_a_value_and_a_transition_evaluates_the_same_subjects_once() {
 }
 
 #[test]
+fn scalar_transition_evaluates_its_subject_once_before_testing_arms() {
+    program::assert_silent_return(
+        r#"
+machine consume(
+    seen: @mutable bool
+) -> u64 {
+    transition $seen {
+        true -> 0,
+        false -> {
+            $seen = true;
+            1
+        }
+    }
+}
+
+public machine main()
+    crashes? Trap {
+    mutable seen: bool = false;
+    transition consume(@mutable seen) {
+        0 -> { crash Trap; },
+        1 -> {},
+        _ -> { crash Trap; }
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn wildcard_transition_still_evaluates_its_scalar_subject() {
+    program::assert_silent_return(
+        r#"
+machine touch(
+    seen: @mutable bool
+) -> u64 {
+    $seen = true;
+    42
+}
+
+public machine main()
+    crashes? Trap {
+    mutable seen: bool = false;
+    transition touch(@mutable seen) {
+        _ -> {
+            transition seen {
+                true -> {},
+                false -> { crash Trap; }
+            }
+        }
+    }
+}
+"#,
+    );
+}
+
+#[test]
 fn each_computed_subject_releases_its_owner_after_the_selected_value() {
     const SOURCE: &str =
         include_str!("../../fixtures/patterns/run/computed_case_subjects/main.omg");
