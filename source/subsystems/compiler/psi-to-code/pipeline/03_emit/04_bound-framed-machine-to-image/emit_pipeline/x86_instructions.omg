@@ -14,6 +14,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
+use {image_pe}/imports/imports.omg as pe_imports;
 
 machine encode_x86_64_instruction(
     layout: |bound_ir|::ScalarCallLayout,
@@ -1598,6 +1599,62 @@ machine encode_x86_64_instruction(
                                 text_len: next_len,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
+                    }
+                }
+            }
+        },
+        op == |selected_ir|::SEL_OP_CALL_EXTERNAL -> {
+            let call_seq: [u8; 6] = [255u8, 21u8, 0u8, 0u8, 0u8, 0u8];
+            let call_site_offset: u64 = cursor.text_len;
+            let iat_slot: u64 = workspace.pe_iat_call_count;
+            let import_idx: u64 = inst.call_target_id;
+            transition import_idx >= workspace.external_imports.count || iat_slot >= workspace.pe_iat_calls.length {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let returned: u64 = |text|::append_text_slice(@call_seq[..], 6u64, cursor.text_len, text_store);
+                    let slots: u64 = |calls|::outgoing_slots(inst.call_arg_count, layout.register_count);
+                    let after_call: u64 = match {
+                        slots == 0 -> returned,
+                        slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
+                        _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned, workspace)
+                    };
+                    transition after_call > |text|::REL32_SPAN {
+                        true ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> {
+                            workspace.pe_iat_calls[iat_slot] = |pe_imports|::PeIatCallSite { text_offset: call_site_offset, import_index: import_idx };
+                            workspace.pe_iat_call_count = iat_slot + 1u64;
+                            let next_len: u64 = match dst < 16u8 && dst != 0u8 {
+                                true -> |x86_bytes|::append_x86_copy_i64(text_store, dst, 0u8, after_call, workspace),
+                                false -> after_call
+                            };
+                            match next_len > |text|::REL32_SPAN {
+                                true ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_OK,
+                                        site: 0u64,
+                                        text_len: next_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
+                            }
+                        }
                     }
                 }
             }

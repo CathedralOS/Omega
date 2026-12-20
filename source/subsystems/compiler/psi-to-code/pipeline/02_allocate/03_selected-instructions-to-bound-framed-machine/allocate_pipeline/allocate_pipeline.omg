@@ -1936,7 +1936,7 @@ public machine allocate_selected_instructions(
                                             && count <= src.arguments.vregs.length - offset && place_inputs(
                                             out_prog.abi,
                                             |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, inst.result_storage_bytes != 0),
-                                            inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT,
+                                            is_call_op,
                                             @src.arguments.parameter_bits[offset..offset + count],
                                             @mutable state.outgoing
                                         ) && bind_call_arguments(
