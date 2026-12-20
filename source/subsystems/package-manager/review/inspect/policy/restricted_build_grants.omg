@@ -111,6 +111,105 @@ machine bytes_cmp(
     }
 }
 
+machine add_grant_measure(
+    acc: |ren|::RenderMeasureResult,
+    delta: u64
+) -> |ren|::RenderMeasureResult {
+    transition acc.status != |ren|::RENDER_OK {
+        true -> acc,
+        false -> {
+            transition delta <= 18446744073709551615u64 - acc.bytes {
+                true -> |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: acc.bytes + delta },
+                false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 }
+            }
+        }
+    }
+}
+
+machine measure_span_raw(
+    acc: |ren|::RenderMeasureResult,
+    pool: @[u8],
+    s: |ren|::TextSpan
+) -> |ren|::RenderMeasureResult {
+    match s.start <= pool.length && s.len <= pool.length - s.start {
+        false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
+        _ -> add_grant_measure(acc, s.len)
+    }
+}
+
+machine measure_span_quoted(
+    acc: |ren|::RenderMeasureResult,
+    pool: @[u8],
+    s: |ren|::TextSpan
+) -> |ren|::RenderMeasureResult {
+    match s.start <= pool.length && s.len <= pool.length - s.start {
+        false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
+        _ -> {
+            let q: |ren|::RenderMeasureResult = |ren|::measure_quoted_bytes(@pool[s.start..s.start + s.len]);
+            match q.status != |ren|::RENDER_OK {
+                true -> q,
+                _ -> add_grant_measure(acc, q.bytes)
+            }
+        }
+    }
+}
+
+machine measure_steps(
+    acc: |ren|::RenderMeasureResult,
+    pool: @[u8],
+    sub: @[RequestPathStep],
+    i: u64
+) -> |ren|::RenderMeasureResult
+    requires i <= sub.length
+    terminates by sub.length - i {
+    transition i < sub.length && acc.status == |ren|::RENDER_OK {
+        true -> {
+            // " -> " (4) + quoted(alias) + " " (1) + hex(32 bytes = 64)
+            let m0: |ren|::RenderMeasureResult = add_grant_measure(acc, 4u64 + 1u64 + 64u64);
+            let m1: |ren|::RenderMeasureResult = measure_span_quoted(m0, pool, sub[i].alias);
+            measure_steps(m1, pool, sub, i + 1u64)
+        },
+        _ -> acc
+    }
+}
+
+machine measure_ungranted_restricted_build_request(
+    pool: @[u8],
+    req: @UngrantedRestrictedBuildRequestView,
+    steps: @[RequestPathStep]
+) -> |ren|::RenderMeasureResult {
+    let purp_len: u64 = match req.purpose == |ren|::PURPOSE_PRODUCT {
+        true -> 8u64,
+        _ -> 6u64
+    };
+    // "package "(8) + 4-byte hex(8) + "… "(4) + purp_len + target + " occurrence requests:\n    "(26) + meaning + "\n"(1)
+    let m0: |ren|::RenderMeasureResult = |ren|::RenderMeasureResult {
+        status: |ren|::RENDER_OK,
+        bytes: 8u64 + 8u64 + 4u64 + purp_len + 26u64 + 1u64
+    };
+    let m1: |ren|::RenderMeasureResult = measure_span_raw(m0, pool, req.target);
+    let m2: |ren|::RenderMeasureResult = measure_span_raw(m1, pool, req.meaning);
+    let m3: |ren|::RenderMeasureResult = match req.has_call_path {
+        false -> m2,
+        _ -> measure_span_quoted(add_grant_measure(m2, 15u64 + 1u64), pool, req.call_path)
+    };
+    let m4: |ren|::RenderMeasureResult = match req.has_build_host {
+        false -> m3,
+        _ -> measure_span_raw(add_grant_measure(m3, 15u64 + 1u64), pool, req.build_host)
+    };
+    match !req.has_request_path {
+        true -> add_grant_measure(m4, 13u64),
+        _ ->
+            match req.path_steps_start <= steps.length && req.path_steps_len <= steps.length - req.path_steps_start {
+                false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
+                _ -> {
+                    let m5: |ren|::RenderMeasureResult = add_grant_measure(m4, 9u64 + 64u64);
+                    measure_steps(m5, pool, @steps[req.path_steps_start..req.path_steps_start + req.path_steps_len], 0u64)
+                }
+            }
+    }
+}
+
 machine write_span(
     w: @mutable |ren|::TextWriter,
     buf: @mutable [u8],
@@ -135,7 +234,7 @@ machine write_span_quoted(
     }
 }
 
-// Mirrors `UngrantedRestrictedBuildRequest::fmt` in `restricted_build_grants.rs:50-79`.
+// Mirrors `UngrantedRestrictedBuildRequest::fmt` in `restricted_build_grants.rs:50-79` atomically.
 public machine render_ungranted_restricted_build_request(
     w: @mutable |ren|::TextWriter,
     buf: @mutable [u8],
@@ -143,109 +242,122 @@ public machine render_ungranted_restricted_build_request(
     req: @UngrantedRestrictedBuildRequestView,
     steps: @[RequestPathStep]
 ) -> u8 {
-    let p_pkg: [u8; 8] = "package ";
-    let p_ell: [u8; 4] = [226u8, 128u8, 166u8, 32u8]; // "… "
-    let p_prod: [u8; 8] = "product ";
-    let p_bld: [u8; 6] = "build ";
-    let p_occ: [u8; 26] = " occurrence requests:\n    ";
-    let p_call: [u8; 15] = "    call path: ";
-    let p_host: [u8; 15] = "    build host ";
-    let p_path: [u8; 9] = "    path ";
-    let p_none: [u8; 13] = "    path none";
-
-    match |ren|::writer_push(w, buf, @p_pkg[..]) != |ren|::RENDER_OK {
+    let total: |ren|::RenderMeasureResult = measure_ungranted_restricted_build_request(pool, req, steps);
+    match total.status != |ren|::RENDER_OK || w.len > buf.length || total.bytes > buf.length - w.len {
         true -> |ren|::RENDER_ERR_CAPACITY,
-        _ ->
-            match |ren|::writer_push_hex(w, buf, @req.package_digest[0u64..4u64]) != |ren|::RENDER_OK {
+        _ -> {
+            let p_pkg: [u8; 8] = "package ";
+            let p_ell: [u8; 4] = [226u8, 128u8, 166u8, 32u8]; // "… "
+            let p_prod: [u8; 8] = "product ";
+            let p_bld: [u8; 6] = "build ";
+            let p_occ: [u8; 26] = " occurrence requests:\n    ";
+            let p_call: [u8; 15] = "    call path: ";
+            let p_host: [u8; 15] = "    build host ";
+            let p_path: [u8; 9] = "    path ";
+            let p_none: [u8; 13] = "    path none";
+
+            match |ren|::writer_push(w, buf, @p_pkg[..]) != |ren|::RENDER_OK {
                 true -> |ren|::RENDER_ERR_CAPACITY,
                 _ ->
-                    match |ren|::writer_push(w, buf, @p_ell[..]) != |ren|::RENDER_OK {
+                    match |ren|::writer_push_hex(w, buf, @req.package_digest[0u64..4u64]) != |ren|::RENDER_OK {
                         true -> |ren|::RENDER_ERR_CAPACITY,
-                        _ -> {
-                            let purp_st: u8 = match req.purpose == |ren|::PURPOSE_PRODUCT {
-                                true -> |ren|::writer_push(w, buf, @p_prod[..]),
-                                _ -> |ren|::writer_push(w, buf, @p_bld[..])
-                            };
-                            match purp_st != |ren|::RENDER_OK {
+                        _ ->
+                            match |ren|::writer_push(w, buf, @p_ell[..]) != |ren|::RENDER_OK {
                                 true -> |ren|::RENDER_ERR_CAPACITY,
-                                _ ->
-                                    match write_span(w, buf, pool, req.target) != |ren|::RENDER_OK {
+                                _ -> {
+                                    let purp_st: u8 = match req.purpose == |ren|::PURPOSE_PRODUCT {
+                                        true -> |ren|::writer_push(w, buf, @p_prod[..]),
+                                        _ -> |ren|::writer_push(w, buf, @p_bld[..])
+                                    };
+                                    match purp_st != |ren|::RENDER_OK {
                                         true -> |ren|::RENDER_ERR_CAPACITY,
                                         _ ->
-                                            match |ren|::writer_push(w, buf, @p_occ[..]) != |ren|::RENDER_OK {
+                                            match write_span(w, buf, pool, req.target) != |ren|::RENDER_OK {
                                                 true -> |ren|::RENDER_ERR_CAPACITY,
                                                 _ ->
-                                                    match write_span(w, buf, pool, req.meaning) != |ren|::RENDER_OK {
+                                                    match |ren|::writer_push(w, buf, @p_occ[..]) != |ren|::RENDER_OK {
                                                         true -> |ren|::RENDER_ERR_CAPACITY,
                                                         _ ->
-                                                            match |ren|::writer_push_byte(w, buf, 10u8) != |ren|::RENDER_OK {
+                                                            match write_span(w, buf, pool, req.meaning) != |ren|::RENDER_OK {
                                                                 true -> |ren|::RENDER_ERR_CAPACITY,
-                                                                _ -> {
-                                                                    let cp_st: u8 = match req.has_call_path {
-                                                                        false -> |ren|::RENDER_OK,
-                                                                        _ ->
-                                                                            match |ren|::writer_push(w, buf, @p_call[..]) != |ren|::RENDER_OK {
-                                                                                true -> |ren|::RENDER_ERR_CAPACITY,
-                                                                                _ ->
-                                                                                    match write_span_quoted(w, buf, pool, req.call_path) != |ren|::RENDER_OK {
-                                                                                        true -> |ren|::RENDER_ERR_CAPACITY,
-                                                                                        _ -> |ren|::writer_push_byte(w, buf, 10u8)
-                                                                                    }
-                                                                            }
-                                                                    };
-                                                                    match cp_st != |ren|::RENDER_OK {
+                                                                _ ->
+                                                                    match |ren|::writer_push_byte(w, buf, 10u8) != |ren|::RENDER_OK {
                                                                         true -> |ren|::RENDER_ERR_CAPACITY,
                                                                         _ -> {
-                                                                            let bh_st: u8 = match req.has_build_host {
+                                                                            let cp_st: u8 = match req.has_call_path {
                                                                                 false -> |ren|::RENDER_OK,
                                                                                 _ ->
-                                                                                    match |ren|::writer_push(w, buf, @p_host[..]) != |ren|::RENDER_OK {
+                                                                                    match |ren|::writer_push(w, buf, @p_call[..]) != |ren|::RENDER_OK {
                                                                                         true -> |ren|::RENDER_ERR_CAPACITY,
                                                                                         _ ->
-                                                                                            match write_span(w, buf, pool, req.build_host) != |ren|::RENDER_OK {
+                                                                                            match write_span_quoted(w, buf, pool, req.call_path) != |ren|::RENDER_OK {
                                                                                                 true -> |ren|::RENDER_ERR_CAPACITY,
                                                                                                 _ -> |ren|::writer_push_byte(w, buf, 10u8)
                                                                                             }
                                                                                     }
                                                                             };
-                                                                            match bh_st != |ren|::RENDER_OK {
+                                                                            match cp_st != |ren|::RENDER_OK {
                                                                                 true -> |ren|::RENDER_ERR_CAPACITY,
-                                                                                _ ->
-                                                                                    match !req.has_request_path {
-                                                                                        true -> |ren|::writer_push(w, buf, @p_none[..]),
+                                                                                _ -> {
+                                                                                    let bh_st: u8 = match req.has_build_host {
+                                                                                        false -> |ren|::RENDER_OK,
                                                                                         _ ->
-                                                                                            match req.path_steps_start <= steps.length && req.path_steps_len <= steps.length - req.path_steps_start {
-                                                                                                false -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                            match |ren|::writer_push(w, buf, @p_host[..]) != |ren|::RENDER_OK {
+                                                                                                true -> |ren|::RENDER_ERR_CAPACITY,
                                                                                                 _ ->
-                                                                                                    match |ren|::writer_push(w, buf, @p_path[..]) != |ren|::RENDER_OK {
+                                                                                                    match write_span(w, buf, pool, req.build_host) != |ren|::RENDER_OK {
                                                                                                         true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                                        _ -> |ren|::writer_push_byte(w, buf, 10u8)
+                                                                                                    }
+                                                                                            }
+                                                                                    };
+                                                                                    match bh_st != |ren|::RENDER_OK {
+                                                                                        true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                        _ ->
+                                                                                            match !req.has_request_path {
+                                                                                                true -> |ren|::writer_push(w, buf, @p_none[..]),
+                                                                                                _ ->
+                                                                                                    match req.path_steps_start <= steps.length
+                                                                                                            && req.path_steps_len <= steps.length - req.path_steps_start {
+                                                                                                        false -> |ren|::RENDER_ERR_CAPACITY,
                                                                                                         _ ->
-                                                                                                            match |ren|::writer_push_hex(
-                                                                                                                    w,
-                                                                                                                    buf,
-                                                                                                                    @req.path_root[..]
-                                                                                                                ) != |ren|::RENDER_OK {
+                                                                                                            match |ren|::writer_push(w, buf, @p_path[..]) != |ren|::RENDER_OK {
                                                                                                                 true -> |ren|::RENDER_ERR_CAPACITY,
-                                                                                                                _ -> {
-                                                                                                                    let sub: @[RequestPathStep] = @steps[req.path_steps_start..req.path_steps_start + req.path_steps_len];
-                                                                                                                    render_steps(w, buf, pool, sub, 0u64)
-                                                                                                                }
+                                                                                                                _ ->
+                                                                                                                    match |ren|::writer_push_hex(
+                                                                                                                            w,
+                                                                                                                            buf,
+                                                                                                                            @req.path_root[..]
+                                                                                                                        ) != |ren|::RENDER_OK {
+                                                                                                                        true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                                                        _ -> {
+                                                                                                                            let sub: @[RequestPathStep] = @steps[req.path_steps_start..req.path_steps_start + req.path_steps_len];
+                                                                                                                            render_steps(
+                                                                                                                                w,
+                                                                                                                                buf,
+                                                                                                                                pool,
+                                                                                                                                sub,
+                                                                                                                                0u64
+                                                                                                                            )
+                                                                                                                        }
+                                                                                                                    }
                                                                                                             }
                                                                                                     }
                                                                                             }
                                                                                     }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
-                                                                }
                                                             }
                                                     }
                                             }
                                     }
+                                }
                             }
-                        }
                     }
             }
+        }
     }
 
     machine render_steps(

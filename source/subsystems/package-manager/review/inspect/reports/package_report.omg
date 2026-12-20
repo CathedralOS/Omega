@@ -23,6 +23,7 @@ public data BoundedOutput [copy] {
     maximum_bytes: u64;
     failed: bool;
     error_code: u8;
+    measure_only: bool;
 }
 
 public data InspectionPackageRecord [copy] {
@@ -119,6 +120,17 @@ machine context_eq(
     ))
 }
 
+machine effective_ceiling(
+    buf_len: u64,
+    max_bytes: u64
+) -> u64
+    ensures result <= buf_len {
+    match max_bytes <= buf_len {
+        true -> max_bytes,
+        _ -> buf_len
+    }
+}
+
 public machine bounded_output_new(
     maximum_bytes: u64
 ) -> BoundedOutput {
@@ -126,11 +138,37 @@ public machine bounded_output_new(
         writer: |ren|::TextWriter { len: 0u64 },
         maximum_bytes: maximum_bytes,
         failed: false,
-        error_code: REPORT_OK
+        error_code: REPORT_OK,
+        measure_only: false
     }
 }
 
-// Mirrors `Output::write_str` in `report.rs:396-410`: sticky error latch + strict byte ceiling.
+public machine bounded_output_new_measure(
+    maximum_bytes: u64
+) -> BoundedOutput {
+    BoundedOutput {
+        writer: |ren|::TextWriter { len: 0u64 },
+        maximum_bytes: maximum_bytes,
+        failed: false,
+        error_code: REPORT_OK,
+        measure_only: true
+    }
+}
+
+public machine bounded_output_measure_clone(
+    out: @BoundedOutput
+) -> BoundedOutput {
+    BoundedOutput {
+        writer: out.writer,
+        maximum_bytes: out.maximum_bytes,
+        failed: out.failed,
+        error_code: out.error_code,
+        measure_only: true
+    }
+}
+
+// Mirrors `Output::write_str` in `report.rs:396-410`: sticky error latch + strict byte ceiling,
+// leaving `buf` and `out.writer.len` untouched on failure or in `measure_only` mode.
 public machine bounded_push(
     out: @mutable BoundedOutput,
     buf: @mutable [u8],
@@ -138,23 +176,32 @@ public machine bounded_push(
 ) -> u8 {
     match out.failed {
         true -> out.error_code,
-        _ ->
-            match out.writer.len > out.maximum_bytes || bytes.length > out.maximum_bytes - out.writer.len {
+        _ -> {
+            let cap: u64 = effective_ceiling(buf.length, out.maximum_bytes);
+            match out.writer.len > cap || bytes.length > cap - out.writer.len {
                 true -> {
                     out.failed = true;
                     out.error_code = REPORT_ERR_BYTE_LIMIT;
                     REPORT_ERR_BYTE_LIMIT
                 },
                 _ ->
-                    match |ren|::writer_push(@mutable out.writer, buf, bytes) != |ren|::RENDER_OK {
+                    match out.measure_only {
                         true -> {
-                            out.failed = true;
-                            out.error_code = REPORT_ERR_BYTE_LIMIT;
-                            REPORT_ERR_BYTE_LIMIT
+                            out.writer.len = out.writer.len + bytes.length;
+                            REPORT_OK
                         },
-                        _ -> REPORT_OK
+                        _ ->
+                            match |ren|::writer_push(@mutable out.writer, @mutable buf[0u64..cap], bytes) != |ren|::RENDER_OK {
+                                true -> {
+                                    out.failed = true;
+                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    REPORT_ERR_BYTE_LIMIT
+                                },
+                                _ -> REPORT_OK
+                            }
                     }
             }
+        }
     }
 }
 
@@ -166,15 +213,30 @@ public machine bounded_push_u64(
     match out.failed {
         true -> out.error_code,
         _ -> {
-            let before: u64 = out.writer.len;
-            match |ren|::writer_push_u64(@mutable out.writer, buf, value) != |ren|::RENDER_OK || out.writer.len > out.maximum_bytes {
+            let cap: u64 = effective_ceiling(buf.length, out.maximum_bytes);
+            let needed: u64 = |ren|::measure_u64_bytes(value);
+            match out.writer.len > cap || needed > cap - out.writer.len {
                 true -> {
-                    out.writer.len = before;
                     out.failed = true;
                     out.error_code = REPORT_ERR_BYTE_LIMIT;
                     REPORT_ERR_BYTE_LIMIT
                 },
-                _ -> REPORT_OK
+                _ ->
+                    match out.measure_only {
+                        true -> {
+                            out.writer.len = out.writer.len + needed;
+                            REPORT_OK
+                        },
+                        _ ->
+                            match |ren|::writer_push_u64(@mutable out.writer, @mutable buf[0u64..cap], value) != |ren|::RENDER_OK {
+                                true -> {
+                                    out.failed = true;
+                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    REPORT_ERR_BYTE_LIMIT
+                                },
+                                _ -> REPORT_OK
+                            }
+                    }
             }
         }
     }
@@ -188,15 +250,30 @@ public machine bounded_push_quoted(
     match out.failed {
         true -> out.error_code,
         _ -> {
-            let before: u64 = out.writer.len;
-            match |ren|::writer_push_quoted(@mutable out.writer, buf, bytes) != |ren|::RENDER_OK || out.writer.len > out.maximum_bytes {
+            let cap: u64 = effective_ceiling(buf.length, out.maximum_bytes);
+            let measured: |ren|::RenderMeasureResult = |ren|::measure_quoted_bytes(bytes);
+            match measured.status != |ren|::RENDER_OK || out.writer.len > cap || measured.bytes > cap - out.writer.len {
                 true -> {
-                    out.writer.len = before;
                     out.failed = true;
                     out.error_code = REPORT_ERR_BYTE_LIMIT;
                     REPORT_ERR_BYTE_LIMIT
                 },
-                _ -> REPORT_OK
+                _ ->
+                    match out.measure_only {
+                        true -> {
+                            out.writer.len = out.writer.len + measured.bytes;
+                            REPORT_OK
+                        },
+                        _ ->
+                            match |ren|::writer_push_quoted(@mutable out.writer, @mutable buf[0u64..cap], bytes) != |ren|::RENDER_OK {
+                                true -> {
+                                    out.failed = true;
+                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    REPORT_ERR_BYTE_LIMIT
+                                },
+                                _ -> REPORT_OK
+                            }
+                    }
             }
         }
     }
@@ -210,15 +287,30 @@ public machine bounded_push_hex(
     match out.failed {
         true -> out.error_code,
         _ -> {
-            let before: u64 = out.writer.len;
-            match |ren|::writer_push_hex(@mutable out.writer, buf, bytes) != |ren|::RENDER_OK || out.writer.len > out.maximum_bytes {
+            let cap: u64 = effective_ceiling(buf.length, out.maximum_bytes);
+            let measured: |ren|::RenderMeasureResult = |ren|::measure_hex_bytes(bytes.length);
+            match measured.status != |ren|::RENDER_OK || out.writer.len > cap || measured.bytes > cap - out.writer.len {
                 true -> {
-                    out.writer.len = before;
                     out.failed = true;
                     out.error_code = REPORT_ERR_BYTE_LIMIT;
                     REPORT_ERR_BYTE_LIMIT
                 },
-                _ -> REPORT_OK
+                _ ->
+                    match out.measure_only {
+                        true -> {
+                            out.writer.len = out.writer.len + measured.bytes;
+                            REPORT_OK
+                        },
+                        _ ->
+                            match |ren|::writer_push_hex(@mutable out.writer, @mutable buf[0u64..cap], bytes) != |ren|::RENDER_OK {
+                                true -> {
+                                    out.failed = true;
+                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    REPORT_ERR_BYTE_LIMIT
+                                },
+                                _ -> REPORT_OK
+                            }
+                    }
             }
         }
     }
@@ -714,7 +806,7 @@ public machine find_package_display_entry_by_digest(
 }
 
 // Mirrors `Name::fmt` in `report.rs` using a pre-indexed `PackageDisplayEntry` slice
-// (O(log P) binary search + precomputed `ambiguous_name` flag).
+// (O(log P) binary search + precomputed `ambiguous_name` flag), atomically on failure.
 public machine render_nominal_owner_name_indexed(
     out: @mutable BoundedOutput,
     buf: @mutable [u8],
@@ -724,69 +816,99 @@ public machine render_nominal_owner_name_indexed(
     display_entries: @[PackageDisplayEntry],
     pool: @[u8]
 ) -> u8 {
-    let separator_colons: [u8; 2] = "::";
-    let prefix_package: [u8; 8] = "package[";
-    let prefix_toolchain: [u8; 10] = "toolchain[";
-    let prefix_unresolved: [u8; 12] = "unresolved::";
-    let left_bracket: [u8; 1] = "[";
-    let right_bracket_colons: [u8; 3] = "]::";
-
-    let prefix_status: u8 = match owner_kind == OWNER_KIND_UNRESOLVED {
-        true -> bounded_push(out, buf, @prefix_unresolved[..]),
+    match out.failed {
+        true -> out.error_code,
         _ ->
-            match owner_kind == OWNER_KIND_TOOLCHAIN {
-                true -> {
-                    _ = bounded_push(out, buf, @prefix_toolchain[..]);
-                    _ = bounded_push_hex(out, buf, @owner_digest[..]);
-                    bounded_push(out, buf, @right_bracket_colons[..])
-                },
+            match out.measure_only {
+                true -> emit_body(out, buf, owner_kind, owner_digest, symbol_path, display_entries, pool),
                 _ -> {
-                    let entry_index: u64 = find_package_display_entry_by_digest(display_entries, owner_digest);
-                    match entry_index < display_entries.length {
+                    mutable dry: BoundedOutput = bounded_output_measure_clone(out);
+                    let dry_st: u8 = emit_body(@mutable dry, buf, owner_kind, owner_digest, symbol_path, display_entries, pool);
+                    match dry_st != REPORT_OK || dry.failed {
                         true -> {
-                            let entry: PackageDisplayEntry = display_entries[entry_index];
-                            match entry.name.start <= pool.length && entry.name.len <= pool.length - entry.name.start {
-                                false -> {
-                                    out.failed = true;
-                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
-                                    REPORT_ERR_BYTE_LIMIT
-                                },
-                                _ -> {
-                                    let name_bytes: @[u8] = @pool[entry.name.start..entry.name.start + entry.name.len];
-                                    _ = bounded_push_quoted(out, buf, name_bytes);
-                                    _ = bounded_push(out, buf, @separator_colons[..]);
-                                    match entry.ambiguous_name {
-                                        true -> {
-                                            _ = bounded_push(out, buf, @left_bracket[..]);
-                                            _ = bounded_push_hex(out, buf, @owner_digest[..]);
-                                            bounded_push(out, buf, @right_bracket_colons[..])
-                                        },
-                                        _ ->
-                                            match out.failed {
-                                                true -> out.error_code,
-                                                _ -> REPORT_OK
-                                            }
-                                    }
-                                }
-                            }
+                            out.failed = true;
+                            out.error_code = dry.error_code;
+                            out.error_code
                         },
-                        _ -> {
-                            _ = bounded_push(out, buf, @prefix_package[..]);
-                            _ = bounded_push_hex(out, buf, @owner_digest[..]);
-                            bounded_push(out, buf, @right_bracket_colons[..])
-                        }
+                        _ -> emit_body(out, buf, owner_kind, owner_digest, symbol_path, display_entries, pool)
                     }
                 }
             }
-    };
-    match prefix_status != REPORT_OK {
-        true -> prefix_status,
-        _ -> bounded_push_quoted(out, buf, symbol_path)
+    }
+
+    machine emit_body(
+        out: @mutable BoundedOutput,
+        buf: @mutable [u8],
+        owner_kind: u8,
+        owner_digest: @[u8; 32],
+        symbol_path: @[u8],
+        display_entries: @[PackageDisplayEntry],
+        pool: @[u8]
+    ) -> u8 {
+        let separator_colons: [u8; 2] = "::";
+        let prefix_package: [u8; 8] = "package[";
+        let prefix_toolchain: [u8; 10] = "toolchain[";
+        let prefix_unresolved: [u8; 12] = "unresolved::";
+        let left_bracket: [u8; 1] = "[";
+        let right_bracket_colons: [u8; 3] = "]::";
+
+        let prefix_status: u8 = match owner_kind == OWNER_KIND_UNRESOLVED {
+            true -> bounded_push(out, buf, @prefix_unresolved[..]),
+            _ ->
+                match owner_kind == OWNER_KIND_TOOLCHAIN {
+                    true -> {
+                        _ = bounded_push(out, buf, @prefix_toolchain[..]);
+                        _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                        bounded_push(out, buf, @right_bracket_colons[..])
+                    },
+                    _ -> {
+                        let entry_index: u64 = find_package_display_entry_by_digest(display_entries, owner_digest);
+                        match entry_index < display_entries.length {
+                            true -> {
+                                let entry: PackageDisplayEntry = display_entries[entry_index];
+                                match entry.name.start <= pool.length && entry.name.len <= pool.length - entry.name.start {
+                                    false -> {
+                                        out.failed = true;
+                                        out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                        REPORT_ERR_BYTE_LIMIT
+                                    },
+                                    _ -> {
+                                        let name_bytes: @[u8] = @pool[entry.name.start..entry.name.start + entry.name.len];
+                                        _ = bounded_push_quoted(out, buf, name_bytes);
+                                        _ = bounded_push(out, buf, @separator_colons[..]);
+                                        match entry.ambiguous_name {
+                                            true -> {
+                                                _ = bounded_push(out, buf, @left_bracket[..]);
+                                                _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                                                bounded_push(out, buf, @right_bracket_colons[..])
+                                            },
+                                            _ ->
+                                                match out.failed {
+                                                    true -> out.error_code,
+                                                    _ -> REPORT_OK
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                _ = bounded_push(out, buf, @prefix_package[..]);
+                                _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                                bounded_push(out, buf, @right_bracket_colons[..])
+                            }
+                        }
+                    }
+                }
+        };
+        match prefix_status != REPORT_OK {
+            true -> prefix_status,
+            _ -> bounded_push_quoted(out, buf, symbol_path)
+        }
     }
 }
 
 // Mirrors `Name::fmt` in `report.rs`: disambiguates duplicate package names
-// with `"[<hex>]::"` and renders `package[...]::`, `toolchain[...]::`, or `unresolved::`.
+// with `"[<hex>]::"` and renders `package[...]::`, `toolchain[...]::`, or `unresolved::`, atomically on failure.
 public machine render_nominal_owner_name(
     out: @mutable BoundedOutput,
     buf: @mutable [u8],
@@ -796,65 +918,95 @@ public machine render_nominal_owner_name(
     packages: @[InspectionPackageRecord],
     pool: @[u8]
 ) -> u8 {
-    let sep_cc: [u8; 2] = "::";
-    let p_pkg: [u8; 8] = "package[";
-    let p_tc: [u8; 10] = "toolchain[";
-    let p_unres: [u8; 12] = "unresolved::";
-    let p_lb: [u8; 1] = "[";
-    let p_rb_cc: [u8; 3] = "]::";
-
-    let prefix_st: u8 = match owner_kind == OWNER_KIND_UNRESOLVED {
-        true -> bounded_push(out, buf, @p_unres[..]),
+    match out.failed {
+        true -> out.error_code,
         _ ->
-            match owner_kind == OWNER_KIND_TOOLCHAIN {
-                true -> {
-                    _ = bounded_push(out, buf, @p_tc[..]);
-                    _ = bounded_push_hex(out, buf, @owner_digest[..]);
-                    bounded_push(out, buf, @p_rb_cc[..])
-                },
+            match out.measure_only {
+                true -> emit_body(out, buf, owner_kind, owner_digest, symbol_path, packages, pool),
                 _ -> {
-                    let idx: u64 = find_pkg_by_digest(packages, owner_digest, 0u64);
-                    match idx < packages.length {
+                    mutable dry: BoundedOutput = bounded_output_measure_clone(out);
+                    let dry_st: u8 = emit_body(@mutable dry, buf, owner_kind, owner_digest, symbol_path, packages, pool);
+                    match dry_st != REPORT_OK || dry.failed {
                         true -> {
-                            let pkg_name: |ren|::TextSpan = packages[idx].name;
-                            match pkg_name.start <= pool.length && pkg_name.len <= pool.length - pkg_name.start {
-                                false -> {
-                                    out.failed = true;
-                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
-                                    REPORT_ERR_BYTE_LIMIT
-                                },
-                                _ -> {
-                                    let name_bytes: @[u8] = @pool[pkg_name.start..pkg_name.start + pkg_name.len];
-                                    _ = bounded_push_quoted(out, buf, name_bytes);
-                                    _ = bounded_push(out, buf, @sep_cc[..]);
-                                    let dup_count: u64 = count_same_name(packages, pool, name_bytes, 0u64, 0u64);
-                                    match dup_count > 1u64 {
-                                        true -> {
-                                            _ = bounded_push(out, buf, @p_lb[..]);
-                                            _ = bounded_push_hex(out, buf, @owner_digest[..]);
-                                            bounded_push(out, buf, @p_rb_cc[..])
-                                        },
-                                        _ ->
-                                            match out.failed {
-                                                true -> out.error_code,
-                                                _ -> REPORT_OK
-                                            }
-                                    }
-                                }
-                            }
+                            out.failed = true;
+                            out.error_code = dry.error_code;
+                            out.error_code
                         },
-                        _ -> {
-                            _ = bounded_push(out, buf, @p_pkg[..]);
-                            _ = bounded_push_hex(out, buf, @owner_digest[..]);
-                            bounded_push(out, buf, @p_rb_cc[..])
-                        }
+                        _ -> emit_body(out, buf, owner_kind, owner_digest, symbol_path, packages, pool)
                     }
                 }
             }
-    };
-    match prefix_st != REPORT_OK {
-        true -> prefix_st,
-        _ -> bounded_push_quoted(out, buf, symbol_path)
+    }
+
+    machine emit_body(
+        out: @mutable BoundedOutput,
+        buf: @mutable [u8],
+        owner_kind: u8,
+        owner_digest: @[u8; 32],
+        symbol_path: @[u8],
+        packages: @[InspectionPackageRecord],
+        pool: @[u8]
+    ) -> u8 {
+        let sep_cc: [u8; 2] = "::";
+        let p_pkg: [u8; 8] = "package[";
+        let p_tc: [u8; 10] = "toolchain[";
+        let p_unres: [u8; 12] = "unresolved::";
+        let p_lb: [u8; 1] = "[";
+        let p_rb_cc: [u8; 3] = "]::";
+
+        let prefix_st: u8 = match owner_kind == OWNER_KIND_UNRESOLVED {
+            true -> bounded_push(out, buf, @p_unres[..]),
+            _ ->
+                match owner_kind == OWNER_KIND_TOOLCHAIN {
+                    true -> {
+                        _ = bounded_push(out, buf, @p_tc[..]);
+                        _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                        bounded_push(out, buf, @p_rb_cc[..])
+                    },
+                    _ -> {
+                        let idx: u64 = find_pkg_by_digest(packages, owner_digest, 0u64);
+                        match idx < packages.length {
+                            true -> {
+                                let pkg_name: |ren|::TextSpan = packages[idx].name;
+                                match pkg_name.start <= pool.length && pkg_name.len <= pool.length - pkg_name.start {
+                                    false -> {
+                                        out.failed = true;
+                                        out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                        REPORT_ERR_BYTE_LIMIT
+                                    },
+                                    _ -> {
+                                        let name_bytes: @[u8] = @pool[pkg_name.start..pkg_name.start + pkg_name.len];
+                                        _ = bounded_push_quoted(out, buf, name_bytes);
+                                        _ = bounded_push(out, buf, @sep_cc[..]);
+                                        let dup_count: u64 = count_same_name(packages, pool, name_bytes, 0u64, 0u64);
+                                        match dup_count > 1u64 {
+                                            true -> {
+                                                _ = bounded_push(out, buf, @p_lb[..]);
+                                                _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                                                bounded_push(out, buf, @p_rb_cc[..])
+                                            },
+                                            _ ->
+                                                match out.failed {
+                                                    true -> out.error_code,
+                                                    _ -> REPORT_OK
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                _ = bounded_push(out, buf, @p_pkg[..]);
+                                _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                                bounded_push(out, buf, @p_rb_cc[..])
+                            }
+                        }
+                    }
+                }
+        };
+        match prefix_st != REPORT_OK {
+            true -> prefix_st,
+            _ -> bounded_push_quoted(out, buf, symbol_path)
+        }
     }
 
     machine find_pkg_by_digest(
@@ -902,7 +1054,7 @@ public machine render_nominal_owner_name(
     }
 }
 
-// Mirrors `build_snapshot` in `report.rs:255-321`.
+// Mirrors `build_snapshot` in `report.rs:255-321` atomically on failure.
 public machine render_build_snapshot_summary(
     out: @mutable BoundedOutput,
     buf: @mutable [u8],
@@ -916,57 +1068,129 @@ public machine render_build_snapshot_summary(
     pool: @[u8],
     verbose: bool
 ) -> u8 {
-    let p_none: [u8; 48] = "build-snapshot none (no build machine executed)\n";
-    let p_unb: [u8; 42] = "build-snapshot unbound (live source root)\n";
-    let p_cap1: [u8; 32] = "build-snapshot captured-entries ";
-    let p_cap2: [u8; 21] = " captured-file-bytes ";
-    let p_set_hdr: [u8; 16] = "settled-outputs ";
-    let p_set_item: [u8; 17] = "  settled-output ";
-    let p_seal_none: [u8; 20] = "sealed-outputs none\n";
-    let p_seal_hdr: [u8; 15] = "sealed-outputs ";
-    let p_seal_tail: [u8; 30] = "; each sealed entry: --details";
-    let nl: [u8; 1] = "\n";
-
-    match !has_observation {
-        true -> bounded_push(out, buf, @p_none[..]),
-        _ -> {
-            match has_captured_inventory {
-                true -> {
-                    _ = bounded_push(out, buf, @p_cap1[..]);
-                    _ = bounded_push_u64(out, buf, captured_entries);
-                    _ = bounded_push(out, buf, @p_cap2[..]);
-                    _ = bounded_push_u64(out, buf, captured_file_bytes);
-                    _ = bounded_push(out, buf, @nl[..]);
-                },
+    match out.failed {
+        true -> out.error_code,
+        _ ->
+            match out.measure_only {
+                true ->
+                    emit_body(
+                        out,
+                        buf,
+                        has_observation,
+                        has_captured_inventory,
+                        captured_entries,
+                        captured_file_bytes,
+                        settled_paths,
+                        has_staged_tree,
+                        sealed_entries,
+                        pool,
+                        verbose
+                    ),
                 _ -> {
-                    _ = bounded_push(out, buf, @p_unb[..]);
-                }
-            };
-            _ = bounded_push(out, buf, @p_set_hdr[..]);
-            _ = bounded_push_u64(out, buf, settled_paths.length);
-            _ = bounded_push(out, buf, @nl[..]);
-            emit_settled(out, buf, settled_paths, pool, @p_set_item[..], @nl[..], 0u64);
-            match !has_staged_tree {
-                true -> bounded_push(out, buf, @p_seal_none[..]),
-                _ ->
-                    match !verbose {
+                    mutable dry: BoundedOutput = bounded_output_measure_clone(out);
+                    let dry_st: u8 = emit_body(
+                        @mutable dry,
+                        buf,
+                        has_observation,
+                        has_captured_inventory,
+                        captured_entries,
+                        captured_file_bytes,
+                        settled_paths,
+                        has_staged_tree,
+                        sealed_entries,
+                        pool,
+                        verbose
+                    );
+                    match dry_st != REPORT_OK || dry.failed {
                         true -> {
-                            _ = bounded_push(out, buf, @p_seal_hdr[..]);
-                            _ = bounded_push_u64(out, buf, sealed_entries.length);
-                            _ = bounded_push(out, buf, @p_seal_tail[..]);
-                            bounded_push(out, buf, @nl[..])
+                            out.failed = true;
+                            out.error_code = dry.error_code;
+                            out.error_code
                         },
-                        _ -> {
-                            _ = bounded_push(out, buf, @p_seal_hdr[..]);
-                            _ = bounded_push_u64(out, buf, sealed_entries.length);
-                            _ = bounded_push(out, buf, @nl[..]);
-                            emit_sealed(out, buf, sealed_entries, pool, @nl[..], 0u64);
-                            match out.failed {
-                                true -> out.error_code,
-                                _ -> REPORT_OK
+                        _ ->
+                            emit_body(
+                                out,
+                                buf,
+                                has_observation,
+                                has_captured_inventory,
+                                captured_entries,
+                                captured_file_bytes,
+                                settled_paths,
+                                has_staged_tree,
+                                sealed_entries,
+                                pool,
+                                verbose
+                            )
+                    }
+                }
+            }
+    }
+
+    machine emit_body(
+        out: @mutable BoundedOutput,
+        buf: @mutable [u8],
+        has_observation: bool,
+        has_captured_inventory: bool,
+        captured_entries: u64,
+        captured_file_bytes: u64,
+        settled_paths: @[|ren|::TextSpan],
+        has_staged_tree: bool,
+        sealed_entries: @[SealedOutputEntry],
+        pool: @[u8],
+        verbose: bool
+    ) -> u8 {
+        let p_none: [u8; 48] = "build-snapshot none (no build machine executed)\n";
+        let p_unb: [u8; 42] = "build-snapshot unbound (live source root)\n";
+        let p_cap1: [u8; 32] = "build-snapshot captured-entries ";
+        let p_cap2: [u8; 21] = " captured-file-bytes ";
+        let p_set_hdr: [u8; 16] = "settled-outputs ";
+        let p_set_item: [u8; 17] = "  settled-output ";
+        let p_seal_none: [u8; 20] = "sealed-outputs none\n";
+        let p_seal_hdr: [u8; 15] = "sealed-outputs ";
+        let p_seal_tail: [u8; 30] = "; each sealed entry: --details";
+        let nl: [u8; 1] = "\n";
+
+        match !has_observation {
+            true -> bounded_push(out, buf, @p_none[..]),
+            _ -> {
+                match has_captured_inventory {
+                    true -> {
+                        _ = bounded_push(out, buf, @p_cap1[..]);
+                        _ = bounded_push_u64(out, buf, captured_entries);
+                        _ = bounded_push(out, buf, @p_cap2[..]);
+                        _ = bounded_push_u64(out, buf, captured_file_bytes);
+                        _ = bounded_push(out, buf, @nl[..]);
+                    },
+                    _ -> {
+                        _ = bounded_push(out, buf, @p_unb[..]);
+                    }
+                };
+                _ = bounded_push(out, buf, @p_set_hdr[..]);
+                _ = bounded_push_u64(out, buf, settled_paths.length);
+                _ = bounded_push(out, buf, @nl[..]);
+                emit_settled(out, buf, settled_paths, pool, @p_set_item[..], @nl[..], 0u64);
+                match !has_staged_tree {
+                    true -> bounded_push(out, buf, @p_seal_none[..]),
+                    _ ->
+                        match !verbose {
+                            true -> {
+                                _ = bounded_push(out, buf, @p_seal_hdr[..]);
+                                _ = bounded_push_u64(out, buf, sealed_entries.length);
+                                _ = bounded_push(out, buf, @p_seal_tail[..]);
+                                bounded_push(out, buf, @nl[..])
+                            },
+                            _ -> {
+                                _ = bounded_push(out, buf, @p_seal_hdr[..]);
+                                _ = bounded_push_u64(out, buf, sealed_entries.length);
+                                _ = bounded_push(out, buf, @nl[..]);
+                                emit_sealed(out, buf, sealed_entries, pool, @nl[..], 0u64);
+                                match out.failed {
+                                    true -> out.error_code,
+                                    _ -> REPORT_OK
+                                }
                             }
                         }
-                    }
+                }
             }
         }
     }
