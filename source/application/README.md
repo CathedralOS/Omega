@@ -70,6 +70,13 @@ After the Build returns for a target, [plan](project_build/test_selection.omg)
 joins that request with the [registered names and tags](project_build/entry/activation/group_catalog.omg).
 [Selection](../subsystems/compiler/foundation/test-selection/selection.omg)
 validates every operand before writing one decision per registration.
+[Project preparation](project_build/project_build.omg) checks the Product and
+passes the selection and typed pages to one of two runners. Follow `execute`
+in [psi_tests.omg](project_build/psi_tests.omg) for `run --tests` or
+[build_tests.omg](project_build/build_tests.omg) for `build --tests` and
+`build --compare-tests`. Each runner owns its capture buffers and returns
+group totals or a refusal alongside the command's report.
+
 The [roster](project_build/test_groups/roster.omg) walks selected registrations
 in Build order and matching tests in Product source order. Its `next` machine
 returns a test and a cursor or the final totals. Both the

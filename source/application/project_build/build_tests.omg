@@ -1,21 +1,22 @@
-use {application_test_groups}/results.omg as outcomes;
 // Both Build modes share discovery and publication. Ordinary builds run
 // each scheduled engine. Explicit comparison requires both observations.
-// The interpreter-only run command lives in test_groups/entries.omg.
+// The interpreter-only run command enters through psi_tests.omg.
+use project_build/activation.omg;
+use project_build/bound_product.omg as bound;
 use project_build/build_directory.omg as output;
+use project_build/build_sources.omg;
 use project_build/host_target.omg as hosted;
 use project_build/native_test.omg;
 use {application_source_to_native}/application_image.omg as executable;
 use {application_test_groups}/comparison_diagnostic.omg as diagnostic;
-use {application_test_groups}/roster.omg;
 use {application_test_groups}/engine_plan.omg;
 use {application_test_groups}/engine_results.omg as results;
 use {application_test_groups}/entries.omg as test_entries;
 use {application_test_groups}/native_admission.omg;
 use {application_test_groups}/preflight.omg;
+use {application_test_groups}/results.omg as outcomes;
+use {application_test_groups}/roster.omg;
 use {backend_target}/target_profile.omg as targets;
-use {build_entry}/host/installed_requests.omg as installed;
-use {build_evaluation_host_results}/group_streams.omg as streams;
 use {build_planning}/observations.omg as limits;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg;
@@ -29,39 +30,23 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
-use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
-use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
-public machine run_page_groups(
+public machine execute(
     report: @mutable |outcomes|::Report,
     compare: bool,
-    session: @|installed|::Session,
     selected: @[bool],
-    build_pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    product_pool: @[u8],
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    page: @|typing|::TypedPage,
+    inputs: @|build_sources|::Workspace,
+    build_workspace: @|frontend|::Stage06Workspace,
+    pages: @|build_sources|::Workspace,
+    product: @|bound|::Workspace,
+    typed_pages: @[|typing|::TypedPage],
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
     work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    vm_state: @mutable |storage|::InterpreterState
+    execution: @mutable |activation|::InterpreterWorkspace
 ) -> |test_entries|::GroupRunResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -75,53 +60,53 @@ public machine run_page_groups(
         true -> |preflight|::Route::Compare,
         false -> |preflight|::Route::Available { host: |hosted|::HostTarget::profile() }
     };
-    transition |test_entries|::admit_and_discover(
-            selected,
-            target,
-            route,
-            session,
-            build_pool,
-            build,
-            roots,
-            resolved,
-            typed,
-            product_pool,
-            file,
-            product,
-            binding,
-            page,
-            @mutable rows[..],
-            @mutable discovered[..]
-        ) {
+    let discovery: |test_entries|::DiscoveryOutcome = match typed_pages.length == 0 {
+        true -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
+        false ->
+            |test_entries|::admit_and_discover(
+                selected,
+                target,
+                route,
+                @execution.dependencies,
+                @inputs.pool[..],
+                @inputs.files[0],
+                @build_workspace.parsed.roots,
+                @build_workspace.resolved,
+                @build_workspace.typed,
+                @pages.pool[..],
+                @pages.files[0],
+                @product.checked,
+                @pages.entry_binding,
+                @typed_pages[0],
+                @mutable rows[..],
+                @mutable discovered[..]
+            )
+    };
+    transition discovery {
         |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> |test_entries|::GroupRunResult::AdmissionRefused { status: status },
         |test_entries|::DiscoveryOutcome::DiscoveryFailed -> |test_entries|::GroupRunResult::DiscoveryFailed,
         |test_entries|::DiscoveryOutcome::Incomplete { group, reason } -> |test_entries|::GroupRunResult::Incomplete { group: group, reason: reason },
         |test_entries|::DiscoveryOutcome::Ready { admitted_count } -> {
-            let start: u64 = file.source.start;
-            let len: u64 = file.source.len;
-            transition product.parsed.roots.count > discovered.length || admitted_count > rows.length || admitted_count > selected.length || start > product_pool.length
-                    || len > product_pool.length - start {
+            let start: u64 = pages.files[0].source.start;
+            let len: u64 = pages.files[0].source.len;
+            transition product.checked.parsed.roots.count > discovered.length || admitted_count > rows.length || admitted_count > selected.length
+                    || start > pages.pool.length || len > pages.pool.length - start {
                 true -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 false ->
                     blocks? allocate_and_run(
                         report,
                         compare,
-                        session,
                         selected,
                         @rows[..admitted_count],
-                        @product_pool[start..start + len],
-                        product,
-                        binding,
-                        @discovered[..product.parsed.roots.count],
+                        @pages.pool[start..start + len],
+                        @product.checked,
+                        @pages.entry_binding,
+                        @discovered[..product.checked.parsed.roots.count],
                         directory,
                         target,
                         emission,
                         work_budget,
-                        identities,
-                        declarations,
-                        metadata,
-                        tables,
-                        vm_state
+                        execution
                     )
             }
         }
@@ -140,7 +125,6 @@ data StreamBuffers {
 machine allocate_and_run(
     report: @mutable |outcomes|::Report,
     compare: bool,
-    session: @|installed|::Session,
     selected: @[bool],
     rows: @[|policy|::AdmittedTestGroupRow],
     source: @[u8],
@@ -151,11 +135,7 @@ machine allocate_and_run(
     target: u8,
     emission: @mutable |executable|::Workspace,
     work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    vm_state: @mutable |storage|::InterpreterState
+    execution: @mutable |activation|::InterpreterWorkspace
 ) -> |test_entries|::GroupRunResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -176,7 +156,6 @@ machine allocate_and_run(
                     let result: |test_entries|::GroupRunResult = blocks? run_roster(
                         report,
                         compare,
-                        session,
                         selected,
                         rows,
                         source,
@@ -187,11 +166,7 @@ machine allocate_and_run(
                         target,
                         emission,
                         work_budget,
-                        identities,
-                        declarations,
-                        metadata,
-                        tables,
-                        vm_state,
+                        execution,
                         slots,
                         |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
                     );
@@ -207,7 +182,6 @@ machine allocate_and_run(
 machine run_roster(
     report: @mutable |outcomes|::Report,
     compare: bool,
-    session: @|installed|::Session,
     selected: @[bool],
     rows: @[|policy|::AdmittedTestGroupRow],
     source: @[u8],
@@ -218,11 +192,7 @@ machine run_roster(
     target: u8,
     emission: @mutable |executable|::Workspace,
     work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    vm_state: @mutable |storage|::InterpreterState,
+    execution: @mutable |activation|::InterpreterWorkspace,
     slots: @mutable [StreamBuffers],
     cursor: |roster|::Cursor
 ) -> |test_entries|::GroupRunResult
@@ -231,7 +201,7 @@ machine run_roster(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |roster|::next(@session.groups.rows[..], rows, selected, discovered, cursor) {
+    transition |roster|::next(@execution.dependencies.groups.rows[..], rows, selected, discovered, cursor) {
         |roster|::Step::Invalid -> |test_entries|::GroupRunResult::DiscoveryFailed,
         |roster|::Step::Done { totals, last_failure } ->
             |test_entries|::GroupRunResult::Completed {
@@ -242,7 +212,7 @@ machine run_roster(
         |roster|::Step::Test { requirement, symbol, after } -> {
             let group_index: u64 = after.registration;
             transition {
-                slots.length == 0 || group_index >= session.groups.rows.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                slots.length == 0 || group_index >= execution.dependencies.groups.rows.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 _ -> {
                     let plan: |engine_plan|::Plan = match compare {
                         true -> |engine_plan|::Plan {
@@ -251,12 +221,11 @@ machine run_roster(
                                 native_required: true,
                                 native_disabled: false
                             },
-                        false -> |engine_plan|::available(@session.groups.rows[group_index], target, |hosted|::HostTarget::profile())
+                        false -> |engine_plan|::available(@execution.dependencies.groups.rows[group_index], target, |hosted|::HostTarget::profile())
                     };
                     let verdict: |outcomes|::Verdict = blocks? run_single_entry(
                         compare,
                         plan,
-                        @session.groups.streams,
                         group_index,
                         source,
                         product,
@@ -267,11 +236,7 @@ machine run_roster(
                         target,
                         emission,
                         work_budget,
-                        identities,
-                        declarations,
-                        metadata,
-                        tables,
-                        vm_state,
+                        execution,
                         @mutable slots[0].psi_stdout[..],
                         @mutable slots[0].psi_stderr[..],
                         @mutable slots[0].native_stdout[..],
@@ -283,7 +248,6 @@ machine run_roster(
                             blocks? run_roster(
                                 report,
                                 compare,
-                                session,
                                 selected,
                                 rows,
                                 source,
@@ -294,11 +258,7 @@ machine run_roster(
                                 target,
                                 emission,
                                 work_budget,
-                                identities,
-                                declarations,
-                                metadata,
-                                tables,
-                                vm_state,
+                                execution,
                                 slots,
                                 |roster|::record(after, symbol, |outcomes|::failure(verdict))
                             )
@@ -312,7 +272,6 @@ machine run_roster(
 machine run_single_entry(
     compare: bool,
     plan: |engine_plan|::Plan,
-    expected: @|streams|::Expectations,
     registration: u64,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
@@ -323,11 +282,7 @@ machine run_single_entry(
     target: u8,
     emission: @mutable |executable|::Workspace,
     work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    vm_state: @mutable |storage|::InterpreterState,
+    execution: @mutable |activation|::InterpreterWorkspace,
     psi_stdout: @mutable [u8],
     psi_stderr: @mutable [u8],
     native_stdout: @mutable [u8],
@@ -356,18 +311,18 @@ machine run_single_entry(
             let psi: |results|::Psi = match plan.psi {
                 false -> |results|::Psi::Disabled,
                 true -> {
-                    vm_state.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+                    execution.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
                     let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
                         @emission.artifact[..published.written],
                         published.fingerprint,
                         published.entry_machine_id,
                         |targets|::profile_target_name(target),
                         work_budget,
-                        identities,
-                        declarations,
-                        metadata,
-                        tables,
-                        vm_state,
+                        @mutable execution.identities[..],
+                        @mutable execution.dec_scratch[..],
+                        @mutable execution.metadata,
+                        @mutable execution.tables,
+                        @mutable execution.vm,
                         psi_stdout,
                         psi_stderr
                     );
@@ -384,10 +339,10 @@ machine run_single_entry(
                         @emission.artifact[..published.written],
                         published,
                         @emission.publication,
-                        identities,
-                        declarations,
-                        metadata,
-                        tables
+                        @mutable execution.identities[..],
+                        @mutable execution.dec_scratch[..],
+                        @mutable execution.metadata,
+                        @mutable execution.tables
                     );
                     match admission {
                         |native_admission|::Result::Invalid -> |results|::Native::EmissionFailed,
@@ -397,7 +352,7 @@ machine run_single_entry(
                 }
             };
             let failure: |diagnostic|::Failure = |results|::judge(
-                expected,
+                @execution.dependencies.groups.streams,
                 registration,
                 plan,
                 compare,

@@ -1,0 +1,125 @@
+// run --tests receives the checked Build, Product and original typed-page
+// borrow. Return the group totals and fill the command-owned report.
+use project_build/activation.omg;
+use project_build/bound_product.omg as bound;
+use project_build/build_sources.omg;
+use {application_test_groups}/entries.omg as test_entries;
+use {application_test_groups}/results.omg as outcomes;
+use {build_planning}/observations.omg as limits;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Allocate once per suite. Each invocation observes only the written
+// prefix of each stream, even when the previous invocation wrote more.
+domain PsiStreams::Storage;
+
+data PsiStreams {
+    stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
+    stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
+}
+
+public machine execute(
+    report: @mutable |outcomes|::Report,
+    selected: @[bool],
+    inputs: @|build_sources|::Workspace,
+    build_workspace: @|frontend|::Stage06Workspace,
+    pages: @|build_sources|::Workspace,
+    product: @|bound|::Workspace,
+    typed_pages: @[|typing|::TypedPage],
+    target: u8,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    work_budget: u64,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |test_entries|::GroupRunResult
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    report.count = 0;
+    let size: u64 = size_of::<PsiStreams>();
+    let capacity: u64 = |vm|::page_round_up_4k(size);
+    transition {
+        capacity < size || capacity == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        _ -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<PsiStreams in PsiStreams::Storage, PsiStreams> in |run|::Run::Live<PsiStreams in PsiStreams::Storage, PsiStreams> = |run|::Run::initialize_zeroed::<PsiStreams in PsiStreams::Storage, PsiStreams>(move extent);
+                    let slots: @mutable [PsiStreams] = |run|::Run::as_mut_slice::<PsiStreams in PsiStreams::Storage, PsiStreams>(@mutable storage);
+                    let result: |test_entries|::GroupRunResult = execute_with_streams(
+                        report,
+                        slots,
+                        selected,
+                        inputs,
+                        build_workspace,
+                        pages,
+                        product,
+                        typed_pages,
+                        target,
+                        publication,
+                        artifact,
+                        work_budget,
+                        execution
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PsiStreams in PsiStreams::Storage, PsiStreams>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    result
+                }
+            }
+        }
+    }
+}
+
+// Project both slabs only after receiving their original borrows.
+machine execute_with_streams(
+    report: @mutable |outcomes|::Report,
+    slots: @mutable [PsiStreams],
+    selected: @[bool],
+    inputs: @|build_sources|::Workspace,
+    build_workspace: @|frontend|::Stage06Workspace,
+    pages: @|build_sources|::Workspace,
+    product: @|bound|::Workspace,
+    typed_pages: @[|typing|::TypedPage],
+    target: u8,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    work_budget: u64,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |test_entries|::GroupRunResult
+    terminates?
+    crashes? Trap {
+    transition {
+        slots.length == 0 || typed_pages.length == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        _ ->
+            |test_entries|::execute_page_groups(
+                report,
+                @execution.dependencies,
+                selected,
+                @inputs.pool[..],
+                @inputs.files[0],
+                @build_workspace.parsed.roots,
+                @build_workspace.resolved,
+                @build_workspace.typed,
+                @pages.pool[..],
+                @pages.files[0],
+                @product.checked,
+                @pages.entry_binding,
+                @typed_pages[0],
+                target,
+                publication,
+                artifact,
+                work_budget,
+                @mutable execution.identities[..],
+                @mutable execution.dec_scratch[..],
+                @mutable execution.metadata,
+                @mutable execution.tables,
+                @mutable slots[0].stdout[..],
+                @mutable slots[0].stderr[..],
+                @mutable execution.vm
+            )
+    }
+}
