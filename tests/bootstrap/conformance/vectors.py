@@ -824,19 +824,26 @@ def ocreq_multifile_cases():
         ("refuse-local-build-no-alpha", b"", None),
         ("refuse-local-build-duplicate", alpha + alpha, None),
         ("refuse-local-build-unknown", alpha.replace(b"entry_start", b"missing"), None),
+        ("refuse-local-build-unexecuted", b"", None),
     ):
         build = (b"use a.omg as one; use other.omg as two;"
                  b"machine build(builder:@mutable BuildPlan){"
                  b'builder.product=BuildProduct::Application{name:"app"};'
                  b"Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);"
                  + binding + b"}")
+        if label == "refuse-local-build-unexecuted":
+            build += b"machine unused(builder:@mutable BuildPlan){" + alpha + b"}"
+        snapshots = [
+            (2, b"a.omg", (0, b"public machine entry_start() -> u8 { 42 }")),
+            (2, b"build.omg", (0, build)),
+            (2, b"other.omg", (0, b"public machine entry_start() -> u8 { 43 }")),
+        ]
+        # A usable default entry must never rescue a failed local Build.
+        if expected is None:
+            snapshots.insert(2, (2, b"main.omg", (0, b"machine main() -> u8 { 99 }")))
         payload, _ = ocreq_multi_package_request([{
             "name": b"app", "lineage_payload": ws_lineage(b"app"), "build": 1,
-            "snapshots": [
-                (2, b"a.omg", (0, b"public machine entry_start() -> u8 { 42 }")),
-                (2, b"build.omg", (0, build)),
-                (2, b"other.omg", (0, b"public machine entry_start() -> u8 { 43 }")),
-            ],
+            "snapshots": snapshots,
         }])
         yield label, payload, expected
 

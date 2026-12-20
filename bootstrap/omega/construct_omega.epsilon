@@ -1173,8 +1173,8 @@ machine Main::run_scoped_build(@mutable self, source: @[u8], row: ConstructionBu
     let count: i32 = self.enter_build_source(row);
     // check_builds validated the immutable Product and linked its package
     // edges before replay. Only the row appended above needs a new check.
-    let result: i32 = self.compiler.check_build_scope(source, count, self.entry_unit, self.entry_name,
-        application, self.requested_target, OmegaBuildScope::CheckedProduct);
+    let result: i32 = self.compiler.check_build_scope(source, count, application, self.requested_target,
+        OmegaBuildScope::CheckedProduct(self.entry_unit, self.entry_name));
     self.compiler.parser.sources.unit_count = count;
     return result;
 }

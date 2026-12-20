@@ -10,14 +10,11 @@
 //
 // Admitted slice of the route: product `alpha_bootstrap_tape`, target
 // profile `alpha_bootstrap`, empty admissions (the contract assigns no
-// kinds), a default-build application root package (with one `*.omg` file or
-// multi-file sources including `main.omg`) and its transitive default-build
-// dependency packages connected by Product edges (`scope == 1`). Local
-// `build.omg` files and executable `*.omg` files are refused rather than
-// silently bypassed. The 32-byte subject commitment is shape-checked here;
-// its BLAKE3 binding belongs to the contract's commitment phase, not this
-// shape pass. The selected entry name is `main`, the machine
-// `alpha_bootstrap::ProgramEntry` binds in source/omega/build.omg.
+// kinds), default-build applications with Product dependencies and named
+// single-package applications with a ground local Build. An authored
+// application selects the Alpha entry by executing its Build. The default
+// path retains its main convention. The subject commitment is shape-checked;
+// BLAKE3 verification belongs to the separate commitment phase.
 
 boundary trait Console {
     machine exit_process(return_code: i32) -> never;
@@ -145,16 +142,38 @@ machine Main::run(@mutable self, request: @[u8]) {
     machine invocation_commitment() {
         let start: i32 = self.structure.take_fixed(32);
         transition start >= 0 {
-            true -> compile()
+            true -> select_entry()
             _ -> internal()
         }
     }
 
-    machine compile() {
-        self.compiler.compile_set(
-            request,
-            self.compiler.entry_unit,
-            "main");
+    machine select_entry() {
+        transition self.compiler.parser.sources.request_build.path.end > 0 {
+            true -> local_build()
+            _ -> compile("main")
+        }
+    }
+
+    machine local_build() {
+        transition self.compiler.select_request_entry(request, 0) {
+            1 -> selected(self.compiler.build.entry_definition)
+            _ -> build_incomplete()
+        }
+    }
+
+    // Ground checking can also stop at unsupported Build semantics.
+    // Its failure alone cannot establish a malformed request.
+    machine build_incomplete() {
+        self.publish_frame(2, 0, 25, 0, 0, 0, 0, 0);
+        transition true { true -> halt(2) }
+    }
+
+    machine selected(entry: OmegaRelativeSpan) {
+        transition true { true -> compile(request[entry.start..entry.end]) }
+    }
+
+    machine compile(entry: @[u8]) {
+        self.compiler.compile_set(request, self.compiler.entry_unit, entry);
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Complete -> publish(0)
             OmegaScalarCompilationStatus::Reject -> compiler_reject()

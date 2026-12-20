@@ -290,6 +290,9 @@ data OmegaSourceSet {
     // Validated edge ordinals grouped by requester, in packet order.
     first_dependency: [i32; 2048];
     next_dependency: [i32; 4096];
+    // The request retains a local Build separately from Product ordinals.
+    // A zero path end denotes a default Build.
+    request_build: OmegaSourceUnit;
     units: [OmegaSourceUnit; 16384];
     package_count: i32;
     dependency_count: i32;

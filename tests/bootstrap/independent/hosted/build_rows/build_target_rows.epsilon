@@ -18,7 +18,7 @@ machine Main::unit(@mutable self, index: i32, path: i32, start: i32, end: i32) {
 }
 
 machine Main::appended(@mutable self, source: @[u8], requested: OmegaRelativeSpan) -> i32 {
-    return self.compiler.check_build_scope(source, 2, 1, requested, 1, 2, OmegaBuildScope::CheckedProduct);
+    return self.compiler.check_build_scope(source, 2, 1, 2, OmegaBuildScope::CheckedProduct(1, requested));
 }
 
 machine Main::check(@mutable self, source: @[u8], alpha: i32) {
@@ -46,7 +46,7 @@ machine Main::check(@mutable self, source: @[u8], alpha: i32) {
     // select neither, even when they follow a failed entry check.
     assert self.compiler.build.optimizations.count == 2 * alpha;
     assert self.compiler.build.optimizations.selected[1] == alpha;
-    assert self.compiler.build.optimizations.selected[69] == alpha;
+    assert self.compiler.build.optimizations.selected[61] == alpha;
     assert (alpha == 1) || (self.compiler.build.optimizations.first == -1);
     assert (alpha == 0) || (self.compiler.build.optimizations.first >= 0);
     // A fresh invocation must validate both the temporary Build row and

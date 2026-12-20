@@ -662,11 +662,13 @@ machine OmegaScalarCompiler::bound_entry_matches(@mutable self, source: @[u8], t
     }
 }
 
-// Only the deployment walk holds an already validated Product and graph.
-// Direct calls validate the whole set, even on a reused compiler.
+// Direct calls validate the whole set. Deployment and request callers
+// validate the Product graph before temporarily appending a Build row.
 data OmegaBuildScope {
-    case Standalone;
-    case CheckedProduct;
+    case Standalone(unit: i32, name: OmegaRelativeSpan);
+    case CheckedProduct(unit: i32, name: OmegaRelativeSpan);
+    // OCREQ selects the package. Only the executed Build selects its entry.
+    case RequestApplication(package: i32);
 }
 
 // The caller has appended one temporary scope row at config. Parse
@@ -674,14 +676,14 @@ data OmegaBuildScope {
 // the ordinary Product visibility resolver in the Build's file scope.
 machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u8], config: i32,
     entry_unit: i32, requested: OmegaRelativeSpan, application: i32, target: i32) -> i32 {
-    return self.check_build_scope(source, config, entry_unit, requested, application, target, OmegaBuildScope::Standalone);
+    return self.check_build_scope(source, config, application, target, OmegaBuildScope::Standalone(entry_unit, requested));
 }
 
 machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], config: i32,
-    entry_unit: i32, requested: OmegaRelativeSpan, application: i32, target: i32, validation: OmegaBuildScope) -> i32 {
+    application: i32, target: i32, validation: OmegaBuildScope) -> i32 {
     self.build.checking_scope = 1;
     self.build.join_test_operands = 1;
-    let result: i32 = self.check_ground_application_demanded(source, config, entry_unit, requested, application, target, validation);
+    let result: i32 = self.check_ground_application_demanded(source, config, application, target, validation);
     self.build.join_test_operands = 0;
     self.build.checking_scope = 0;
     // Sparse file boundaries are meaningful only with this demand set.
@@ -691,7 +693,7 @@ machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], con
 }
 
 machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, source: @[u8], config: i32,
-    entry_unit: i32, requested: OmegaRelativeSpan, application: i32, selected_target: i32, validation: OmegaBuildScope) -> i32 {
+    application: i32, selected_target: i32, validation: OmegaBuildScope) -> i32 {
     // This Build parses its own Product prefix. Neither the per-file syntax
     // nor the declaration buckets from a prior compilation describe it.
     self.construction.active = 0;
@@ -718,23 +720,34 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.provider_definition.end = 0;
     self.build.primitive_definition.end = 0;
     transition (selected_target >= 0) && (selected_target <= 12) &&
-        (config > 0) && (config < 16384) && (entry_unit >= 0) && (entry_unit < config) &&
+        (config > 0) && (config < 16384) &&
         (self.parser.sources.unit_count == config + 1) {
         true -> validate_scope()
         _ -> 0
     }
     machine validate_scope() {
         transition validation {
-            OmegaBuildScope::Standalone -> checked(self.parser.sources.valid(source))
-            OmegaBuildScope::CheckedProduct -> checked(self.parser.sources.valid_unit(source,
+            OmegaBuildScope::Standalone{unit, name} -> pinned(unit, self.parser.sources.valid(source))
+            OmegaBuildScope::CheckedProduct{unit, name} -> pinned(unit, self.parser.sources.valid_unit(source,
                 self.parser.sources.units[config - 1].end, self.parser.sources.units[config]))
+            OmegaBuildScope::RequestApplication{package} -> snapshot(package)
         }
     }
-    machine checked(valid: i32) {
-        transition valid { 1 -> products() _ -> 0 }
+    machine pinned(unit: i32, valid: i32) {
+        transition (valid == 1) && (unit >= 0) && (unit < config) {
+            true -> products(self.parser.sources.units[unit].package)
+            _ -> 0
+        }
     }
-    machine products() {
-        self.build.product_subject_package = self.parser.sources.units[entry_unit].package;
+    machine snapshot(package: i32) {
+        transition (application == 1) && (package == self.parser.sources.units[config].package) &&
+            (self.parser.sources.valid_snapshot_build(source, config) == 1) {
+            true -> products(package)
+            _ -> 0
+        }
+    }
+    machine products(package: i32) {
+        self.build.product_subject_package = package;
         let preflight: OmegaUnitPreflight = self.discover_build_demand(source, config);
         self.parse_validated_products(source, preflight);
         transition self.parser.status {
@@ -836,6 +849,26 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         transition application { 1 -> application_root() _ -> self.build.bound_entries[selected_target].end == 0 }
     }
     machine application_root() {
+        transition validation {
+            OmegaBuildScope::RequestApplication{package} -> selected(self.build.bound_entries[selected_target])
+            OmegaBuildScope::Standalone{unit, name} -> compare_entry(unit, name)
+            OmegaBuildScope::CheckedProduct{unit, name} -> compare_entry(unit, name)
+        }
+    }
+    machine selected(name: OmegaRelativeSpan) {
+        transition name.end > name.start {
+            true -> product_owner(name, self.parser.sources.unit_at(name.start))
+            _ -> 0
+        }
+    }
+    machine product_owner(name: OmegaRelativeSpan, unit: i32) {
+        transition (unit >= 0) && (unit < config) &&
+            (self.parser.sources.units[unit].package == self.build.product_subject_package) {
+            true -> bound(name)
+            _ -> 0
+        }
+    }
+    machine compare_entry(entry_unit: i32, requested: OmegaRelativeSpan) {
         transition self.bound_entry_matches(source, selected_target, entry_unit, requested) {
             1 -> bound(self.build.bound_entries[selected_target])
             _ -> 0

@@ -123,7 +123,9 @@ def run(work, vm, producer, realize, seconds):
             vm.stamp(tape_path, prog_path)
             assert vm.execute(prog_path, timeout=seconds) == (expected_guest_exit, b""), label
         else:
-            assert obs[:5] != bytes(5), f"{label} unexpectedly succeeded"
+            assert obs[5:13] == b"\xffOCOUT\x01\x00", (label, obs[:45].hex())
+            assert obs[0] == 0 and int.from_bytes(obs[1:5], "little") == obs[13] in (1, 2), label
+            assert len(obs) == (53 if obs[14] == 4 else 45), label
         control_reports.append({"name": label, "elapsed_seconds": round(dt_ctrl, 4),
                                 "output": identity(obs)})
 

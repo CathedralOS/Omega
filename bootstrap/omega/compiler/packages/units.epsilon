@@ -1363,10 +1363,7 @@ machine OmegaRequestStructure::application_units(@mutable self, request: @[u8]) 
     }
 }
 
-// Multi-file and cross-package OCREQ V1 admission for default-build
-// applications. Callers load every package snapshot and Product edge through
-// OmegaScalarCompiler's OCREQ source loaders, which refuse any local
-// build.omg or executable .omg file.
+// Loaders check each snapshot and its edges after the shape pass.
 machine OmegaRequestStructure::application_graph_admitted(@mutable self) -> i32 {
     return (self.complete == 1) && (self.root_role == 2) &&
         (self.package_count > 0) && (self.package_count <= 2048);
@@ -1390,6 +1387,7 @@ machine OmegaScalarCompiler::begin_ocreq_sources(@mutable self, package_count: i
     self.parser.sources.trusted_package[1] = -1;
     self.parser.sources.trusted_package[2] = -1;
     self.parser.sources.package_count = package_count;
+    self.parser.sources.request_build.path.end = 0;
     self.parser.sources.dependency_count = 0;
     self.parser.sources.unit_count = 0;
     self.parser.sources.demand_active = 0;
@@ -1403,10 +1401,9 @@ machine OmegaScalarCompiler::set_ocreq_package(@mutable self, pkg: i32, name_sta
 }
 
 // Walk one already-validated OCREQ package snapshot starting at role_offset.
-// Refuses any local build.omg (never bypasses a local Build) and any
-// executable .omg file, recording the refusing row offset in
-// self.outcome_coordinate. For the root application package (is_root == 1),
-// selects the sole .omg file or main.omg when multiple .omg files are present.
+// Keep the authored Build separate. Only default applications select the
+// sole .omg file or main.omg here. Local dependencies require registration
+// replay and stay refused until their edges can be checked.
 machine OmegaScalarCompiler::load_ocreq_snapshot(
     @mutable self, request: @[u8], pkg: i32, role_offset: i32, is_root: i32
 ) -> i32 {
@@ -1451,10 +1448,34 @@ machine OmegaScalarCompiler::load_ocreq_snapshot(
         let content_start: i32 = path_end + 8;
         let content_end: i32 = content_start + content_len;
         transition self.span_equals(request, path_start, path_end, "build.omg") {
-            1 -> fail_at(row_start)
+            1 -> local_build(row, total, row_start, path_start, path_end,
+                executable, content_start, content_end, root_files, first_root, main_root)
             _ -> check_suffix(row, total, row_start, path_start, path_end,
                 executable, content_start, content_end, root_files, first_root, main_root)
         }
+    }
+
+    machine local_build(row: i32, total: i32, row_start: i32,
+        path_start: i32, path_end: i32, executable: i32,
+        content_start: i32, content_end: i32,
+        root_files: i32, first_root: i32, main_root: i32) {
+        transition (is_root == 1) && (self.parser.sources.package_count == 1) &&
+            (executable == 0) && (self.parser.sources.packages[pkg].name.end > 0) {
+            true -> retain_build(row, total, path_start, path_end, content_start, content_end,
+                root_files, first_root, main_root)
+            _ -> fail_at(row_start)
+        }
+    }
+
+    machine retain_build(row: i32, total: i32, path_start: i32, path_end: i32,
+        content_start: i32, content_end: i32,
+        root_files: i32, first_root: i32, main_root: i32) {
+        self.parser.sources.request_build.package = pkg;
+        self.parser.sources.request_build.start = content_start;
+        self.parser.sources.request_build.end = content_end;
+        self.parser.sources.request_build.path.start = path_start;
+        self.parser.sources.request_build.path.end = path_end;
+        transition true { true -> snapshot_row(row + 1, total, content_end, root_files, first_root, main_root) }
     }
 
     machine check_suffix(row: i32, total: i32, row_start: i32,
@@ -1515,9 +1536,20 @@ machine OmegaScalarCompiler::load_ocreq_snapshot(
 
     machine finish(root_files: i32, first_root: i32, main_root: i32) {
         transition is_root {
-            1 -> select_entry(root_files, first_root, main_root)
+            1 -> application(root_files, first_root, main_root)
             _ -> 1
         }
+    }
+
+    machine application(root_files: i32, first_root: i32, main_root: i32) {
+        transition self.parser.sources.request_build.path.end > 0 {
+            true -> local_products(root_files)
+            _ -> select_entry(root_files, first_root, main_root)
+        }
+    }
+
+    machine local_products(count: i32) {
+        transition (count > 0) && (count < 16384) { true -> 1 _ -> fail_at(role_offset) }
     }
 
     machine select_entry(root_files: i32, first_root: i32, main_root: i32) {
@@ -1605,7 +1637,8 @@ machine OmegaScalarCompiler::load_ocreq_edges(
 machine OmegaScalarCompiler::finish_ocreq_sources(
     @mutable self, request: @[u8], subject_start: i32
 ) -> i32 {
-    transition (self.entry_unit >= 0) && (self.parser.sources.valid(request) == 1) {
+    transition ((self.entry_unit >= 0) || (self.parser.sources.request_build.path.end > 0)) &&
+        (self.parser.sources.valid(request) == 1) {
         true -> 1
         _ -> fail_at(subject_start)
     }
@@ -1613,5 +1646,34 @@ machine OmegaScalarCompiler::finish_ocreq_sources(
     machine fail_at(offset: i32) {
         self.outcome_coordinate = offset;
         return 0;
+    }
+}
+
+// The request has no entry hint. Pop the temporary scope on
+// every outcome, then resolve the selected declaration in the Product.
+machine OmegaScalarCompiler::select_request_entry(@mutable self, request: @[u8], target: i32) -> i32 {
+    let config: i32 = self.parser.sources.unit_count;
+    let row: OmegaSourceUnit = self.parser.sources.request_build;
+    transition (config > 0) && (config < 16384) && (self.parser.sources.package_count == 1) {
+        true -> evaluate(config, row)
+        _ -> 0
+    }
+    machine evaluate(config: i32, row: OmegaSourceUnit) {
+        self.parser.sources.units[config] = row;
+        self.parser.sources.unit_count = config + 1;
+        self.build.has_preparing_scope = 0;
+        let ok: i32 = self.check_build_scope(request, config, 1, target, OmegaBuildScope::RequestApplication(row.package));
+        self.parser.sources.unit_count = config;
+        transition (ok == 1) && (self.build.registration_count == 0) &&
+            (self.build.service_count == 0) && (self.build.test_group_count == 0) &&
+            (self.build.selected_other_count == 0) && (self.build.slot_definition.end == 0) &&
+            (self.build.console_installed == 0) {
+            true -> select()
+            _ -> 0
+        }
+    }
+    machine select() {
+        self.entry_unit = self.parser.sources.unit_at(self.build.entry_definition.start);
+        return self.entry_unit >= 0;
     }
 }

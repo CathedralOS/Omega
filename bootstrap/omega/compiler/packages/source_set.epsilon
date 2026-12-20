@@ -200,10 +200,44 @@ machine OmegaSourceSet::valid_unit(@mutable self, source: @[u8], previous_end: i
         (row.path.start >= 0) && (row.path.end >= row.path.start) && (row.path.end <= source.len);
 }
 
-// Validation orders the disjoint, half-open source intervals by their start.
-// Empty units and gaps carry no source identity.
+// A snapshot orders files by path. Its Build occupies the final scope
+// slot but may lie anywhere between the validated Product intervals.
+machine OmegaSourceSet::valid_snapshot_build(@mutable self, source: @[u8], config: i32) -> i32 {
+    let row: OmegaSourceUnit = self.units[config];
+    transition self.valid_unit(source, 0, row) {
+        1 -> disjoint(0)
+        _ -> 0
+    }
+    machine disjoint(index: i32) {
+        transition index < config {
+            true -> check(self.units[index], index)
+            _ -> 1
+        }
+    }
+    machine check(product: OmegaSourceUnit, index: i32) {
+        transition self.units[config].end <= product.start {
+            true -> 1
+            _ -> prior(product.end, index)
+        }
+    }
+    machine prior(end: i32, index: i32) {
+        transition end <= self.units[config].start { true -> disjoint(index + 1) _ -> 0 }
+    }
+}
+
+// Resolve the final slot independently so a scoped Build never changes
+// Product ordinals or their binary search. Empty intervals own no bytes.
 machine OmegaSourceSet::unit_at(@mutable self, offset: i32) -> i32 {
-    transition true { true -> locate(0, self.unit_count) }
+    transition self.unit_count > 0 {
+        true -> last(self.unit_count - 1)
+        _ -> -1
+    }
+    machine last(index: i32) {
+        transition (offset >= self.units[index].start) && (offset < self.units[index].end) {
+            true -> index
+            _ -> locate(0, index)
+        }
+    }
     machine locate(low: i32, high: i32) {
         transition low < high {
             true -> inspect(low, high, (low + high) / 2)
