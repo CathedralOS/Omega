@@ -526,7 +526,7 @@ machine OmegaParser::type_rows_fit(@mutable self, needed: i32) -> i32 {
 // earlier paths, so every append must fit the shared arena independently.
 machine OmegaParser::path_rows_fit(@mutable self, needed: i32) -> i32 {
     return (needed >= 0) && (needed <= 16384) &&
-        (((self.body_row_limit == 32768) && (self.member_count <= 32768 - needed)) ||
+        (((self.body_row_limit > 16384) && (self.member_count <= 32768 - needed)) ||
          (self.member_count - self.unit_first_path_member <= 16384 - needed)) &&
         (self.member_count <= 131072 - needed);
 }
@@ -17932,8 +17932,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine path_rows_exhausted(needed: i32) {
         let local: i32 = self.member_count - self.unit_first_path_member + needed;
-        transition local > self.body_row_limit {
-            true -> resource_failure(OmegaParserResource::PathMembers, self.body_row_limit, local)
+        let limit: i32 = 16384 + (self.body_row_limit > 16384) * 16384;
+        transition local > limit {
+            true -> resource_failure(OmegaParserResource::PathMembers, limit, local)
             _ -> resource_failure(OmegaParserResource::PathMembers, 131072, self.member_count + needed)
         }
     }

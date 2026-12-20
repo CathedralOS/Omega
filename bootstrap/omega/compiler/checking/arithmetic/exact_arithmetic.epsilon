@@ -611,13 +611,6 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
     }
 }
 
-machine omega_unsigned_word_bits(value: i32) -> i32 {
-    transition value < 0 { true -> 32 _ -> positive(value, 0) }
-    machine positive(rest: i32, bits: i32) {
-        transition rest == 0 { true -> bits _ -> positive(rest >> 1, bits + 1) }
-    }
-}
-
 // Return a proved upper bound on significant result bits, or -1. The count
 // must fit the carrier even for zero. A left shift must also fit the result.
 machine OmegaScalarCompiler::exact_shift_bits(

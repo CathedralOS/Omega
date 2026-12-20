@@ -1758,10 +1758,10 @@ data OmegaParser {
     transition_statements: [OmegaTransitionStatementSyntax; 16384];
     transition_pattern_fields: [OmegaTransitionPatternFieldSyntax; 16384];
     static_machine_arguments: [OmegaStaticMachineArgumentSyntax; 16384];
-    // A retained Product file can use the upper half. Pooled syntax,
+    // A retained Product file can use all 65536 rows. Pooled syntax,
     // streaming items and Build evaluation keep their original budgets.
     body_row_limit: i32;
-    expressions: [OmegaExpressionSyntax; 32768];
+    expressions: [OmegaExpressionSyntax; 65536];
     match_arms: [OmegaValueMatchArm; 16384];
     match_arm_count: i32;
     binary_expressions: [OmegaBinaryExpressionSyntax; 16384];

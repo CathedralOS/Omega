@@ -1329,7 +1329,7 @@ machine OmegaScalarCompiler::parse_construction_file(@mutable self, source: @[u8
     preflight: OmegaUnitPreflight) {
     let parser: OmegaParser = self.parser;
     parser.defer_free_bodies = 0;
-    parser.body_row_limit = 32768;
+    parser.body_row_limit = 65536;
     parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
     self.parser = parser;
 }
@@ -1341,7 +1341,7 @@ machine OmegaScalarCompiler::parse_construction_file_deferred(@mutable self, sou
     preflight: OmegaUnitPreflight) {
     let parser: OmegaParser = self.parser;
     parser.defer_free_bodies = 2;
-    parser.body_row_limit = 32768;
+    parser.body_row_limit = 65536;
     parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
     parser.defer_free_bodies = 0;
     self.parser = parser;
