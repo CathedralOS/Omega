@@ -1,7 +1,10 @@
 // Pure planning step for commands/rewrite/rewrite.omg. The checked program
-// supplies machine effects. The exact source supplies tokens and edit spans.
+// supplies machine effects. Parsed roots and resolved name spans identify
+// editable declarations. The exact source supplies tokens and edit spans.
 // Only Changed authorizes a staged recheck. This package never touches disk.
-use {omega_source_text}/source_text.omg as text;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as rw_analysis;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {omega_source}/source.omg as src;
@@ -36,6 +39,7 @@ public data Refusal [copy] {
 public machine plan(
     source: @[u8],
     rule_mask: u8,
+    roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     workspace: @mutable Workspace,
@@ -67,6 +71,7 @@ public machine plan(
                             let tokens: @[|rw_tokens|::CodeToken] = @workspace.tokens.tokens[..token_count];
                             let candidate_count: u64 = collect_candidates(
                                 source,
+                                roots,
                                 resolved,
                                 program,
                                 machine_count,
@@ -312,20 +317,52 @@ machine unique_machine_slot(
     }
 }
 
-machine token_matches(
-    source: @[u8],
-    token: |rw_tokens|::CodeToken,
-    expected: @[u8]
+// The assembly parser represents a graph as one entry statement. An empty
+// Omega body has no statements, but it is still a body.
+machine ordinary_body(
+    statements: @|flow|::StatementTable,
+    body: |spans|::PageHandleSpan
 ) -> bool {
-    transition token.start <= source.length && token.len <= source.length - token.start {
-        true ->
-            |text|::source_bytes_eq(
-                source,
-                |text|::SourceByteRange { start: token.start, end: token.start + token.len },
-                expected,
-                |text|::SourceByteRange { start: 0, end: expected.length }
-            ),
-        false -> false
+    let first: u64 = body.start.arena_index as u64;
+    transition {
+        body.count == 0 -> true,
+        first == 0 || first > statements.handle_count as u64 || first > statements.handles.length -> false,
+        _ -> {
+            let handle: u64 = statements.handles[first - 1].arena_index as u64;
+            handle > 0 && handle <= statements.count as u64 && handle <= statements.statements.length && !(statements.statements[handle - 1] in |flow|::StatementNode::AuthoredAssembly)
+        }
+    }
+}
+
+// A unique short name alone cannot identify a declaration. Bind the checked
+// symbol back to the exact name in the writable root page (source ID zero).
+machine can_rewrite_machine_clauses(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    name: |rw_tokens|::CodeToken
+) -> bool {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id > resolved.symbol_count as u64 || id > |resolved_table|::MAX_SYMBOLS -> false,
+        _ -> {
+            let slot: u64 = id - 1;
+            let root: u64 = resolved.symbol_decl_index[slot] as u64;
+            let location: |spans|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
+            transition {
+                resolved.symbol_is_public[slot] || location.source_id != 0 -> false,
+                location.span.start != name.start || location.span.end != name.start +| name.len -> false,
+                root >= roots.count || root >= roots.items.length -> false,
+                _ ->
+                    match roots.items[root] {
+                        |parser|::Root::Machine { declaration } ->
+                            !declaration.is_public && !declaration.boundary && !declaration.bodyless && declaration.satisfies_clause.arena_index == 0
+                                && declaration.span.source_id == 0 && declaration.span.span.start <= location.span.start && location.span.end <= declaration.span.span.end
+                                && ordinary_body(@roots.tables.statements, declaration.statements),
+                        _ -> false
+                    }
+            }
+        }
     }
 }
 
@@ -420,6 +457,7 @@ machine scan_header(
 // cannot supply checked effects for an edit.
 machine header_machine_slot(
     source: @[u8],
+    roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     machine_count: u64,
@@ -431,7 +469,6 @@ machine header_machine_slot(
 {
     transition {
         code_tokens[cursor].kind != |rw_tokens|::TOK_MACHINE || cursor + 1 >= code_tokens.length -> machine_count,
-        cursor > 0 && token_matches(source, code_tokens[cursor - 1], "public") -> machine_count,
         _ -> {
             let name_token: |rw_tokens|::CodeToken = code_tokens[cursor + 1];
             let start: u64 = name_token.start;
@@ -440,7 +477,11 @@ machine header_machine_slot(
                 false -> machine_count,
                 true -> {
                     let name: @[u8] = @source[start..start + length];
-                    unique_machine_slot(resolved, program, name, 0, machine_count, 0, 0)
+                    let slot: u64 = unique_machine_slot(resolved, program, name, 0, machine_count, 0, 0);
+                    match slot < machine_count && can_rewrite_machine_clauses(roots, resolved, program.machines[slot].sym_id, name_token) {
+                        true -> slot,
+                        false -> machine_count
+                    }
                 }
             }
         }
@@ -449,6 +490,7 @@ machine header_machine_slot(
 
 machine collect_candidates(
     source: @[u8],
+    roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     machine_count: u64,
@@ -471,7 +513,7 @@ machine collect_candidates(
     transition token_cursor == token_count {
         true -> candidate_count,
         false -> {
-            let slot: u64 = header_machine_slot(source, resolved, program, machine_count, @code_tokens[..token_count], token_cursor);
+            let slot: u64 = header_machine_slot(source, roots, resolved, program, machine_count, @code_tokens[..token_count], token_cursor);
             let next_count: u64 = match slot < machine_count && nodes[slot].rewritable {
                 false -> candidate_count,
                 true -> {
@@ -482,6 +524,7 @@ machine collect_candidates(
             };
             collect_candidates(
                 source,
+                roots,
                 resolved,
                 program,
                 machine_count,

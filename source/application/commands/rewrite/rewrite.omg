@@ -299,6 +299,7 @@ machine analyze_and_apply_checked_rewrite(
             let outcome: |analysis|::Outcome = |analysis|::plan(
                 source_bytes,
                 request.rule_mask,
+                @checked.parsed.roots,
                 @checked.resolved,
                 @checked.lowered,
                 @mutable ws.analysis,
