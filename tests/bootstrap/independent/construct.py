@@ -1892,6 +1892,7 @@ CLI_DEPENDENCIES = {
         'image_macho',
         'image_pe',
         'native_image_elf',
+        'native_image',
         'native_selected_instructions',
         'selected_instruction_operations',
         'target_vocabulary',
