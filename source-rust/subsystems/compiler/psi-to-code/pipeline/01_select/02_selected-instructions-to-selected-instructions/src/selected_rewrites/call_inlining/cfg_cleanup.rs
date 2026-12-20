@@ -31,10 +31,12 @@ fn push_unique_op(
     }
 }
 
-fn instruction_blocks_work_or_obligation_motion(inst: &SelectedInstruction) -> bool {
-    inst.kind.is_call_or_barrier()
-        || inst.kind.effect().may_trap
-        || inst.provenance.has_any_obligations()
+fn instruction_blocks_work_sinking(inst: &SelectedInstruction) -> bool {
+    inst.kind.is_call_or_barrier() || inst.kind.effect().may_trap
+}
+
+fn instruction_blocks_obligation_motion(inst: &SelectedInstruction) -> bool {
+    instruction_blocks_work_sinking(inst) || inst.provenance.has_any_obligations()
 }
 
 pub(crate) struct EdgeCopyRows<'a> {
@@ -178,9 +180,7 @@ pub(crate) fn fold_edge_transfer_chains(
                 .iter()
                 .any(|s| s.block == a.id && (s.instruction_index as usize) >= a.instructions.len());
             let a_work_sinks_across_e_barrier = !a_succ.work.is_empty()
-                && e.instructions
-                    .iter()
-                    .any(instruction_blocks_work_or_obligation_motion);
+                && e.instructions.iter().any(instruction_blocks_work_sinking);
             let a_work_all_claimed_by_edges = a_succ.work.iter().all(|settlement| {
                 matches!(
                     settlement.site,
@@ -939,20 +939,28 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         || !jump_inst.provenance.edges.is_empty()
                         || jump_inst.provenance.has_any_obligations()
                         || !successor.work.is_empty();
-                    let has_work_or_obligation_to_sink = !jump_inst.provenance.work.is_empty()
-                        || jump_inst.provenance.has_any_obligations()
-                        || !successor.work.is_empty();
+                    let has_work_to_sink =
+                        !jump_inst.provenance.work.is_empty() || !successor.work.is_empty();
+                    let has_obligation_to_sink = jump_inst.provenance.has_any_obligations();
                     let b1_has_terminator_settlement = settlement_blocks.contains(b1.id.0)
                         && function.boundary_settlements.iter().any(|s| {
                             s.block == b1.id
                                 && (s.instruction_index as usize) >= b1.instructions.len()
                         });
-                    let b2_blocks_sinking = has_work_or_obligation_to_sink
+                    // Pure non-trapping, non-call/barrier instructions with proved static
+                    // obligations execute unconditionally along the straight-line merged block,
+                    // so edge/jump work settlements may sink past them to `b2`'s terminator
+                    // without losing or reordering work. Obligations themselves still do not
+                    // cross other obligation-bearing instructions.
+                    let b2_blocks_sinking = (has_work_to_sink
                         && (settlement_blocks.contains(b2.id.0)
-                            || b2
-                                .instructions
-                                .iter()
-                                .any(instruction_blocks_work_or_obligation_motion));
+                            || b2.instructions.iter().any(instruction_blocks_work_sinking)))
+                        || (has_obligation_to_sink
+                            && (settlement_blocks.contains(b2.id.0)
+                                || b2
+                                    .instructions
+                                    .iter()
+                                    .any(instruction_blocks_obligation_motion)));
                     let has_payload_to_transfer =
                         !jump_inst.provenance.is_empty() || !successor.work.is_empty();
                     let payload_ok = !has_payload_to_transfer
@@ -5673,6 +5681,93 @@ mod tests {
             merge_settled.blocks.len(),
             2,
             "merge_single_predecessor_blocks must not sink work past a boundary settlement"
+        );
+
+        // Positive case 7: pure non-trapping instruction with a proved static obligation in B1
+        // must NOT block sinking B0's edge work onto B1's terminator (preserves intra-block
+        // vector fusion across merged inlined blocks).
+        let mut pure_with_obl = SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: keys.copy_i64,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        pure_with_obl
+            .provenance
+            .obligations
+            .push(ObligationId::new(7).unwrap());
+        let mut merge_pure_obl = build_merge(vec![pure_with_obl.clone()], None);
+        merge_single_predecessor_blocks(&mut merge_pure_obl);
+        assert_eq!(
+            merge_pure_obl.blocks.len(),
+            1,
+            "pure non-trapping obligation-bearing instruction in B1 must allow work sinking"
+        );
+        assert!(
+            merge_pure_obl.blocks[0].instructions[0]
+                .provenance
+                .has_any_obligations(),
+            "B1 instruction obligation must be preserved"
+        );
+        let term_prov = &terminator_instruction(&merge_pure_obl.blocks[0].terminator).provenance;
+        assert_eq!(term_prov.work.len(), 1);
+        assert!(term_prov.work_settles_only_claimed_sites());
+
+        // Negative case 8: B0 jump carrying an obligation must still refuse to cross an
+        // obligation-bearing instruction in B1.
+        let mut merge_obl_cross = build_merge(vec![pure_with_obl.clone()], None);
+        if let SelectedTerminator::Jump { instruction, .. } =
+            &mut merge_obl_cross.blocks[0].terminator
+        {
+            instruction
+                .provenance
+                .obligations
+                .push(ObligationId::new(8).unwrap());
+        }
+        merge_single_predecessor_blocks(&mut merge_obl_cross);
+        assert_eq!(
+            merge_obl_cross.blocks.len(),
+            2,
+            "jump obligation must not cross an obligation-bearing instruction in B1"
+        );
+
+        // Positive case 9: `FoldIntoA` must also allow sinking `a_succ.work` past a pure
+        // non-trapping obligation-bearing instruction in `E`.
+        let mut fold_pure_obl = build_chain(
+            SelectedInstructionProvenance::default(),
+            edge_work.clone(),
+            vec![pure_with_obl],
+            Vec::new(),
+        );
+        fold_edge_transfer_chains(&mut fold_pure_obl, &edge_copy_rows).unwrap();
+        assert_eq!(
+            fold_pure_obl.blocks.len(),
+            1,
+            "FoldIntoA must allow sinking edge work past pure obligation-bearing instruction in E"
+        );
+        assert!(
+            fold_pure_obl.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.provenance.has_any_obligations()),
+            "E instruction obligation must be preserved after FoldIntoA"
+        );
+        assert!(
+            fold_pure_obl.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| !inst.provenance.work.is_empty()),
+            "A->E edge work must be preserved on lowered copy after FoldIntoA"
+        );
+        assert!(
+            fold_pure_obl.blocks[0]
+                .instructions
+                .iter()
+                .all(|inst| inst.provenance.work_settles_only_claimed_sites())
         );
     }
 }
