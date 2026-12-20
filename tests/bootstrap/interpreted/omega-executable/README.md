@@ -265,6 +265,16 @@ bytes does the gate publish `fixed-point/` with `compiler.ocreq`,
 `omega0_compiler_bytecode.tape`, `omega_compiler_bytecode.tape`, and
 `manifest.json`. A previous bundle prevents a rerun in that directory.
 
+For the fixed-point check, the Epsilon evaluator receives a four-byte
+length, the D compiler source with its entry, and the entire OCREQ request.
+Up to 128 MiB in total, the gate uses the Gamma interpreter. Larger inputs
+up to 192 MiB use the Linux x86-64 deployment profile. The gate first
+checks the same Epsilon receipt. It then builds the Linux Gamma compiler
+from Alpha and Beta with live pairs and publishes that receipt with the
+deployment input guard. The temporary build is private to the check.
+Both successors still run on the audited Alpha seed. The verified
+manifest records which evaluator ran D.
+
 To frame the working compiler capture for this gate, run
 
 ```sh
