@@ -481,6 +481,40 @@ machine valid_literal(
     )
 }
 
+// Peel shared borrows and full-range `[..]` collection windows around an
+// `OP_CONST_BYTES` literal. Subranges, mutable borrows, and non-literal bases
+// fail closed.
+machine unwrap_literal_source(
+    program: @|lpir|::LoweredProgram,
+    source: u64,
+    limit: u64
+) -> u64 {
+    step(program, source, limit, 4u32)
+
+    machine step(
+        program: @|lpir|::LoweredProgram,
+        current: u64,
+        limit: u64,
+        remaining: u32
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0u32 || current == 0u64 || current > limit || current > program.insts.length -> 0u64,
+            _ -> {
+                let row: |lpir|::LoweredInst = program.insts[current - 1u64];
+                transition {
+                    row.op == |lpir|::OP_CONST_BYTES -> current,
+                    row.op == |lpir|::OP_BORROW && row.arg_b == |tside|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                        step(program, row.arg_a as u64, current - 1u64, remaining - 1u32),
+                    row.op == |lpir|::OP_COLLECTION_WINDOW && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                        step(program, row.arg_a as u64, current - 1u64, remaining - 1u32),
+                    _ -> 0u64
+                }
+            }
+        }
+    }
+}
+
 // Typing matched the field and domain. Check the decoded literal, not the
 // spelling of its source token. Only a known sealed observation is evidence.
 machine literal_qualification(
@@ -494,18 +528,35 @@ machine literal_qualification(
     transition {
         source == 0 || source > slot || source > program.insts.length || inst.arg_b != 0 -> false,
         domain == 0 || domain > typed.domain_predicates.length || domain > typed.sym_types.length -> false,
+        program.insts[source - 1].type_id != inst.type_id -> false,
         typed.sym_types[domain - 1] != |tside|::reference_carrier(@typed.pool, inst.type_id) -> false,
         _ -> {
-            let literal: |lpir|::LoweredInst = program.insts[source - 1];
-            let start: u64 = literal.arg_a as u64;
-            let end: u64 = start + (literal.arg_b as u64);
-            let mask: u8 = typed.domain_predicates[domain - 1].byte_mask;
-            let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
-            transition {
-                literal.op != |lpir|::OP_CONST_BYTES || literal.type_id != inst.type_id || !valid_literal(program, typed, literal) -> false,
-                start > end || end > program.literal_bytes.length -> false,
-                mask == 0 || !required.some -> false,
-                _ -> |predicates|::bp_set_holds_for(required.set, @program.literal_bytes[start..end])
+            let unwrapped: u64 = unwrap_literal_source(program, source, slot);
+            transition unwrapped == 0 || unwrapped > slot || unwrapped > program.insts.length {
+                true -> false,
+                false -> {
+                    let literal: |lpir|::LoweredInst = program.insts[unwrapped - 1];
+                    let literal_carrier: u32 = |tside|::reference_carrier(@typed.pool, literal.type_id);
+                    let literal_kind: u8 = |tside|::type_kind(@typed.pool, literal_carrier);
+                    let type_ok: bool = match unwrapped == source {
+                        true -> literal.type_id == inst.type_id,
+                        false ->
+                            (literal_kind == |tside|::TY_KIND_SLICE || literal_kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(
+                                @typed.pool,
+                                literal_carrier
+                            ) == |tside|::TYPE_U8
+                    };
+                    let start: u64 = literal.arg_a as u64;
+                    let end: u64 = start + (literal.arg_b as u64);
+                    let mask: u8 = typed.domain_predicates[domain - 1].byte_mask;
+                    let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
+                    transition {
+                        literal.op != |lpir|::OP_CONST_BYTES || !type_ok || !valid_literal(program, typed, literal) -> false,
+                        start > end || end > program.literal_bytes.length -> false,
+                        mask == 0 || !required.some -> false,
+                        _ -> |predicates|::bp_set_holds_for(required.set, @program.literal_bytes[start..end])
+                    }
+                }
             }
         }
     }
