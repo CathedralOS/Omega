@@ -4,6 +4,7 @@ check. Gates import this file from their own directory parent."""
 
 import hashlib
 import os
+import re
 from pathlib import Path
 import signal
 import struct
@@ -53,6 +54,21 @@ def env_seconds(name, default):
     return value
 
 
+def require_compiler_identity(compiler):
+    manifest = Path(__file__).resolve().parents[3] / "bootstrap/omega/compiler/omega_compiler.epsilon.sources"
+    try:
+        rows = manifest.read_bytes().splitlines()
+    except OSError as error:
+        raise SystemExit(f"D manifest: {error}") from error
+    if (len(rows) < 3 or rows[0] != b"EpsilonSourceClosureV1"
+            or any(not row.startswith(b"member ") for row in rows[2:])):
+        raise SystemExit("D manifest: expected header, single packed pin and members")
+    pin = re.fullmatch(rb"# packed ([1-9][0-9]*) ([0-9a-f]{64})", rows[1])
+    if not pin:
+        raise SystemExit("D manifest: malformed packed identity")
+    require_identity("D", compiler, int(pin[1]), pin[2].decode("ascii"))
+
+
 def require_rung_identities(directory, adapter):
     """Bound Epsilon compiler, execution adapter, and D compiler identities.
     Return the checked D and Epsilon bytes so callers frame exactly that
@@ -63,7 +79,7 @@ def require_rung_identities(directory, adapter):
     require_identity("execution adapter", adapter, 2150,
                      "ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
-    require_identity("D", compiler, 6186769, "fee99008bdef7e09bdc95db74f03e80d85f062742f0fcbeabc72f359c00d4db5")
+    require_compiler_identity(compiler)
     return compiler, epsilon
 
 

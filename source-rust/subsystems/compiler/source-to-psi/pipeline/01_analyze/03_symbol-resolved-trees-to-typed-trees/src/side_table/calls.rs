@@ -2793,11 +2793,99 @@ impl<'input> SideTableTyper<'input> {
         } else {
             &[]
         };
+        if let Some(target_sym) = target_symbol
+            && self
+                .active_generic_params
+                .iter()
+                .any(|gp| gp.is_const && gp.param_symbol == Some(target_sym))
+            && self.typed.type_pool.kind(signature_type) == Some(TypeKind::Machine)
+        {
+            let expected_static_count = self
+                .signature_generic_owners
+                .get(signature_type.raw())
+                .map_or(0, |&sig_owner| {
+                    self.generic_params
+                        .iter()
+                        .filter(|entry| entry.owner_symbol == sig_owner)
+                        .count()
+                });
+            let received_static_count = static_args.len();
+            if received_static_count != expected_static_count {
+                self.record_diagnostic(
+                    TypeRefusalKind::ArityMismatch,
+                    span,
+                    None,
+                    None,
+                    format!(
+                        "callable `{callee_name}` requires {expected_static_count} static argument(s) and received {received_static_count}"
+                    ),
+                );
+            }
+        }
         if let Some(owner) = generic_owner {
             let call_bindings =
                 generic_bindings_for_owner(&self.generic_params, owner, &explicit_args);
             if !static_args.is_empty() {
                 self.check_boolean_arguments(owner, static_args, &call_bindings, span);
+                let owner_const_callable_params: Vec<(u32, String, TypeId)> = self
+                    .generic_params
+                    .iter()
+                    .filter(|entry| entry.owner_symbol == owner && entry.is_const)
+                    .filter_map(|entry| {
+                        let const_ty = entry.const_type?;
+                        (self.typed.type_pool.kind(const_ty) == Some(TypeKind::Machine))
+                            .then_some((entry.param_index, entry.param_name.clone(), const_ty))
+                    })
+                    .collect();
+                for (param_index, param_name, expected_machine_ty) in owner_const_callable_params {
+                    let Some(argument) = static_args.get(param_index as usize) else {
+                        continue;
+                    };
+                    if argument.application.is_some() {
+                        continue;
+                    }
+                    let Some(selected) = self
+                        .resolved
+                        .static_argument_symbol(self.dense_index, argument)
+                    else {
+                        continue;
+                    };
+                    if !self
+                        .top_level_machine_by_symbol
+                        .contains_key(selected.raw())
+                    {
+                        continue;
+                    }
+                    let expected_param_count = self
+                        .signature_generic_owners
+                        .get(expected_machine_ty.raw())
+                        .map_or(0, |&sig_owner| {
+                            self.generic_params
+                                .iter()
+                                .filter(|entry| entry.owner_symbol == sig_owner)
+                                .count()
+                        });
+                    let actual_param_count = self
+                        .generic_params
+                        .iter()
+                        .filter(|entry| entry.owner_symbol == selected.raw())
+                        .count();
+                    if expected_param_count != actual_param_count {
+                        let supplied_name = argument
+                            .path
+                            .last()
+                            .map_or("callable", |ident| ident.as_str(self.ast));
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            span,
+                            Some(expected_machine_ty),
+                            self.symbol_type(selected),
+                            format!(
+                                "machine `{supplied_name}` cannot satisfy `{param_name}`: its static parameters do not match"
+                            ),
+                        );
+                    }
+                }
                 let requirements: Vec<_> = self
                     .const_param_callable_requirements
                     .iter()

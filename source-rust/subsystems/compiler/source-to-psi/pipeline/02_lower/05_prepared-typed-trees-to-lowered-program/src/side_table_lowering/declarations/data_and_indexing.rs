@@ -277,6 +277,30 @@ pub(super) fn index_item_tree(
                 }
             }
         }
+        Item::Trait(trait_def) => {
+            let trait_generic =
+                (!trait_def.type_parameters.is_empty()).then_some(trait_def.type_parameters);
+            for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+                let state_sig = context.syntax.items.state_signature(sig_handle);
+                if let Some(default_body) = state_sig.default_body {
+                    let child_generic = (!state_sig.type_parameters.is_empty())
+                        .then_some(state_sig.type_parameters)
+                        .or(trait_generic);
+                    for nested_handle in default_body.nested_machines.handles() {
+                        index_item_tree(
+                            context,
+                            nested_handle,
+                            child_generic,
+                            false,
+                            data_items,
+                            machine_sources,
+                            boundary_items,
+                            nested_in_conformance,
+                        );
+                    }
+                }
+            }
+        }
         _ => {}
     }
 }

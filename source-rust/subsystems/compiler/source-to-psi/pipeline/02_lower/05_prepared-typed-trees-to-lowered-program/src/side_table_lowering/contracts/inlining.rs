@@ -799,9 +799,35 @@ pub(super) fn resolve_inline_callable_body(
 ) -> Option<InlineBody> {
     // Build and product scopes can each contain the same mathematical source.
     // Only expand the definition selected for this occurrence by Stage 02.
-    if let Some(symbol) = context
+    let math_symbol = context
         .resolved
         .expression_symbol(context.dense_index, call_expr)
+        .filter(|symbol| {
+            context
+                .resolved
+                .mathematical_definitions
+                .iter()
+                .any(|(candidate, _)| candidate == symbol)
+        })
+        .or_else(|| {
+            let name = if !call.target.as_str(context.syntax).is_empty() {
+                call.target.as_str(context.syntax)
+            } else if call.callee.is_valid()
+                && let ExpressionNode::Name { members, .. } =
+                    context.syntax.expressions.expression(call.callee)
+                && let [ident] = context.syntax.expressions.identifier_path_members(*members)
+            {
+                ident.as_str(context.syntax)
+            } else {
+                return None;
+            };
+            scope
+                .relation_bindings
+                .iter()
+                .rev()
+                .find_map(|(bound_name, sym)| (bound_name == name).then_some(*sym))
+        });
+    if let Some(symbol) = math_symbol
         && let Some(&(_, handle)) = context
             .resolved
             .mathematical_definitions

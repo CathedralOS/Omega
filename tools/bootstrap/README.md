@@ -52,9 +52,9 @@ checks the separate [canonical entry and receipt](../../bootstrap/epsilon/interp
 [Epsilon identity test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/epsilon-identity.sh)
 records those driver and output refusals and every consuming test's record.
 
-`tools/bootstrap/omega/compiler_env.sh` pins
-`omega_compiler.epsilon.sources` and the packed D bundle against
-`bootstrap/omega/compiler/README.md`. It also pins the entry files appended by
+`tools/bootstrap/omega/compiler_env.sh` checks the packed D bundle against
+the `# packed <byte-count> <sha256>` line immediately after the header in
+`omega_compiler.epsilon.sources`. It also pins the entry files appended by
 the omega-parser, omega-outcome, omega-request, and omega-executable tests, plus
 the omega-request test's canonical sealed request fixture. The same script pins D's OCREQ input file, `program.omg`
 (184 bytes, SHA-256 `94630b5a9c95a026561ccf6e990039238e00edda5ef6946cf66f799ee8e8a2b9`),
@@ -86,7 +86,7 @@ confirms that a new implementation can coexist with existing routes.
 order and concatenates them. `GammaSourceClosureV1` packs `.gamma` files for
 the Delta compiler and runtime support; `DeltaSourceClosureV1` packs `.delta`
 files for the Epsilon evaluator; `EpsilonSourceClosureV1` packs `.epsilon`
-files for Omega D. Each row lists an ID, byte length, digest, and relative
+files for Omega D. Each member row lists an ID, byte length, digest, and relative
 path. The manifest must list every source file in its directory; missing,
 extra, wrong-language, stale, or symlinked files fail before overwriting the
 output. `--prefix ENTRY` prepends one non-member entry file (a marked entry or
