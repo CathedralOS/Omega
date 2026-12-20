@@ -5,7 +5,7 @@ use calling_conventions::{IndirectPointerLocation, ValueLocation};
 use register_environment::validated_alpha_physical_register_model;
 use semantic_vocabulary::IntegerSign;
 
-fn selector() -> Selector<'static> {
+fn selector<'a>() -> Selector<'a> {
     Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: None,
@@ -1984,6 +1984,125 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         )
         .unwrap(),
         ((-321i64) + (-123_456i64)) as u64
+    );
+
+    // Field stores put the case selector at the end of the container
+    // path and carry the field ID separately. A whole-place copy has no
+    // such field to consume the selector.
+    let mut selected = Selector {
+        resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
+        place_types: vec![(p(1), sum_id), (p(2), inner_id)],
+        locals: base_locals.clone(),
+        record_fields: fields_tbl.clone(),
+        sum_cases: cases_tbl.clone(),
+        ..selector()
+    };
+    let payload = [StructuralPathSegment::Case(c(2))];
+    selected
+        .establish_case(p(1), c(2), &case2_inits, &sum_layout)
+        .unwrap();
+    selected
+        .store_projected_field(p(1), &payload, &[], f(11), v(1), f11_off, 2)
+        .unwrap();
+    selected
+        .read_local_field(p(1), Some(c(2)), f(11), v(4))
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&selected.code, &sum_inputs, v(4), total_words).unwrap(),
+        0x7b
+    );
+    selected
+        .read_local_field(p(1), Some(c(2)), f(12), v(5))
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&selected.code, &sum_inputs, v(5), total_words).unwrap(),
+        (-123_456i64) as u64
+    );
+
+    selected.code.clear();
+    selected
+        .establish_case(p(1), c(3), &case2_inits[..1], &sum_layout)
+        .unwrap();
+    selected
+        .establish_fields(
+            p(2),
+            None,
+            &[
+                RecordFieldInitializer {
+                    field: f(1),
+                    value: RecordFieldValue::Scalar {
+                        value: v(1),
+                        range_obligation: None,
+                    },
+                },
+                RecordFieldInitializer {
+                    field: f(2),
+                    value: RecordFieldValue::Scalar {
+                        value: v(3),
+                        range_obligation: None,
+                    },
+                },
+            ],
+        )
+        .unwrap();
+    let nested = StructuralPathSegment::Case(c(3));
+    let offset = sum_layout.cases[2].fields[0].byte_offset;
+    selected
+        .store_projected_structural_field(
+            p(1),
+            std::slice::from_ref(&nested),
+            &[],
+            Some(f(13)),
+            p(2),
+            offset,
+            16,
+        )
+        .unwrap();
+    selected
+        .read_projected_field(
+            p(1),
+            &[
+                nested,
+                StructuralPathSegment::Field(TerminalIdentityIndex(13)),
+            ],
+            None,
+            f(2),
+            v(4),
+        )
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&selected.code, &sum_inputs, v(4), total_words).unwrap(),
+        (-123_456i64) as u64
+    );
+
+    assert!(
+        selected
+            .store_projected_field(p(1), &payload, &[], f(11), v(1), f11_off + 1, 2)
+            .is_err()
+    );
+    assert!(
+        selected
+            .store_projected_field(
+                p(1),
+                &[StructuralPathSegment::Case(c(1))],
+                &[],
+                f(11),
+                v(1),
+                f11_off,
+                2
+            )
+            .is_err()
+    );
+    assert!(
+        selected
+            .read_projected_field(p(1), &payload, Some(c(2)), f(11), v(4))
+            .is_err()
+    );
+    assert!(selected.resolve_local_path(p(1), &payload, &[]).is_err());
+    assert!(
+        selected
+            .store_projected_structural_field(p(1), &payload, &[], None, p(2), offset, 16)
+            .is_err()
     );
 
     // 2. ZeroSentinel sum: case 0 (all-zero) vs case 1 (nonzero u64 at offset 0).
