@@ -4,8 +4,6 @@ use main.omg as app;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/window/platforms/darwin/gui.omg as macos_gui;
-use {system}/image/platforms/darwin/image.omg as macos_image;
-use {system}/window/platforms/windows/gui.omg as windows_gui_impl;
 use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 
 public WindowsGuiProvider satisfies |app|::Gui {
@@ -18,9 +16,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         width: i32,
         height: i32
     ) -> |macos_gui|::Window
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo {
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         let handle: u64 = |windows_gui_host|::WindowsGuiHost::window_create_client(@class_name[..], @title[..], style, x, y, width, height);
         |macos_gui|::Window {
             window: handle,
@@ -44,9 +40,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         window: |macos_gui|::Window,
         device: u64
     ) -> bool
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo {
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         transition device != 0 {
             true -> release(window, device),
             _ -> destroy(window, true)
@@ -76,9 +70,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         window_state: @|macos_gui|::Window,
         window: u64
     ) -> u64
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo {
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         |windows_gui_host|::WindowsGuiHost::get_dc(window)
     }
 
@@ -87,9 +79,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         message: @mutable |windows_gui_host|::WindowsMessage,
         close_requested: @mutable bool
     ) -> u32
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo {
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         let present: bool = |windows_gui_host|::WindowsGuiHost::pump_message(message);
         transition present {
             true -> inspect(window_state, message, close_requested),
@@ -124,9 +114,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         window_state: @|macos_gui|::Window,
         window: u64
     ) -> u32
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo {
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         let alive: bool = |windows_gui_host|::WindowsGuiHost::is_window(window);
         transition alive {
             true -> (1),
@@ -144,9 +132,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         pixels: [i32; 4096],
         info: [i32; 11]
     ) -> u32
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo {
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         transition dest_width <= 2147483647u32 && dest_height <= 2147483647u32 && source_width <= 2147483647u32 && source_height <= 2147483647u32 {
             true -> copy(device, dest_width, dest_height, source_width, source_height, pixels, info),
             _ -> (0)
@@ -203,10 +189,7 @@ public MacosGuiProvider satisfies |app|::Gui {
         height: i32
     ) -> |macos_gui|::Window
         requires title[10] == 0
-        reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::AppKit
-        invokes |macos_gui|::CoreGraphics
-        invokes |macos_gui|::ObjectiveC {
+        reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         // Preserve the existing Cocoa adapter's outer-size convention without
         // imposing fixed dimensions on the shared target facade.
         let outer_width: i64 = (width as i64) + 16;
@@ -235,9 +218,7 @@ public MacosGuiProvider satisfies |app|::Gui {
         window: |macos_gui|::Window,
         device: u64
     ) -> bool
-        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::CoreGraphics
-        invokes |macos_gui|::ObjectiveC {
+        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         transition window.pool != 0 {
             true -> close(window),
             _ -> (true)
@@ -263,8 +244,7 @@ public MacosGuiProvider satisfies |app|::Gui {
         message: @mutable |windows_gui_host|::WindowsMessage,
         close_requested: @mutable bool
     ) -> u32
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC {
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         let scratch: [u64; 6] = [0, 0, 0, 0, 0, 0];
         let present: u32 = |macos_gui|::macos_window_msg_peek(window_state, scratch);
         transition present != 0 {
@@ -286,8 +266,7 @@ public MacosGuiProvider satisfies |app|::Gui {
         window_state: @|macos_gui|::Window,
         window: u64
     ) -> u32
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC {
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         |macos_gui|::macos_window_is_window(window_state, window)
     }
 
@@ -301,11 +280,7 @@ public MacosGuiProvider satisfies |app|::Gui {
         pixels: [i32; 4096],
         info: [i32; 11]
     ) -> u32
-        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::CoreGraphics
-        invokes |macos_gui|::ObjectiveC
-        invokes |macos_image|::MacosImageData
-        invokes |macos_image|::MacosImageObjects {
+        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         |macos_gui|::macos_window_blit(window_state, device, dest_width, dest_height, source_width, source_height, pixels, info)
     }
 }
@@ -314,8 +289,7 @@ public MacosClockProvider satisfies |app|::Clock {
     machine sleep(
         milliseconds: u32
     )
-        reaches ClockObservation + ExecutionDelay
-        invokes |macos_gui|::DarwinClock {
+        reaches ClockObservation + ExecutionDelay {
         |macos_gui|::macos_sleep(milliseconds);
     }
 }

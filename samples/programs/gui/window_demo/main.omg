@@ -2,8 +2,6 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {system}/window/platforms/darwin/gui.omg as macos_gui;
-use {system}/image/platforms/darwin/image.omg as macos_image;
-use {system}/window/platforms/windows/gui.omg as windows_gui_impl;
 use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 // Render 60 frames of a 64x64 diagonal color wash in a native 256x256
 // window, paced at 25 ms with an event pump between frames.
@@ -17,8 +15,7 @@ public boundary trait Clock {
     machine sleep(
         milliseconds: u32
     )
-        reaches ClockObservation + ExecutionDelay
-        invokes |macos_gui|::DarwinClock;
+        reaches ClockObservation + ExecutionDelay;
 }
 public boundary trait Gui {
     machine window_create(
@@ -31,49 +28,32 @@ public boundary trait Gui {
         height: i32
     ) -> |macos_gui|::Window
         requires title[10] == 0
-        reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::AppKit
-        invokes |macos_gui|::CoreGraphics
-        invokes |macos_gui|::ObjectiveC
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo;
+        reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine window_destroy(
         window: |macos_gui|::Window,
         device: u64
     ) -> bool
-        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::CoreGraphics
-        invokes |macos_gui|::ObjectiveC
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo;
+        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine get_dc(
         window_state: @|macos_gui|::Window,
         window: u64
     ) -> u64
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo;
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine pump_message(
         window_state: @mutable |macos_gui|::Window,
         message: @mutable |windows_gui_host|::WindowsMessage,
         close_requested: @mutable bool
     ) -> u32
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo;
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine is_window(
         window_state: @|macos_gui|::Window,
         window: u64
     ) -> u32
-        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo;
+        reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine blit(
         window_state: @|macos_gui|::Window,
@@ -85,13 +65,7 @@ public boundary trait Gui {
         pixels: [i32; 4096],
         info: [i32; 11]
     ) -> u32
-        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::CoreGraphics
-        invokes |macos_gui|::ObjectiveC
-        invokes |windows_gui_host|::WindowsGuiHost
-        invokes |windows_gui_impl|::WindowsGuiIo
-        invokes |macos_image|::MacosImageData
-        invokes |macos_image|::MacosImageObjects;
+        reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 }
 // FULLY EXACT -- no overflow domain anywhere. The two loop counters carry
 // ranges and their increments are GUARD-PROVEN (the dominating-guard keystone:
