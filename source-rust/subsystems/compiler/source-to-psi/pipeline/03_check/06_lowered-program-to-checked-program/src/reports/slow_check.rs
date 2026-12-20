@@ -2,7 +2,7 @@
 
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use semantic_vocabulary::MachineId;
@@ -87,8 +87,8 @@ struct CompletedMachine {
 }
 
 struct ActiveState {
-    finished: bool, // Set true on `ClosureMonitor::drop` to wake and terminate `watch_loop`.
-    next_token: u64, // Monotonic non-zero token identifying each `MachineGuard` in `in_flight`.
+    finished: bool,      // A watcher snapshot may outlive its registration.
+    next_token: u64,     // Monotonic non-zero token identifying each `MachineGuard` in `in_flight`.
     phase: &'static str, // Active top-level closure phase name.
     phase_started: Instant,
     phase_last_reported: Option<Instant>, // Rate-limits repeat in-flight phase lines to once per `threshold`.
@@ -101,7 +101,6 @@ struct MonitorInner {
     closure_started: Instant,
     machines: Vec<MachineMeta>, // Dense 0-based metadata table indexed by `MachineId.get() - 1`.
     state: Mutex<ActiveState>,
-    wake: Condvar, // Signaled on drop so the watcher exits immediately instead of waiting for `poll`.
 }
 
 impl MonitorInner {
@@ -142,10 +141,10 @@ pub(crate) struct SlowCheckMonitor {
     inner: Option<Arc<MonitorInner>>,
 }
 
-/// Owns the watcher thread for one closure check and joins it cleanly on drop.
+/// One registration per active closure. A shared watcher keeps short checks
+/// from spawning and joining an OS thread for every dependency.
 pub(crate) struct ClosureMonitor {
     handle: SlowCheckMonitor,
-    watcher: Option<std::thread::JoinHandle<()>>,
 }
 
 impl ClosureMonitor {
@@ -153,7 +152,6 @@ impl ClosureMonitor {
         let Some(threshold_ms) = effective_threshold_ms() else {
             return Self {
                 handle: SlowCheckMonitor::default(),
-                watcher: None,
             };
         };
         Self::start_with_threshold_ms(elaboration, threshold_ms)
@@ -203,16 +201,10 @@ impl ClosureMonitor {
                 in_flight: Vec::new(),
                 completed: Vec::new(),
             }),
-            wake: Condvar::new(),
         });
-        let watcher_inner = Arc::clone(&inner);
-        let watcher = std::thread::Builder::new()
-            .name("omega-psi06-slow-watch".to_owned())
-            .spawn(move || watch_loop(&watcher_inner))
-            .ok();
+        register(&inner);
         Self {
             handle: SlowCheckMonitor { inner: Some(inner) },
-            watcher,
         }
     }
 
@@ -261,10 +253,11 @@ impl Drop for ClosureMonitor {
                     let top = select_top_slowest(&state.completed, 5);
                     summary = Some((elapsed_ms(total), top));
                 }
-                inner.wake.notify_all();
             }
-            if let Some(watcher) = self.watcher.take() {
-                let _ = watcher.join();
+            if let Ok(mut registry) = WATCHERS.lock() {
+                registry
+                    .active
+                    .retain(|entry| entry.as_ptr() != Arc::as_ptr(inner));
             }
             if let Some((total_ms, top)) = summary {
                 let mut stderr = std::io::stderr().lock();
@@ -516,22 +509,69 @@ impl Drop for MachineGuard {
     }
 }
 
-fn watch_loop(inner: &MonitorInner) {
-    let poll = inner
-        .threshold
-        .clamp(Duration::from_millis(250), Duration::from_millis(5_000));
+struct Registry {
+    running: bool,
+    active: Vec<Weak<MonitorInner>>,
+}
+
+static WATCHERS: Mutex<Registry> = Mutex::new(Registry {
+    running: false,
+    active: Vec::new(),
+});
+static WAKE: Condvar = Condvar::new();
+
+fn register(inner: &Arc<MonitorInner>) {
+    let Ok(mut registry) = WATCHERS.lock() else {
+        return;
+    };
+    registry.active.push(Arc::downgrade(inner));
+    if !registry.running {
+        registry.running = std::thread::Builder::new()
+            .name("omega-psi06-slow-watch".to_owned())
+            .spawn(watch_loop)
+            .is_ok();
+    } else if registry.active.len() == 1 {
+        WAKE.notify_one();
+    }
+}
+
+fn watch_loop() {
+    let Ok(mut registry) = WATCHERS.lock() else {
+        return;
+    };
+    loop {
+        let idle = registry.active.is_empty();
+        let interval = if idle {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_millis(250)
+        };
+        let Ok((guard, timeout)) = WAKE.wait_timeout(registry, interval) else {
+            return;
+        };
+        registry = guard;
+        if idle && timeout.timed_out() && registry.active.is_empty() {
+            registry.running = false;
+            return;
+        }
+        // Never hold the registry while taking a closure lock or writing stderr.
+        let active = registry.active.clone();
+        drop(registry);
+        for inner in active.iter().filter_map(Weak::upgrade) {
+            report_stalls(&inner);
+        }
+        registry = match WATCHERS.lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+    }
+}
+
+fn report_stalls(inner: &MonitorInner) {
     let Ok(mut state) = inner.state.lock() else {
         return;
     };
-    while !state.finished {
-        let (guard, _) = match inner.wake.wait_timeout(state, poll) {
-            Ok(pair) => pair,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        state = guard;
-        if state.finished {
-            break;
-        }
+    if !state.finished {
         let now = Instant::now();
         let mut lines = Vec::new();
         for entry in &mut state.in_flight {
@@ -577,10 +617,6 @@ fn watch_loop(inner: &MonitorInner) {
                 }
                 let _ = stderr.flush();
             }
-            state = match inner.state.lock() {
-                Ok(guard) => guard,
-                Err(_) => return,
-            };
         }
     }
 }

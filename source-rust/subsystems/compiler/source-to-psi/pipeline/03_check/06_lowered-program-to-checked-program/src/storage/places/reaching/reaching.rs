@@ -1277,7 +1277,7 @@ impl<'q> Asked<'q> {
                 row.operation == by
                     || row.backing.definitely_contains(watched)
                     || row.backing.current_subject_contains(watched, crossed)
-                    || restored.contains(&row.operation)
+                    || restored.binary_search(&row.operation).is_ok()
                         && (watched.definitely_contains(&row.backing)
                             || watched.current_subject_contains(&row.backing, crossed))
             }

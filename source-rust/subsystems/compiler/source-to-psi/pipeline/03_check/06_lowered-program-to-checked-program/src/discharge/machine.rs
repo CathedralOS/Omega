@@ -1506,13 +1506,22 @@ fn check_prepared_machine(
     }
     let mut keep_iter = keep_window.into_iter();
     windows.retain(|_| keep_iter.next().unwrap_or(true));
-    for window in &mut windows {
-        window.restored = restoring
+    let restored;
+    if !windows.is_empty() && !restoring.is_empty() {
+        restoring.sort_unstable_by(|(left, first), (right, second)| {
+            left.key().cmp(&right.key()).then_with(|| first.cmp(second))
+        });
+        restored = restoring
             .iter()
-            .filter(|(owner, _)| *owner == window.owner)
             .map(|(_, operation)| *operation)
-            .collect();
+            .collect::<Vec<_>>();
+        for window in &mut windows {
+            let start = restoring.partition_point(|(owner, _)| owner.key() < window.owner.key());
+            let count = restoring[start..].partition_point(|(owner, _)| owner == &window.owner);
+            window.restored = &restored[start..start + count];
+        }
     }
+    drop(restoring);
     let windows = storage.independent_windows(references, tables, &windows)?;
     let (mut uses, case_goals) = storage.uses(
         references,
@@ -1521,15 +1530,24 @@ fn check_prepared_machine(
         empty_contracts,
         inhabitation,
     )?;
-    let mut use_index = StorageUseIndex::new(&uses);
+    // Ordinary proved uses never need a lookup table. Build it at the first
+    // producer verdict or failed case that actually needs to find a site.
+    let mut use_index = None;
+    let mut failed_cases = Vec::new();
     for goal in case_goals {
         let proved = decide_case_goal(context, graph, tables, &mut knowledge, id, &goal, activity)?;
-        if !proved && let Some(used_slot) = use_index.find_first_ok_at(&uses, goal.at) {
-            uses[used_slot].verdict = Err(places::unproved_payload_case(id, goal.at));
+        if !proved {
+            failed_cases.push(goal.at);
         }
+    }
+    if !failed_cases.is_empty() {
+        use_index
+            .get_or_insert_with(|| StorageUseIndex::new(&uses))
+            .reject_cases(&mut uses, id, &failed_cases);
     }
     // Check byte-domain establishments at their producer, even if the result is unused.
     for judged in storage.byte_predicate_establishments(analyses, references)? {
+        let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
         match use_index.find_first_at(&uses, judged.at) {
             Some(used_slot) if uses[used_slot].verdict.is_ok() => {
                 uses[used_slot].verdict = judged.verdict;
@@ -1594,6 +1612,7 @@ fn check_prepared_machine(
                     },
                     obligation: Some(window.obligation),
                 };
+                let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
                 match use_index.find_first_at(&uses, consumption.at) {
                     Some(used_slot) if uses[used_slot].verdict.is_ok() => {
                         uses[used_slot].verdict = Err(unestablished.clone());
@@ -2535,7 +2554,6 @@ fn construction_parts(
 struct StorageUseIndex {
     slots: Vec<u32>, // Open-addressed table mapping Construct -> first index in uses; empty below INLINE_LIMIT.
     unique_count: usize, // Number of distinct Construct keys currently stored in slots.
-    has_duplicate_at: bool, // When true, find_first_ok_at falls back to linear scan to find a later Ok entry.
 }
 
 impl StorageUseIndex {
@@ -2563,7 +2581,6 @@ impl StorageUseIndex {
         let mut index = Self {
             slots: Vec::new(),
             unique_count: 0,
-            has_duplicate_at: false,
         };
         if uses.len() > Self::INLINE_LIMIT {
             index.rebuild(uses);
@@ -2576,7 +2593,6 @@ impl StorageUseIndex {
         let mut next_slots: Vec<u32> = vec![Self::EMPTY_SLOT; slot_capacity];
         let slot_mask = slot_capacity - 1;
         let mut unique_count = 0usize;
-        let mut has_duplicate_at = false;
         for (use_slot, entry) in uses.iter().enumerate() {
             let entry_slot = u32::try_from(use_slot).expect("storage use index exceeded u32 limit");
             assert!(
@@ -2592,7 +2608,6 @@ impl StorageUseIndex {
                     break;
                 }
                 if uses[existing_slot as usize].at == entry.at {
-                    has_duplicate_at = true;
                     break;
                 }
                 bucket = (bucket + 1) & slot_mask;
@@ -2600,7 +2615,6 @@ impl StorageUseIndex {
         }
         self.slots = next_slots;
         self.unique_count = unique_count;
-        self.has_duplicate_at = has_duplicate_at;
     }
 
     fn find_first_at(&self, uses: &[crate::StorageUse], at: Construct) -> Option<usize> {
@@ -2622,14 +2636,31 @@ impl StorageUseIndex {
         }
     }
 
-    fn find_first_ok_at(&self, uses: &[crate::StorageUse], at: Construct) -> Option<usize> {
-        if self.slots.is_empty() || self.has_duplicate_at {
-            return uses
-                .iter()
-                .position(|entry| entry.at == at && entry.verdict.is_ok());
+    /// Each failed case rejects the first still-successful use at its site.
+    /// Count by the first slot, then consume those counts in original use
+    /// order. Earlier refusals keep their precise cause even at duplicate sites.
+    fn reject_cases(
+        &self,
+        uses: &mut [crate::StorageUse],
+        machine: MachineId,
+        failures: &[Construct],
+    ) {
+        let mut remaining = vec![0usize; uses.len()];
+        for &site in failures {
+            if let Some(first) = self.find_first_at(uses, site) {
+                remaining[first] += 1;
+            }
         }
-        let use_slot = self.find_first_at(uses, at)?;
-        uses[use_slot].verdict.is_ok().then_some(use_slot)
+        for position in 0..uses.len() {
+            let site = uses[position].at;
+            if uses[position].verdict.is_ok() {
+                let first = self.find_first_at(uses, site).expect("indexed storage use");
+                if remaining[first] != 0 {
+                    remaining[first] -= 1;
+                    uses[position].verdict = Err(places::unproved_payload_case(machine, site));
+                }
+            }
+        }
     }
 
     fn record_pushed(&mut self, uses: &[crate::StorageUse], new_slot: usize) {
@@ -2659,7 +2690,6 @@ impl StorageUseIndex {
                 return;
             }
             if uses[existing_slot as usize].at == at {
-                self.has_duplicate_at = true;
                 return;
             }
             bucket = (bucket + 1) & slot_mask;
@@ -2704,9 +2734,10 @@ mod storage_use_index_tests {
 
         let mut index = StorageUseIndex::new(&uses);
         assert!(!index.slots.is_empty());
-        assert!(index.has_duplicate_at);
         assert_eq!(index.find_first_at(&uses, make_at(5)), Some(4));
-        assert_eq!(index.find_first_ok_at(&uses, make_at(5)), Some(24));
+        index.reject_cases(&mut uses, MachineId::new(1).unwrap(), &[make_at(5)]);
+        assert_eq!(uses[4].verdict, Err(make_refusal(5)));
+        assert!(uses[24].verdict.is_err());
         assert_eq!(index.find_first_at(&uses, make_at(99)), None);
 
         // Push fresh sites past resize threshold and verify lookup.
@@ -2718,6 +2749,79 @@ mod storage_use_index_tests {
             });
             index.record_pushed(&uses, new_slot);
             assert_eq!(index.find_first_at(&uses, make_at(raw)), Some(new_slot));
+        }
+    }
+
+    fn compare_failures(count: u64, repetitions: usize) {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let machine = MachineId::new(1).unwrap();
+        let site = |raw| Construct::Operation(OperationId::new(raw).unwrap());
+        let uses = (1..=count)
+            .map(|raw| crate::StorageUse {
+                at: site(raw.div_ceil(2)),
+                verdict: if raw % 5 == 0 {
+                    Err(make_refusal(raw))
+                } else {
+                    Ok(())
+                },
+            })
+            .collect::<Vec<_>>();
+        let failures = (1..=count)
+            .rev()
+            .filter(|raw| raw % 4 != 0)
+            .map(|raw| site(raw.div_ceil(2)))
+            .collect::<Vec<_>>();
+        let mut trials = [Vec::new(), Vec::new()];
+        for round in 0..repetitions {
+            let mut results = [uses.clone(), uses.clone()];
+            for offset in 0..2 {
+                let mode = (round + offset) % 2;
+                let result = black_box(&mut results[mode]);
+                let started = Instant::now();
+                if mode == 0 {
+                    for &at in black_box(&failures) {
+                        if let Some(entry) = result
+                            .iter_mut()
+                            .find(|entry| entry.at == at && entry.verdict.is_ok())
+                        {
+                            entry.verdict = Err(crate::places::unproved_payload_case(machine, at));
+                        }
+                    }
+                } else {
+                    StorageUseIndex::new(result).reject_cases(
+                        result,
+                        machine,
+                        black_box(&failures),
+                    );
+                }
+                let elapsed = started.elapsed().as_nanos();
+                if round != 0 {
+                    trials[mode].push(elapsed);
+                }
+            }
+            assert_eq!(results[0], results[1]);
+        }
+        if repetitions > 1 {
+            eprintln!(
+                "uses={count} failures={} trials_ns [scan, indexed]={trials:?}",
+                failures.len()
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_case_failures_preserve_prior_refusals_and_use_order() {
+        for count in [0, 1, 16, 17, 129] {
+            compare_failures(count, 1);
+        }
+    }
+
+    #[test]
+    fn duplicate_case_scaling() {
+        for count in [5_000, 10_000] {
+            compare_failures(count, 8);
         }
     }
 }

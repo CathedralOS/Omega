@@ -2,8 +2,9 @@
 
 use checked_program::CheckedProgram;
 use diagnostics::Diagnostic;
+use semantic_vocabulary::{MachineId, OperationId};
 use std::sync::Arc;
-use terminal_check_tables::program::Elaboration;
+use terminal_check_tables::program::{Elaboration, LoweredBuildSelectionCall};
 
 fn canonicalize_unsafe_service_identities<Atom: Copy>(identities: &mut Vec<(String, Atom)>) {
     if identities.len() > 1 {
@@ -59,6 +60,49 @@ fn map_build_binding_operation(
     })
 }
 
+/// Resolve exact sites without reordering emitted calls. Lowering can supply
+/// rows in a different order. Keep the first row at a duplicate site.
+struct SelectionSites<'a> {
+    rows: &'a [LoweredBuildSelectionCall],
+    order: Vec<usize>,
+}
+
+#[cfg(test)]
+#[path = "selection_tests.rs"]
+mod selection_tests;
+
+impl<'a> SelectionSites<'a> {
+    fn new(rows: &'a [LoweredBuildSelectionCall]) -> Self {
+        let mut order = Vec::new();
+        if !rows.is_sorted_by_key(|row| (row.machine, row.operation)) {
+            order.extend(0..rows.len());
+            order
+                .sort_unstable_by_key(|&index| (rows[index].machine, rows[index].operation, index));
+        }
+        Self { rows, order }
+    }
+
+    fn get(
+        &self,
+        machine: MachineId,
+        operation: OperationId,
+    ) -> Option<&'a LoweredBuildSelectionCall> {
+        let site = (machine, operation);
+        let before = |row: &LoweredBuildSelectionCall| (row.machine, row.operation) < site;
+        let index = if self.order.is_empty() {
+            self.rows.partition_point(before)
+        } else {
+            *self.order.get(
+                self.order
+                    .partition_point(|&index| before(&self.rows[index])),
+            )?
+        };
+        self.rows
+            .get(index)
+            .filter(|row| (row.machine, row.operation) == site)
+    }
+}
+
 fn extract_build_companions(
     elaboration: &Elaboration,
 ) -> Result<ExtractedBuildCompanions, Vec<Diagnostic>> {
@@ -69,6 +113,10 @@ fn extract_build_companions(
     use crate::declaration_selection::{BuildOperation, BuildSelectionRequest};
     use terminal_check_tables::program::LoweredNativeLocator;
     let mut companions = ExtractedBuildCompanions::default();
+    if elaboration.build_protocol_boundaries.is_empty() {
+        return Ok(companions);
+    }
+    let selections = SelectionSites::new(&elaboration.build_selection_calls);
     let mut shapes = None;
     let mut shape = |id| {
         if shapes.is_none() {
@@ -138,13 +186,14 @@ fn extract_build_companions(
                     });
                 }
                 BuildProtocolOperation::Selection(method) => {
-                    let lowered = elaboration
-                        .build_selection_calls
-                        .iter()
-                        .find(|row| row.machine == site.machine && row.operation == site.operation)
-                        .ok_or_else(|| {
-                            refuse("a Build selection call carries no designated operands".into())
-                        })?;
+                    let lowered =
+                        selections
+                            .get(site.machine, site.operation)
+                            .ok_or_else(|| {
+                                refuse(
+                                    "a Build selection call carries no designated operands".into(),
+                                )
+                            })?;
                     let mut selecting_machine = None;
                     let mut operand = None;
                     let request = match &lowered.selection {

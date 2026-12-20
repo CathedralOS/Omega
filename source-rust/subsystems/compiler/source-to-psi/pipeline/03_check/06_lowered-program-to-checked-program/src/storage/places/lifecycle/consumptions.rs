@@ -499,7 +499,7 @@ impl<'a> Storage<'a> {
                 Asked::Window {
                     backing: &window.backing,
                     by: window.opened_by,
-                    restored: &window.restored,
+                    restored: window.restored,
                     established_uses,
                 },
                 (block, position),
@@ -515,21 +515,53 @@ impl<'a> Storage<'a> {
 
     /// A field write inside a pending recast initializes the target. A later
     /// write that breaks an established value starts an ordinary mutation window.
-    pub(crate) fn independent_windows<'w>(
+    pub(crate) fn independent_windows<'w, 'writes>(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
-        windows: &'w [Window],
-    ) -> Checked<Vec<&'w Window>> {
-        let recasts: Vec<_> = windows
-            .iter()
-            .filter(|initial| {
-                initial.origin == WindowOrigin::DeferredRecast
-                    && windows.iter().any(|written| {
-                        written.origin == WindowOrigin::Mutation && initial.owner == written.owner
-                    })
-            })
-            .collect();
+        windows: &'w [Window<'writes>],
+    ) -> Checked<Vec<&'w Window<'writes>>> {
+        if windows.len() < 2
+            || !windows
+                .iter()
+                .any(|window| window.origin == WindowOrigin::Mutation)
+        {
+            return Ok(windows.iter().collect());
+        }
+        // Only equal owners can coalesce. Sort positions, keeping the original
+        // order within each group for both reachability queries and refusals.
+        let mut positions = (0..windows.len()).collect::<Vec<_>>();
+        positions.sort_unstable_by(|&left, &right| {
+            windows[left]
+                .owner
+                .key()
+                .cmp(&windows[right].owner.key())
+                .then(left.cmp(&right))
+        });
+        let mut groups = vec![0..0; windows.len()];
+        let mut start = 0;
+        for group in positions.chunk_by(|&left, &right| windows[left].owner == windows[right].owner)
+        {
+            let end = start + group.len();
+            if group.len() > 1
+                && group
+                    .iter()
+                    .any(|&position| windows[position].origin == WindowOrigin::Mutation)
+            {
+                for &position in group {
+                    groups[position] = start..end;
+                }
+            }
+            start = end;
+        }
+        let mut recasts = Vec::new();
+        let mut recast_index = vec![None; windows.len()];
+        for (position, window) in windows.iter().enumerate() {
+            if window.origin == WindowOrigin::DeferredRecast && !groups[position].is_empty() {
+                recast_index[position] = Some(recasts.len());
+                recasts.push(window);
+            }
+        }
         let mut raw_uses = Vec::new();
         if !recasts.is_empty() {
             self.visit_consumptions(references, tables, &recasts, |index, _, touch, _| {
@@ -550,26 +582,41 @@ impl<'a> Storage<'a> {
         let established_uses = RecastUseBuckets::build(recasts.len(), &raw_uses);
 
         let mut independent: Vec<&Window> = Vec::with_capacity(windows.len());
-        'next: for window in windows {
+        let mut retained_mutations = InlineBitset::new();
+        'next: for (position, window) in windows.iter().enumerate() {
             if window.origin == WindowOrigin::Mutation {
-                for (index, initial) in recasts.iter().enumerate() {
+                let peers = &positions[groups[position].clone()];
+                for &peer in peers {
+                    let Some(index) = recast_index[peer] else {
+                        continue;
+                    };
                     if self.write_within_window(
                         references,
                         tables,
-                        initial,
+                        recasts[index],
                         window,
                         established_uses.uses_for(index),
                     )? {
                         continue 'next;
                     }
                 }
-                for earlier in &independent {
-                    if earlier.origin == WindowOrigin::Mutation
-                        && self.write_within_window(references, tables, earlier, window, &[])?
+                for &peer in peers {
+                    if peer >= position {
+                        break;
+                    }
+                    if retained_mutations.contains(peer)
+                        && self.write_within_window(
+                            references,
+                            tables,
+                            &windows[peer],
+                            window,
+                            &[],
+                        )?
                     {
                         continue 'next;
                     }
                 }
+                retained_mutations.insert(position);
             }
             independent.push(window);
         }
@@ -1140,7 +1187,7 @@ impl<'a> Storage<'a> {
                 tables,
                 watched,
                 window.opened_by,
-                &window.restored,
+                window.restored,
                 touch,
             )?
         {

@@ -412,7 +412,7 @@ impl<'a> Storage<'a> {
                 origin: site
                     .transferred_to
                     .map_or(origin, WindowOrigin::InitializationOperand),
-                restored: Vec::new(),
+                restored: &[],
             });
         })
     }
