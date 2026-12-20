@@ -1,3 +1,5 @@
+use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use source_to_psi_envelope.omg as envelope;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
@@ -883,6 +885,7 @@ public machine test_reflect_scalar_record_schema()
     check(schema.fields[2].identity == 9 && schema.fields[2].key == 1 && schema.positions[2] == 0);
     check(schema.fields[1].size == 8 && schema.fields[1].align == 8);
     check(schema.declarations[0].value_bits == 1 && schema.declarations[1].value_bits == 3);
+    check_returned_layout(@mutable work, @schema);
     target.name = |side|::intern_name(@mutable work.resolved.names, "wasm32");
     target.pointer_size = 4;
     target.pointer_alignment = 4;
@@ -894,4 +897,84 @@ public machine test_reflect_scalar_record_schema()
     check(schema.fields[1].key == 0 && schema.fields[1].size == 0 && schema.fields[1].align == 1);
     check(!|envelope|::reflect_scalar_record(@work.parsed.roots, @direct[..], @work.resolved, @work.typed, |types|::TYPE_U8, target, @mutable schema));
     check(schema.subject == 0 && schema.count == 0 && schema.retired_count == 0);
+}
+
+// The record and its fields came from parsed source. Supply an installed
+// LayoutStorage application and the decoded return of a layout policy.
+machine check_returned_layout(
+    work: @mutable |envelope|::Stage04Workspace,
+    schema: @|envelope|::ScalarRecordSchema
+)
+    crashes? Trap {
+    let storage_name: u32 = |side|::intern_name(@mutable work.resolved.names, "LayoutStorage");
+    let storage: u32 = |side|::insert_symbol_raw(@mutable work.resolved, |side|::KIND_DATA, |side|::ROOT_SYMBOL, storage_name, true, 2, 0, 1);
+    let layout: u32 = |side|::intern_name(@mutable work.resolved.names, "Layout");
+    let requirement: u32 = |side|::insert_symbol_raw(@mutable work.resolved, |side|::KIND_TRAIT, |side|::ROOT_SYMBOL, layout, true, 3, 0, 1);
+    let policy_name: u32 = |side|::intern_name(@mutable work.resolved.names, "Packed");
+    let provider: u32 = |side|::insert_symbol_raw(@mutable work.resolved, |side|::KIND_CONFORMANCE, |side|::ROOT_SYMBOL, policy_name, true, 4, 0, 1);
+    let policy: u32 = |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, provider, requirement, schema.subject);
+    let args: u32 = work.typed.pool.args_count;
+    check(|types|::append_type_arg(@mutable work.typed.pool, schema.subject));
+    check(|types|::append_type_arg(@mutable work.typed.pool, policy));
+    let app: |plans|::Application = |plans|::Application {
+        record_type: |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage, args, 2),
+        schema_type: schema.subject,
+        record_name: |side|::intern_name(@mutable work.resolved.names, "PackedFlags"),
+        policy_name: policy_name,
+        plan_name: |side|::intern_name(@mutable work.resolved.names, "Packed::plan")
+    };
+    mutable returned: |envelope|::ReturnedRecordLayout;
+    returned.header.size = 16;
+    returned.header.align = 8;
+    returned.header.entry_count = 3;
+    returned.entries[0].key = schema.fields[2].key;
+    returned.entries[0].kind = |envelope|::LAYOUT_BITS;
+    returned.entries[0].container_width = 8;
+    returned.entries[0].width = 1;
+    returned.entries[1].key = schema.fields[1].key;
+    returned.entries[1].kind = |envelope|::LAYOUT_AT;
+    returned.entries[1].offset_or_container = 8;
+    returned.entries[2].key = schema.fields[0].key;
+    returned.entries[2].kind = |envelope|::LAYOUT_BITS;
+    returned.entries[2].container_width = 8;
+    returned.entries[2].destination_lsb = 1;
+    returned.entries[2].width = 3;
+    mutable spans: [|envelope|::LayoutBitSpan; 3];
+    mutable result: |envelope|::RecordLayoutOutcome = apply(work, app, schema, @returned, @mutable spans[..]);
+    check(result.status == |envelope|::LAYOUT_INVALID && work.prepared.record_plans.count == 0);
+    check(storage > 0 && storage <= work.resolved.layout_types.length);
+    work.resolved.layout_types[storage - 1] = |side|::LAYOUT_STORAGE;
+    returned.entries[2].width = 2;
+    result = apply(work, app, schema, @returned, @mutable spans[..]);
+    check(result.status == |envelope|::LAYOUT_INVALID && result.first_key == schema.fields[0].key && work.prepared.record_plans.field_count == 0);
+    returned.entries[2].width = 3;
+    result = apply(work, app, schema, @returned, @mutable spans[..2]);
+    check(result.status == |envelope|::LAYOUT_FULL && work.prepared.record_plans.count == 0);
+    result = apply(work, app, schema, @returned, @mutable spans[..]);
+    check(result.status == |envelope|::LAYOUT_OK && work.prepared.record_plans.count == 1);
+    result = apply(work, app, schema, @returned, @mutable spans[..]);
+    check(result.status == |envelope|::LAYOUT_INVALID && work.prepared.record_plans.count == 1);
+    returned.entries[2].width = 1;
+    mutable program: |ir|::LoweredProgram;
+    |stage05|::begin_prepared_program(@work.resolved, @work.typed, @work.prepared, @mutable program);
+    check(|ir|::is_ok(@program) && program.record_plans.count == 1 && program.record_plans.field_count == 3);
+    check(program.record_plans.entries[0].application.record_type == app.record_type && program.record_plans.entries[0].target.name == schema.target.name);
+    check(program.record_plans.declaration_order[0] == 2 && program.record_plans.declaration_order[1] == 0 && program.record_plans.declaration_order[2] == 1);
+    check(program.record_plans.retired_count == 2 && program.record_plans.retired[0] == 4 && program.record_plans.retired[1] == 7);
+    check(
+        match program.record_plans.placements[0] {
+            |plans|::Placement::Bits { destination_lsb, width,.. } -> destination_lsb == 1 && width == 3,
+            _ -> false
+        }
+    );
+
+    machine apply(
+        work: @mutable |envelope|::Stage04Workspace,
+        app: |plans|::Application,
+        schema: @|envelope|::ScalarRecordSchema,
+        returned: @|envelope|::ReturnedRecordLayout,
+        spans: @mutable [|envelope|::LayoutBitSpan]
+    ) -> |envelope|::RecordLayoutOutcome {
+        |envelope|::prepare_record_result(@work.resolved, @work.typed, app, schema, returned, spans, @mutable work.prepared)
+    }
 }

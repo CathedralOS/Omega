@@ -4,6 +4,7 @@
 // `typed_trees_type_system_indices` representation package so numbered
 // pipeline stages never import each other (`check-boundary`).
 
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {psi_default_integer_layouts}/default_integer_layouts.omg as integers;
@@ -1048,6 +1049,45 @@ public machine layout_argument(
         start >= pool.args.length || count > pool.args.length - start || start +| count >(pool.args_count as u64) -> TYPE_NONE,
         pool.args[start] > pool.count -> TYPE_NONE,
         _ -> pool.args[start]
+    }
+}
+
+// The same application must be valid when the policy returns and
+// when a later lowering pass consumes the retained plan.
+public machine bound_record_layout(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    app: |record_layouts|::Application,
+    target: u32
+) -> bool {
+    let carrier: u32 = layout_argument(resolved, pool, app.record_type, |symbols|::LAYOUT_STORAGE);
+    let names: u32 = resolved.names.count;
+    carrier != TYPE_NONE && carrier != app.record_type && carrier == app.schema_type && closed_layout_policy(resolved, pool, app.record_type, carrier)
+        && target != 0 && target <= names && app.record_name != 0 && app.record_name <= names && app.policy_name != 0 && app.policy_name <= names
+        && app.plan_name != 0 && app.plan_name <= names
+}
+
+// Projection needs the semantic argument alone. A stored plan also
+// needs the closed implementation selected for that same argument.
+machine closed_layout_policy(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    record: u32,
+    carrier: u32
+) -> bool {
+    let kind: u8 = type_kind(pool, carrier);
+    let at: u64 = (type_data_b(pool, record) as u64) + 1;
+    transition {
+        kind != TY_KIND_DATA && kind != TY_KIND_GENERIC_INSTANCE -> false,
+        type_data_c(pool, record) != 2 || at >= pool.args.length || at >= (pool.args_count as u64) -> false,
+        _ -> {
+            let policy: u32 = pool.args[at];
+            let provider: u64 = type_data_a(pool, policy) as u64;
+            let requirement: u64 = type_data_b(pool, policy) as u64;
+            type_kind(pool, policy) == TY_KIND_CONST_IMPLEMENTATION && type_data_c(pool, policy) == carrier && provider > 0 && provider <= (resolved.symbol_count as u64)
+                && provider <= resolved.symbol_kind.length && resolved.symbol_kind[provider - 1] == |symbols|::KIND_CONFORMANCE && requirement > 0
+                && requirement <= (resolved.symbol_count as u64) && requirement <= resolved.symbol_kind.length && resolved.symbol_kind[requirement - 1] == |symbols|::KIND_TRAIT
+        }
     }
 }
 

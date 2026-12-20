@@ -36,6 +36,7 @@ use {checked_program_to_psi}/production/stored_views.omg as views;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
 use {compiler_compile_time_fixed_layouts_validation}/record_plans.omg;
+use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validation;
 
 public data ParseAndResolveResult [copy] {
     case Complete;
@@ -368,6 +369,58 @@ machine scalar_row(
                 ..
             },
         _ -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_OTHER, .. }
+    }
+}
+
+// Output of decoding a fixed record policy return. The complete entry
+// array belongs to the language ABI, even when only a prefix is used.
+public data ReturnedRecordLayout {
+    header: |layout_validation|::ReturnedRecordHeader;
+    size_is_dynamic: bool;
+    entries: [|layout_validation|::ReturnedRecordEntry; 64];
+}
+
+public data LayoutBitSpan = |record_plans|::BitSpan;
+public data RecordLayoutOutcome = |record_plans|::Outcome;
+public const LAYOUT_AT: u8 = |layout_validation|::ENTRY_AT;
+public const LAYOUT_BITS: u8 = |layout_validation|::ENTRY_BITS;
+public const LAYOUT_OK: u8 = |record_plans|::OK;
+public const LAYOUT_INVALID: u8 = |record_plans|::INVALID;
+public const LAYOUT_FULL: u8 = |record_plans|::FULL;
+
+// Keep the target, declaration order and field widths bound to the
+// policy input. A rejected return must leave earlier targets intact.
+public machine prepare_record_result(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    application: |record_layouts|::Application,
+    schema: @ScalarRecordSchema,
+    returned: @ReturnedRecordLayout,
+    spans: @mutable [LayoutBitSpan],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> RecordLayoutOutcome {
+    let count: u64 = schema.count;
+    let retired: u64 = schema.retired_count;
+    transition {
+        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
+        schema.subject != application.schema_type || !|tside|::bound_record_layout(resolved, @typed.pool, application, schema.target.name) ->
+            |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
+        count > schema.fields.length || count > schema.positions.length || count > schema.declarations.length || retired > schema.retired.length ->
+            |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
+        _ ->
+            |record_plans|::validate_and_retain(
+                @mutable prepared.record_plans,
+                application,
+                schema.target,
+                returned.header,
+                returned.size_is_dynamic,
+                @returned.entries[..],
+                @schema.fields[..count],
+                @schema.positions[..count],
+                @schema.declarations[..count],
+                @schema.retired[..retired],
+                spans
+            )
     }
 }
 
