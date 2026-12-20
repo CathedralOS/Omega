@@ -1090,7 +1090,7 @@ impl<'a> Storage<'a> {
                             RefusalReason::Unestablished,
                             self.machine,
                             concerns,
-                            "owned storage is used after its value was transferred or consumed. The selected case has no such payload",
+                            "cannot prove selected case for payload access: the selected case has no such payload",
                         )));
                     }
                     Some(CaseAnswer::Holds(false)) | None => {

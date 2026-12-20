@@ -363,6 +363,13 @@ pub(crate) fn lower_machine_contracts(
                     requires_scope
                         .premises
                         .extend_from_slice(&requires_clauses[before..]);
+                    if matches!(&requires_clauses[before..], [Proposition::Falsehood])
+                        && let Some(reason) =
+                            type_equation_mismatch(context, &requires_scope, &fact)
+                    {
+                        rendered.pieces = vec![crate::Piece::Text(reason)];
+                    }
+
                     if requires_clauses[before..].contains(&Proposition::Falsehood)
                         && let Some(expression) = expression
                         && conflicting_constructor_constants(context, &requires_scope, expression)
@@ -370,12 +377,6 @@ pub(crate) fn lower_machine_contracts(
                         rendered.push_text(
                             " (this type equation has conflicting constructor constants)",
                         );
-                    }
-                    if matches!(&requires_clauses[before..], [Proposition::Falsehood])
-                        && let Some(reason) =
-                            type_equation_mismatch(context, &requires_scope, &fact)
-                    {
-                        rendered.pieces = vec![crate::Piece::Text(reason)];
                     }
                     requires_texts.resize(requires_clauses.len(), None);
                     for slot in &mut requires_texts[before..] {

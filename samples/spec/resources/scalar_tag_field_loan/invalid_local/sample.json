@@ -2,6 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "storage is changed while a conflicting reference remains live (conflicting loans)"
+    "storage is changed while a conflicting reference remains live",
+    "This operation mutates `storage.value` while local borrow `selected` is still active (conflicting loans)"
   ]
 }
