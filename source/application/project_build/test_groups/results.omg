@@ -1,0 +1,106 @@
+// One result per invocation, in roster order. Keep symbols and verdicts,
+// never views of reusable output buffers. The command supplies the report
+// and resolves names while the checked Product is still live.
+use comparison_diagnostic.omg as diagnostic;
+use engine_plan.omg;
+use engine_results.omg as engines;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+
+public data Pass [copy] {
+    case Psi;
+    case Both;
+    case Compared;
+    case PsiDisabled;
+    case NativeDisabled;
+    case NativeUnsupported;
+    case NativeSpawnFailed;
+    case NativeUnavailable;
+}
+
+public data Verdict [copy] {
+    case Passed(on: Pass);
+    case Failed(reason: |diagnostic|::Failure);
+}
+
+public data Row [copy] {
+    registration: u64;
+    symbol: u32;
+    verdict: Verdict;
+}
+
+// Each root supplies at most one satisfier. Admission rejects a second
+// registration of the same requirement before either runner starts.
+public data Report {
+    count: u64;
+    rows: [Row; |parser|::ROOT_ITEM_CAPACITY];
+}
+
+public machine append(
+    report: @mutable Report,
+    registration: u64,
+    symbol: u32,
+    verdict: Verdict
+) -> bool {
+    let index: u64 = report.count;
+    transition {
+        index >= report.rows.length || symbol == 0 -> false,
+        _ -> {
+            report.rows[index] = Row { registration: registration, symbol: symbol, verdict: verdict };
+            report.count = index + 1;
+            true
+        }
+    }
+}
+
+public machine failure(
+    verdict: Verdict
+) -> |diagnostic|::Failure {
+    match verdict {
+        Verdict::Failed { reason } -> reason,
+        Verdict::Passed { .. } -> |diagnostic|::Failure::None
+    }
+}
+
+public machine for_psi(
+    reason: |diagnostic|::Failure
+) -> Verdict {
+    match reason {
+        |diagnostic|::Failure::None -> Verdict::Passed { on: Pass::Psi },
+        _ -> Verdict::Failed { reason: reason }
+    }
+}
+
+// judge has already checked the engine plan, termination and captured
+// streams. Only a successful judgment can carry a coverage label.
+public machine for_build(
+    reason: |diagnostic|::Failure,
+    plan: |engine_plan|::Plan,
+    compare: bool,
+    native: |engines|::Native
+) -> Verdict {
+    transition {
+        !(reason in |diagnostic|::Failure::None) -> Verdict::Failed { reason: reason },
+        compare -> Verdict::Passed { on: Pass::Compared },
+        !plan.psi -> Verdict::Passed { on: Pass::PsiDisabled },
+        native in |engines|::Native::Observed -> Verdict::Passed { on: Pass::Both },
+        native in |engines|::Native::Disabled -> Verdict::Passed { on: Pass::NativeDisabled },
+        native in |engines|::Native::Unsupported -> Verdict::Passed { on: Pass::NativeUnsupported },
+        native in |engines|::Native::SpawnFailed -> Verdict::Passed { on: Pass::NativeSpawnFailed },
+        _ -> Verdict::Passed { on: Pass::NativeUnavailable }
+    }
+}
+
+public machine message(
+    on: Pass
+) -> @[u8] {
+    match on {
+        Pass::Psi -> "passed on Psi interpreter",
+        Pass::Compared -> "passed on Psi interpreter, native; native/Psi comparison agrees",
+        Pass::PsiDisabled -> "passed on native, Psi interpreter explicitly disabled",
+        Pass::Both -> "passed on Psi interpreter, native",
+        Pass::NativeDisabled -> "passed on Psi interpreter, native explicitly disabled",
+        Pass::NativeUnsupported -> "passed on Psi interpreter, native unavailable (unsupported test services or termination)",
+        Pass::NativeSpawnFailed -> "passed on Psi interpreter, native unavailable (could not start executable)",
+        Pass::NativeUnavailable -> "passed on Psi interpreter, native unavailable (cross target)"
+    }
+}

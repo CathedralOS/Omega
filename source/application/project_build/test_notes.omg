@@ -112,3 +112,27 @@ machine write_group(
         }
     }
 }
+
+// Write each component directly so a long qualified name cannot truncate
+// the target or turn two different successes into identical lines.
+public machine write_pass(
+    groups: @|returned|::Executed,
+    ordinal: u64,
+    test_name: @[u8],
+    target: @[u8],
+    message: @[u8]
+)
+    reaches |process|::StandardError {
+    let name: |selection|::Text = group_name(groups, ordinal);
+    |err|::ErrorConsole::write("test `");
+    |err|::ErrorConsole::write(test_name);
+    |err|::ErrorConsole::write("` in group `");
+    match name.start < name.end && name.end <= groups.names.bytes.length {
+        true -> |err|::ErrorConsole::write(@groups.names.bytes[name.start..name.end]),
+        false -> |err|::ErrorConsole::write("<unknown>")
+    };
+    |err|::ErrorConsole::write("` (target `");
+    |err|::ErrorConsole::write(target);
+    |err|::ErrorConsole::write("`): ");
+    |err|::ErrorConsole::write_line(message)
+}

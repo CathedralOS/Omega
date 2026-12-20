@@ -1,3 +1,4 @@
+use results.omg as outcomes;
 use native_admission.omg;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use comparison_diagnostic.omg as diagnostic;
@@ -272,7 +273,10 @@ machine check_selection(
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable stdout: [u8; 32];
     mutable stderr: [u8; 32];
+    mutable report: |outcomes|::Report;
+    report.count = 1;
     let summary: |entries|::GroupRunResult = |entries|::execute_page_groups(
+        @mutable report,
         session,
         selected,
         pool,
@@ -301,6 +305,15 @@ machine check_selection(
         |entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure } -> {
             check(admitted_groups == 2 && totals.executed == expected && totals.failed == failures && totals.skipped +| expected == 2 && !totals.unmatched[0]
                 && !totals.unmatched[1]);
+            check(report.count == expected);
+            match failures == 0 {
+                true ->
+                    check(report.rows[0].registration == 1 && report.rows[0].symbol == machine_symbol(product, "left") && report.rows[0].verdict in |outcomes|::Verdict::Passed),
+                false -> {
+                    check(report.rows[0].registration == 0 && report.rows[0].symbol == machine_symbol(product, "right") && report.rows[0].verdict in |outcomes|::Verdict::Failed);
+                    check(report.rows[1].registration == 1 && report.rows[1].symbol == machine_symbol(product, "left") && report.rows[1].verdict in |outcomes|::Verdict::Passed)
+                }
+            };
             match failures == 0 {
                 true -> check(last_failure in |diagnostic|::Failure::None),
                 false -> check(totals.last_failed_group == 0 && last_failure in |diagnostic|::Failure::Expectations)

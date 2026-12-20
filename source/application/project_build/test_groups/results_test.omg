@@ -1,0 +1,59 @@
+use results.omg;
+use comparison_diagnostic.omg as diagnostic;
+use engine_plan.omg;
+use engine_results.omg as engines;
+
+public trait ReportTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_report_preserves_both_failures_and_the_intervening_pass()
+    satisfies ReportTests::run
+    crashes? Trap {
+    mutable report: |results|::Report;
+    let first: |results|::Verdict = |results|::for_psi(|diagnostic|::Failure::PsiCrashed);
+    let second: |results|::Verdict = |results|::for_psi(|diagnostic|::Failure::None);
+    let third: |results|::Verdict = |results|::for_build(
+        |diagnostic|::Failure::NativeIncomplete,
+        |engine_plan|::Plan { psi: true, native: true, .. },
+        false,
+        |engines|::Native::Incomplete
+    );
+    check(|results|::append(@mutable report, 0, 32, first));
+    check(|results|::append(@mutable report, 0, 22, second));
+    check(|results|::append(@mutable report, 3, 51, third));
+    check(report.count == 3 && report.rows[0].symbol == 32 && report.rows[1].symbol == 22 && report.rows[2].registration == 3);
+    check(|results|::failure(report.rows[0].verdict) in |diagnostic|::Failure::PsiCrashed);
+    check(|results|::failure(report.rows[1].verdict) in |diagnostic|::Failure::None);
+    check(|results|::failure(report.rows[2].verdict) in |diagnostic|::Failure::NativeIncomplete);
+    check(!|results|::append(@mutable report, 1, 0, second) && report.count == 3);
+    report.count = report.rows.length;
+    check(!|results|::append(@mutable report, 2, 77, second));
+    check(report.count == report.rows.length && report.rows[0].symbol == 32)
+}
+
+public machine test_optional_native_absence_does_not_report_native_coverage()
+    satisfies ReportTests::run
+    crashes? Trap {
+    let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
+    let verdict: |results|::Verdict = |results|::for_build(|diagnostic|::Failure::None, plan, false, |engines|::Native::SpawnFailed);
+    transition verdict {
+        |results|::Verdict::Passed { on } -> check(on in |results|::Pass::NativeSpawnFailed),
+        _ -> {
+            crash Trap;
+        }
+    }
+}

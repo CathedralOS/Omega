@@ -2,6 +2,7 @@ use {application_test_groups}/preflight.omg;
 use {application_test_groups}/counts.omg;
 use {build_entry}/activation/returned_groups.omg as registrations;
 use project_build/test_notes.omg;
+use {application_test_groups}/results.omg as outcomes;
 use project_build/test_selection.omg as filters;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_entry}/product/service_declarations.omg;
@@ -5185,6 +5186,7 @@ machine test_group_failure(
 }
 
 machine report_registered_tests(
+    report: @|outcomes|::Report,
     command: SourceCommand,
     display_path: @[u8],
     groups: @|registrations|::Executed,
@@ -5204,37 +5206,54 @@ machine report_registered_tests(
         },
         |test_entries|::GroupRunResult::Incomplete { group, reason } ->
             test_group_failure(command, display_path, groups, group, target, "", |preflight|::message(reason)),
-        |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure } ->
-            finish_registered_tests(command, display_path, groups, product, target, admitted_groups, totals, last_failure)
+        |test_entries|::GroupRunResult::Completed { admitted_groups, totals,.. } -> {
+            transition {
+                report.count != totals.executed || report.count > report.rows.length -> {
+                    source_error(command, "", display_path, "", ": ", "incomplete registered test report");
+                    TestGroupOutcome::Failed
+                },
+                _ -> {
+                    write_test_results(command, display_path, groups, product, target, @report.rows[..report.count], 0);
+                    match totals.failed == 0 {
+                        true -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals },
+                        false -> TestGroupOutcome::Failed
+                    }
+                }
+            }
+        }
     }
 }
 
-machine finish_registered_tests(
+// Both runners have finished with their capture buffers. Resolve names
+// before the command reuses the Product workspace for another target.
+machine write_test_results(
     command: SourceCommand,
     path: @[u8],
     groups: @|registrations|::Executed,
     product: @|frontend|::Stage06Workspace,
     target: u8,
-    admitted_groups: u64,
-    totals: |counts|::Totals,
-    last_failure: |comparison_diagnostic|::Failure
-) -> TestGroupOutcome
-    reaches |process|::StandardError {
-    transition totals.failed > 0 {
-        true -> {
-            mutable reason: [u8; 768];
-            let length: u64 = |comparison_diagnostic|::write(last_failure, @mutable reason[..]);
-            test_group_failure(
-                command,
-                path,
-                groups,
-                totals.last_failed_group,
-                target,
-                |diagnostics|::symbol_name(product, totals.last_failed_symbol),
-                @reason[..length]
-            )
-        },
-        false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
+    rows: @[|outcomes|::Row],
+    index: u64
+)
+    reaches |process|::StandardError
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition {
+        index == rows.length -> {},
+        _ -> {
+            let row: |outcomes|::Row = rows[index];
+            let name: @[u8] = |diagnostics|::symbol_name(product, row.symbol);
+            match row.verdict {
+                |outcomes|::Verdict::Passed { on } ->
+                    |test_notes|::write_pass(groups, row.registration, name, |targets|::profile_target_name(target), |outcomes|::message(on)),
+                |outcomes|::Verdict::Failed { reason } -> {
+                    mutable message: [u8; 768];
+                    let length: u64 = |comparison_diagnostic|::write(reason, @mutable message[..]);
+                    _ = test_group_failure(command, path, groups, row.registration, target, name, @message[..length]);
+                }
+            };
+            write_test_results(command, path, groups, product, target, rows, index + 1)
+        }
     }
 }
 
@@ -5281,7 +5300,9 @@ public machine run_registered_test_groups(
         ) {
         TestStart::Complete { result } -> result,
         TestStart::Ready -> {
+            mutable report: |outcomes|::Report;
             let result_run: |test_entries|::GroupRunResult = run_psi_suite(
+                @mutable report,
                 @selected[..],
                 inputs,
                 build_workspace,
@@ -5294,7 +5315,7 @@ public machine run_registered_test_groups(
                 work_budget,
                 execution
             );
-            report_registered_tests(command, display_path, @execution.dependencies.groups, @product.checked, target, result_run)
+            report_registered_tests(@report, command, display_path, @execution.dependencies.groups, @product.checked, target, result_run)
         }
     }
 }
@@ -5309,6 +5330,7 @@ data PsiStreams {
 }
 
 machine run_psi_suite(
+    report: @mutable |outcomes|::Report,
     selected: @[bool],
     inputs: @|build_sources|::Workspace,
     build_workspace: @|frontend|::Stage06Workspace,
@@ -5336,6 +5358,7 @@ machine run_psi_suite(
                     mutable storage: |run|::Run<PsiStreams in PsiStreams::Storage, PsiStreams> in |run|::Run::Live<PsiStreams in PsiStreams::Storage, PsiStreams> = |run|::Run::initialize_zeroed::<PsiStreams in PsiStreams::Storage, PsiStreams>(move extent);
                     let slots: @mutable [PsiStreams] = |run|::Run::as_mut_slice::<PsiStreams in PsiStreams::Storage, PsiStreams>(@mutable storage);
                     let result: |test_entries|::GroupRunResult = execute_page_groups_from_slabs(
+                        report,
                         slots,
                         selected,
                         @inputs.pool[..],
@@ -5365,6 +5388,7 @@ machine run_psi_suite(
 
 // Project both slabs only after receiving their original borrows.
 machine execute_page_groups_from_slabs(
+    report: @mutable |outcomes|::Report,
     slots: @mutable [PsiStreams],
     selected: @[bool],
     build_pool: @[u8],
@@ -5389,6 +5413,7 @@ machine execute_page_groups_from_slabs(
         slots.length == 0 || typed_pages.length == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
         _ ->
             |test_entries|::execute_page_groups(
+                report,
                 @execution.dependencies,
                 selected,
                 build_pool,
@@ -5460,7 +5485,9 @@ machine build_registered_test_groups(
         ) {
         TestStart::Complete { result } -> result,
         TestStart::Ready -> {
+            mutable report: |outcomes|::Report;
             let suite: |test_entries|::GroupRunResult = blocks? build_page_groups_from_slabs(
+                @mutable report,
                 compare,
                 @selected[..],
                 @inputs.pool[..],
@@ -5479,12 +5506,13 @@ machine build_registered_test_groups(
                 work_budget,
                 execution
             );
-            report_registered_tests(command, display_path, @execution.dependencies.groups, @product.checked, target, suite)
+            report_registered_tests(@report, command, display_path, @execution.dependencies.groups, @product.checked, target, suite)
         }
     }
 }
 
 machine build_page_groups_from_slabs(
+    report: @mutable |outcomes|::Report,
     compare: bool,
     selected: @[bool],
     build_pool: @[u8],
@@ -5512,6 +5540,7 @@ machine build_page_groups_from_slabs(
         true -> |test_entries|::GroupRunResult::DiscoveryFailed,
         false ->
             blocks? |build_tests|::run_page_groups(
+                report,
                 compare,
                 @execution.dependencies,
                 selected,

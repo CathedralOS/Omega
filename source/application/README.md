@@ -67,6 +67,9 @@ returns a test and a cursor or the final totals. Both the
 [interpreter](project_build/test_groups/entries.omg) and the
 [Build runner](project_build/build_tests.omg) pass each verdict to `record`
 before requesting another test. Skipped groups keep their original ordinals.
+The [report](project_build/test_groups/results.omg) retains one row per test,
+including its group ordinal, symbol and engine verdict. The command resolves
+names and writes those rows before reusing the checked Product workspace.
 The hosted runner currently supports direct requirements on one Product page.
 
 For `build --tests`, [engine planning](project_build/test_groups/engine_plan.omg)
