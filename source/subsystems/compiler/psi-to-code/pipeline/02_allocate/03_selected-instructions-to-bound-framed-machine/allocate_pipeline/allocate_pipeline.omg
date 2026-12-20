@@ -176,6 +176,48 @@ machine parameter_inputs(
     }
 }
 
+// The batch starts zeroed, but domain zero names the first definition.
+machine initialize_domain_map(
+    state: @mutable VregAllocationState,
+    vreg: u64
+)
+    requires vreg <= MAX_TRACKED_VREGS
+    terminates by MAX_TRACKED_VREGS - vreg {
+    transition vreg < MAX_TRACKED_VREGS {
+        true -> {
+            state.domain_of[vreg] = MAX_DOMAINS;
+            initialize_domain_map(state, vreg + 1)
+        },
+        false -> {}
+    }
+}
+
+// record_definition lists each parameter and instruction result once,
+// including sparse IDs and upper result words. Only those registers can
+// have acquired a home. Invalidate them before reusing the domain list.
+machine clear_function_vregs(
+    state: @mutable VregAllocationState,
+    domain: u64
+) -> bool
+    requires domain <= MAX_DOMAINS
+    terminates by MAX_DOMAINS - domain {
+    transition {
+        domain == state.problem.domain_count -> true,
+        domain >= MAX_DOMAINS -> false,
+        _ -> {
+            let vreg: u64 = state.vregs[domain];
+            transition vreg > 0 && vreg < MAX_TRACKED_VREGS {
+                false -> false,
+                true -> {
+                    state.domain_of[vreg] = MAX_DOMAINS;
+                    state.defined[vreg] = false;
+                    clear_function_vregs(state, domain + 1)
+                }
+            }
+        }
+    }
+}
+
 machine init_vreg_state(
     abi: u8,
     state: @mutable VregAllocationState
@@ -189,7 +231,6 @@ machine init_vreg_state(
     state.return_vreg = 0u64;
     state.planned = false;
     state.has_fixed_registers = false;
-    clear_vregs(state, 0u64);
     clear_pool(state, 0u64);
     state.callee_saved_mask = 0u32;
     state.callee_saved_count = 0u64;
@@ -294,24 +335,6 @@ machine init_vreg_state(
             false -> {
                 target.pool_len = slot;
             }
-        }
-    }
-
-    machine clear_vregs(
-        target: @mutable VregAllocationState,
-        vreg_index: u64
-    )
-        requires vreg_index <= MAX_TRACKED_VREGS
-        terminates by MAX_TRACKED_VREGS - vreg_index {
-        transition vreg_index < MAX_TRACKED_VREGS {
-            true -> {
-                target.domain_of[vreg_index] = MAX_DOMAINS;
-                // Prebinding and allocation write both home fields before
-                // use. Only the validity flag needs resetting between functions.
-                target.defined[vreg_index] = false;
-                clear_vregs(target, vreg_index + 1u64)
-            },
-            false -> {}
         }
     }
 
@@ -1746,6 +1769,7 @@ public machine allocate_selected_instructions(
                                             out_program.frame_protocol_codec = codec;
                                             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
                                             mutable vstate: VregAllocationState;
+                                            initialize_domain_map(@mutable vstate, 0);
                                             let res: AllocStepResult = allocate_functions(
                                                 selected,
                                                 abi,
@@ -2096,9 +2120,13 @@ public machine allocate_selected_instructions(
     ) -> AllocStepResult
         requires func_index <= limit && limit <= |bound_ir|::MAX_BOUND_FUNCTIONS
         terminates by limit - func_index {
-        transition func_index < limit {
-            false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
-            true -> {
+        transition {
+            func_index == limit -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
+            !clear_function_vregs(state, 0) -> AllocStepResult {
+                    status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
+                    site: func_index
+                },
+            _ -> {
                 let func: |selected_ir|::SelectedFunctionEntry = src.functions[func_index];
                 transition func.blocks_len == 0u64 || func.blocks_start > src.block_count || func.blocks_len > src.block_count - func.blocks_start
                         || func.blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS || func.blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func.blocks_start {
