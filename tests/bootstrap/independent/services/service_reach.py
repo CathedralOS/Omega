@@ -252,6 +252,32 @@ def provider_cases():
                 (2, 0, b'x as i32'))
 
 
+def atomic_borrow_cases():
+    library = ROOT / 'source/library'
+    contract = (library / 'system/wait_wake/wait_wake.omg').read_bytes()
+    service = (library / 'core/concurrency/wait_wake.omg').read_bytes()
+    packages = [('app', 0), ('core', 1)]
+    paths = ['wait_wake/wait_wake.omg', 'concurrency/wait_wake.omg']
+    app = b'\nmachine main()->u8 {42}\n'
+
+    def trial(name, reference, ok):
+        source = contract.replace(b'@AtomicU64', reference)
+        packet, _, _, rows = encode(packages, [], [(0, source + app), (1, service)],
+                                     0, b'main', paths=paths)
+        coordinate = rows[0][1] + source.index(b'word:')
+        return 'atomic-borrow-' + name, packet, 42 if ok else struct.pack('<BII', 0, 2, coordinate)
+
+    yield trial('installed', b'@AtomicU64', True)
+    yield trial('parameterized', b'@Atomic<u64>', True)
+    yield trial('bool', b'@AtomicBool', True)
+    yield trial('signed', b'@Atomic<i16>', True)
+    yield trial('wide', b'@AtomicU128', True)
+    yield trial('signed-wide', b'@Atomic<i128>', False)
+    yield trial('nested', b'@Atomic<AtomicU32>', False)
+    yield trial('invalid-width', b'@Atomic<u23>', False)
+    yield trial('by-value', b'AtomicU64', False)
+
+
 def console_stream_cases():
     core = ROOT / 'source/library/core'
     syslib = ROOT / 'source/library/system'
@@ -755,7 +781,7 @@ def main():
         compiler = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', work / 'omega.epsilon')
         compiler += (ROOT / 'bootstrap/omega/construct_omega.epsilon').read_bytes()
     subjects = [*authored_cases('service_identity'), *terminal_cases(), *provider_cases(),
-                *console_stream_cases(), *byte_output_cases(), *byte_input_cases(ROOT), *build_scope_cases(),
+                *atomic_borrow_cases(), *console_stream_cases(), *byte_output_cases(), *byte_input_cases(ROOT), *build_scope_cases(),
                 *rooted_application_cases()]
     unknown = set(args.case or ()) - {name for name, _, _ in subjects}
     if unknown:

@@ -39,7 +39,8 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
         }
     }
     machine binding(index: i32, row: OmegaMachineParameterSyntax) {
-        transition (row.is_const == 0) && (row.is_mutable == 0) && (self.abstract_service_type(source, row.type_reference, exposed, 0) == 1) {
+        transition (row.is_const == 0) && (row.is_mutable == 0) && ((self.abstract_service_type(source, row.type_reference, exposed, 0) == 1) ||
+            (self.abstract_atomic_borrow(source, row.type_reference) == 1)) {
             true -> prior(index, row.name, 0)
             _ -> borrowed(index, row, self.required_signature_parameter(source, req.first_parameter + index, 0))
         }
@@ -146,6 +147,43 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
 
 // Resolve named results in the requirement's own file. The selected
 // member must later return that exact type with a checked copy layout.
+// Atomic cells are storage, not scalar parameters. A shared borrow can
+// appear in an abstract contract without granting a scalar load, store,
+// provider binding or executable atomic operation.
+machine OmegaScalarCompiler::abstract_atomic_borrow(@mutable self, source: @[u8], index: i32) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition row.kind {
+        OmegaTypeReferenceKind::Reference -> shared(row)
+        _ -> 0
+    }
+    machine shared(view: OmegaTypeReferenceSyntax) {
+        transition (view.payload1 == 0) && (view.payload2 == 0) {
+            true -> cell(self.parser.type_references[view.payload0])
+            _ -> 0
+        }
+    }
+    machine cell(ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> self.parser.atomic_shorthand(source, ref.payload0, ref.payload1)
+            OmegaTypeReferenceKind::Applied -> application(self.parser.type_references[ref.payload0], self.parser.type_references[ref.payload1])
+            _ -> 0
+        }
+    }
+    machine application(head: OmegaTypeReferenceSyntax, value: OmegaTypeReferenceSyntax) {
+        transition head.kind {
+            OmegaTypeReferenceKind::Named -> resident(head, value)
+            _ -> 0
+        }
+    }
+    machine resident(head: OmegaTypeReferenceSyntax, value: OmegaTypeReferenceSyntax) {
+        transition value.kind {
+            OmegaTypeReferenceKind::Named -> (self.span_equals(source, head.payload0, head.payload1, "Atomic") == 1) &&
+                (self.parser.atomic_resident(source, value.payload0, value.payload1, 0) == 1)
+            _ -> 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::abstract_service_type(@mutable self, source: @[u8], index: i32, exposed: i32, result: i32) -> i32 {
     let kind: i32 = self.signature_type(source, index);
     transition (omega_plain_zero_scalar(kind) == 1) || (omega_plain_zero_scalar(omega_shared_slice_element(kind)) == 1) ||
