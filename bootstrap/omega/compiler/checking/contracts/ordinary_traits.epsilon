@@ -563,6 +563,14 @@ machine OmegaScalarCompiler::read_requirement_effects(@mutable self, source: @[u
     machine cause(index: i32, flags: i32, name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "Trap") {
             1 -> add(index, flags, 1)
+            _ -> abort_route(index, flags, name)
+        }
+    }
+    // Registration checks the declared routes independently. Executable
+    // callbacks still require a supported comparison of their crash effects.
+    machine abort_route(index: i32, flags: i32, name: OmegaRelativeSpan) {
+        transition (test_declaration == 1) && (self.span_equals(source, name.start, name.end, "Abort") == 1) {
+            true -> add(index, flags, 32)
             _ -> -1
         }
     }

@@ -1628,6 +1628,10 @@ def ocreq_multifile_cases():
     host = b"machine run() blocks? terminates? reaches |io|::Read + |io|::Write crashes? Trap;"
     for label, operation, expected in (
         ("local-build-dep-group-host", host, 42),
+        ("local-build-dep-group-host-abort", host.replace(b"Trap", b"Abort"), 42),
+        ("local-build-dep-group-host-both", host.replace(b"Trap", b"Trap crashes? Abort"), 42),
+        ("refuse-local-build-dep-group-host-cause", host.replace(b"Trap", b"Unknown"), None),
+        ("refuse-local-build-dep-group-host-abort-repeat", host.replace(b"Trap", b"Abort crashes? Abort"), None),
         ("refuse-local-build-dep-group-host-unknown", host.replace(b"Write", b"Missing"), None),
         ("refuse-local-build-dep-group-host-repeat", host.replace(b"blocks?", b"blocks? blocks?"), None),
     ):
