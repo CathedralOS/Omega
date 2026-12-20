@@ -1197,11 +1197,6 @@ public data PeInstallThunksResult [copy] {
     new_text_length: u64;
 }
 
-public data PeIatCallSite [copy] {
-    text_offset: u64;
-    import_index: u64;
-}
-
 // Appends canonical PE import thunks onto `.text` after aligning to the target
 // thunk boundary (`ff 25 00 00 00 00` on x86-64; `ADRP x16; LDR x16; BR x16`
 // on AArch64) and records each thunk's `.text` offset in `out_thunks`.
@@ -1323,89 +1318,46 @@ public machine install_pe_import_thunks(
     }
 }
 
-// Patches x86-64 direct `CALL QWORD PTR [rip + disp32]` (`ff 15 <disp32>`) sites
-// in `.text` to reference their `.rdata` IAT slots.
+// The directory can group imports by DLL, so use the writer's slot offsets.
 public machine patch_pe_iat_calls(
     isa: u8,
     text_address: u64,
     import_directory_rva: u32,
-    call_sites: @[PeIatCallSite],
+    call_sites: @[|thk|::SlotCallSite],
     iat_table_offsets: @[u64],
     text: @mutable [u8]
 ) -> u8
     reaches none {
-    match call_sites.length == 0u64 {
-        true -> |thk|::THUNK_OK,
-        false ->
-            match isa != |hdr|::PE_ISA_X86_64 {
-                true -> |thk|::THUNK_ERR_UNSUPPORTED_ARCH,
-                false -> patch_calls_loop(text_address, import_directory_rva, call_sites, iat_table_offsets, text, 0u64)
-            }
-    }
+    let base: u64 = |hdr|::IMAGE_BASE + (import_directory_rva as u64);
+    patch_calls_loop(pe_isa_to_arch(isa), text_address, base, call_sites, iat_table_offsets, text, 0)
 
     machine patch_calls_loop(
-        text_address: u64,
-        import_dir_rva: u32,
-        call_sites: @[PeIatCallSite],
-        iat_table_offsets: @[u64],
-        text: @mutable [u8],
+        arch: u8,
+        start: u64,
+        directory: u64,
+        sites: @[|thk|::SlotCallSite],
+        offsets: @[u64],
+        code: @mutable [u8],
         index: u64
     ) -> u8
-        requires index <= call_sites.length
+        requires index <= sites.length
         reaches none
-        terminates by call_sites.length - index {
-        transition index < call_sites.length {
+        terminates by sites.length - index {
+        transition index < sites.length {
             false -> |thk|::THUNK_OK,
             true -> {
-                let site: PeIatCallSite = call_sites[index];
-                match site.import_index >= iat_table_offsets.length || text.length < 6u64 || site.text_offset > text.length - 6u64 {
-                    true -> |thk|::THUNK_ERR_BOUNDS,
-                    false ->
-                        match text[site.text_offset] != 0xffu8 || text[site.text_offset + 1u64] != 0x15u8 {
-                            true -> |thk|::THUNK_ERR_NOT_CANONICAL,
-                            false -> {
-                                let slot_offset: u64 = iat_table_offsets[site.import_index];
-                                let base_with_dir: u64 = |hdr|::IMAGE_BASE + (import_dir_rva as u64);
-                                match text_address > 18446744073709551609u64 || site.text_offset > 18446744073709551609u64 - text_address || slot_offset > 18446744073709551615u64 - base_with_dir {
-                                    true -> |thk|::THUNK_ERR_RANGE,
-                                    false -> {
-                                        let next_rip: u64 = text_address + site.text_offset + 6u64;
-                                        let iat_address: u64 = base_with_dir + slot_offset;
-                                        match iat_address >= next_rip {
-                                            true -> {
-                                                let forward_disp: u64 = iat_address - next_rip;
-                                                match forward_disp > 2147483647u64 {
-                                                    true -> |thk|::THUNK_ERR_RANGE,
-                                                    false -> {
-                                                        let disp_bytes: [u8; 4] = |cb|::u32_to_le_bytes(forward_disp as u32);
-                                                        text[site.text_offset + 2u64] = disp_bytes[0];
-                                                        text[site.text_offset + 3u64] = disp_bytes[1];
-                                                        text[site.text_offset + 4u64] = disp_bytes[2];
-                                                        text[site.text_offset + 5u64] = disp_bytes[3];
-                                                        patch_calls_loop(text_address, import_dir_rva, call_sites, iat_table_offsets, text, index + 1u64)
-                                                    }
-                                                }
-                                            },
-                                            false -> {
-                                                let backward_disp: u64 = next_rip - iat_address;
-                                                match backward_disp == 0u64 || backward_disp > 2147483648u64 {
-                                                    true -> |thk|::THUNK_ERR_RANGE,
-                                                    false -> {
-                                                        let raw_disp: u32 = (4294967296u64 - backward_disp) as u32;
-                                                        let disp_bytes: [u8; 4] = |cb|::u32_to_le_bytes(raw_disp);
-                                                        text[site.text_offset + 2u64] = disp_bytes[0];
-                                                        text[site.text_offset + 3u64] = disp_bytes[1];
-                                                        text[site.text_offset + 4u64] = disp_bytes[2];
-                                                        text[site.text_offset + 5u64] = disp_bytes[3];
-                                                        patch_calls_loop(text_address, import_dir_rva, call_sites, iat_table_offsets, text, index + 1u64)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                let site: |thk|::SlotCallSite = sites[index];
+                transition {
+                    site.import_index >= offsets.length -> |thk|::THUNK_ERR_BOUNDS,
+                    offsets[site.import_index] > 18446744073709551615u64 - directory -> |thk|::THUNK_ERR_RANGE,
+                    _ -> {
+                        let slot: u64 = directory + offsets[site.import_index];
+                        let result_code: u8 = |thk|::patch_slot_call(arch, code, site.text_offset, start, slot);
+                        match result_code == |thk|::THUNK_OK {
+                            false -> result_code,
+                            true -> patch_calls_loop(arch, start, directory, sites, offsets, code, index + 1)
                         }
+                    }
                 }
             }
         }
@@ -1416,7 +1368,7 @@ public machine patch_pe_iat_calls(
 // in `.text` so they target their installed PE import thunks.
 public machine patch_pe_thunk_calls(
     isa: u8,
-    call_sites: @[PeIatCallSite],
+    call_sites: @[|thk|::SlotCallSite],
     thunks: @[PeImportThunkRecord],
     text: @mutable [u8]
 ) -> u8
@@ -1435,7 +1387,7 @@ public machine patch_pe_thunk_calls(
     }
 
     machine patch_x64_rel32_loop(
-        call_sites: @[PeIatCallSite],
+        call_sites: @[|thk|::SlotCallSite],
         thunks: @[PeImportThunkRecord],
         text: @mutable [u8],
         index: u64
@@ -1446,7 +1398,7 @@ public machine patch_pe_thunk_calls(
         transition index < call_sites.length {
             false -> |thk|::THUNK_OK,
             true -> {
-                let site: PeIatCallSite = call_sites[index];
+                let site: |thk|::SlotCallSite = call_sites[index];
                 match site.import_index >= thunks.length || text.length < 5u64 || site.text_offset > text.length - 5u64 {
                     true -> |thk|::THUNK_ERR_BOUNDS,
                     false ->
@@ -1494,7 +1446,7 @@ public machine patch_pe_thunk_calls(
     }
 
     machine patch_a64_bl_loop(
-        call_sites: @[PeIatCallSite],
+        call_sites: @[|thk|::SlotCallSite],
         thunks: @[PeImportThunkRecord],
         text: @mutable [u8],
         index: u64
@@ -1505,7 +1457,7 @@ public machine patch_pe_thunk_calls(
         transition index < call_sites.length {
             false -> |thk|::THUNK_OK,
             true -> {
-                let site: PeIatCallSite = call_sites[index];
+                let site: |thk|::SlotCallSite = call_sites[index];
                 match site.import_index >= thunks.length || text.length < 4u64 || site.text_offset > text.length - 4u64 || site.text_offset % 4u64 != 0u64 {
                     true -> |thk|::THUNK_ERR_BOUNDS,
                     false -> {

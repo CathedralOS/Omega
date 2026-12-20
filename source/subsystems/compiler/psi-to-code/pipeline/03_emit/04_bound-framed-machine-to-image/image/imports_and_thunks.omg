@@ -1,5 +1,5 @@
-// Native import program validation and slot-branch import thunk patching/checking.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/src/imports/{import_code.rs,slot_thunk.rs}` 1:1.
+// Native import validation and indirect calls and jumps through import slots.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/src/imports/{import_code.rs,slot_thunk.rs}`.
 
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
@@ -32,6 +32,31 @@ public const EXEC_ORIGIN_IMPORT_THUNK: u8 = 2u8;
 
 public const X86_64_SLOT_THUNK_BYTES: u64 = 6u64;
 public const AARCH64_SLOT_THUNK_BYTES: u64 = 12u64;
+
+public data SlotCallSite [copy] {
+    text_offset: u64;
+    import_index: u64;
+}
+
+// ADRP X16, page(slot) / LDR X16, [X16, #pageoff(slot)] / BLR X16.
+// X16 is the AAPCS64 intra-procedure-call scratch register.
+public machine arm64_slot_call(
+) -> [u8; 12] {
+    [
+        16u8,
+        0u8,
+        0u8,
+        144u8,
+        16u8,
+        2u8,
+        64u8,
+        249u8,
+        0u8,
+        2u8,
+        63u8,
+        214u8
+    ]
+}
 
 public data ThunkRegionRecord [copy] {
     origin: u8;
@@ -166,34 +191,61 @@ public machine patch_slot_thunk(
     slot_address: u64
 ) -> u8
     reaches none {
+    patch_slot_transfer(arch, text, text_offset, thunk_address, slot_address, false)
+}
+
+// The container resolves the slot address. Both transfers use the same
+// displacement, but a call must retain its own return address.
+public machine patch_slot_call(
+    arch: u8,
+    text: @mutable [u8],
+    text_offset: u64,
+    text_address: u64,
+    slot_address: u64
+) -> u8
+    reaches none {
+    transition text_offset > 18446744073709551615u64 - text_address {
+        true -> THUNK_ERR_RANGE,
+        false -> patch_slot_transfer(arch, text, text_offset, text_address + text_offset, slot_address, true)
+    }
+}
+
+machine patch_slot_transfer(
+    arch: u8,
+    text: @mutable [u8],
+    text_offset: u64,
+    address: u64,
+    slot_address: u64,
+    call: bool
+) -> u8
+    reaches none {
     let rng: u8 = slot_thunk_range_ok(arch, text_offset, text.length);
-    match rng != THUNK_OK {
-        true -> rng,
-        false ->
-            match arch == |tp|::ARCH_X86_64 {
-                true -> patch_x64(text, text_offset, thunk_address, slot_address),
-                false ->
-                    match arch == |tp|::ARCH_AARCH64 {
-                        true -> patch_a64(text, text_offset, thunk_address, slot_address),
-                        false -> THUNK_ERR_UNSUPPORTED_ARCH
-                    }
-            }
+    transition {
+        rng != THUNK_OK -> rng,
+        arch == |tp|::ARCH_X86_64 -> patch_x64(text, text_offset, address, slot_address, call),
+        arch == |tp|::ARCH_AARCH64 -> patch_a64(text, text_offset, address, slot_address, call),
+        _ -> THUNK_ERR_UNSUPPORTED_ARCH
     }
 
     machine patch_x64(
         buf: @mutable [u8],
         off: u64,
-        thunk_addr: u64,
-        slot_addr: u64
+        site_addr: u64,
+        slot_addr: u64,
+        is_call: bool
     ) -> u8
         reaches none {
-        match buf.length >= 6u64 && off <= buf.length - 6u64 && thunk_addr <= 18446744073709551609u64 {
+        let modrm: u8 = match is_call {
+            true -> 0x15,
+            false -> 0x25
+        };
+        match buf.length >= 6u64 && off <= buf.length - 6u64 && site_addr <= 18446744073709551609u64 {
             false -> THUNK_ERR_BOUNDS,
             true ->
-                match buf[off] != 0xffu8 || buf[off + 1u64] != 0x25u8 {
+                match buf[off] != 0xffu8 || buf[off + 1u64] != modrm {
                     true -> THUNK_ERR_NOT_CANONICAL,
                     false -> {
-                        let next_rip: u64 = thunk_addr + 6u64;
+                        let next_rip: u64 = site_addr + 6u64;
                         match slot_addr >= next_rip {
                             true -> {
                                 let diff: u64 = slot_addr - next_rip;
@@ -233,20 +285,25 @@ public machine patch_slot_thunk(
     machine patch_a64(
         buf: @mutable [u8],
         off: u64,
-        thunk_addr: u64,
-        slot_addr: u64
+        site_addr: u64,
+        slot_addr: u64,
+        is_call: bool
     ) -> u8
         reaches none {
-        match buf.length >= 12u64 && off <= buf.length - 12u64 && thunk_addr % 4u64 == 0u64 && slot_addr % 8u64 == 0u64 {
+        match buf.length >= 12u64 && off <= buf.length - 12u64 && site_addr % 4u64 == 0u64 && slot_addr % 8u64 == 0u64 {
             false -> THUNK_ERR_ALIGNMENT,
             true -> {
                 let adrp_in: u32 = |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64]);
                 let ldr_in: u32 = |cb|::u32_from_le_bytes(buf[off + 4u64], buf[off + 5u64], buf[off + 6u64], buf[off + 7u64]);
                 let br_in: u32 = |cb|::u32_from_le_bytes(buf[off + 8u64], buf[off + 9u64], buf[off + 10u64], buf[off + 11u64]);
-                match (adrp_in & 0x9f00001fu32) != 0x90000010u32 || (ldr_in & 0xffc003ffu32) != 0xf9400210u32 || br_in != 0xd61f0200u32 {
+                let valid: bool = match is_call {
+                    true -> adrp_in == 0x90000010u32 && ldr_in == 0xf9400210u32 && br_in == 0xd63f0200u32,
+                    false -> (adrp_in & 0x9f00001fu32) == 0x90000010u32 && (ldr_in & 0xffc003ffu32) == 0xf9400210u32 && br_in == 0xd61f0200u32
+                };
+                match !valid {
                     true -> THUNK_ERR_NOT_CANONICAL,
                     false -> {
-                        let src_page: u64 = thunk_addr >> 12u64;
+                        let src_page: u64 = site_addr >> 12u64;
                         let dst_page: u64 = slot_addr >> 12u64;
                         let page_off: u64 = (slot_addr & 4095u64) >> 3u64;
                         match page_off >= 512u64 {

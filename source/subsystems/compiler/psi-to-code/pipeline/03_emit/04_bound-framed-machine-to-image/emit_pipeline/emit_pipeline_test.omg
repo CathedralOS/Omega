@@ -1,5 +1,5 @@
+use {native_image}/imports_and_thunks.omg as thk;
 use arm64_instructions.omg as arm64;
-use container.omg;
 use hosted_stack.omg;
 // Positive and negative twin tests for Stage 04 `emit_native_pipeline`
 // (`BoundFramedMachineProgram` -> ELF64, PE64, and ad-hoc signed Mach-O images).
@@ -402,7 +402,7 @@ public machine test_arm64_external_calls(
     };
     let count: u64 = |arm64|::emit_external_call(@mutable bytes[..], call, 0, state);
     require_ok(count == 20 && read_le_u32_test(@bytes[..], 0) == 0xD2800808u32 && read_le_u32_test(@bytes[..], 16) == 0xD4000001u32);
-    require_ok(state.pe_iat_call_count == 0);
+    require_ok(state.slot_call_count == 0);
     require_ok(|arm64|::emit_external_call(@mutable bytes[..19], call, 0, state) == |text|::INVALID_OFFSET);
     call.call_arg_count = 7;
     require_ok(|arm64|::emit_external_call(@mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
@@ -415,11 +415,11 @@ public machine test_arm64_external_calls(
     require_ok(read_le_u32_test(@bytes[..], 8) == 0xD4000001u32 && read_le_u32_test(@bytes[..], 12) == 0xD4200000u32);
     call.call_target_id = 1;
     require_ok(|arm64|::emit_external_call(@mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
-    mutable site: [u8; 12] = |container|::macho_arm64_call();
-    require_ok(!|container|::patch_arm64_import(@mutable site[..], 0, 0, 0, 0x100000000u64));
-    require_ok(!|container|::patch_arm64_import(@mutable site[..11], 0, 0, 0, 4096));
+    mutable site: [u8; 12] = |thk|::arm64_slot_call();
+    require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 0x100000000u64) != |thk|::THUNK_OK);
+    require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..11], 0, 0, 4096) != |thk|::THUNK_OK);
     site[8] = 1;
-    require_ok(!|container|::patch_arm64_import(@mutable site[..], 0, 0, 0, 4096));
+    require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 4096) != |thk|::THUNK_OK);
 
     // A published getpid and an explicit exit must reach ELF without dyld slots.
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
@@ -461,7 +461,7 @@ public machine test_arm64_external_calls(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(elf.admitted && elf.object_format == |target_profile_mod|::FMT_ELF && bufs.workspace.state.pe_iat_call_count == 0);
+    require_ok(elf.admitted && elf.object_format == |target_profile_mod|::FMT_ELF && bufs.workspace.state.slot_call_count == 0);
     let length: u64 = elf.text_byte_length;
     require_ok(length >= exit && exit == 16 && length <= bufs.workspace.text_bytes.length);
     let getpid: [u8; 4] = [136, 21, 128, 210];
@@ -511,7 +511,7 @@ machine test_linux_syscall_arguments(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(image.admitted && image.object_format == |target_profile_mod|::FMT_ELF && bufs.workspace.state.pe_iat_call_count == 0);
+    require_ok(image.admitted && image.object_format == |target_profile_mod|::FMT_ELF && bufs.workspace.state.slot_call_count == 0);
     let getpid: [u8; 7] = [184, 39, 0, 0, 0, 15, 5];
     let length: u64 = image.text_byte_length;
     require_ok(length >= getpid.length && length <= bufs.workspace.text_bytes.length);
@@ -1275,8 +1275,8 @@ public machine test_hosted_frame_growth(
     // The same frame fits in one macOS arm64 commit granule.
     let mac: u64 = helper_start(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
     require_ok(mac <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - mac >= 8);
-    require_ok(word(@bufs.workspace.text_bytes[..], mac) == 0xd1400bff);
-    require_ok(word(@bufs.workspace.text_bytes[..], mac +| 4) == 0xd10043ff);
+    require_ok(checked_word(@bufs.workspace.text_bytes[..], mac) == 0xd1400bff);
+    require_ok(checked_word(@bufs.workspace.text_bytes[..], mac +| 4) == 0xd10043ff);
 
     bufs.bound.functions[1].frame_size_bytes = |bound_ir|::MAX_FRAME_BYTES + 16;
     require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_LINUX_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
@@ -1285,8 +1285,8 @@ public machine test_hosted_frame_growth(
     bufs.bound.functions[1].frame_size_bytes = 4096;
     let single: u64 = helper_start(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(single <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - single >= 11);
-    require_ok(word(@bufs.workspace.text_bytes[..], single +| 3) == 4096);
-    require_ok(word(@bufs.workspace.text_bytes[..], single +| 7) != 0x00243c80);
+    require_ok(checked_word(@bufs.workspace.text_bytes[..], single +| 3) == 4096);
+    require_ok(checked_word(@bufs.workspace.text_bytes[..], single +| 7) != 0x00243c80);
 
     // PUSH RBX accounts for eight bytes of the first page. The remaining
     // adjustments are 4088, 4096 and 16, each followed by CMP byte [rsp], 0.
@@ -1296,19 +1296,10 @@ public machine test_hosted_frame_growth(
     let x: u64 = helper_start(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(x <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - x >= 31);
     let code: @[u8] = @bufs.workspace.text_bytes[x..x + 31];
-    require_ok(word(code, 0) == 0xec814853);
-    require_ok(word(code, 4) == 4088 && word(code, 8) == 0x00243c80);
-    require_ok(word(code, 15) == 4096 && word(code, 19) == 0x00243c80);
-    require_ok(word(code, 23) == 0x10ec8348 && word(code, 27) == 0x00243c80);
-
-    machine word(
-        bytes: @[u8],
-        offset: u64
-    ) -> u32
-        crashes? Trap {
-        require_ok(bytes.length >= 4 && offset <= bytes.length - 4);
-        read_le_u32_test(bytes, offset)
-    }
+    require_ok(checked_word(code, 0) == 0xec814853);
+    require_ok(checked_word(code, 4) == 4088 && checked_word(code, 8) == 0x00243c80);
+    require_ok(checked_word(code, 15) == 4096 && checked_word(code, 19) == 0x00243c80);
+    require_ok(checked_word(code, 23) == 0x10ec8348 && checked_word(code, 27) == 0x00243c80);
 
     machine helper_start(
         state: @mutable EmitTestBuffers,
@@ -1328,9 +1319,9 @@ public machine test_hosted_frame_growth(
         let start: u64 = helper_start(state, profile);
         require_ok(start <= state.workspace.text_bytes.length && state.workspace.text_bytes.length - start >= 24);
         let bytes: @[u8] = @state.workspace.text_bytes[start..start + 24];
-        require_ok(word(bytes, 0) == 0xd14007ff && word(bytes, 4) == 0xf94003ff);
-        require_ok(word(bytes, 8) == 0xd14007ff && word(bytes, 12) == 0xf94003ff);
-        require_ok(word(bytes, 16) == 0xd10043ff && word(bytes, 20) == 0xf94003ff);
+        require_ok(checked_word(bytes, 0) == 0xd14007ff && checked_word(bytes, 4) == 0xf94003ff);
+        require_ok(checked_word(bytes, 8) == 0xd14007ff && checked_word(bytes, 12) == 0xf94003ff);
+        require_ok(checked_word(bytes, 16) == 0xd10043ff && checked_word(bytes, 20) == 0xf94003ff);
     }
 }
 
@@ -6875,6 +6866,15 @@ machine bytes_contain_at(
     }
 }
 
+machine checked_word(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    crashes? Trap {
+    require_ok(bytes.length >= 4 && offset <= bytes.length - 4);
+    read_le_u32_test(bytes, offset)
+}
+
 machine read_le_u32_test(
     bytes: @[u8],
     offset: u64
@@ -6891,14 +6891,127 @@ machine read_le_u64_test(
     (read_le_u32_test(bytes, offset) as u64) | ((read_le_u32_test(bytes, offset + 4u64) as u64) << 32u64)
 }
 
-// Positive and negative twins for Mach-O x86_64 external import emission:
-// - Positive: registers `_write` and `_exit` from `/usr/lib/libSystem.B.dylib`,
-//   emits two `SEL_OP_CALL_EXTERNAL` sites, checks `MH_MAGIC_64`, `LC_DYLD_INFO_ONLY`,
-//   `__DATA` segment bind stream, and verifies both `call qword ptr [rip + disp32]`
-//   instructions target exact `__DATA` slot addresses (`data_vmaddr + 0` and `+ 8`).
-// - Negative twins: ARM64 Mach-O with external imports fails closed with
-//   `EMIT_REFUSAL_IMAGE_EMISSION`, and x86_64 Mach-O with over-capacity
-//   `external_imports.count` fails closed with `EMIT_REFUSAL_CODE_ENCODING`.
+machine check_arm_slot(
+    image: @[u8],
+    offset: u64,
+    address: u64,
+    expected: u64
+)
+    crashes? Trap {
+    require_ok(image.length >= 12 && offset <= image.length - 12 && offset <= 0xFFFFFFFFu64);
+    let page: u32 = read_le_u32_test(image, offset);
+    let load: u32 = read_le_u32_test(image, offset + 4);
+    require_ok((page & 0x9F00001Fu32) == 0x90000010u32 && (load & 0xFFC003FFu32) == 0xF9400210u32);
+    require_ok(read_le_u32_test(image, offset + 8) == 0xD63F0200u32);
+    let pages: u64 = ((((page >> 5) & 0x7FFFF) << 2) | ((page >> 29) & 3)) as u64;
+    let displacement: u64 = ((load >> 10) & 4095) as u64;
+    let base: u64 = address & 0xfffffffffffff000u64;
+    require_ok(base <= 0x1ffffffffu64 && pages <= 0x1fffff && displacement <= 4095);
+    require_ok(base + pages * 4096 + displacement * 8 == expected);
+}
+
+public machine test_emit_windows_import_calls(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let table: @mutable |publication|::ExternalImportTable = @mutable bufs.workspace.state.external_imports;
+    let dll: @[u8] = "kernel32.dll";
+    let start: u64 = |publication|::append_external_import_name(table, dll);
+    require_ok(start == 0);
+    add_import(table, 0, "GetCurrentProcessId");
+    add_import(table, 1, "GetLastError");
+    table.count = 2;
+    check_image(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    check_image(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
+
+    require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_LINUX_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+    bufs.bound.instructions[1].call_target_id = 2;
+    require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_WINDOWS_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+    bufs.bound.instructions[1].call_target_id = 1;
+    bufs.workspace.state.external_imports.entries[0].library_len = 0;
+    require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_WINDOWS_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+
+    machine add_import(
+        imports: @mutable |publication|::ExternalImportTable,
+        index: u64,
+        name: @[u8]
+    )
+        crashes? Trap {
+        let offset: u64 = |publication|::append_external_import_name(imports, name);
+        require_ok(index < imports.entries.length && offset < imports.name_pool.length && offset <= 0xffffffffu64 && name.length <= 0xffffffffu64);
+        imports.entries[index] = |publication|::ExternalImportEntry {
+            boundary_id: index,
+            library_start: 0,
+            library_len: 12,
+            symbol_start: offset as u32,
+            symbol_len: name.length as u32,
+            ..
+        };
+    }
+
+    machine check_image(
+        state: @mutable EmitTestBuffers,
+        arch: u8,
+        profile: u8
+    )
+        crashes? Trap {
+        seed_bound_add_constants(arch, @mutable state.bound);
+        state.bound.functions[0].has_calls = true;
+        state.bound.scalar_calls = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+            true -> |bound_ir|::ScalarCallLayout {
+                    register_count: 4,
+                    registers: [1, 2, 8, 9, 0, 0, 0, 0],
+                    shadow_bytes: 32,
+                    ..
+                },
+            false -> |bound_ir|::ScalarCallLayout { register_count: 8, registers: [0, 1, 2, 3, 4, 5, 6, 7], .. }
+        };
+        state.bound.instruction_count = 2;
+        state.bound.blocks[0].instructions_len = 2;
+        let call: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+            destination_preg: 0,
+            destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+            ..
+        };
+        state.bound.instructions[0] = call;
+        state.bound.instructions[1] = call;
+        state.bound.instructions[1].call_target_id = 1;
+        state.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+        let result_image: |emitter|::EmittedNativeImage = emit_image(@state.bound, profile, @mutable state.workspace, @mutable state.image_output[..]);
+        require_ok(result_image.admitted && result_image.object_format == |target_profile_mod|::FMT_COFF);
+        require_ok(state.workspace.state.slot_call_count == 2 && result_image.image_byte_length <= state.image_output.length);
+        let image: @[u8] = @state.image_output[..result_image.image_byte_length];
+        require_ok(checked_word(image, 0x110) == 0x2000 && checked_word(image, 0x114) == 40);
+        let iat: u64 = checked_word(image, 0x168) as u64;
+        require_ok(iat > 0x2000 && iat % 8 == 0 && checked_word(image, 0x16c) == 24);
+        check_slot(image, arch, result_image.text_file_offset, state.workspace.state.slot_calls[0].text_offset, iat);
+        check_slot(image, arch, result_image.text_file_offset, state.workspace.state.slot_calls[1].text_offset, iat +| 8);
+    }
+
+    machine check_slot(
+        image: @[u8],
+        arch: u8,
+        text: u64,
+        site: u64,
+        slot: u64
+    )
+        crashes? Trap {
+        let offset: u64 = text +| site;
+        require_ok(site <= 0xffffffffu64 && image.length >= 6 && offset <= image.length - 6 && offset <= 0xffffffffu64);
+        let address: u64 = 0x1000u64 + site;
+        match arch == |bound_ir|::BOUND_ARCH_AARCH64 {
+            true -> check_arm_slot(image, offset, address, slot),
+            false -> {
+                require_ok((checked_word(image, offset) & 0xffff) == 0x15ff);
+                require_ok(address + 6 + (checked_word(image, offset +| 2) as u64) == slot);
+            }
+        }
+    }
+}
+
+// Decode both instruction sets and check that each call lands on its dyld slot.
 public machine test_emit_macho_external_imports_and_refusals(
     bufs: @mutable EmitTestBuffers
 )
@@ -7027,9 +7140,19 @@ public machine test_emit_macho_external_imports_and_refusals(
     let data: u64 = find_segment_vmaddr(image, 32, commands, "__DATA");
     require_ok(data > 0x100000000u64 && data <= 0x200000000u64 && has_load_cmd(image, 32, commands, 0x80000022u32));
     require_ok(bytes_contain_at(image, sym_write, 0) && bytes_contain_at(image, sym_exit, 0));
-    require_ok(bufs.workspace.state.pe_iat_call_count == 2);
-    check_arm_slot(image, arm.text_file_offset +| bufs.workspace.state.pe_iat_calls[0].text_offset, data);
-    check_arm_slot(image, arm.text_file_offset +| bufs.workspace.state.pe_iat_calls[1].text_offset, data + 8);
+    require_ok(bufs.workspace.state.slot_call_count == 2);
+    check_arm_slot(
+        image,
+        arm.text_file_offset +| bufs.workspace.state.slot_calls[0].text_offset,
+        0x100000000u64 +| arm.text_file_offset +| bufs.workspace.state.slot_calls[0].text_offset,
+        data
+    );
+    check_arm_slot(
+        image,
+        arm.text_file_offset +| bufs.workspace.state.slot_calls[1].text_offset,
+        0x100000000u64 +| arm.text_file_offset +| bufs.workspace.state.slot_calls[1].text_offset,
+        data + 8
+    );
 
     bufs.bound.instructions[1].call_arg_count = 0;
     let missing_status: |emitter|::EmittedNativeImage = emit_image(
@@ -7054,22 +7177,6 @@ public machine test_emit_macho_external_imports_and_refusals(
         @mutable bufs.image_output[..]
     );
     require_ok(!bad_count.admitted && bad_count.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
-
-    machine check_arm_slot(
-        image: @[u8],
-        offset: u64,
-        expected: u64
-    )
-        crashes? Trap {
-        require_ok(image.length >= 12 && offset <= image.length - 12 && offset <= 0xFFFFFFFFu64);
-        let page: u32 = read_le_u32_test(image, offset);
-        let load: u32 = read_le_u32_test(image, offset + 4);
-        require_ok((page & 0x9F00001Fu32) == 0x90000010u32 && (load & 0xFFC003FFu32) == 0xF9400210u32);
-        require_ok(read_le_u32_test(image, offset + 8) == 0xD63F0200u32);
-        let pages: u64 = ((((page >> 5) & 0x7FFFF) << 2) | ((page >> 29) & 3)) as u64;
-        let displacement: u64 = ((load >> 10) & 4095) as u64;
-        require_ok(0x100000000u64 + ((offset >> 12) << 12) + (pages << 12) + displacement * 8 == expected);
-    }
 
     machine find_call_ind(
         bytes: @[u8],

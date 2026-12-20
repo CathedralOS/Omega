@@ -1,4 +1,4 @@
-use text_buffer.omg as text;
+use {native_image}/imports_and_thunks.omg as thk;
 use emit_pipeline.omg as pipeline;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_image_elf}/static_executable.omg as elf_static;
@@ -226,59 +226,30 @@ machine build_macho_thunk_specs(
     }
 }
 
+// Mach-O places one 8-byte pointer per import at the start of __DATA.
 machine patch_macho_call_sites(
-    arm64: bool,
-    text_store: @mutable [u8],
-    text_length: u64,
-    calls: @[|pe_imports|::PeIatCallSite],
+    arch: u8,
+    code: @mutable [u8],
+    calls: @[|thk|::SlotCallSite],
     import_count: u64,
     text_address: u64,
     data_address: u64,
     index: u64
 ) -> bool
-    requires index <= calls.length && text_length <= text_store.length && import_count <= |publication|::MAX_EXTERNAL_IMPORTS
+    requires index <= calls.length && import_count <= |publication|::MAX_EXTERNAL_IMPORTS
     terminates by calls.length - index {
     transition index < calls.length {
         false -> true,
         true -> {
-            let site: |pe_imports|::PeIatCallSite = calls[index];
+            let site: |thk|::SlotCallSite = calls[index];
             transition {
                 site.import_index >= import_count -> false,
-                arm64 ->
-                    match patch_arm64_import(@mutable text_store[..text_length], site.text_offset, site.import_index, text_address, data_address) {
-                        false -> false,
-                        true -> patch_macho_call_sites(arm64, text_store, text_length, calls, import_count, text_address, data_address, index + 1u64)
-                    },
-                text_length < 6u64 || site.text_offset > text_length - 6u64 -> false,
+                data_address > 18446744073709551615u64 - site.import_index * 8 -> false,
                 _ -> {
-                    let op0: u8 = text_store[site.text_offset];
-                    let op1: u8 = text_store[site.text_offset + 1u64];
-                    let slot_offset: u64 = site.import_index * 8u64;
-                    transition op0 != 255u8 || op1 != 21u8 || text_address > 18446744073709551615u64 - site.text_offset || text_address + site.text_offset > 18446744073709551615u64 - 6u64
-                            || data_address > 18446744073709551615u64 - slot_offset {
-                        true -> false,
-                        false -> {
-                            let call_end_va: u64 = text_address + site.text_offset + 6u64;
-                            let slot_va: u64 = data_address + slot_offset;
-                            let rel_ok: bool = match slot_va >= call_end_va {
-                                true -> slot_va - call_end_va <= 2147483647u64,
-                                false -> call_end_va - slot_va <= 2147483648u64
-                            };
-                            transition !rel_ok {
-                                true -> false,
-                                false -> {
-                                    let rel32: u32 = match slot_va >= call_end_va {
-                                        true -> (slot_va - call_end_va) as u32,
-                                        false -> 0u32 -% ((call_end_va - slot_va) as u32)
-                                    };
-                                    text_store[site.text_offset + 2u64] = (rel32 & 255u32) as u8;
-                                    text_store[site.text_offset + 3u64] = ((rel32 >> 8u32) & 255u32) as u8;
-                                    text_store[site.text_offset + 4u64] = ((rel32 >> 16u32) & 255u32) as u8;
-                                    text_store[site.text_offset + 5u64] = ((rel32 >> 24u32) & 255u32) as u8;
-                                    patch_macho_call_sites(arm64, text_store, text_length, calls, import_count, text_address, data_address, index + 1u64)
-                                }
-                            }
-                        }
+                    let slot: u64 = data_address + site.import_index * 8;
+                    match |thk|::patch_slot_call(arch, code, site.text_offset, text_address, slot) == |thk|::THUNK_OK {
+                        false -> false,
+                        true -> patch_macho_call_sites(arch, code, calls, import_count, text_address, data_address, index + 1)
                     }
                 }
             }
@@ -338,9 +309,9 @@ machine emit_container(
                 false -> |pe_headers|::PE_ISA_AARCH64
             };
             let import_count: u64 = workspace.external_imports.count;
-            let iat_count: u64 = workspace.pe_iat_call_count;
+            let iat_count: u64 = workspace.slot_call_count;
             transition {
-                import_count > |publication|::MAX_EXTERNAL_IMPORTS || iat_count > workspace.pe_iat_calls.length || (iat_count > 0 && import_count == 0) ->
+                import_count > |publication|::MAX_EXTERNAL_IMPORTS || iat_count > workspace.slot_calls.length || (iat_count > 0 && import_count == 0) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
                     mutable specs: [|pe_imports|::PeImportSpec; |publication|::MAX_EXTERNAL_IMPORTS];
@@ -367,7 +338,7 @@ machine emit_container(
                         @workspace.external_imports.name_pool[..pool_len],
                         @specs[..import_count],
                         @empty_thunks[..],
-                        @workspace.pe_iat_calls[..iat_count],
+                        @workspace.slot_calls[..iat_count],
                         @mutable scratch_groups[..],
                         @mutable scratch_next[..import_count],
                         @mutable scratch_hints[..import_count],
@@ -459,9 +430,9 @@ machine emit_container(
             let libsystem_path: [u8; 26] = "/usr/lib/libSystem.B.dylib";
             let signature_identifier: [u8; 17] = "omega.stage04.img";
             let import_count: u64 = workspace.external_imports.count;
-            let call_count: u64 = workspace.pe_iat_call_count;
+            let call_count: u64 = workspace.slot_call_count;
             transition {
-                import_count > |publication|::MAX_EXTERNAL_IMPORTS || call_count > workspace.pe_iat_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
+                import_count > |publication|::MAX_EXTERNAL_IMPORTS || call_count > workspace.slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
                     let pool_len: u64 = workspace.external_imports.name_len;
@@ -549,10 +520,9 @@ machine emit_container(
                                             let patched_ok: bool = match pre_plan.ok && pre_plan.has_data_segment && pre_plan.data_segment_index == MACHO_DATA_SEGMENT_INDEX {
                                                 true ->
                                                     patch_macho_call_sites(
-                                                        native_target.architecture == |target_profile_mod|::ARCH_AARCH64,
-                                                        text_store,
-                                                        text_length,
-                                                        @workspace.pe_iat_calls[..call_count],
+                                                        native_target.architecture,
+                                                        @mutable text_store[..text_length],
+                                                        @workspace.slot_calls[..call_count],
                                                         import_count,
                                                         pre_plan.text_address,
                                                         pre_plan.data_address,
@@ -657,75 +627,5 @@ machine emit_container(
             }
         },
         _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile)
-    }
-}
-
-// ADRP X16, page(slot) / LDR X16, [X16, #pageoff(slot)] / BLR X16.
-// X16 is the AAPCS64 intra-procedure-call scratch register.
-machine macho_arm64_call(
-) -> [u8; 12] {
-    [
-        16u8,
-        0u8,
-        0u8,
-        144u8,
-        16u8,
-        2u8,
-        64u8,
-        249u8,
-        0u8,
-        2u8,
-        63u8,
-        214u8
-    ]
-}
-
-machine patch_arm64_import(
-    bytes: @mutable [u8],
-    offset: u64,
-    import_index: u64,
-    text_address: u64,
-    data_address: u64
-) -> bool
-    requires import_index < |publication|::MAX_EXTERNAL_IMPORTS {
-    let slot_offset: u64 = import_index * 8;
-    let expected: [u8; 12] = macho_arm64_call();
-    transition {
-        bytes.length < 12 || offset > bytes.length - 12 || ((offset | text_address) & 3) != 0 || (data_address & 7) != 0 || text_address > 18446744073709551615u64 - offset || data_address > 18446744073709551615u64 - slot_offset ->
-            false,
-        !matches_call(@bytes[offset..offset + 12], @expected[..], 0) -> false,
-        _ -> {
-            // Mach-O places __DATA after __TEXT. ADRP uses 4 KiB pages even on 16 KiB hosts.
-            let pc_page: u64 = (text_address + offset) >> 12;
-            let slot: u64 = data_address + slot_offset;
-            let slot_page: u64 = slot >> 12;
-            transition slot_page < pc_page || slot_page - pc_page > 0xFFFFF {
-                true -> false,
-                false -> {
-                    let pages: u32 = (slot_page - pc_page) as u32;
-                    let adrp: u32 = 0x90000010u32 | ((pages & 3) << 29) | ((pages >> 2) << 5);
-                    let load: u32 = 0xF9400210u32 | (((slot & 4095) as u32) << 7);
-                    let next: u64 = |text|::append_u32_le_text(adrp, offset, bytes);
-                    next <= |text|::REL32_SPAN && |text|::append_u32_le_text(load, next, bytes) <= |text|::REL32_SPAN
-                }
-            }
-        }
-    }
-
-    machine matches_call(
-        actual: @[u8],
-        expected: @[u8],
-        index: u64
-    ) -> bool
-        requires actual.length == expected.length && index <= actual.length
-        terminates by actual.length - index {
-        transition index == actual.length {
-            true -> true,
-            false ->
-                match actual[index] == expected[index] {
-                    false -> false,
-                    true -> matches_call(actual, expected, index + 1)
-                }
-        }
     }
 }

@@ -1673,9 +1673,9 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
     x64_text[6u64] = 0xffu8;
     x64_text[7u64] = 0x15u8;
     x64_text[12u64] = 0xc3u8;
-    let call_sites: [|imp|::PeIatCallSite; 2] = [
-        |imp|::PeIatCallSite { text_offset: 0u64, import_index: 0u64 },
-        |imp|::PeIatCallSite { text_offset: 6u64, import_index: 1u64 }
+    let call_sites: [|thk|::SlotCallSite; 2] = [
+        |thk|::SlotCallSite { text_offset: 0u64, import_index: 0u64 },
+        |thk|::SlotCallSite { text_offset: 6u64, import_index: 1u64 }
     ];
     let empty_thunks: [|imp|::PeImportThunkRecord; 0] = [];
     let empty_bytes: [u8; 0] = [];
@@ -1801,13 +1801,13 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         @mutable a64_text[..]
     );
     require_true(inst_res.status == |thk|::THUNK_OK && inst_res.new_text_length == 20u64 && a64_thunks[0u64].text_offset == 8u64);
-    let a64_calls: [|imp|::PeIatCallSite; 1] = [|imp|::PeIatCallSite { text_offset: 0u64, import_index: 0u64 }];
+    let a64_calls: [|thk|::SlotCallSite; 1] = [|thk|::SlotCallSite { text_offset: 0u64, import_index: 0u64 }];
     require_true(|pe_ep|::pe_patch_thunk_calls(|hdr|::PE_ISA_AARCH64, @a64_calls[..], @a64_thunks[..], @mutable a64_text[0u64..20u64]) == |thk|::THUNK_OK);
     let a64_imports: [|imp|::PeImportSpec; 1] = [imports[1u64]];
     mutable a64_next: [u64; 1];
     mutable a64_hints: [u64; 1];
     mutable a64_iat: [u64; 1];
-    let empty_calls: [|imp|::PeIatCallSite; 0] = [];
+    let empty_calls: [|thk|::SlotCallSite; 0] = [];
     let a64_res: |epe|::PeEmitWithImportsResult = |pe_ep|::pe_emit_executable_with_imports(
         |hdr|::PE_ISA_AARCH64,
         3u16,

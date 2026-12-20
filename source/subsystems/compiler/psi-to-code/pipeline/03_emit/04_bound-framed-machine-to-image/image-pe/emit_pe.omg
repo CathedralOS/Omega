@@ -465,7 +465,7 @@ public machine emit_pe_executable_with_imports(
     import_name_pool: @[u8],
     imports: @[|imp|::PeImportSpec],
     thunks: @[|imp|::PeImportThunkRecord],
-    iat_call_sites: @[|imp|::PeIatCallSite],
+    iat_call_sites: @[|thk|::SlotCallSite],
     scratch_groups: @mutable [|imp|::PeLibraryGroup],
     scratch_next_in_library: @mutable [u64],
     scratch_hint_name_offsets: @mutable [u64],

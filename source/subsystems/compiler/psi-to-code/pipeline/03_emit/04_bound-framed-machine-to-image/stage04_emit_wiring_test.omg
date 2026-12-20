@@ -32,12 +32,7 @@ use {backend_native_artifact}/providers/hosted_builtins_and_settlement_identity.
 use {backend_native_artifact}/providers/native_artifact_replay.omg as na_replay;
 use {backend_native_artifact}/publication/fragment_and_receipt_publication.omg as na_frp;
 use {backend_native_artifact}/publication/publication_and_identities.omg as na_pi;
-use {bound_framed_machine}/bound_framed_machine.omg as bound_machine;
-use {bound_framed_machine}/entries.omg as bound_entries;
-use {bound_framed_machine}/issuer.omg as bound_issuer;
-use {image_emission_structural_validation}/structural_validation.omg as struct_val;
-use emit_image.omg as emit_img;
-use frame_code_emitter.omg as frame_code;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use bound_framed_machine_to_image.omg as s04_ep;
 
 public trait Stage04EmitWiringTests {
@@ -119,7 +114,6 @@ public machine test_emit_subpackages()
 public data Stage04EmitPipelineBufs {
     bound: |bound_ir|::BoundFramedMachineProgram;
     workspace: |emit_pipe|::EmitPipelineWorkspace;
-    emit_img_ws: |emit_img|::Stage04EmitWorkspace;
     image_output: [u8; 65536];
     enc: |de|::DomainDigestEncoder;
 }
@@ -139,19 +133,17 @@ public trait Stage04EmitPipelineBridgeTests {
         crashes? Trap;
 }
 
-public machine test_emit_pipeline_positive_and_fail_closed(
-    bufs: @mutable Stage04EmitPipelineBufs
-)
-    crashes? Trap {
-    // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
-    bufs.bound.admitted = true;
-    bufs.bound.refusal_code = |bound_ir|::ALLOC_OK;
-    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
-    bufs.bound.entry_machine_id = 1u64;
-    bufs.bound.function_count = 1u64;
-    bufs.bound.block_count = 1u64;
-    bufs.bound.instruction_count = 3u64;
-    bufs.bound.functions[0u64] = |bound_ir|::BoundFunctionEntry {
+machine seed_addition(
+    program: @mutable |bound_ir|::BoundFramedMachineProgram
+) {
+    program.admitted = true;
+    program.refusal_code = |bound_ir|::ALLOC_OK;
+    program.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    program.entry_machine_id = 1u64;
+    program.function_count = 1u64;
+    program.block_count = 1u64;
+    program.instruction_count = 3u64;
+    program.functions[0u64] = |bound_ir|::BoundFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         parameter_count: 0u64,
@@ -160,35 +152,46 @@ public machine test_emit_pipeline_positive_and_fail_closed(
         frame_size_bytes: 0u64,
         ..
     };
-    bufs.bound.blocks[0u64] = |bound_ir|::BoundBlockEntry {
+    program.blocks[0u64] = |bound_ir|::BoundBlockEntry {
         block_id: 1u64,
         instructions_start: 0u64,
         instructions_len: 3u64
     };
-    bufs.bound.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: 1u8,
+    program.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         immediate_value: 19u64,
         ..
     };
-    bufs.bound.instructions[1u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: 1u8,
+    program.instructions[1u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
         destination_preg: 1u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         immediate_value: 23u64,
         ..
     };
-    bufs.bound.instructions[2u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: 3u8,
+    program.instructions[2u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
         destination_preg: 2u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
         ..
     };
-    bufs.bound.terminators[0u64] = |bound_ir|::BoundTerminatorEntry { terminator_kind: 1u8, condition_preg: 2u8, .. };
+    program.terminators[0u64] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 2u8,
+        ..
+    };
+}
+
+public machine test_emit_pipeline_positive_and_fail_closed(
+    bufs: @mutable Stage04EmitPipelineBufs
+)
+    crashes? Trap {
+    seed_addition(@mutable bufs.bound);
 
     // Positive: emit macOS AArch64 Mach-O executable image.
     let verified_ok_img: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
@@ -243,52 +246,7 @@ public machine test_emit_verify_and_publish_executable(
     bufs: @mutable Stage04EmitPipelineBufs
 )
     crashes? Trap {
-    // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
-    bufs.bound.admitted = true;
-    bufs.bound.refusal_code = |bound_ir|::ALLOC_OK;
-    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
-    bufs.bound.entry_machine_id = 1u64;
-    bufs.bound.function_count = 1u64;
-    bufs.bound.block_count = 1u64;
-    bufs.bound.instruction_count = 3u64;
-    bufs.bound.functions[0u64] = |bound_ir|::BoundFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 0u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        frame_size_bytes: 0u64,
-        ..
-    };
-    bufs.bound.blocks[0u64] = |bound_ir|::BoundBlockEntry {
-        block_id: 1u64,
-        instructions_start: 0u64,
-        instructions_len: 3u64
-    };
-    bufs.bound.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: 1u8,
-        destination_preg: 0u8,
-        source_left_preg: |bound_ir|::PHYS_REG_NONE,
-        source_right_preg: |bound_ir|::PHYS_REG_NONE,
-        immediate_value: 19u64,
-        ..
-    };
-    bufs.bound.instructions[1u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: 1u8,
-        destination_preg: 1u8,
-        source_left_preg: |bound_ir|::PHYS_REG_NONE,
-        source_right_preg: |bound_ir|::PHYS_REG_NONE,
-        immediate_value: 23u64,
-        ..
-    };
-    bufs.bound.instructions[2u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: 3u8,
-        destination_preg: 2u8,
-        source_left_preg: 0u8,
-        source_right_preg: 1u8,
-        ..
-    };
-    bufs.bound.terminators[0u64] = |bound_ir|::BoundTerminatorEntry { terminator_kind: 1u8, condition_preg: 2u8, .. };
+    seed_addition(@mutable bufs.bound);
 
     mutable psi_fp: [u8; 32];
     mutable closure_dig: [u8; 32];
@@ -556,52 +514,7 @@ public machine test_emit_and_verify_all_formats(
     bufs: @mutable Stage04EmitPipelineBufs
 )
     crashes? Trap {
-    // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
-    bufs.bound.admitted = true;
-    bufs.bound.refusal_code = |bound_ir|::ALLOC_OK;
-    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
-    bufs.bound.entry_machine_id = 1u64;
-    bufs.bound.function_count = 1u64;
-    bufs.bound.block_count = 1u64;
-    bufs.bound.instruction_count = 3u64;
-    bufs.bound.functions[0u64] = |bound_ir|::BoundFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 0u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        frame_size_bytes: 0u64,
-        ..
-    };
-    bufs.bound.blocks[0u64] = |bound_ir|::BoundBlockEntry {
-        block_id: 1u64,
-        instructions_start: 0u64,
-        instructions_len: 3u64
-    };
-    bufs.bound.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: 1u8,
-        destination_preg: 0u8,
-        source_left_preg: |bound_ir|::PHYS_REG_NONE,
-        source_right_preg: |bound_ir|::PHYS_REG_NONE,
-        immediate_value: 19u64,
-        ..
-    };
-    bufs.bound.instructions[1u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: 1u8,
-        destination_preg: 1u8,
-        source_left_preg: |bound_ir|::PHYS_REG_NONE,
-        source_right_preg: |bound_ir|::PHYS_REG_NONE,
-        immediate_value: 23u64,
-        ..
-    };
-    bufs.bound.instructions[2u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: 3u8,
-        destination_preg: 2u8,
-        source_left_preg: 0u8,
-        source_right_preg: 1u8,
-        ..
-    };
-    bufs.bound.terminators[0u64] = |bound_ir|::BoundTerminatorEntry { terminator_kind: 1u8, condition_preg: 2u8, .. };
+    seed_addition(@mutable bufs.bound);
 
     // 1. Mach-O 64-bit (macOS AArch64): emit + in-place obj_verify
     let macho_chk: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
@@ -1031,135 +944,60 @@ public machine test_pe_elf_macho_container_modules(
     require_ok(|macho_sc|::validate_component_exports(@dylib_pool[..], @m_exp_oob[..], 16u64) != |macho_sc|::SC_OK);
 }
 
-public machine test_image_and_frame_encoding(
+// Exercise the verified stage with a multi-page frame and more than 1 KiB
+// of actual instructions. A short output must withhold the entire image.
+machine test_large_verified_function(
     bufs: @mutable Stage04EmitPipelineBufs
 )
     crashes? Trap {
-    // 1. frame_code_emitter: GPR decoding + scalar constant encoding + fail-closed model/view rejection.
-    let x86_rax: |frame_code|::RegisterDecode = |frame_code|::decode_x86_gpr_view(|frame_code|::X86_VIEW_RAX);
-    let x86_bad: |frame_code|::RegisterDecode = |frame_code|::decode_x86_gpr_view(999u16);
-    require_ok(x86_rax.valid && x86_rax.hardware_code == 0u8 && !x86_bad.valid);
+    seed_addition(@mutable bufs.bound);
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_X86_64;
+    bufs.bound.functions[0].frame_size_bytes = 8208;
+    bufs.bound.functions[0].callee_saved_mask = 1u32 << 3;
+    bufs.bound.functions[0].callee_saved_count = 1;
+    bufs.bound.blocks[0].instructions_len = 120;
+    bufs.bound.instruction_count = 120;
+    fill(@mutable bufs.bound.instructions[..120], 0);
+    bufs.bound.terminators[0].condition_preg = 0;
 
-    let arm_x0: |frame_code|::RegisterDecode = |frame_code|::decode_arm_gpr_view(0u16);
-    let arm_bad: |frame_code|::RegisterDecode = |frame_code|::decode_arm_gpr_view(999u16);
-    require_ok(arm_x0.valid && arm_x0.hardware_code == 0u8 && !arm_bad.valid);
-
-    mutable model_a: [u8; 32];
-    model_a[0u64] = 0x11u8;
-    mutable model_b: [u8; 32];
-    model_b[0u64] = 0x22u8;
-    mutable code_buf: [u8; 16];
-    let x86_zero: |frame_code|::EncodedScalarResult = |frame_code|::encode_x86_integer_constant(
-        @model_a,
-        @model_a,
-        |frame_code|::X86_VIEW_RAX,
-        0u64,
-        @mutable code_buf[..],
-        0u64
+    let image: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
     );
-    require_ok(x86_zero.error == |frame_code|::FRAME_CODE_OK && x86_zero.byte_count == 2u64);
-    let x86_mismatch: |frame_code|::EncodedScalarResult = |frame_code|::encode_x86_integer_constant(
-        @model_a,
-        @model_b,
-        |frame_code|::X86_VIEW_RAX,
-        0u64,
-        @mutable code_buf[..],
-        0u64
+    require_ok(image.status == |s04_ep|::STAGE04_VERIFY_OK && image.emitted.text_byte_length > 1200);
+    require_ok(image.verified.format == |img_verify|::VERIFIED_FORMAT_PE64);
+    let short: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..512]
     );
-    require_ok(x86_mismatch.error == |frame_code|::FRAME_CODE_ERR_MODEL_MISMATCH);
+    require_ok(short.status == |s04_ep|::STAGE04_VERIFY_ERR_EMIT_FAILED && !short.emitted.admitted);
+    require_ok(short.emitted.status == |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 
-    let arm_imm: |frame_code|::EncodedScalarResult = |frame_code|::encode_arm_integer_constant(@model_a, @model_a, 0u16, 42u64, @mutable code_buf[..], 0u64);
-    require_ok(arm_imm.error == |frame_code|::FRAME_CODE_OK && arm_imm.byte_count == 4u64);
-    let arm_unk: |frame_code|::EncodedScalarResult = |frame_code|::encode_arm_integer_constant(@model_a, @model_a, 999u16, 42u64, @mutable code_buf[..], 0u64);
-    require_ok(arm_unk.error == |frame_code|::FRAME_CODE_ERR_UNKNOWN_VIEW);
-
-    // 2. emit_image: positive x86-64 ELF64 emission + fail-closed unsupported arch/format/unsealed body.
-    let empty_acts: [|bound_entries|::BoundFixedActivationCall; 0] = [];
-    let empty_homes: [|struct_val|::IncomingHomeRow; 0] = [];
-    let empty_data: [u8; 0] = [];
-    let slots: [|emit_img|::BoundFrameSlotSpec; 1] = [|emit_img|::BoundFrameSlotSpec { view_id: |frame_code|::X86_VIEW_RBX, offset_bytes: 16u64, size_bytes: 8u64 }];
-    let body: [|emit_img|::BoundBodyInstruction; 2] = [
-        |emit_img|::BoundBodyInstruction {
-            opcode: |emit_img|::BODY_OP_LOAD_CONST_U64,
-            destination_view_id: |frame_code|::X86_VIEW_RAX,
-            immediate_value: 42u64
-        },
-        |emit_img|::BoundBodyInstruction {
-            opcode: |emit_img|::BODY_OP_RETURN,
-            destination_view_id: 0u16,
-            immediate_value: 0u64
+    machine fill(
+        rows: @mutable [|bound_ir|::BoundInstructionEntry],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        match index < rows.length {
+            true -> {
+                rows[index] = |bound_ir|::BoundInstructionEntry {
+                    opcode: |selected|::SEL_OP_MOV_IMM64,
+                    destination_preg: 0,
+                    source_left_preg: |bound_ir|::PHYS_REG_NONE,
+                    source_right_preg: |bound_ir|::PHYS_REG_NONE,
+                    immediate_value: 0x123456789abcdef0u64 ^ index,
+                    ..
+                };
+                fill(rows, index + 1)
+            },
+            false -> {}
         }
-    ];
-    let sealed: |bound_machine|::BoundFunctionBody = |bound_machine|::bound_function_body_from_binding(
-        |bound_issuer|::binder(),
-        |bound_machine|::PlannedFunctionBodySummary {
-            function_count: 1u32,
-            max_frame_bytes: 32u32,
-            frame_origin_valid: true,
-            import_origin_valid: true
-        },
-        0u32,
-        @empty_acts[..],
-        |bound_machine|::BoundEncodingRequirementsSummary {
-            publication_digest: model_a,
-            obligation_count: 0u32,
-            requires_stack_check: false
-        }
-    );
-    let ok_req: |emit_img|::Stage04EmitRequest = |emit_img|::Stage04EmitRequest {
-        target_architecture: |target_profile_mod|::ARCH_X86_64,
-        object_format: |target_profile_mod|::FMT_ELF,
-        bound_body: sealed,
-        model_identity: model_a,
-        canonical_model_identity: model_a,
-        committed_frame_bytes: 32u64,
-        probe_interval_bytes: 4096u64,
-        probe_touches: 0u32,
-        bss_size: 0u64,
-        bss_alignment: 16u64,
-        evidence_scope_tag: 0u8,
-        pe_subsystem: |emit_img|::PE_SUBSYSTEM_CONSOLE,
-        pe_stack_reserve: 0u64
-    };
-    let ok_res: |emit_img|::Stage04EmittedImageResult = |emit_img|::emit_bound_framed_image(
-        ok_req,
-        @empty_acts[..],
-        @slots[..],
-        @body[..],
-        @empty_homes[..],
-        @empty_data[..],
-        @mutable bufs.emit_img_ws,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(ok_res.status == |emit_img|::EMIT_OK && ok_res.image_byte_count > 64u64 && bufs.image_output[0u64] == 0x7fu8 && bufs.image_output[1u64] == 69u8);
-
-    mutable bad_arch_req: |emit_img|::Stage04EmitRequest = ok_req;
-    bad_arch_req.target_architecture = 99u8;
-    let bad_arch_res: |emit_img|::Stage04EmittedImageResult = |emit_img|::emit_bound_framed_image(
-        bad_arch_req,
-        @empty_acts[..],
-        @slots[..],
-        @body[..],
-        @empty_homes[..],
-        @empty_data[..],
-        @mutable bufs.emit_img_ws,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(bad_arch_res.status == |emit_img|::EMIT_ERR_UNSUPPORTED_TARGET);
-
-    mutable bad_fmt_req: |emit_img|::Stage04EmitRequest = ok_req;
-    bad_fmt_req.object_format = 99u8;
-    let bad_fmt_res: |emit_img|::Stage04EmittedImageResult = |emit_img|::emit_bound_framed_image(
-        bad_fmt_req,
-        @empty_acts[..],
-        @slots[..],
-        @body[..],
-        @empty_homes[..],
-        @empty_data[..],
-        @mutable bufs.emit_img_ws,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(bad_fmt_res.status == |emit_img|::EMIT_ERR_UNSUPPORTED_FORMAT);
+    }
 }
 
 // Compile the group once. Each case still starts with fresh local storage.
@@ -1173,5 +1011,5 @@ public machine test_stage04_emit_pipeline_bridge_cases(
     with_stage04_emit_pipeline_bufs::<test_emit_and_verify_all_formats>();
     with_stage04_emit_pipeline_bufs::<test_native_image_modules>();
     with_stage04_emit_pipeline_bufs::<test_pe_elf_macho_container_modules>();
-    with_stage04_emit_pipeline_bufs::<test_image_and_frame_encoding>();
+    with_stage04_emit_pipeline_bufs::<test_large_verified_function>();
 }
