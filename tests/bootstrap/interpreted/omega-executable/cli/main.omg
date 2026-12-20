@@ -3657,7 +3657,11 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let route_args: [@[u8]; 14] = [
+            // The Linux process service calls execve with the exact path.
+            // Match the scripts' /usr/bin/env python3 entry with no shell.
+            let no_env: [@[u8]; 0] = [];
+            let route_args: [@[u8]; 17] = [
+                "python3",
                 route_script,
                 result_dir,
                 "--gamma",
@@ -3671,30 +3675,13 @@ machine run_gate(
                 "--source",
                 customer_path,
                 "--stdin",
-                input_path
-            ];
-            let no_env: [@[u8]; 0] = [];
-            let route_with_sec: [@[u8]; 16] = [
-                route_args[0],
-                route_args[1],
-                route_args[2],
-                route_args[3],
-                route_args[4],
-                route_args[5],
-                route_args[6],
-                route_args[7],
-                route_args[8],
-                route_args[9],
-                route_args[10],
-                route_args[11],
-                route_args[12],
-                route_args[13],
+                input_path,
                 "--seconds",
                 seconds_text
             ];
             let proc_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_watched(
-                "python3",
-                @route_with_sec[..],
+                "/usr/bin/env",
+                @route_args[..],
                 "",
                 @no_env[..],
                 "",
@@ -3807,9 +3794,9 @@ machine run_gate(
             crashes? Trap
             crashes? Abort {
             let py_code: @[u8] = "import sys; from pathlib import Path; sys.path.insert(0, str(Path(sys.argv[1]) / 'tests/bootstrap')); from independent.delta.delta_literal_compiler import select_source; c, s = select_source((Path(sys.argv[2]) / 'delta_compiler.gamma').read_bytes(), (Path(sys.argv[2]) / 'support.bin').read_bytes(), compact_ropes=True); sys.exit(0 if (Path(sys.argv[3]) / 'packed-delta.gamma').read_bytes() == c and (Path(sys.argv[3]) / 'packed-support.bin').read_bytes() == s else 1)";
-            let py_args: [@[u8]; 5] = ["-c", py_code, repo_root, directory, result_dir];
+            let py_args: [@[u8]; 6] = ["python3", "-c", py_code, repo_root, directory, result_dir];
             let no_env: [@[u8]; 0] = [];
-            let res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process("python3", @py_args[..], "", @no_env[..], "", timeout_seconds);
+            let res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process("/usr/bin/env", @py_args[..], "", @no_env[..], "", timeout_seconds);
             let ok: bool = res.ok && !res.timed_out && res.exited && res.exit_code == 0u32 && res.stderr_buffer.length == 0u64;
             |byte_buffer|::buffer_close(move res.stdout_buffer);
             |byte_buffer|::buffer_close(move res.stderr_buffer);
@@ -4051,7 +4038,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let boot_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(repo_root, "bootstrap/linux_x86_64/bootstrap", open_zero_buffer());
+            let boot_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(repo_root, "tests/bootstrap/linux_x86_64/bootstrap", open_zero_buffer());
             let cold_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "cold", open_zero_buffer());
             let img_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "image", open_zero_buffer());
             let eval_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "evaluator", open_zero_buffer());
@@ -4213,12 +4200,14 @@ machine run_gate(
                     let image_slice: @[u8] = @image_raw[0..image_path.length];
                     let evaluator_slice: @[u8] = @evaluator_raw[0..evaluator_path.length];
                     let args1: [@[u8]; 3] = ["--live-pairs", repo_root, cold_slice];
-                    let args2: [@[u8]; 3] = [
+                    let args2: [@[u8]; 4] = [
+                        "python3",
                         @script_one_raw[0..image_script_path.length],
                         cold_slice,
                         image_slice
                     ];
-                    let args3: [@[u8]; 6] = [
+                    let args3: [@[u8]; 7] = [
+                        "python3",
                         @script_two_raw[0..deployment_script_path.length],
                         image_slice,
                         evaluator_slice,
@@ -4233,8 +4222,21 @@ machine run_gate(
                         timeout_seconds,
                         "Cold Linux Gamma compiler",
                         open_zero_buffer()
-                    )) && close_discard(blocks? run_step_watched("python3", @args2[..], "", timeout_seconds, "Linux deployment compiler", open_zero_buffer()))
-                        && close_discard(blocks? run_step_watched("python3", @args3[..], "", timeout_seconds, "Epsilon execution receipt", open_zero_buffer()));
+                    )) && close_discard(blocks? run_step_watched(
+                        "/usr/bin/env",
+                        @args2[..],
+                        "",
+                        timeout_seconds,
+                        "Linux deployment compiler",
+                        open_zero_buffer()
+                    )) && close_discard(blocks? run_step_watched(
+                        "/usr/bin/env",
+                        @args3[..],
+                        "",
+                        timeout_seconds,
+                        "Epsilon execution receipt",
+                        open_zero_buffer()
+                    ));
                     transition steps_ok {
                         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
                         true ->
