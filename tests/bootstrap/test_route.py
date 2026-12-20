@@ -28,6 +28,34 @@ class FixedPointTests(unittest.TestCase):
         with patch.object(sys, "path", sys.path.copy()):
             spec.loader.exec_module(cls.gate)
 
+    @unittest.skipUnless(os.name == "posix", "requires the shell launcher")
+    def test_shell_entry_identity_refuses_same_size_mutation(self):
+        entries = ROOT / "tests/bootstrap/conformance/omega"
+        command = ["sh", "-ec", """
+            OMEGA_REPO_ROOT=$PWD
+            . tools/bootstrap/paths.sh
+            . tools/bootstrap/omega/compiler_env.sh
+            OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES=$1
+            require_omega_executable_entries_identity
+        """, "check-entry"]
+
+        def check(directory):
+            return subprocess.run([*command, directory], cwd=ROOT, stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=30)
+
+        original = check(entries)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            for name in ("main.epsilon", "matrix"):
+                (directory / name).symlink_to(entries / name)
+            entry = "main_ocreq.epsilon"
+            data = (entries / entry).read_bytes()
+            (directory / entry).write_bytes(bytes([data[0] ^ 1]) + data[1:])
+            changed = check(directory)
+            self.assertEqual(changed.returncode, 3, changed.stderr)
+            self.assertIn(b"main_ocreq.epsilon SHA-256", changed.stderr)
+
     def test_fixed_point_evaluator_accounts_for_whole_customer_input(self):
         with patch.object(sys, "platform", "linux"), patch.object(self.gate.platform, "machine", return_value="x86_64"):
             self.assertEqual(self.gate.fixed_point_evaluator(128 << 20), "interpreted")
