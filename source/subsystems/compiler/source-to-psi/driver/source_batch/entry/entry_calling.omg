@@ -78,16 +78,11 @@ machine calling_import(
     transition {
         index == roots.import_count -> found,
         index >= roots.imports.length -> roots.import_count,
-        _ -> {
-            let id: u64 = roots.imports[index].components.start.arena_index as u64;
-            transition {
-                !|keywords|::lexeme_equals(text(source, roots.imports[index].alias), qualifier) -> calling_import(source, roots, qualifier, index + 1, found),
-                found != roots.import_count || roots.imports[index].root.kind != |ids|::IDENT_KIND_MISSING || roots.imports[index].components.count != 1 || id == 0 || id > roots.members.length ->
-                    roots.import_count,
-                !|keywords|::lexeme_equals(text(source, roots.members[id - 1]), "calling") -> roots.import_count,
-                _ -> calling_import(source, roots, qualifier, index + 1, index)
-            }
-        }
+        // Resolve the qualifier here. The selected vocabulary supplies its
+        // full package-relative path when the two syntax pages are joined.
+        !|keywords|::lexeme_equals(text(source, roots.imports[index].alias), qualifier) -> calling_import(source, roots, qualifier, index + 1, found),
+        found != roots.import_count || roots.imports[index].root.kind != |ids|::IDENT_KIND_MISSING -> roots.import_count,
+        _ -> calling_import(source, roots, qualifier, index + 1, index)
     }
 }
 

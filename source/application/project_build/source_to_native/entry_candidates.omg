@@ -206,6 +206,7 @@ public machine project_installed_entry(
                             input,
                             sources.files[workspace.file_index],
                             shapes,
+                            file,
                             @calling_page.roots,
                             generation,
                             names.plan,
