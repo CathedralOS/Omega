@@ -132,6 +132,27 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
 }
 
 #[test]
+fn one_bit_placement_cannot_store_a_byte_boolean() {
+    let packed = include_str!(
+        "../../../../../samples/spec/layouts/fixed_layout_bit_observation/local/main.omg"
+    );
+    for spelling in ["bool8", "bool<8>"] {
+        let source = packed.replace("present: bool;", &format!("present: {spelling};"));
+        let program = project::stage(
+            "invalid-boolean-placement",
+            &[("main.omg", &source), ("build.omg", BUILD)],
+        );
+        let check = project::omega(program.path(), &["--check", "build.omg"]);
+        let (ok, stderr) = project::status(&check);
+        assert!(
+            !ok && stderr
+                .contains("fragment source ranges do not tile the declaration representation"),
+            "{spelling}: {check:?}"
+        );
+    }
+}
+
+#[test]
 fn fixed_placements_cover_declared_bits_and_refuse_destination_overlap() {
     // Keep the same layout and store; a refinement changes the legal values only.
     let refined = SOURCE
