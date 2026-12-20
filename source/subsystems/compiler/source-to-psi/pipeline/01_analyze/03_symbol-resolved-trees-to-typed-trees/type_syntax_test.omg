@@ -4177,22 +4177,7 @@ public machine test_literals_into_and_contract_operands_into_exceed_512_and_fail
     require_ok(!|entry|::literals_into(@tables, root, @mutable empty_pending[..]));
 }
 
-machine fill_bool_slice_true(
-    buf: @mutable [bool],
-    idx: u64
-)
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
-        false -> {},
-        true -> {
-            buf[idx] = true;
-            fill_bool_slice_true(buf, idx + 1u64)
-        }
-    }
-}
-
-public machine test_account_record_casts_into_dirty_scratch_and_fail_closed()
+public machine test_record_cast_set_is_checked_before_publishing_symbols()
     satisfies TypeSyntaxTests::run
     crashes? Trap {
     let source: @[u8] = "DomA DomB";
@@ -4282,59 +4267,25 @@ public machine test_account_record_casts_into_dirty_scratch_and_fail_closed()
     typed.expr_types[0] = carrier;
     resolved.expr_syms[0] = owner_sym;
 
-    // Positive twin: pre-dirtied `seen` and `result` slices are zeroed on entry and publish both domains.
-    mutable sites_ok: [|cast_acct|::CastSite; 4];
-    mutable seen_dirty: [bool; 128];
-    mutable result_dirty: [bool; 128];
-    fill_bool_slice_true(@mutable seen_dirty[..], 0u64);
-    fill_bool_slice_true(@mutable result_dirty[..], 0u64);
-    require_ok(|entry|::account_record_casts_into(
-        source,
-        @tables,
-        @resolved,
-        make_handle(1u64),
-        carrier,
-        make_handle(2u64),
-        make_handle(0u64),
-        @mutable sites_ok[..],
-        @mutable seen_dirty[..],
-        @mutable result_dirty[..],
-        @mutable typed
-    ));
-    require_ok(typed.membership_domains[1] == dom_a_sym);
-    require_ok(typed.membership_domains[2] == dom_b_sym);
-    require_ok(typed.expr_types[2] == carrier);
+    let destination: |rel|::PageHandle = make_handle(1);
+    let outer: |rel|::PageHandle = make_handle(2);
+    let base: |rel|::PageHandle = make_handle(0);
+    // A second occurrence of A cannot stand for B. No partial typing.
+    tables.type_references.constraints[1] = cons_a;
+    require_ok(!|rec_casts|::account(source, @tables, @resolved, destination, carrier, outer, base, @mutable typed));
+    require_ok(typed.membership_domains[1] == 0 && typed.membership_domains[2] == 0);
+    require_ok(typed.expr_types[1] == 0 && typed.expr_types[2] == 0 && typed.type_ref_types[0] == 0);
 
-    // Negative twins: undersized `sites` (1 < 2) and undersized `seen`/`result` fail closed.
-    mutable sites_small: [|cast_acct|::CastSite; 1];
-    require_ok(!|entry|::account_record_casts_into(
-        source,
-        @tables,
-        @resolved,
-        make_handle(1u64),
-        carrier,
-        make_handle(2u64),
-        make_handle(0u64),
-        @mutable sites_small[..],
-        @mutable seen_dirty[..],
-        @mutable result_dirty[..],
-        @mutable typed
-    ));
-    mutable seen_small: [bool; 1];
-    mutable result_small: [bool; 1];
-    require_ok(!|entry|::account_record_casts_into(
-        source,
-        @tables,
-        @resolved,
-        make_handle(1u64),
-        carrier,
-        make_handle(2u64),
-        make_handle(0u64),
-        @mutable sites_ok[..],
-        @mutable seen_small[..],
-        @mutable result_small[..],
-        @mutable typed
-    ));
+    // The destination is a set. Published membership follows the cast
+    // sites and contains the original symbols, even in reverse order.
+    tables.type_references.constraints[0] = cons_b;
+    require_ok(!|rec_casts|::account(source, @tables, @resolved, destination, carrier, make_handle(1), base, @mutable typed));
+    resolved.domain_count = 1;
+    require_ok(!|rec_casts|::account(source, @tables, @resolved, destination, carrier, outer, base, @mutable typed));
+    resolved.domain_count = 2;
+    require_ok(|rec_casts|::account(source, @tables, @resolved, destination, carrier, outer, base, @mutable typed));
+    require_ok(typed.membership_domains[1] == dom_a_sym && typed.membership_domains[2] == dom_b_sym);
+    require_ok(typed.expr_types[1] == carrier && typed.expr_types[2] == carrier && typed.type_ref_types[0] == carrier);
 }
 
 public machine test_nested_unspecialized_const_generic_constructor_infers_string_length_twins()

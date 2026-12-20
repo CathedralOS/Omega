@@ -220,7 +220,9 @@ machine placeholder(
     }
 }
 
-machine domain(
+// Resolution inserts one row per declared domain. Return its one-based
+// handle so the cast run can use dense atoms even for large symbol IDs.
+machine domain_handle(
     source: @[u8],
     page: @|refs|::TypeReferenceTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -277,26 +279,19 @@ machine domain(
                 match {
                     !applies -> select(resolved, leaf, carrier, arity, typed, remaining - 1, found),
                     found != 0 || item.owner_name == 0 || !|types|::domain_arity_matches(typed, sym, arity) -> 0,
-                    _ -> select(resolved, leaf, carrier, arity, typed, remaining - 1, sym)
+                    _ -> select(resolved, leaf, carrier, arity, typed, remaining - 1, remaining as u32)
                 }
             }
         }
     }
 }
 
-machine zero_bool_slice(
-    buf: @mutable [bool],
-    idx: u64
-)
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
-        false -> {},
-        true -> {
-            buf[idx] = false;
-            zero_bool_slice(buf, idx + 1u64)
-        }
-    }
+// The chain has one site per destination constraint. Its two sets
+// cover the domain table, independent of unrelated symbols in scope.
+data RecordCastRun {
+    sites: [|accounting|::CastSite; |refs|::DOMAIN_CONSTRAINT_CAPACITY];
+    seen: [bool; |symbols|::MAX_DOMAINS];
+    result: [bool; |symbols|::MAX_DOMAINS];
 }
 
 public machine account(
@@ -309,29 +304,8 @@ public machine account(
     base: |spans|::PageHandle,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> bool {
-    // Legacy stack-buffer wrapper over `account_into`.
-    mutable sites: [|accounting|::CastSite; 512];
-    mutable seen: [bool; |symbols|::MAX_SYMBOLS];
-    mutable result: [bool; |symbols|::MAX_SYMBOLS];
-    account_into(source, tables, resolved, destination, carrier, outer, base, @mutable sites[..], @mutable seen[..], @mutable result[..], typed)
-}
-
-// Caller-owned scratch-slice variant of `account`, lifting the 512-site and
-// fixed `MAX_SYMBOLS` stack-array caps. Zeroes `seen` and `result` on entry and
-// fails closed when any scratch slice is undersized.
-public machine account_into(
-    source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    destination: |spans|::PageHandle,
-    carrier: u32,
-    outer: |spans|::PageHandle,
-    base: |spans|::PageHandle,
-    sites: @mutable [|accounting|::CastSite],
-    seen: @mutable [bool],
-    result: @mutable [bool],
-    typed: @mutable |types|::TypedSyntaxSideTable
-) -> bool {
+    mutable run: RecordCastRun = RecordCastRun { .. };
+    let domains: u64 = resolved.domain_count;
     let id: u64 = base.arena_index as u64;
     let owner: u32 = |types|::type_data_a(@typed.pool, carrier);
     let constraints: |spans|::PageHandleSpan = qualification(@tables.type_references, destination.arena_index as u64);
@@ -344,20 +318,24 @@ public machine account_into(
         id == 0u64 || id > typed.expr_types.length || id > resolved.expr_syms.length -> false,
         typed.expr_types[id - 1u64] != carrier || (resolved.expr_syms[id - 1u64] != owner && !|types|::is_variant(typed, resolved.expr_syms[id - 1u64])) ->
             false,
-        count == 0u64 || count > sites.length || first == 0u64 || first > tables.type_references.constraint_count -> false,
+        count == 0u64 || count > run.sites.length || first == 0u64 || first > tables.type_references.constraint_count -> false,
         count > tables.type_references.constraint_count - (first - 1u64) || tables.type_references.constraint_count > tables.type_references.constraints.length ->
             false,
-        !collect(source, tables, resolved, carrier, outer, base, typed, @mutable sites[..count], count) -> false,
+        domains == 0 || domains > resolved.domains.length || domains > run.seen.length || domains > run.result.length -> false,
+        !collect(source, tables, resolved, carrier, outer, base, typed, @mutable run.sites[..count], count) -> false,
         _ -> {
             // A direct record literal has no carried atoms.
             let carried: [bool; 0] = [];
-            zero_bool_slice(seen, 0u64);
-            zero_bool_slice(result, 0u64);
-            let plan: |accounting|::CastAccountResult = |accounting|::account_domain_cast_run(@carried[..], @sites[..count], seen, result);
+            let plan: |accounting|::CastAccountResult = |accounting|::account_domain_cast_run(
+                @carried[..],
+                @run.sites[..count],
+                @mutable run.seen[..domains],
+                @mutable run.result[..domains]
+            );
             transition {
                 plan.status != 0u8 || plan.result_count != count -> false,
-                !matches_destination(source, @tables.type_references, resolved, carrier, first - 1u64, count, typed, result) -> false,
-                _ -> publish(@tables.expressions, @sites[..count], carrier, typed, 0u64)
+                !matches_destination(source, @tables.type_references, resolved, carrier, first - 1u64, count, typed, @mutable run.result[..domains]) -> false,
+                _ -> publish(@tables.expressions, @run.sites[..count], @resolved.domains[..domains], carrier, typed, 0u64)
             }
         }
     }
@@ -380,18 +358,19 @@ machine collect(
     transition {
         current.generation != base.generation -> false,
         remaining == 0 -> current.arena_index == base.arena_index,
-        id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count -> false,
+        id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count || id > typed.expr_types.length || id > typed.membership_domains.length ->
+            false,
         _ -> {
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
             match node {
                 |exprs|::ExpressionNode::Cast { expression } -> {
                     let entry: |semantics|::CastEntry = expression.form.entry;
                     let target: u64 = expression.target_type.arena_index as u64;
-                    let sym: u32 = domain(source, @tables.type_references, resolved, expression.semantic_domain, carrier, typed);
+                    let handle: u32 = domain_handle(source, @tables.type_references, resolved, expression.semantic_domain, carrier, typed);
                     match {
                         !|semantics|::cast_form_has_entry(expression.form) || entry.first != (remaining == 1) || entry.after_carrier || entry.slice_element ->
                             false,
-                        sym == 0 -> false,
+                        handle == 0 || target > typed.type_ref_types.length -> false,
                         expression.target_type.generation != base.generation || !placeholder(@tables.type_references, target) -> false,
                         _ -> {
                             sites[remaining - 1] = |accounting|::CastSite {
@@ -399,7 +378,7 @@ machine collect(
                                 operand_id: expression.value.arena_index,
                                 is_first: entry.first,
                                 entry_kind: entry.kind,
-                                atom_id: sym - 1,
+                                atom_id: handle - 1,
                                 is_policy: false
                             };
                             collect(source, tables, resolved, carrier, expression.value, base, typed, sites, remaining - 1)
@@ -428,10 +407,10 @@ machine matches_destination(
         first >= page.constraints.length || remaining > page.constraints.length - first -> false,
         first + (remaining - 1) >= page.constraints.length -> false,
         _ -> {
-            let sym: u32 = domain(source, page, resolved, page.constraints[first + (remaining - 1)], carrier, typed);
-            match sym > 0 && (sym as u64) <= result.length && result[(sym - 1) as u64] {
+            let handle: u32 = domain_handle(source, page, resolved, page.constraints[first + (remaining - 1)], carrier, typed);
+            match handle > 0 && (handle as u64) <= result.length && result[(handle - 1) as u64] {
                 true -> {
-                    result[(sym - 1) as u64] = false;
+                    result[(handle - 1) as u64] = false;
                     matches_destination(source, page, resolved, carrier, first, remaining - 1, typed, result)
                 },
                 false -> false
@@ -443,6 +422,7 @@ machine matches_destination(
 machine publish(
     table: @|exprs|::ExpressionTable,
     sites: @[|accounting|::CastSite],
+    domains: @[|symbols|::MembershipDomain],
     carrier: u32,
     typed: @mutable |types|::TypedSyntaxSideTable,
     offset: u64
@@ -461,12 +441,12 @@ machine publish(
                     match node {
                         |exprs|::ExpressionNode::Cast { expression } -> {
                             let target: u64 = expression.target_type.arena_index as u64;
-                            match site.atom_id < 4294967295u32 && publish_target(typed, target, carrier) {
+                            match (site.atom_id as u64) < domains.length && land_target(typed, target, carrier) {
                                 false -> false,
                                 true -> {
-                                    typed.membership_domains[id - 1] = site.atom_id + 1;
+                                    typed.membership_domains[id - 1] = domains[site.atom_id as u64].symbol;
                                     typed.expr_types[id - 1] = carrier;
-                                    publish(table, sites, carrier, typed, offset + 1)
+                                    publish(table, sites, domains, carrier, typed, offset + 1)
                                 }
                             }
                         },
@@ -474,20 +454,6 @@ machine publish(
                     }
                 }
             }
-        }
-    }
-}
-
-machine publish_target(
-    typed: @mutable |types|::TypedSyntaxSideTable,
-    target: u64,
-    carrier: u32
-) -> bool {
-    transition target > 0 && target <= typed.type_ref_types.length {
-        false -> false,
-        true -> {
-            typed.type_ref_types[target -1] = carrier;
-            true
         }
     }
 }
