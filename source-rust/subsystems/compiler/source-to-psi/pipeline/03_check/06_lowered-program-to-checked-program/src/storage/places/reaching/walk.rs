@@ -759,10 +759,11 @@ impl<'a> Storage<'a> {
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
-        row: &Logged,
-        partial_write_depth: u8,
+        log_index: usize,
+        trace: &mut Reaching,
         concerns: Construct,
     ) -> Checked<bool> {
+        let row = &self.log[log_index];
         match &row.stored {
             Stored::Value(_)
             | Stored::ErasedScalar(_)
@@ -771,27 +772,35 @@ impl<'a> Storage<'a> {
             | Stored::IdentityTransfer(_)
             | Stored::Case(_) => Ok(true),
             Stored::Moved(source) => {
+                let key = (log_index, trace.partial_write_depth);
+                if let Some(&preserved) = trace.partial_writes.get(&key) {
+                    return Ok(preserved);
+                }
                 let before = (row.block, row.position - 1);
                 let missing = self.any_leaf(
                     source,
                     concerns,
                     references,
                     |references, whole| {
-                        if partial_write_depth >= 8 || !self.cleanup_writes.is_empty() {
+                        if trace.partial_write_depth >= 8 || !self.cleanup_writes.is_empty() {
                             return false;
                         }
                         let mut budget = self.initialization_budget();
                         budget.initialization = Initialization::WholeArray;
-                        budget.partial_write_depth = partial_write_depth + 1;
-                        self.reaching(
+                        budget.partial_write_depth = trace.partial_write_depth + 1;
+                        // Each subquery needs its own equations and selector history.
+                        // Only the source checks at fixed log positions are shared.
+                        budget.partial_writes = std::mem::take(&mut trace.partial_writes);
+                        let result = self.reaching(
                             references,
                             tables,
                             Asked::Contents(whole),
                             before,
                             &mut budget,
                             concerns,
-                        )
-                        .is_ok_and(|reached| reached != Reached::Unestablished)
+                        );
+                        trace.partial_writes = budget.partial_writes;
+                        result.is_ok_and(|reached| reached != Reached::Unestablished)
                     },
                     |references, leaf| {
                         let mut budget = self.initialization_budget();
@@ -805,6 +814,7 @@ impl<'a> Storage<'a> {
                         )? == Reached::Unestablished)
                     },
                 )?;
+                trace.partial_writes.insert(key, !missing);
                 Ok(!missing)
             }
             Stored::Vacated
@@ -960,11 +970,7 @@ impl<'a> Storage<'a> {
                                     budget.context_dependent = true;
                                 }
                                 self.partial_write_preserves_initialization(
-                                    references,
-                                    tables,
-                                    row,
-                                    budget.partial_write_depth,
-                                    concerns,
+                                    references, tables, index, budget, concerns,
                                 )?
                             }
                         || self.call_preserves_extent(references, asked, row, concerns)?

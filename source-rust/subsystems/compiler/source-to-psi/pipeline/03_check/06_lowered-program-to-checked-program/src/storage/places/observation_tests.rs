@@ -326,6 +326,25 @@ fn check_partial_array_storage(source: &str) {
     }
     assert!(whole(&storage, &mut references, tables, &array, point));
 
+    // Check the same write from the same scratch allocation on both sides
+    // of a vacancy. Recycling a walk must discard its completed proofs.
+    let mut trace = storage.initialization_budget();
+    assert!(
+        storage
+            .partial_write_preserves_initialization(
+                &mut references,
+                tables,
+                *second,
+                &mut trace,
+                Construct::Machine,
+            )
+            .unwrap()
+    );
+    trace.reset_dirty(
+        storage.graph.block_count(),
+        storage.boundaries.reaching_budget,
+    );
+
     // One cell is moved out. A write through another evaluated index
     // cannot re-establish all cells of the array unless it names that cell.
     let mut moved = storage.log[*first].destination.clone();
@@ -342,8 +361,8 @@ fn check_partial_array_storage(source: &str) {
             .partial_write_preserves_initialization(
                 &mut references,
                 tables,
-                &storage.log[*second],
-                0,
+                *second,
+                &mut trace,
                 Construct::Machine,
             )
             .unwrap()

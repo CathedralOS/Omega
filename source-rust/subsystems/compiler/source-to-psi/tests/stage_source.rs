@@ -402,6 +402,37 @@ fn indexed_record_store_allows_tail_reborrow_after_the_last_use() {
 }
 
 #[test]
+fn indexed_record_update_checks_all_tail_transfers() {
+    let package = PackageKeyIdentity::from_digest([0x59; 32]).unwrap();
+    // Every back edge transfers a copy of a row read through the same view.
+    // Following each combination of prior writes makes even this small graph
+    // prohibitively expensive to check.
+    let source = r#"
+        public data Row [copy] { visited: bool; mark: u32; }
+        public machine visit(rows: @mutable [Row], index: u64, fuel: u64)
+        terminates by fuel {
+            transition {
+                index >= rows.length || fuel == 0 -> {},
+                _ -> {
+                    mutable row: Row = rows[index];
+                    row.visited = true;
+                    transition {
+                        index == 0 -> { row.mark = 1; rows[index] = row; visit(rows, 1, fuel - 1) },
+                        index == 1 -> { row.mark = 2; rows[index] = row; visit(rows, 2, fuel - 1) },
+                        index == 2 -> { row.mark = 3; rows[index] = row; visit(rows, 3, fuel - 1) },
+                        _ -> { rows[index] = row; visit(rows, 0, fuel - 1) }
+                    }
+                }
+            }
+        }"#;
+    let (files, root) = captured(package, source);
+    let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+    let bytes = artifact.to_bytes();
+    let reopened = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    assert_eq!(reopened.to_bytes(), bytes);
+}
+
+#[test]
 fn indexed_record_store_cannot_keep_a_competing_mutable_view() {
     let package = PackageKeyIdentity::from_digest([0x55; 32]).unwrap();
     let source = r#"
