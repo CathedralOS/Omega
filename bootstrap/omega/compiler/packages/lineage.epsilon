@@ -7,15 +7,16 @@
 machine omega_add32(left: i32, right: i32) -> i32 {
     // Arithmetic halves sum within [-2^31, 2^31-2], leaving room
     // for the low-bit carry. Only the left shift wraps.
-    let high: i32 = (left >> 1) + (right >> 1) + (left & right & 1);
-    return (high << 1) | ((left ^ right) & 1);
+    let low: i32 = (left & 1) + (right & 1);
+    let high: i32 = (left >> 1) + (right >> 1) + (low >> 1);
+    return (high << 1) + (low & 1);
 }
 
 // Three operands leave two low bits for a carry of at most two.
 machine omega_add32_three(a: i32, b: i32, c: i32) -> i32 {
     let low: i32 = (a & 3) + (b & 3) + (c & 3);
     let high: i32 = (a >> 2) + (b >> 2) + (c >> 2) + (low >> 2);
-    return (high << 2) | (low & 3);
+    return (high << 2) + (low & 3);
 }
 
 machine omega_blake3_start_flag(blocks_compressed: i32) -> i32 {
@@ -74,17 +75,19 @@ machine OmegaBlake3::init(@mutable self) {
 machine OmegaBlake3::quarter_round(@mutable self, a: i32, b: i32, c: i32, d: i32, mx: i32, my: i32) {
     let a1: i32 = omega_add32_three(self.state[a], self.state[b], mx);
     let d0: i32 = self.state[d] ^ a1;
-    let d1: i32 = (d0 << 16) | ((d0 >> 16) & 65535);
+    // The shifted part has zeros in every position filled by the masked
+    // part. Their sum is exact even when the shifted word is negative.
+    let d1: i32 = (d0 << 16) + ((d0 >> 16) & 65535);
     let c1: i32 = omega_add32(self.state[c], d1);
     let b0: i32 = self.state[b] ^ c1;
-    let b1: i32 = (b0 << 20) | ((b0 >> 12) & 1048575);
+    let b1: i32 = (b0 << 20) + ((b0 >> 12) & 1048575);
     let a2: i32 = omega_add32_three(a1, b1, my);
     let d2: i32 = d1 ^ a2;
-    let d3: i32 = (d2 << 24) | ((d2 >> 8) & 16777215);
+    let d3: i32 = (d2 << 24) + ((d2 >> 8) & 16777215);
     let c2: i32 = omega_add32(c1, d3);
     let b2: i32 = b1 ^ c2;
     self.state[a] = a2;
-    self.state[b] = (b2 << 25) | ((b2 >> 7) & 33554431);
+    self.state[b] = (b2 << 25) + ((b2 >> 7) & 33554431);
     self.state[c] = c2;
     self.state[d] = d3;
     return;
