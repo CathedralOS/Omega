@@ -996,6 +996,7 @@ pub(super) fn bind<'host>(
                         )
                     })?;
                     instance.bind_import(*slot, adapter)?;
+                    installed.descriptors.push(*slot);
                     continue;
                 }
                 bind_reviewed!(
