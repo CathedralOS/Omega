@@ -1,0 +1,10 @@
+public data Pending [copy] { count: u64; items: [u64; 8]; ends: [u32; 8]; }
+public machine copy_two(items: @[u64], ends: @[u32]) requires ends.length < items.length {}
+public machine close_bad(pending: @mutable Pending, first: u64) {
+    let end: u64 = pending.count;
+    transition first <= end && end <= pending.items.length {
+        false -> {},
+        true -> copy_two(@pending.items[first..end], @pending.ends[first..end])
+    }
+}
+public machine main() -> u8 { 42u8 }
