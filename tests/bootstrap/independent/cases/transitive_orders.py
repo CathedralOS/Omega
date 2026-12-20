@@ -49320,6 +49320,361 @@ public machine main() -> u8 {
     return programs, refusals
 
 
+
+def deep_match_delta_deref_guard_and_disjoint_diff_conjunct_pr208_cases():
+    """PR208: 5-level nested MatchExpr addition delta, indirect scalar-ref guard order, and disjoint-field difference-bound conjunct preservation."""
+    programs = []
+    refusals = []
+
+    def add_pos(name, src):
+        pkt, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        programs.append((name, pkt, 42))
+
+    def add_neg(name, src, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        rel = src.index(needle)
+        refusals.append((name, pkt, (2, rows[0][1] + rel)))
+
+    # 1. Deep 5-level nested MatchExpr addition delta (conjunctive 32/16/8/4/2/1 ladder)
+    add_pos("pr208_deep_match_delta_add_ok", b"""\
+machine split_run_loop(cursor: u64, run_end: u64, max_width: u64, acc: u64) -> u64
+    requires cursor <= run_end
+    requires run_end <= 1000000u64
+    requires acc <= 1000000u64
+    terminates by run_end - cursor {
+    match cursor >= run_end {
+        true -> acc,
+        false -> {
+            let remaining: u64 = run_end - cursor;
+            let step: u64 = match max_width >= 32u64 && remaining >= 32u64 {
+                true -> 32u64,
+                false -> match max_width >= 16u64 && remaining >= 16u64 {
+                    true -> 16u64,
+                    false -> match remaining >= 8u64 {
+                        true -> 8u64,
+                        false -> match remaining >= 4u64 {
+                            true -> 4u64,
+                            false -> match remaining >= 2u64 {
+                                true -> 2u64,
+                                false -> 1u64
+                            }
+                        }
+                    }
+                }
+            };
+            match acc < 1000000u64 {
+                true -> split_run_loop(cursor + step, run_end, max_width, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let steps: u64 = split_run_loop(0u64, 63u64, 32u64, 36u64);
+    match steps == 42u64 { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr208_deep_match_delta_overshoot_bad", b"""\
+machine split_run_loop(cursor: u64, run_end: u64, max_width: u64, acc: u64) -> u64
+    requires cursor <= run_end
+    requires run_end <= 1000000u64
+    requires acc <= 1000000u64
+    terminates by run_end - cursor {
+    match cursor >= run_end {
+        true -> acc,
+        false -> {
+            let remaining: u64 = run_end - cursor;
+            let step: u64 = match max_width >= 32u64 && remaining >= 32u64 {
+                true -> 32u64,
+                false -> match max_width >= 16u64 && remaining >= 16u64 {
+                    true -> 16u64,
+                    false -> match remaining >= 8u64 {
+                        true -> 8u64,
+                        false -> match remaining >= 4u64 {
+                            true -> 8u64,
+                            false -> match remaining >= 2u64 {
+                                true -> 2u64,
+                                false -> 1u64
+                            }
+                        }
+                    }
+                }
+            };
+            match acc < 1000000u64 {
+                true -> split_run_loop(cursor + step, run_end, max_width, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let _steps: u64 = split_run_loop(0u64, 63u64, 32u64, 36u64);
+    42u8
+}
+""", b"split_run_loop(cursor + step, run_end, max_width, acc + 1u64)")
+    add_neg("pr208_deep_match_delta_missing_guard_bad", b"""\
+machine split_run_loop(cursor: u64, run_end: u64, max_width: u64, acc: u64) -> u64
+    requires cursor <= run_end
+    requires run_end <= 1000000u64
+    requires acc <= 1000000u64
+    terminates by run_end - cursor {
+    let remaining: u64 = run_end - cursor;
+    let step: u64 = match max_width >= 32u64 && remaining >= 32u64 {
+        true -> 32u64,
+        false -> match max_width >= 16u64 && remaining >= 16u64 {
+            true -> 16u64,
+            false -> match remaining >= 8u64 {
+                true -> 8u64,
+                false -> match remaining >= 4u64 {
+                    true -> 4u64,
+                    false -> match remaining >= 2u64 {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+                }
+            }
+        }
+    };
+    match acc < 1000000u64 {
+        true -> split_run_loop(cursor + step, run_end, max_width, acc + 1u64),
+        false -> acc
+    }
+}
+public machine main() -> u8 {
+    let _steps: u64 = split_run_loop(0u64, 63u64, 32u64, 36u64);
+    42u8
+}
+""", b"split_run_loop(cursor + step, run_end, max_width, acc + 1u64)")
+
+    # 2. Indirect scalar-ref (@mutable u64) guard ordered_cell_read across intervening slice call
+    add_pos("pr208_indirect_scalar_ref_guard_order_ok", b"""\
+machine touch_slice(items: @mutable [u64], len: u64)
+    requires len <= items.length {
+    match len > 0u64 {
+        true -> { items[0u64] = items[0u64]; },
+        false -> {}
+    };
+}
+machine read_at(items: @mutable [u64], len: u64, start: u64) -> u64
+    requires start <= items.length {
+    match (start < len) && (start < items.length) {
+        true -> items[start],
+        false -> 0u64
+    }
+}
+machine step_ref(items: @mutable [u64], len: @mutable u64) -> u64 {
+    match $len <= 1u64 {
+        true -> 0u64,
+        false -> match $len <= items.length {
+            true -> {
+                touch_slice(items, $len);
+                let v: u64 = read_at(items, $len, 1u64);
+                $len = 2u64;
+                v
+            },
+            false -> 0u64
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable items: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable len: u64 = 3u64;
+    let v: u64 = step_ref(@mutable items[..], @mutable len);
+    match (v == 42u64) && (len == 2u64) { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr208_indirect_scalar_ref_guard_mutated_bad", b"""\
+machine touch_slice(items: @mutable [u64], len: u64)
+    requires len <= items.length {
+    match len > 0u64 {
+        true -> { items[0u64] = items[0u64]; },
+        false -> {}
+    };
+}
+machine read_at(items: @mutable [u64], len: u64, start: u64) -> u64
+    requires start <= items.length {
+    match (start < len) && (start < items.length) {
+        true -> items[start],
+        false -> 0u64
+    }
+}
+machine step_ref(items: @mutable [u64], len: @mutable u64) -> u64 {
+    match $len <= 1u64 {
+        true -> 0u64,
+        false -> match $len <= items.length {
+            true -> {
+                touch_slice(items, $len);
+                $len = 0u64;
+                read_at(items, $len, 1u64)
+            },
+            false -> 0u64
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable items: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable len: u64 = 3u64;
+    let _v: u64 = step_ref(@mutable items[..], @mutable len);
+    42u8
+}
+""", b"read_at(items, $len, 1u64)")
+    add_neg("pr208_indirect_scalar_ref_guard_weak_bad", b"""\
+machine touch_slice(items: @mutable [u64], len: u64)
+    requires len <= items.length {
+    match len > 0u64 {
+        true -> { items[0u64] = items[0u64]; },
+        false -> {}
+    };
+}
+machine read_at(items: @mutable [u64], len: u64, start: u64) -> u64
+    requires start <= items.length {
+    match (start < len) && (start < items.length) {
+        true -> items[start],
+        false -> 0u64
+    }
+}
+machine step_ref(items: @mutable [u64], len: @mutable u64) -> u64 {
+    match $len == 0u64 {
+        true -> 0u64,
+        false -> match $len <= items.length {
+            true -> {
+                touch_slice(items, $len);
+                read_at(items, $len, 2u64)
+            },
+            false -> 0u64
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable items: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable len: u64 = 3u64;
+    let _v: u64 = step_ref(@mutable items[..], @mutable len);
+    42u8
+}
+""", b"read_at(items, $len, 2u64)")
+    add_neg("pr208_indirect_scalar_ref_guard_missing_len_bad", b"""\
+machine read_at(items: @mutable [u64], len: u64, start: u64) -> u64
+    requires start <= items.length {
+    match (start < len) && (start < items.length) {
+        true -> items[start],
+        false -> 0u64
+    }
+}
+machine step_ref(items: @mutable [u64], len: @mutable u64) -> u64 {
+    match $len <= 1u64 {
+        true -> 0u64,
+        false -> read_at(items, $len, 1u64)
+    }
+}
+public machine main() -> u8 {
+    mutable items: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable len: u64 = 3u64;
+    let _v: u64 = step_ref(@mutable items[..], @mutable len);
+    42u8
+}
+""", b"read_at(items, $len, 1u64)")
+
+    # 3. Disjoint-field difference-bound conjunct preservation across intervening writes
+    add_pos("pr208_disjoint_diff_conjunct_guard_ok", b"""\
+public data PairTables [copy] {
+    first_count: u64;
+    second_count: u64;
+}
+machine bump_both(tables: @mutable PairTables, delta: u64, skip: bool) -> u64 {
+    match skip {
+        true -> 0u64,
+        false -> {
+            let max_u64: u64 = 18446744073709551615u64;
+            match (delta <= max_u64 - tables.first_count) && (delta <= max_u64 - tables.second_count) {
+                true -> {
+                    tables.first_count = tables.first_count + delta;
+                    tables.second_count = tables.second_count + delta;
+                },
+                false -> {}
+            };
+            tables.second_count
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable tables: PairTables = PairTables { first_count: 10u64, second_count: 20u64 };
+    let v: u64 = bump_both(@mutable tables, 22u64, false);
+    match (v == 42u64) && (tables.first_count == 32u64) { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr208_disjoint_diff_same_field_clobbered_bad", b"""\
+public data PairTables [copy] {
+    first_count: u64;
+    second_count: u64;
+}
+machine bump_both(tables: @mutable PairTables, delta: u64) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match (delta <= max_u64 - tables.first_count) && (delta <= max_u64 - tables.second_count) {
+        true -> {
+            tables.second_count = tables.second_count + delta;
+            tables.second_count = tables.second_count + delta;
+        },
+        false -> {}
+    };
+    tables.second_count
+}
+public machine main() -> u8 {
+    mutable tables: PairTables = PairTables { first_count: 10u64, second_count: 20u64 };
+    let _v: u64 = bump_both(@mutable tables, 22u64);
+    42u8
+}
+""", b"+ delta;\n        },\n        false")
+    add_neg("pr208_disjoint_diff_missing_second_conjunct_bad", b"""\
+public data PairTables [copy] {
+    first_count: u64;
+    second_count: u64;
+}
+machine bump_both(tables: @mutable PairTables, delta: u64) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match delta <= max_u64 - tables.first_count {
+        true -> {
+            tables.first_count = tables.first_count + delta;
+            tables.second_count = tables.second_count + delta;
+        },
+        false -> {}
+    };
+    tables.second_count
+}
+public machine main() -> u8 {
+    mutable tables: PairTables = PairTables { first_count: 10u64, second_count: 20u64 };
+    let _v: u64 = bump_both(@mutable tables, 22u64);
+    42u8
+}
+""", b"+ delta;\n        },\n        false")
+    add_neg("pr208_disjoint_diff_call_clobbers_second_bad", b"""\
+public data PairTables [copy] {
+    first_count: u64;
+    second_count: u64;
+}
+machine clobber_second(tables: @mutable PairTables) {
+    tables.second_count = 18446744073709551615u64;
+}
+machine bump_both(tables: @mutable PairTables, delta: u64) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match (delta <= max_u64 - tables.first_count) && (delta <= max_u64 - tables.second_count) {
+        true -> {
+            clobber_second(tables);
+            tables.second_count = tables.second_count + delta;
+        },
+        false -> {}
+    };
+    tables.second_count
+}
+public machine main() -> u8 {
+    mutable tables: PairTables = PairTables { first_count: 10u64, second_count: 20u64 };
+    let _v: u64 = bump_both(@mutable tables, 22u64);
+    42u8
+}
+""", b"+ delta;\n        },\n        false")
+
+    return programs, refusals
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -49953,6 +50308,9 @@ if __name__ == "__main__":
     wc_pr207_pos, wc_pr207_neg = widened_const_multi_span_call_effects_and_guarded_min_slice_index_pr207_cases()
     programs.extend(wc_pr207_pos)
     refusals.extend(wc_pr207_neg)
+    b12_pr208_pos, b12_pr208_neg = deep_match_delta_deref_guard_and_disjoint_diff_conjunct_pr208_cases()
+    programs.extend(b12_pr208_pos)
+    refusals.extend(b12_pr208_neg)
     run_cases(__doc__, programs, refusals)
 
 
