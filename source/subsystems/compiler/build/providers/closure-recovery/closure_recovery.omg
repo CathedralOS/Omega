@@ -1,18 +1,5 @@
-// 1:1 Omega port of `build/providers/selections.rs` selected closure recovery,
-// external requirement application validation, checked specialization filtering,
-// and root installation service-reach resolution:
-// 1. `SelectedProviderPlanCandidate::validate`: partition ordinary vs toolchain
-//    plans, verify roster order & saved field equality without cloning.
-// 2. `with_external_requirement_applications`: distinct requirement IDs, exact
-//    selected plan digest, unique Import row binding, and non-shadowing rules.
-// 3. `without_checked_specializations` & `resolve_root_service_reach`: retain
-//    only non-adapter specializations and verify upper-bound agreement.
-
-public const RECOVERY_OK: u8 = 0u8;
-public const RECOVERY_ROSTER_CHANGED: u8 = 1u8;
-public const RECOVERY_IDENTITY_CUSTODY_LOST: u8 = 2u8;
-public const RECOVERY_SAVED_FIELD_MISMATCH: u8 = 3u8;
-
+// Selection evidence for external applications, specialization filtering
+// and installation reach. The provider admission phase checks the roster.
 public const EXTERNAL_APP_OK: u8 = 0u8;
 public const EXTERNAL_APP_DUPLICATE_REQUIREMENT: u8 = 1u8;
 public const EXTERNAL_APP_INVALID_IDENTITIES: u8 = 2u8;
@@ -40,39 +27,6 @@ public data ExternalApplicationCheck [copy] {
 public data SpecializationFilterRow [copy] {
     requirement_identity: u64;
     is_checked_adapter_binding: bool;
-}
-
-public data CandidateRecoveryComparison [copy] {
-    plans_preserved: bool;
-    toolchain_identities_preserved: bool;
-    all_recovered_identities_retained: bool;
-    report_fingerprint_matches: bool;
-    reach_resolutions_match: bool;
-    specializations_match: bool;
-    external_applications_match: bool;
-    identity_table_matches: bool;
-}
-
-// Mirrors `SelectedProviderPlanCandidate::validate` field-by-field custody check.
-public machine validate_recovered_candidate(
-    comparison: CandidateRecoveryComparison
-) -> u8 {
-    match !comparison.plans_preserved || !comparison.toolchain_identities_preserved {
-        true -> RECOVERY_ROSTER_CHANGED,
-        _ -> {
-            match !comparison.all_recovered_identities_retained {
-                true -> RECOVERY_IDENTITY_CUSTODY_LOST,
-                _ -> {
-                    let saved_fields_ok: bool = comparison.report_fingerprint_matches && comparison.reach_resolutions_match && comparison.specializations_match
-                        && comparison.external_applications_match && comparison.identity_table_matches;
-                    match saved_fields_ok {
-                        true -> RECOVERY_OK,
-                        _ -> RECOVERY_SAVED_FIELD_MISMATCH
-                    }
-                }
-            }
-        }
-    }
 }
 
 // Mirrors `selections.rs::with_external_requirement_applications` per-row rules.
@@ -112,8 +66,7 @@ machine requirement_seen_before_slice(
     index: u64
 ) -> bool
     requires limit <= rows.length && index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index < limit {
         true -> {
             match rows[index].requirement_identity == requirement_identity {
@@ -130,8 +83,7 @@ machine validate_external_apps_slice_loop(
     row_index: u64
 ) -> u8
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         true -> {
             let current_row: ExternalApplicationCheck = rows[row_index];
@@ -160,7 +112,7 @@ machine validate_external_apps_slice_loop(
 }
 
 // Validates an arbitrarily sized slice of external requirement applications with empty fast path.
-public machine validate_external_requirement_applications_slice(
+public machine validate_external_requirement_applications(
     rows: @[ExternalApplicationCheck]
 ) -> u8 {
     transition rows.length == 0u64 {
@@ -173,16 +125,6 @@ public machine validate_external_requirement_applications_slice(
     }
 }
 
-// Validates a sorted batch of external requirement applications with empty fast path.
-public machine validate_external_requirement_applications(
-    rows: [ExternalApplicationCheck; 8],
-    row_count: u64
-) -> u8
-    requires row_count <= 8u64
-{
-    validate_external_requirement_applications_slice(@rows[0u64..row_count])
-}
-
 // Mirrors `selections.rs::without_checked_specializations`: counts how many
 // specializations remain after dropping CheckedAdapter-backed rows so callers
 // know whether `refresh_report_fingerprint` is needed.
@@ -193,8 +135,7 @@ machine count_non_adapter_slice_loop(
 ) -> u64
     requires row_index <= rows.length && retained_count <= row_index
     ensures result <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         true -> {
             let next_retained: u64 = match rows[row_index].is_checked_adapter_binding {
@@ -209,11 +150,10 @@ machine count_non_adapter_slice_loop(
     }
 }
 
-public machine retained_specializations_without_checked_adapters_slice(
+public machine retained_specializations_without_checked_adapters(
     rows: @[SpecializationFilterRow]
 ) -> u64
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     transition rows.length == 0u64 {
         true -> {
             0u64
@@ -224,23 +164,12 @@ public machine retained_specializations_without_checked_adapters_slice(
     }
 }
 
-public machine retained_specializations_without_checked_adapters(
-    rows: [SpecializationFilterRow; 8],
-    row_count: u64
-) -> u64
-    requires row_count <= 8u64
-    ensures result <= row_count
-{
-    retained_specializations_without_checked_adapters_slice(@rows[0u64..row_count])
-}
-
 machine is_strictly_ascending_nonzero_slice_loop(
     values: @[u64],
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx == values.length {
         true -> true,
         false -> {
@@ -267,8 +196,7 @@ machine sorted_subset_slice_loop(
     upper_index: u64
 ) -> bool
     requires resolved_index <= resolved_services.length && upper_index <= upper_bound_services.length
-    terminates by upper_bound_services.length - upper_index
-{
+    terminates by upper_bound_services.length - upper_index {
     transition resolved_index == resolved_services.length {
         true -> {
             true
@@ -302,7 +230,7 @@ machine sorted_subset_slice_loop(
     }
 }
 
-public machine resolved_services_within_upper_bound_slice(
+public machine resolved_services_within_upper_bound(
     resolved_services: @[u64],
     upper_bound_services: @[u64]
 ) -> bool {
@@ -310,15 +238,4 @@ public machine resolved_services_within_upper_bound_slice(
         false -> false,
         true -> sorted_subset_slice_loop(resolved_services, upper_bound_services, 0u64, 0u64)
     }
-}
-
-public machine resolved_services_within_upper_bound(
-    resolved_services: [u64; 8],
-    resolved_count: u64,
-    upper_bound_services: [u64; 8],
-    upper_bound_count: u64
-) -> bool
-    requires resolved_count <= 8u64 && upper_bound_count <= 8u64
-{
-    resolved_services_within_upper_bound_slice(@resolved_services[0u64..resolved_count], @upper_bound_services[0u64..upper_bound_count])
 }

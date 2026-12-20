@@ -80,7 +80,7 @@ use {build_time_evaluation}/invocations.omg as cb_w_25;
 use {build_time_evaluation}/projection.omg as cb_w_26;
 use {compiler_build_inputs_build_observations}/completed_outputs.omg as cb_w_27;
 use {compiler_build_model}/model.omg as cb_w_28;
-use {compiler_build_providers}/providers.omg as cb_w_29;
+use {compiler_build_providers}/validation/acceptance.omg as cb_w_29;
 use {product_publication}/alpha.omg as cb_w_30;
 
 public const CB_OK: u64 = 0u64;
@@ -354,18 +354,12 @@ machine check_build_phase_b(
     let st48: |cb_48|::ShortText = |cb_48|::empty_short_text();
     let ok48: bool = st48.len == 0u64;
 
-    let cmp49_ok: |cb_49|::CandidateRecoveryComparison = |cb_49|::CandidateRecoveryComparison {
-        plans_preserved: true,
-        toolchain_identities_preserved: true,
-        all_recovered_identities_retained: true,
-        report_fingerprint_matches: true,
-        reach_resolutions_match: true,
-        specializations_match: true,
-        external_applications_match: true,
-        identity_table_matches: true
-    };
-    let cmp49_bad: |cb_49|::CandidateRecoveryComparison = zero_value::<|cb_49|::CandidateRecoveryComparison>();
-    let ok49: bool = |cb_49|::validate_recovered_candidate(cmp49_ok) == |cb_49|::RECOVERY_OK && |cb_49|::validate_recovered_candidate(cmp49_bad) == |cb_49|::RECOVERY_ROSTER_CHANGED;
+    let resolved49: [u64; 2] = [1u64, 9u64];
+    let upper49: [u64; 3] = [1u64, 4u64, 9u64];
+    let ok49: bool = |cb_49|::resolved_services_within_upper_bound(@resolved49[..], @upper49[..]) && !|cb_49|::resolved_services_within_upper_bound(
+        @resolved49[..],
+        @upper49[..2]
+    );
 
     let tbl50: [u64; 3] = [1u64, 4u64, 9u64];
     let ok50: bool = |cb_50|::contains_u64(@tbl50[..], 3u64, 4u64) && !|cb_50|::contains_u64(@tbl50[..], 3u64, 5u64);
@@ -611,12 +605,9 @@ public machine verify_all_compiler_build_submodules_wired(
     let cur_meas: |cb_39|::EvaluationMeasurementIdentity = |cb_w_28|::bm_measurement_current();
     let ok28: bool = cur_meas.work_schedule == |cb_39|::CURRENT_WORK_SCHEDULE_MARKER && cur_meas.storage_schedule == |cb_39|::CURRENT_STORAGE_SCHEDULE_MARKER;
 
-    // 30. compiler_build_providers/providers.omg
-    let ok29: bool = |cb_w_29|::settled_roster_contains_identity(@sorted_ids[..], 3u64, 20u64) && !|cb_w_29|::settled_roster_contains_identity(
-        @sorted_ids[..],
-        3u64,
-        99u64
-    );
+    // 30. compiler_build_providers/validation/acceptance.omg
+    let ok29: bool = |cb_w_29|::role_from_canonical_tag(|cb_w_29|::role_canonical_tag(|cb_w_29|::ROLE_CONSOLE_IO)) == |cb_w_29|::ROLE_CONSOLE_IO
+        && |cb_w_29|::role_from_canonical_tag(255u8) == |cb_w_29|::ROLE_INVALID;
 
     // 31. product_publication/alpha.omg
     let ok30: bool = |cb_w_30|::check_alpha_tape_staging(tape_len, 0u64, false) == 0u8;

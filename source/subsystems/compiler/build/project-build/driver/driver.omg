@@ -12,10 +12,7 @@
 // 1. Settings resolution & conflict detection:
 //    - `compiler_build_settings` (`normalized_settings`, `optimization_requests`, `settings_extract`)
 // 2. Provider registration, supply admission, settled roster & closure recovery:
-//    - `compiler_build_providers` (`acceptance`, `selections`)
-//    - `build_provider_schema_method_validation` (`schema_method_validation`)
-//    - `build_providers_settled_roster` (`settled_roster`)
-//    - `build_provider_closure_recovery` (`closure_recovery`)
+//    - `compiler_build_providers` (`providers`)
 // 3. Build-time evaluation admission, sponsor budgeting & capability/path guards:
 //    - `compiler_build_model` (`contracts`, `accounting`)
 //    - `compiler_build_inputs_anonymous_owner` (`canonical_fs`)
@@ -46,11 +43,9 @@ use {compiler_foundation}/optimization-selections/selections.omg as opt_selectio
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;
 use {compiler_build_settings}/settings_extract.omg;
+use {compiler_build_providers}/providers.omg;
 use {compiler_build_providers}/validation/acceptance.omg as provider_acceptance;
 use {compiler_build_providers}/validation/selections.omg as provider_selections;
-use {build_provider_schema_method_validation}/schema_method_validation.omg as schema_validation;
-use {build_providers_settled_roster}/settled_roster.omg;
-use {build_provider_closure_recovery}/closure_recovery.omg;
 use {build_time_evaluation}/demand.omg as build_demand;
 use {build_time_evaluation}/scalars.omg as build_scalars;
 use {build_time_evaluation}/scopes.omg as build_scopes;
@@ -105,14 +100,6 @@ public const DRIVER_ERR_X86_DEPLOYMENT_CLAIM: u8 = 6u8;
 public const DRIVER_ERR_ELF_INTERPRETER_INVALID: u8 = 7u8;
 
 // Phase 2: Provider registration, supply admission & roster refusals.
-public const DRIVER_ERR_PROVIDER_ACCEPTANCE: u8 = 10u8;
-public const DRIVER_ERR_PROVIDER_PERMISSIONS: u8 = 11u8;
-public const DRIVER_ERR_PROVIDER_PLAN_HEADER: u8 = 12u8;
-public const DRIVER_ERR_PROVIDER_PLAN_INVALID: u8 = 13u8;
-public const DRIVER_ERR_PROVIDER_DUPLICATE_OR_CONFLICT: u8 = 14u8;
-public const DRIVER_ERR_PROVIDER_ROSTER_REFUSED: u8 = 15u8;
-public const DRIVER_ERR_PROVIDER_CLOSURE_RECOVERY: u8 = 16u8;
-public const DRIVER_ERR_PROVIDER_REACH_BOUND: u8 = 17u8;
 
 // Phase 3: Build-time evaluation, sponsor budget & capability/path refusals.
 public const DRIVER_ERR_MEASUREMENT_UNSUPPORTED: u8 = 20u8;
@@ -458,368 +445,6 @@ public machine resolve_and_validate_settings(
 }
 
 // ---------------------------------------------------------------------------
-// Phase 2: Provider Registration, Supply Admission & Settled Roster
-// ---------------------------------------------------------------------------
-
-public data ProviderPhaseRequest [copy] {
-    binding_role: u8;
-    package_digest: [u8; 32];
-    schema_digest: [u8; 32];
-    selected_plan_digest: [u8; 32];
-    permitted_authority_mask: u32;
-    duplicate_permission_req: bool;
-    plan_header: |schema_validation|::PlanHeaderCheck;
-    plan_id: u64;
-    slot_id: u64;
-    origin_package_id: u64;
-    has_provider_type: bool;
-    schema_methods: [|provider_selections|::SchemaMethodSummary; 4];
-    schema_method_count: u64;
-    plan_rows: [|provider_selections|::PlanRowSummary; 4];
-    plan_row_count: u64;
-    selected_plans: [|provider_selections|::SelectedPlanSummary; 4];
-    selected_plan_count: u64;
-    roster_descriptors: [|settled_roster|::PlanDescriptor; 4];
-    roster_descriptor_count: u64;
-    recovered_settled_ids: [u64; 4];
-    recovered_settled_count: u64;
-    recovery_comparison: |closure_recovery|::CandidateRecoveryComparison;
-    resolved_service_ids: [u64; 8];
-    resolved_service_count: u64;
-    upper_bound_service_ids: [u64; 8];
-    upper_bound_service_count: u64;
-}
-
-public data ProviderPhaseResult [copy] {
-    status: u8;
-    detail_code: u8;
-    admitted_plan_count: u64;
-    settled_roster_count: u64;
-    canonical_role_tag: u8;
-}
-
-machine admit_roster_loop(
-    descriptors: @[|settled_roster|::PlanDescriptor],
-    descriptor_count: u64,
-    descriptor_index: u64,
-    identities: @mutable [u64],
-    boundary_slots: @mutable [u64],
-    plan_count: u64,
-    settled_identities: @mutable [u64],
-    settled_count: u64
-) -> |settled_roster|::InsertRosterResult
-    requires descriptor_count <= descriptors.length
-    requires descriptor_index <= descriptor_count
-    requires plan_count <= identities.length
-    requires plan_count <= boundary_slots.length
-    requires settled_count <= settled_identities.length
-    ensures result.new_plans <= identities.length
-    ensures result.new_settled <= settled_identities.length
-    terminates by descriptor_count - descriptor_index
-{
-    transition descriptor_index < descriptor_count {
-        false -> |settled_roster|::InsertRosterResult {
-                status: |settled_roster|::ROSTER_OK,
-                new_plans: plan_count,
-                new_settled: settled_count
-            },
-        true -> {
-            let insert_res: |settled_roster|::InsertRosterResult = |settled_roster|::admit_selected_plan(
-                identities,
-                boundary_slots,
-                plan_count,
-                settled_identities,
-                settled_count,
-                descriptors[descriptor_index]
-            );
-            transition insert_res.status != |settled_roster|::ROSTER_OK {
-                true -> |settled_roster|::InsertRosterResult {
-                        status: insert_res.status,
-                        new_plans: plan_count,
-                        new_settled: settled_count
-                    },
-                false -> {
-                    transition insert_res.new_plans <= identities.length && insert_res.new_plans <= boundary_slots.length && insert_res.new_settled <= settled_identities.length {
-                        false ->
-                            |settled_roster|::InsertRosterResult {
-                                status: |settled_roster|::ROSTER_ERR_CAPACITY,
-                                new_plans: plan_count,
-                                new_settled: settled_count
-                            },
-                        true ->
-                            admit_roster_loop(
-                                descriptors,
-                                descriptor_count,
-                                descriptor_index + 1u64,
-                                identities,
-                                boundary_slots,
-                                insert_res.new_plans,
-                                settled_identities,
-                                insert_res.new_settled
-                            )
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine admit_and_settle_providers_with_slices(
-    declaration_path: @[u8],
-    requirement_name: @[u8],
-    request: @ProviderPhaseRequest,
-    schema_methods: @[|provider_selections|::SchemaMethodSummary],
-    plan_rows: @[|provider_selections|::PlanRowSummary],
-    selected_plans: @[|provider_selections|::SelectedPlanSummary],
-    roster_descriptors: @[|settled_roster|::PlanDescriptor],
-    recovered_settled_ids: @[u64],
-    resolved_service_ids: @[u64],
-    upper_bound_service_ids: @[u64],
-    roster_identities_scratch: @mutable [u64],
-    roster_slots_scratch: @mutable [u64],
-    settled_ids_scratch: @mutable [u64]
-) -> ProviderPhaseResult {
-    let role_tag: u8 = |provider_acceptance|::role_canonical_tag(request.binding_role);
-    transition role_tag == |provider_acceptance|::ROLE_INVALID || |provider_acceptance|::digest32_is_zero(@request.package_digest[..]) || |provider_acceptance|::digest32_is_zero(@request.schema_digest[..]) {
-        true ->
-            ProviderPhaseResult {
-                status: DRIVER_ERR_PROVIDER_ACCEPTANCE,
-                detail_code: |provider_acceptance|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
-                admitted_plan_count: 0u64,
-                settled_roster_count: 0u64,
-                canonical_role_tag: role_tag
-            },
-        false -> {
-            mutable accepted_binding: |provider_acceptance|::AcceptedSemanticBinding;
-            let is_service_role: bool = request.binding_role == |provider_acceptance|::ROLE_FILESYSTEM_HOST || request.binding_role == |provider_acceptance|::ROLE_TIME_HOST;
-            let bind_status: u8 = match is_service_role {
-                true ->
-                    |provider_acceptance|::accepted_binding_new_service(
-                        request.binding_role,
-                        request.package_digest,
-                        declaration_path,
-                        request.schema_digest,
-                        @mutable accepted_binding
-                    ),
-                false ->
-                    |provider_acceptance|::accepted_binding_new(
-                        request.binding_role,
-                        request.package_digest,
-                        declaration_path,
-                        request.schema_digest,
-                        request.selected_plan_digest,
-                        @mutable accepted_binding
-                    )
-            };
-            transition bind_status != |provider_acceptance|::ACC_BIND_OK {
-                true ->
-                    ProviderPhaseResult {
-                        status: DRIVER_ERR_PROVIDER_ACCEPTANCE,
-                        detail_code: bind_status,
-                        admitted_plan_count: 0u64,
-                        settled_roster_count: 0u64,
-                        canonical_role_tag: role_tag
-                    },
-                false -> {
-                    mutable perm_identities: |provider_acceptance|::IdentityTable;
-                    perm_identities.byte_len = 0u64;
-                    perm_identities.count = 0u64;
-                    let req_id_primary: u32 = |provider_acceptance|::id_table_intern(@mutable perm_identities, requirement_name);
-                    let req_id_second: u32 = match request.duplicate_permission_req {
-                        true -> |provider_acceptance|::id_table_intern(@mutable perm_identities, requirement_name),
-                        false -> req_id_primary
-                    };
-                    let permissions: [|provider_acceptance|::ServiceTerminalAuthorityPermission; 2] = [
-                        |provider_acceptance|::ServiceTerminalAuthorityPermission {
-                            service_schema: request.schema_digest,
-                            requirement_identity: req_id_primary,
-                            permitted_mask: request.permitted_authority_mask
-                        },
-                        |provider_acceptance|::ServiceTerminalAuthorityPermission {
-                            service_schema: request.schema_digest,
-                            requirement_identity: req_id_second,
-                            permitted_mask: request.permitted_authority_mask
-                        }
-                    ];
-                    let perm_count: u64 = match request.duplicate_permission_req {
-                        true -> 2u64,
-                        false -> 1u64
-                    };
-                    let perm_status: u8 = |provider_acceptance|::accepted_binding_with_permissions(
-                        @mutable accepted_binding,
-                        @permissions[..],
-                        perm_count,
-                        @perm_identities
-                    );
-                    transition perm_status != |provider_acceptance|::ACC_BIND_OK {
-                        true ->
-                            ProviderPhaseResult {
-                                status: DRIVER_ERR_PROVIDER_PERMISSIONS,
-                                detail_code: perm_status,
-                                admitted_plan_count: 0u64,
-                                settled_roster_count: 0u64,
-                                canonical_role_tag: role_tag
-                            },
-                        false -> {
-                            let header_status: u8 = |schema_validation|::validate_plan_header(request.plan_header);
-                            transition header_status != |schema_validation|::PLAN_HEADER_OK {
-                                true ->
-                                    ProviderPhaseResult {
-                                        status: DRIVER_ERR_PROVIDER_PLAN_HEADER,
-                                        detail_code: header_status,
-                                        admitted_plan_count: 0u64,
-                                        settled_roster_count: 0u64,
-                                        canonical_role_tag: role_tag
-                                    },
-                                false -> {
-                                    let plan_rows_status: u8 = |provider_selections|::validate_provider_plan_rows(
-                                        request.plan_id,
-                                        request.slot_id,
-                                        request.origin_package_id,
-                                        request.has_provider_type,
-                                        schema_methods,
-                                        plan_rows
-                                    );
-                                    transition plan_rows_status != |provider_selections|::PLAN_OK {
-                                        true ->
-                                            ProviderPhaseResult {
-                                                status: DRIVER_ERR_PROVIDER_PLAN_INVALID,
-                                                detail_code: plan_rows_status,
-                                                admitted_plan_count: 0u64,
-                                                settled_roster_count: 0u64,
-                                                canonical_role_tag: role_tag
-                                            },
-                                        false -> {
-                                            let selected_status: u8 = |provider_selections|::validate_selected_provider_plans(selected_plans);
-                                            transition selected_status != |provider_selections|::SEL_OK {
-                                                true ->
-                                                    ProviderPhaseResult {
-                                                        status: DRIVER_ERR_PROVIDER_DUPLICATE_OR_CONFLICT,
-                                                        detail_code: selected_status,
-                                                        admitted_plan_count: 0u64,
-                                                        settled_roster_count: 0u64,
-                                                        canonical_role_tag: role_tag
-                                                    },
-                                                false -> {
-                                                    let roster_res: |settled_roster|::InsertRosterResult = admit_roster_loop(
-                                                        roster_descriptors,
-                                                        roster_descriptors.length,
-                                                        0u64,
-                                                        roster_identities_scratch,
-                                                        roster_slots_scratch,
-                                                        0u64,
-                                                        settled_ids_scratch,
-                                                        0u64
-                                                    );
-                                                    transition roster_res.status != |settled_roster|::ROSTER_OK {
-                                                        true ->
-                                                            ProviderPhaseResult {
-                                                                status: DRIVER_ERR_PROVIDER_ROSTER_REFUSED,
-                                                                detail_code: roster_res.status,
-                                                                admitted_plan_count: roster_res.new_plans,
-                                                                settled_roster_count: roster_res.new_settled,
-                                                                canonical_role_tag: role_tag
-                                                            },
-                                                        false -> {
-                                                            let roster_agrees: bool = |settled_roster|::settled_rosters_agree(
-                                                                recovered_settled_ids,
-                                                                recovered_settled_ids.length,
-                                                                $settled_ids_scratch,
-                                                                roster_res.new_settled
-                                                            );
-                                                            let recovery_status: u8 = |closure_recovery|::validate_recovered_candidate(request.recovery_comparison);
-                                                            transition !roster_agrees || recovery_status != |closure_recovery|::RECOVERY_OK {
-                                                                true ->
-                                                                    ProviderPhaseResult {
-                                                                        status: DRIVER_ERR_PROVIDER_CLOSURE_RECOVERY,
-                                                                        detail_code: recovery_status,
-                                                                        admitted_plan_count: roster_res.new_plans,
-                                                                        settled_roster_count: roster_res.new_settled,
-                                                                        canonical_role_tag: role_tag
-                                                                    },
-                                                                false -> {
-                                                                    let reach_ids_valid: bool = |schema_validation|::validate_service_reach_ids(resolved_service_ids);
-                                                                    let within_bound: bool = |closure_recovery|::resolved_services_within_upper_bound_slice(
-                                                                        resolved_service_ids,
-                                                                        upper_bound_service_ids
-                                                                    );
-                                                                    transition !reach_ids_valid || !within_bound {
-                                                                        true ->
-                                                                            ProviderPhaseResult {
-                                                                                status: DRIVER_ERR_PROVIDER_REACH_BOUND,
-                                                                                detail_code: |provider_selections|::SEL_ERR_REACH_EXCEEDS_BOUND,
-                                                                                admitted_plan_count: roster_res.new_plans,
-                                                                                settled_roster_count: roster_res.new_settled,
-                                                                                canonical_role_tag: role_tag
-                                                                            },
-                                                                        false ->
-                                                                            ProviderPhaseResult {
-                                                                                status: DRIVER_OK,
-                                                                                detail_code: 0u8,
-                                                                                admitted_plan_count: roster_res.new_plans,
-                                                                                settled_roster_count: roster_res.new_settled,
-                                                                                canonical_role_tag: role_tag
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine admit_and_settle_providers(
-    declaration_path: @[u8],
-    requirement_name: @[u8],
-    request: @ProviderPhaseRequest
-) -> ProviderPhaseResult {
-    let role_tag: u8 = |provider_acceptance|::role_canonical_tag(request.binding_role);
-    let counts_valid: bool = request.schema_method_count <= 4u64 && request.plan_row_count <= 4u64 && request.selected_plan_count <= 4u64 && request.roster_descriptor_count <= 4u64
-        && request.recovered_settled_count <= 4u64 && request.resolved_service_count <= 8u64 && request.upper_bound_service_count <= 8u64;
-    transition !counts_valid {
-        true ->
-            ProviderPhaseResult {
-                status: DRIVER_ERR_PROVIDER_PLAN_INVALID,
-                detail_code: |provider_selections|::PLAN_ERR_EMPTY_IDENTITY,
-                admitted_plan_count: 0u64,
-                settled_roster_count: 0u64,
-                canonical_role_tag: role_tag
-            },
-        false -> {
-            mutable roster_identities: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-            mutable roster_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-            mutable settled_ids: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-            admit_and_settle_providers_with_slices(
-                declaration_path,
-                requirement_name,
-                request,
-                @request.schema_methods[0u64..request.schema_method_count],
-                @request.plan_rows[0u64..request.plan_row_count],
-                @request.selected_plans[0u64..request.selected_plan_count],
-                @request.roster_descriptors[0u64..request.roster_descriptor_count],
-                @request.recovered_settled_ids[0u64..request.recovered_settled_count],
-                @request.resolved_service_ids[0u64..request.resolved_service_count],
-                @request.upper_bound_service_ids[0u64..request.upper_bound_service_count],
-                @mutable roster_identities[..],
-                @mutable roster_slots[..],
-                @mutable settled_ids[..]
-            )
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Phase 3: Build-Time Evaluation, Sponsor Budgeting & Capability Admission
 // ---------------------------------------------------------------------------
 
@@ -889,8 +514,7 @@ machine charge_fs_attempts_loop(
     invocation: @mutable |model_accounting|::EvaluationInvocationAccount,
     remaining_attempts: u64
 ) -> |model_accounting|::AccountingResult
-    terminates by remaining_attempts
-{
+    terminates by remaining_attempts {
     transition remaining_attempts == 0u64 {
         true -> |model_accounting|::AccountingResult {
                 error: |model_contracts|::ACC_OK,
@@ -1567,8 +1191,7 @@ machine select_engines(
         index: u64
     ) -> EngineSelection
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index < entries.length {
             false -> EngineSelection {
                     status: |host_test_groups|::ENGINE_CONFIG_OK,
@@ -2319,8 +1942,7 @@ machine check_registered_tests(
 ) -> |results|::Checked
     requires group <= test_groups.length
     requires count <= test_results.length
-    terminates by test_groups.length - group
-{
+    terminates by test_groups.length - group {
     transition {
         request.test_execution_mode != BUILD_ONLY && group_test_ends.length != test_groups.length -> |results|::Checked { status: |results|::INVALID_ROSTER, .. },
         request.test_execution_mode == BUILD_ONLY || group == test_groups.length ->
@@ -2393,7 +2015,7 @@ public data ProjectBuildPipelineReport [copy] {
     failed_phase: u8;
     detail_code: u8;
     settings: SettingsPhaseResult;
-    providers: ProviderPhaseResult;
+    providers: |providers|::ProviderPhaseResult;
     evaluation: EvaluationPhaseResult;
     project_build: ProjectBuildPhaseResult;
     tests: |results|::Checked;
@@ -2405,9 +2027,17 @@ public machine execute_project_build_pipeline(
     setting_field_name: @[u8],
     explicit_elf_interpreter_path: @[u8],
     settings_request: @SettingsPhaseRequest,
-    provider_declaration_path: @[u8],
-    provider_requirement_name: @[u8],
-    provider_request: @ProviderPhaseRequest,
+    provider_request: |providers|::ProviderPhaseRequest,
+    declaration_path: @[u8],
+    permissions: @[|provider_acceptance|::ServiceTerminalAuthorityPermission],
+    permission_bytes: @[u8],
+    permission_ids: @[|provider_acceptance|::TextSpan],
+    schema_methods: @[|provider_selections|::SchemaMethodSummary],
+    plan_rows: @[|provider_selections|::PlanRowSummary],
+    selected_plans: @[|provider_selections|::SelectedPlanSummary],
+    recovered_settled_ids: @[u64],
+    resolved_service_ids: @[u64],
+    upper_bound_service_ids: @[u64],
     session_root_path: @[u8],
     candidate_staging_path: @[u8],
     tool_relative_path: @[u8],
@@ -2455,7 +2085,19 @@ public machine execute_project_build_pipeline(
             out_report.detail_code = settings_res.detail_code;
         },
         false -> {
-            let provider_res: ProviderPhaseResult = admit_and_settle_providers(provider_declaration_path, provider_requirement_name, provider_request);
+            let provider_res: |providers|::ProviderPhaseResult = |providers|::admit_and_settle_providers(
+                provider_request,
+                declaration_path,
+                permissions,
+                permission_bytes,
+                permission_ids,
+                schema_methods,
+                plan_rows,
+                selected_plans,
+                recovered_settled_ids,
+                resolved_service_ids,
+                upper_bound_service_ids
+            );
             out_report.providers = provider_res;
             transition provider_res.status != DRIVER_OK {
                 true -> {
@@ -2572,7 +2214,6 @@ public machine check_test_result_group(
     requires index <= end
     requires count <= rows.length
     ensures result.count <= rows.length
-    terminates by end - index
-{
+    terminates by end - index {
     |results|::check_group(group, index, end, target, mode, psi, native, can_exit, host, unix, rows, bytes, observed_files, count)
 }

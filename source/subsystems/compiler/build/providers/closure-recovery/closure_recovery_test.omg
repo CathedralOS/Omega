@@ -8,8 +8,7 @@ public trait BuildProviderClosureRecoveryTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -18,51 +17,9 @@ machine assert_true(
     }
 }
 
-public machine test_recovered_candidate_custody_checks()
-    satisfies BuildProviderClosureRecoveryTests::run
-    crashes? Trap
-{
-    let clean_recovery: |closure_recovery|::CandidateRecoveryComparison = |closure_recovery|::CandidateRecoveryComparison {
-        plans_preserved: true,
-        toolchain_identities_preserved: true,
-        all_recovered_identities_retained: true,
-        report_fingerprint_matches: true,
-        reach_resolutions_match: true,
-        specializations_match: true,
-        external_applications_match: true,
-        identity_table_matches: true
-    };
-    assert_true(|closure_recovery|::validate_recovered_candidate(clean_recovery) == |closure_recovery|::RECOVERY_OK);
-
-    let reordered_plans: |closure_recovery|::CandidateRecoveryComparison = |closure_recovery|::CandidateRecoveryComparison {
-        plans_preserved: false,
-        toolchain_identities_preserved: true,
-        all_recovered_identities_retained: true,
-        report_fingerprint_matches: true,
-        reach_resolutions_match: true,
-        specializations_match: true,
-        external_applications_match: true,
-        identity_table_matches: true
-    };
-    assert_true(|closure_recovery|::validate_recovered_candidate(reordered_plans) == |closure_recovery|::RECOVERY_ROSTER_CHANGED);
-
-    let drifted_fingerprint: |closure_recovery|::CandidateRecoveryComparison = |closure_recovery|::CandidateRecoveryComparison {
-        plans_preserved: true,
-        toolchain_identities_preserved: true,
-        all_recovered_identities_retained: true,
-        report_fingerprint_matches: false,
-        reach_resolutions_match: true,
-        specializations_match: true,
-        external_applications_match: true,
-        identity_table_matches: true
-    };
-    assert_true(|closure_recovery|::validate_recovered_candidate(drifted_fingerprint) == |closure_recovery|::RECOVERY_SAVED_FIELD_MISMATCH);
-}
-
 public machine test_external_requirement_application_validation()
     satisfies BuildProviderClosureRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
         requirement_identity: 0u64,
         selected_requirement_identity: 0u64,
@@ -95,8 +52,8 @@ public machine test_external_requirement_application_validation()
         empty_row,
         empty_row
     ];
-    assert_true(|closure_recovery|::validate_external_requirement_applications(valid_batch, 0u64) == |closure_recovery|::EXTERNAL_APP_OK);
-    assert_true(|closure_recovery|::validate_external_requirement_applications(valid_batch, 1u64) == |closure_recovery|::EXTERNAL_APP_OK);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@valid_batch[..0u64]) == |closure_recovery|::EXTERNAL_APP_OK);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@valid_batch[..1u64]) == |closure_recovery|::EXTERNAL_APP_OK);
 
     let syscall_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
         requirement_identity: 10u64,
@@ -121,7 +78,7 @@ public machine test_external_requirement_application_validation()
         empty_row,
         empty_row
     ];
-    assert_true(|closure_recovery|::validate_external_requirement_applications(duplicate_batch, 2u64) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@duplicate_batch[..2u64]) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
 
     // Non-adjacent duplicate on unsorted input must also fail closed.
     let second_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
@@ -145,7 +102,7 @@ public machine test_external_requirement_application_validation()
         empty_row,
         empty_row
     ];
-    assert_true(|closure_recovery|::validate_external_requirement_applications(unsorted_distinct, 2u64) == |closure_recovery|::EXTERNAL_APP_OK);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@unsorted_distinct[..2u64]) == |closure_recovery|::EXTERNAL_APP_OK);
 
     let non_adjacent_dup: [|closure_recovery|::ExternalApplicationCheck; 8] = [
         valid_row,
@@ -157,13 +114,12 @@ public machine test_external_requirement_application_validation()
         empty_row,
         empty_row
     ];
-    assert_true(|closure_recovery|::validate_external_requirement_applications(non_adjacent_dup, 3u64) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@non_adjacent_dup[..3u64]) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
 }
 
 public machine test_checked_specialization_filter_and_sorted_reach_subset()
     satisfies BuildProviderClosureRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_spec: |closure_recovery|::SpecializationFilterRow = |closure_recovery|::SpecializationFilterRow {
         requirement_identity: 0u64,
         is_checked_adapter_binding: false
@@ -181,20 +137,19 @@ public machine test_checked_specialization_filter_and_sorted_reach_subset()
         empty_spec,
         empty_spec
     ];
-    assert_true(|closure_recovery|::retained_specializations_without_checked_adapters(specs, 0u64) == 0u64);
-    assert_true(|closure_recovery|::retained_specializations_without_checked_adapters(specs, 3u64) == 1u64);
+    assert_true(|closure_recovery|::retained_specializations_without_checked_adapters(@specs[..0u64]) == 0u64);
+    assert_true(|closure_recovery|::retained_specializations_without_checked_adapters(@specs[..3u64]) == 1u64);
 
     let upper_bounds: [u64; 8] = [2u64, 5u64, 9u64, 14u64, 0u64, 0u64, 0u64, 0u64];
     let valid_resolved: [u64; 8] = [2u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let exceeding_resolved: [u64; 8] = [2u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|closure_recovery|::resolved_services_within_upper_bound(valid_resolved, 2u64, upper_bounds, 4u64));
-    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(exceeding_resolved, 2u64, upper_bounds, 4u64));
+    assert_true(|closure_recovery|::resolved_services_within_upper_bound(@valid_resolved[..2u64], @upper_bounds[..4u64]));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@exceeding_resolved[..2u64], @upper_bounds[..4u64]));
 }
 
 public machine test_fail_closed_zero_digests_and_unsorted_reach_lists()
     satisfies BuildProviderClosureRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_fp: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
         requirement_identity: 10u64,
         selected_requirement_identity: 20u64,
@@ -226,10 +181,10 @@ public machine test_fail_closed_zero_digests_and_unsorted_reach_lists()
     let dup_list: [u64; 8] = [2u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let zero_id: [u64; 8] = [0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(valid_resolved, 2u64, unsorted_bounds, 4u64));
-    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(valid_resolved, 0u64, unsorted_bounds, 4u64));
-    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(dup_list, 2u64, dup_list, 2u64));
-    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(zero_id, 2u64, zero_id, 2u64));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@valid_resolved[..2u64], @unsorted_bounds[..4u64]));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@valid_resolved[..0u64], @unsorted_bounds[..4u64]));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@dup_list[..2u64], @dup_list[..2u64]));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@zero_id[..2u64], @zero_id[..2u64]));
 }
 
 machine fill_unbounded_external_apps(
@@ -237,8 +192,7 @@ machine fill_unbounded_external_apps(
     idx: u64
 )
     requires idx <= rows.length && rows.length <= 1024u64
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             rows[idx] = |closure_recovery|::ExternalApplicationCheck {
@@ -263,8 +217,7 @@ machine fill_unbounded_specs(
     idx: u64
 )
     requires idx <= rows.length && rows.length <= 1024u64
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             rows[idx] = |closure_recovery|::SpecializationFilterRow {
@@ -284,8 +237,7 @@ machine fill_u64_stride(
     idx: u64
 )
     requires idx <= dst.length && dst.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     transition idx < dst.length {
         true -> {
             dst[idx] = base + idx * step;
@@ -297,32 +249,31 @@ machine fill_u64_stride(
 
 public machine test_unbounded_closure_recovery_slices()
     satisfies BuildProviderClosureRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable apps24: [|closure_recovery|::ExternalApplicationCheck; 24];
     fill_unbounded_external_apps(@mutable apps24[..], 0u64);
-    assert_true(|closure_recovery|::validate_external_requirement_applications_slice(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_OK);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_OK);
 
     // Negative twin 1: duplicate requirement at index 23 (past fixed-8 cap).
     apps24[23u64].requirement_identity = apps24[0u64].requirement_identity;
-    assert_true(|closure_recovery|::validate_external_requirement_applications_slice(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
     apps24[23u64].requirement_identity = 123u64;
     // Negative twin 2: non-import binding at index 23.
     apps24[23u64].matched_binding_kind = |closure_recovery|::BINDING_KIND_SYSCALL;
-    assert_true(|closure_recovery|::validate_external_requirement_applications_slice(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_REQUIRES_UNIQUE_IMPORT);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_REQUIRES_UNIQUE_IMPORT);
 
     mutable specs24: [|closure_recovery|::SpecializationFilterRow; 24];
     fill_unbounded_specs(@mutable specs24[..], 0u64);
     // 8 of 24 have idx % 3 == 0 (checked adapters), so 16 non-adapter rows remain.
-    assert_true(|closure_recovery|::retained_specializations_without_checked_adapters_slice(@specs24[..]) == 16u64);
+    assert_true(|closure_recovery|::retained_specializations_without_checked_adapters(@specs24[..]) == 16u64);
 
     mutable upper24: [u64; 24];
     mutable resolved16: [u64; 16];
     fill_u64_stride(@mutable upper24[..], 10u64, 2u64, 0u64);
     fill_u64_stride(@mutable resolved16[..], 10u64, 2u64, 0u64);
-    assert_true(|closure_recovery|::resolved_services_within_upper_bound_slice(@resolved16[..], @upper24[..]));
+    assert_true(|closure_recovery|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
 
     // Negative twin 3: resolved service at index 15 not in upper_bound.
     resolved16[15u64] = 41u64;
-    assert_true(!|closure_recovery|::resolved_services_within_upper_bound_slice(@resolved16[..], @upper24[..]));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
 }

@@ -10,8 +10,6 @@ use {build_providers_settled_roster}/settled_roster.omg as ros;
 use validation/acceptance.omg as acc;
 use model/evaluated_bindings.omg as eb;
 use model/plans.omg as pl;
-use providers.omg as prov;
-use providers.omg as pe;
 use model/service_schemas.omg as ss;
 use validation/selections.omg as sel;
 use validation/review_index.omg as ri;
@@ -24,7 +22,6 @@ const PRODUCER_BUILD_OP: [u8; 16] = "pkg::build::bind";
 const TARGET_X64_NAME: [u8; 12] = "linux_x86_64";
 
 public data BuildProvidersTestBufs {
-    binding: |acc|::AcceptedSemanticBinding;
     identities: |acc|::IdentityTable;
     receipt_a: |eb|::EvaluatedBindingReceipt;
     receipt_b: |eb|::EvaluatedBindingReceipt;
@@ -140,13 +137,15 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
-    let pkg: [u8; 32] = fill32(7u8);
     let schema: [u8; 32] = fill32(3u8);
     let other_schema: [u8; 32] = fill32(4u8);
     let plan: [u8; 32] = fill32(5u8);
 
     // ConsoleIo accepts ProcessInput/ProcessOutput, refuses ProcessTermination.
-    require_true(|acc|::accepted_binding_new(|acc|::ROLE_CONSOLE_IO, pkg, @DECL_CONSOLE[..], schema, plan, @mutable bufs.binding) == |acc|::ACC_BIND_OK);
+    mutable scratch: [|acc|::ServiceTerminalAuthorityPermission; 2];
+    mutable rows: [|acc|::ServiceTerminalAuthorityPermission; 2];
+    mutable bytes: [u8; 1024];
+    mutable ids: [|acc|::TextSpan; 3];
     bufs.identities.byte_len = 0u64;
     bufs.identities.count = 0u64;
     let op_id: u32 = |acc|::id_table_intern(@mutable bufs.identities, @REQ_CONSOLE_OP[..]);
@@ -158,43 +157,36 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
         requirement_identity: op_id,
         permitted_mask: |acc|::AUTH_PROCESS_INPUT
     };
-    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 1u64, @bufs.identities) == |acc|::ACC_BIND_OK);
+    require_true(accept(@perms[..1], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
 
     perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_OUTPUT;
-    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 1u64, @bufs.identities) == |acc|::ACC_BIND_OK);
+    require_true(accept(@perms[..1], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
 
     perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_TERMINATION;
-    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 1u64, @bufs.identities) == |acc|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
+    require_true(accept(@perms[..1], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
 
     // Schema digest mismatch is refused.
     perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_INPUT;
     perms[0u64].service_schema = other_schema;
-    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 1u64, @bufs.identities) == |acc|::ACC_BIND_ERR_SCHEMA_MISMATCH);
+    require_true(accept(@perms[..1], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_SCHEMA_MISMATCH);
 
     // Duplicate requirement identity is refused; distinct requirements succeed and sort.
     perms[0u64].service_schema = schema;
     perms[1u64] = perms[0u64];
-    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 2u64, @bufs.identities) == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
+    require_true(accept(@perms[..2], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
 
     perms[0u64].requirement_identity = read_id;
     perms[1u64].requirement_identity = op_id;
-    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @perms[..], 2u64, @bufs.identities) == |acc|::ACC_BIND_OK);
-    require_true(bufs.binding.permission_count == 2u64);
-    // "Console::operation" sorts before "Console::read".
-    require_true(|acc|::id_table_cmp(
-        @bufs.binding.identities,
-        bufs.binding.permissions[0u64].requirement_identity,
-        bufs.binding.permissions[1u64].requirement_identity
-    ) < 0i8);
-    // Negative twin: OOB identity index or OOB span returns CMP_ERR_OOB (2i8), never 0i8 (equal).
-    require_true(|acc|::id_table_cmp(@bufs.binding.identities, 99u32, 0u32) == |acc|::CMP_ERR_OOB);
-    mutable bad_span_ids: |acc|::IdentityTable;
-    bad_span_ids.count = 2u64;
-    bad_span_ids.spans[0u64] = |acc|::TextSpan { start: 4090u32, len: 20u32 };
-    bad_span_ids.spans[1u64] = |acc|::TextSpan { start: 0u32, len: 1u32 };
-    require_true(|acc|::id_table_cmp(@bad_span_ids, 0u32, 1u32) == |acc|::CMP_ERR_OOB);
+    require_true(accept(@perms[..2], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
+    require_true(rows[0].requirement_identity == 1u32 && rows[1].requirement_identity == 2u32);
+    require_true(|acc|::id_slice_cmp(@bytes[..], @ids[..], 3, 1u32, 2u32) < 0i8);
+    require_true(|acc|::id_slice_cmp(@bytes[..], @ids[..], 3, 99u32, 0u32) == |acc|::CMP_ERR_OOB);
+    mutable bad_spans: [|acc|::TextSpan; 2];
+    bad_spans[0] = |acc|::TextSpan { start: 4090u32, len: 20u32 };
+    bad_spans[1] = |acc|::TextSpan { start: 0u32, len: 1u32 };
+    require_true(|acc|::id_slice_cmp(@bytes[..], @bad_spans[..], 2, 0u32, 1u32) == |acc|::CMP_ERR_OOB);
 
-    // Overlapping source spans summing past MAX_IDENT_BYTES fail atomically without wiping prior permissions.
+    // The two overlapping names need more than the available output storage.
     mutable ovf_ids: |acc|::IdentityTable;
     ovf_ids.bytes[0u64] = 97u8;
     ovf_ids.bytes[1u64] = 98u8;
@@ -215,12 +207,76 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
     };
     // Fill remaining 600 bytes with printable ASCII 'x' so validation accepts the spans.
     fill_ascii(@mutable ovf_ids.bytes[2..601], 0u64);
-    require_true(|acc|::accepted_binding_with_permissions(@mutable bufs.binding, @ovf_perms[..], 2u64, @ovf_ids) == |acc|::ACC_BIND_ERR_CAPACITY);
-    require_true(bufs.binding.permission_count == 2u64 && bufs.binding.identities.count == 2u64);
+    require_true(accept(@ovf_perms[..2], @ovf_ids, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_CAPACITY);
+    require_true(rows[0].requirement_identity == 1u32 && rows[1].requirement_identity == 2u32);
+    require_true(ids[0].len == 0 && ids[1].len == REQ_CONSOLE_OP.length && bytes[0] == REQ_CONSOLE_OP[0]);
 
-    // Host service role constructor accepts FilesystemHostService and refuses ConsoleIo.
-    require_true(|acc|::accepted_binding_new_service(|acc|::ROLE_CONSOLE_IO, pkg, @DECL_FS[..], schema, @mutable bufs.binding) == |acc|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH);
-    require_true(|acc|::accepted_binding_new_service(|acc|::ROLE_FILESYSTEM_HOST, pkg, @DECL_FS[..], schema, @mutable bufs.binding) == |acc|::ACC_BIND_OK);
+    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @DECL_CONSOLE[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_OK);
+    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @DECL_FS[..], false, fill32(0u8), @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH);
+    require_true(check_binding(|acc|::ROLE_FILESYSTEM_HOST, @DECL_FS[..], false, fill32(0u8), @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_OK);
+    let c1_control: [u8; 2] = [194u8, 159u8];
+    let malformed: [u8; 2] = [194u8, 32u8];
+    let non_ascii: [u8; 2] = [195u8, 159u8];
+    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @c1_control[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_INVALID_DECL_PATH);
+    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @malformed[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_INVALID_DECL_PATH);
+    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @non_ascii[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_OK);
+    mutable long_path: [u8; 96];
+    fill_ascii(@mutable long_path[..], 0);
+    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @long_path[..], true, plan, @rows[..0], @bytes[..0], @ids[..1]) == |acc|::ACC_BIND_OK);
+    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @long_path[..], true, plan, @rows[..0], @bytes[..0], @ids[..0]) == |acc|::ACC_BIND_ERR_INVALID_REQ_IDENTITY);
+    let original: |acc|::TextSpan = ids[2];
+    ids[2] = ids[1];
+    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @DECL_CONSOLE[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
+    ids[2] = original;
+    rows[1].requirement_identity = 1u32;
+    require_true(check_binding(|acc|::ROLE_CONSOLE_IO, @DECL_CONSOLE[..], true, plan, @rows[..], @bytes[..], @ids[..]) == |acc|::ACC_BIND_ERR_INVALID_REQ_IDENTITY);
+
+    machine check_binding(
+        role: u8,
+        path: @[u8],
+        selected: bool,
+        digest: [u8; 32],
+        permissions: @[|acc|::ServiceTerminalAuthorityPermission],
+        names: @[u8],
+        spans: @[|acc|::TextSpan]
+    ) -> u8 {
+        |acc|::validate_accepted_binding(
+            |acc|::AcceptedSemanticBinding {
+                role: role,
+                package_digest: fill32(7u8),
+                normalized_schema_digest: fill32(3u8),
+                has_selected_plan_digest: selected,
+                selected_provider_plan_digest: digest
+            },
+            path,
+            permissions,
+            names,
+            spans
+        )
+    }
+
+    machine accept(
+        permissions: @[|acc|::ServiceTerminalAuthorityPermission],
+        source: @|acc|::IdentityTable,
+        work: @mutable [|acc|::ServiceTerminalAuthorityPermission],
+        dst: @mutable [|acc|::ServiceTerminalAuthorityPermission],
+        names: @mutable [u8],
+        spans: @mutable [|acc|::TextSpan]
+    ) -> u8 {
+        let expected: [u8; 32] = fill32(3u8);
+        |acc|::accepted_binding_validate_and_reintern_permissions_into(
+            |acc|::ROLE_CONSOLE_IO,
+            @expected,
+            permissions,
+            @source.bytes[..],
+            @source.spans[..],
+            source.count,
+            work,
+            dst,
+            names,
+            spans
+        ).status
+    }
 
     machine fill_ascii(
         dst: @mutable [u8],
@@ -500,7 +556,9 @@ public machine test_provider_plan_schema_and_selection_validation(
     // Selected provider closure uniqueness & competing inherited receiver checks.
     let ok_plans: [|sel|::SelectedPlanSummary; 2] = [
         |sel|::SelectedPlanSummary {
-            report_fingerprint: 11u64,
+            plan_digest: test_digest(11u8),
+            schema_digest: fill32(42u8),
+            toolchain_settled: false,
             slot_id: 1u64,
             target_id: 1u64,
             provider_id: 10u64,
@@ -508,7 +566,9 @@ public machine test_provider_plan_schema_and_selection_validation(
             origin_pkg_id: 7u64
         },
         |sel|::SelectedPlanSummary {
-            report_fingerprint: 22u64,
+            plan_digest: test_digest(22u8),
+            schema_digest: fill32(42u8),
+            toolchain_settled: false,
             slot_id: 2u64,
             target_id: 1u64,
             provider_id: 20u64,
@@ -521,7 +581,9 @@ public machine test_provider_plan_schema_and_selection_validation(
     let competing_plans: [|sel|::SelectedPlanSummary; 2] = [
         ok_plans[0],
         |sel|::SelectedPlanSummary {
-            report_fingerprint: 22u64,
+            plan_digest: test_digest(22u8),
+            schema_digest: fill32(42u8),
+            toolchain_settled: false,
             slot_id: 2u64,
             target_id: 1u64,
             provider_id: 20u64,
@@ -534,7 +596,9 @@ public machine test_provider_plan_schema_and_selection_validation(
     let dup_slot_plans: [|sel|::SelectedPlanSummary; 2] = [
         ok_plans[0],
         |sel|::SelectedPlanSummary {
-            report_fingerprint: 22u64,
+            plan_digest: test_digest(22u8),
+            schema_digest: fill32(42u8),
+            toolchain_settled: false,
             slot_id: 1u64,
             target_id: 1u64,
             provider_id: 20u64,
@@ -552,7 +616,9 @@ public machine test_installation_reach_and_requirement_resolution(
     crashes? Trap {
     let plans: [|sel|::SelectedPlanSummary; 2] = [
         |sel|::SelectedPlanSummary {
-            report_fingerprint: 11u64,
+            plan_digest: test_digest(11u8),
+            schema_digest: fill32(42u8),
+            toolchain_settled: false,
             slot_id: 1u64,
             target_id: 1u64,
             provider_id: 10u64,
@@ -560,7 +626,9 @@ public machine test_installation_reach_and_requirement_resolution(
             origin_pkg_id: 7u64
         },
         |sel|::SelectedPlanSummary {
-            report_fingerprint: 22u64,
+            plan_digest: test_digest(22u8),
+            schema_digest: fill32(42u8),
+            toolchain_settled: false,
             slot_id: 2u64,
             target_id: 1u64,
             provider_id: 20u64,
@@ -932,7 +1000,9 @@ public machine test_sorted_subset_and_installation_reach_lookup(
 
     let plans: [|sel|::SelectedPlanSummary; 2] = [
         |sel|::SelectedPlanSummary {
-            report_fingerprint: 11u64,
+            plan_digest: test_digest(11u8),
+            schema_digest: fill32(42u8),
+            toolchain_settled: false,
             slot_id: 1u64,
             target_id: 1u64,
             provider_id: 1u64,
@@ -940,7 +1010,9 @@ public machine test_sorted_subset_and_installation_reach_lookup(
             origin_pkg_id: 1u64
         },
         |sel|::SelectedPlanSummary {
-            report_fingerprint: 22u64,
+            plan_digest: test_digest(22u8),
+            schema_digest: fill32(42u8),
+            toolchain_settled: false,
             slot_id: 2u64,
             target_id: 1u64,
             provider_id: 2u64,
@@ -1384,7 +1456,7 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     }
 }
 
-public machine test_wired_provider_subpackage_entrypoints(
+public machine test_provider_header_and_sorted_roster(
     _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
@@ -1399,372 +1471,26 @@ public machine test_wired_provider_subpackage_entrypoints(
         selection_name_empty: false,
         trait_name_empty: false
     };
-    require_true(|pe|::validate_provider_plan_header(hdr) == |smv|::PLAN_HEADER_OK);
+    require_true(|smv|::validate_plan_header(hdr) == |smv|::PLAN_HEADER_OK);
     hdr.numeric_realization_count = 1u64;
-    require_true(|pe|::validate_provider_plan_header(hdr) == |smv|::PLAN_HEADER_INCOMPLETE_NUMERIC_ROWS);
+    require_true(|smv|::validate_plan_header(hdr) == |smv|::PLAN_HEADER_INCOMPLETE_NUMERIC_ROWS);
     hdr.numeric_realization_count = 2u64;
     hdr.trait_name_empty = true;
-    require_true(|pe|::validate_provider_plan_header(hdr) == |smv|::PLAN_HEADER_EMPTY_BOUNDARY_SLOT);
+    require_true(|smv|::validate_plan_header(hdr) == |smv|::PLAN_HEADER_EMPTY_BOUNDARY_SLOT);
 
-    // 2. closure-recovery: candidate recovery custody check (positive + fail-closed).
-    mutable cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
-        plans_preserved: true,
-        toolchain_identities_preserved: true,
-        all_recovered_identities_retained: true,
-        report_fingerprint_matches: true,
-        reach_resolutions_match: true,
-        specializations_match: true,
-        external_applications_match: true,
-        identity_table_matches: true
-    };
-    require_true(|pe|::validate_provider_recovered_candidate(cmp) == |cr|::RECOVERY_OK);
-    cmp.all_recovered_identities_retained = false;
-    require_true(|pe|::validate_provider_recovered_candidate(cmp) == |cr|::RECOVERY_IDENTITY_CUSTODY_LOST);
-    cmp.all_recovered_identities_retained = true;
-    cmp.specializations_match = false;
-    require_true(|pe|::validate_provider_recovered_candidate(cmp) == |cr|::RECOVERY_SAVED_FIELD_MISMATCH);
-
-    // 3. settled-roster: strictly ascending identity search (positive + unsorted fail-closed).
     let sorted_ids: [u64; 3] = [10u64, 25u64, 90u64];
     let unsorted_ids: [u64; 3] = [25u64, 10u64, 90u64];
-    require_true(|pe|::settled_roster_contains_identity(@sorted_ids[..], 3u64, 25u64));
-    require_true(!|pe|::settled_roster_contains_identity(@sorted_ids[..], 3u64, 26u64));
-    require_true(!|pe|::settled_roster_contains_identity(@unsorted_ids[..], 3u64, 25u64));
+    require_true(|ros|::contains_u64(@sorted_ids[..], 3u64, 25u64));
+    require_true(!|ros|::contains_u64(@sorted_ids[..], 3u64, 26u64));
+    require_true(!|ros|::contains_u64(@unsorted_ids[..], 3u64, 25u64));
 }
 
-public machine test_wired_provider_plan_admission_and_closure_recovery(
+public machine test_provider_validation_and_schema_agreement(
     _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
-    mutable identities: [u64; 4];
-    mutable boundary_slots: [u64; 4];
-    mutable settled_identities: [u64; 4];
-
-    let ok_header: |smv|::PlanHeaderCheck = |smv|::PlanHeaderCheck {
-        numeric_realization_count: 0u64,
-        row_count: 1u64,
-        has_provider_declaration: true,
-        provider_declaration_empty: false,
-        receiver_roster_valid: true,
-        selection_name_empty: false,
-        trait_name_empty: false
-    };
-    let ok_reach: [u64; 2] = [10u64, 20u64];
-    let ok_binding_checks: [|smv|::ProviderRowBindingCheck; 1] = [|smv|::ProviderRowBindingCheck { declared_requirement_id: 100u64, selected_requirement_id: 100u64, syscall_number: 0i64, has_calling_signature: true, lifetime_partition_canonical: true, binding_kind: |smv|::BINDING_KIND_IMPORT, target_matches: true, function_field_requirement_matches: false, intrinsic_machine_non_empty: false, adapter_machine_valid: false, provider_type_non_empty: true, adapter_package_matches: false }];
-    let ok_slots: [|smv|::SchemaMethodSlot; 1] = [|smv|::SchemaMethodSlot { requirement_identity: 100u64, method_name_hash: 555u64, is_generic_template: false }];
-    let ok_selected_rows: [|smv|::SelectedRowBinding; 1] = [|smv|::SelectedRowBinding { declared_requirement_identity: 100u64, selected_requirement_identity: 100u64, method_name_hash: 555u64 }];
-    let ok_methods: [|sel|::SchemaMethodSummary; 1] = [|sel|::SchemaMethodSummary { requirement_id: 100u64, is_template: false, has_calling_commitment: true }];
-    let ok_plan_rows: [|sel|::PlanRowSummary; 1] = [|sel|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: |sel|::BINDING_IMPORT, has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
-    let plan_one: |ros|::PlanDescriptor = |ros|::PlanDescriptor {
-        identity: 9001u64,
-        boundary_slot: 40u64,
-        toolchain_settled: true
-    };
-
-    // 1. Positive admission inserts the validated plan into both selected and settled rosters.
-    let admitted: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
-        ok_header,
-        @ok_reach[..],
-        @ok_binding_checks[..],
-        @ok_slots[..],
-        @ok_selected_rows[..],
-        true,
-        7u64,
-        true,
-        @ok_methods[..],
-        @ok_plan_rows[..],
-        plan_one,
-        @mutable identities[..],
-        @mutable boundary_slots[..],
-        0u64,
-        @mutable settled_identities[..],
-        0u64
-    );
-    require_true(admitted.status == |prov|::PROVIDER_ADMIT_OK);
-    require_true(admitted.new_plans == 1u64 && admitted.new_settled == 1u64);
-    require_true(|ros|::contains_u64(@identities[..], 1u64, 9001u64));
-    require_true(|ros|::contains_u64(@settled_identities[..], 1u64, 9001u64));
-
-    // 2. Negative twins: header failure, non-ascending reach IDs, invalid binding,
-    // missing coverage, and duplicate boundary slot all fail closed without mutating roster.
-    let bad_header: |smv|::PlanHeaderCheck = |smv|::PlanHeaderCheck {
-        numeric_realization_count: 0u64,
-        row_count: 1u64,
-        has_provider_declaration: true,
-        provider_declaration_empty: true,
-        receiver_roster_valid: true,
-        selection_name_empty: false,
-        trait_name_empty: false
-    };
-    let hdr_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
-        bad_header,
-        @ok_reach[..],
-        @ok_binding_checks[..],
-        @ok_slots[..],
-        @ok_selected_rows[..],
-        true,
-        7u64,
-        true,
-        @ok_methods[..],
-        @ok_plan_rows[..],
-        |ros|::PlanDescriptor {
-            identity: 9002u64,
-            boundary_slot: 41u64,
-            toolchain_settled: false
-        },
-        @mutable identities[..],
-        @mutable boundary_slots[..],
-        1u64,
-        @mutable settled_identities[..],
-        1u64
-    );
-    require_true(hdr_fail.status == |prov|::PROVIDER_ADMIT_ERR_HEADER);
-    require_true(hdr_fail.detail_code == |smv|::PLAN_HEADER_EMPTY_SELECTING_DECL);
-    require_true(hdr_fail.new_plans == 1u64);
-
-    let bad_reach: [u64; 2] = [20u64, 10u64];
-    let reach_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
-        ok_header,
-        @bad_reach[..],
-        @ok_binding_checks[..],
-        @ok_slots[..],
-        @ok_selected_rows[..],
-        true,
-        7u64,
-        true,
-        @ok_methods[..],
-        @ok_plan_rows[..],
-        |ros|::PlanDescriptor {
-            identity: 9002u64,
-            boundary_slot: 41u64,
-            toolchain_settled: false
-        },
-        @mutable identities[..],
-        @mutable boundary_slots[..],
-        1u64,
-        @mutable settled_identities[..],
-        1u64
-    );
-    require_true(reach_fail.status == |prov|::PROVIDER_ADMIT_ERR_SERVICE_REACH);
-
-    let bad_binding_checks: [|smv|::ProviderRowBindingCheck; 1] = [|smv|::ProviderRowBindingCheck { declared_requirement_id: 100u64, selected_requirement_id: 100u64, syscall_number: 0i64, has_calling_signature: true, lifetime_partition_canonical: true, binding_kind: |smv|::BINDING_KIND_IMPORT, target_matches: false, function_field_requirement_matches: false, intrinsic_machine_non_empty: false, adapter_machine_valid: false, provider_type_non_empty: true, adapter_package_matches: false }];
-    let bind_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
-        ok_header,
-        @ok_reach[..],
-        @bad_binding_checks[..],
-        @ok_slots[..],
-        @ok_selected_rows[..],
-        true,
-        7u64,
-        true,
-        @ok_methods[..],
-        @ok_plan_rows[..],
-        |ros|::PlanDescriptor {
-            identity: 9002u64,
-            boundary_slot: 41u64,
-            toolchain_settled: false
-        },
-        @mutable identities[..],
-        @mutable boundary_slots[..],
-        1u64,
-        @mutable settled_identities[..],
-        1u64
-    );
-    require_true(bind_fail.status == |prov|::PROVIDER_ADMIT_ERR_ROW_BINDING);
-    require_true(bind_fail.detail_code == |smv|::ROW_ERR_IMPORT_TARGET_MISMATCH);
-
-    let empty_selected: [|smv|::SelectedRowBinding; 0] = [];
-    let cov_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
-        ok_header,
-        @ok_reach[..],
-        @ok_binding_checks[..],
-        @ok_slots[..],
-        @empty_selected[..],
-        true,
-        7u64,
-        true,
-        @ok_methods[..],
-        @ok_plan_rows[..],
-        |ros|::PlanDescriptor {
-            identity: 9002u64,
-            boundary_slot: 41u64,
-            toolchain_settled: false
-        },
-        @mutable identities[..],
-        @mutable boundary_slots[..],
-        1u64,
-        @mutable settled_identities[..],
-        1u64
-    );
-    require_true(cov_fail.status == |prov|::PROVIDER_ADMIT_ERR_ROW_COVERAGE);
-    require_true(cov_fail.detail_code == |smv|::COVERAGE_ERR_UNBOUND_METHOD);
-
-    let dup_slot_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
-        ok_header,
-        @ok_reach[..],
-        @ok_binding_checks[..],
-        @ok_slots[..],
-        @ok_selected_rows[..],
-        true,
-        7u64,
-        true,
-        @ok_methods[..],
-        @ok_plan_rows[..],
-        |ros|::PlanDescriptor {
-            identity: 9002u64,
-            boundary_slot: 40u64,
-            toolchain_settled: false
-        },
-        @mutable identities[..],
-        @mutable boundary_slots[..],
-        1u64,
-        @mutable settled_identities[..],
-        1u64
-    );
-    require_true(dup_slot_fail.status == |prov|::PROVIDER_ADMIT_ERR_ROSTER);
-    require_true(dup_slot_fail.detail_code == |ros|::ROSTER_ERR_DUPLICATE_BOUNDARY_SLOT);
-    require_true(dup_slot_fail.new_plans == 1u64);
-
-    // 3. End-to-end closure recovery verification (positive + negative twins).
-    let ok_cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
-        plans_preserved: true,
-        toolchain_identities_preserved: true,
-        all_recovered_identities_retained: true,
-        report_fingerprint_matches: true,
-        reach_resolutions_match: true,
-        specializations_match: true,
-        external_applications_match: true,
-        identity_table_matches: true
-    };
-    mutable ext_apps: [|cr|::ExternalApplicationCheck; 8];
-    ext_apps[0u64] = |cr|::ExternalApplicationCheck {
-        requirement_identity: 200u64,
-        selected_requirement_identity: 100u64,
-        provider_plan_fingerprint: 9001u64,
-        expected_plan_digest: 777u64,
-        actual_plan_digest: 777u64,
-        plan_is_selected: true,
-        matching_row_count: 1u64,
-        matched_binding_kind: |cr|::BINDING_KIND_IMPORT,
-        conflicts_with_specialization_or_plan_row: false
-    };
-    mutable resolved_svcs: [u64; 8];
-    resolved_svcs[0u64] = 10u64;
-    mutable upper_svcs: [u64; 8];
-    upper_svcs[0u64] = 10u64;
-    upper_svcs[1u64] = 20u64;
-    mutable specs: [|cr|::SpecializationFilterRow; 8];
-    specs[0u64] = |cr|::SpecializationFilterRow {
-        requirement_identity: 300u64,
-        is_checked_adapter_binding: false
-    };
-    specs[1u64] = |cr|::SpecializationFilterRow {
-        requirement_identity: 301u64,
-        is_checked_adapter_binding: true
-    };
-
-    let ok_closure: |prov|::ClosureRecoveryVerificationResult = |prov|::recover_and_verify_provider_closure(
-        ok_cmp,
-        @identities[..],
-        1u64,
-        @settled_identities[..],
-        1u64,
-        @settled_identities[..],
-        1u64,
-        ext_apps,
-        1u64,
-        resolved_svcs,
-        1u64,
-        upper_svcs,
-        2u64,
-        specs,
-        2u64
-    );
-    require_true(ok_closure.status == |prov|::CLOSURE_VERIFY_OK);
-    require_true(ok_closure.retained_non_adapter_specializations == 1u64);
-    require_true(ok_closure.needs_fingerprint_refresh);
-
-    // Negative twin: lost custody rejected.
-    let bad_cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
-        plans_preserved: true,
-        toolchain_identities_preserved: true,
-        all_recovered_identities_retained: false,
-        report_fingerprint_matches: true,
-        reach_resolutions_match: true,
-        specializations_match: true,
-        external_applications_match: true,
-        identity_table_matches: true
-    };
-    let custody_fail: |prov|::ClosureRecoveryVerificationResult = |prov|::recover_and_verify_provider_closure(
-        bad_cmp,
-        @identities[..],
-        1u64,
-        @settled_identities[..],
-        1u64,
-        @settled_identities[..],
-        1u64,
-        ext_apps,
-        1u64,
-        resolved_svcs,
-        1u64,
-        upper_svcs,
-        2u64,
-        specs,
-        2u64
-    );
-    require_true(custody_fail.status == |prov|::CLOSURE_VERIFY_ERR_CANDIDATE);
-    require_true(custody_fail.detail_code == |cr|::RECOVERY_IDENTITY_CUSTODY_LOST);
-
-    // Negative twin: settled identity absent from selected roster rejected.
-    let phantom_settled: [u64; 1] = [9999u64];
-    let member_fail: |prov|::ClosureRecoveryVerificationResult = |prov|::recover_and_verify_provider_closure(
-        ok_cmp,
-        @identities[..],
-        1u64,
-        @phantom_settled[..],
-        1u64,
-        @phantom_settled[..],
-        1u64,
-        ext_apps,
-        1u64,
-        resolved_svcs,
-        1u64,
-        upper_svcs,
-        2u64,
-        specs,
-        2u64
-    );
-    require_true(member_fail.status == |prov|::CLOSURE_VERIFY_ERR_SETTLED_MEMBERSHIP);
-
-    // Negative twin: resolved service outside declared upper bound rejected.
-    resolved_svcs[0u64] = 99u64;
-    let bound_fail: |prov|::ClosureRecoveryVerificationResult = |prov|::recover_and_verify_provider_closure(
-        ok_cmp,
-        @identities[..],
-        1u64,
-        @settled_identities[..],
-        1u64,
-        @settled_identities[..],
-        1u64,
-        ext_apps,
-        1u64,
-        resolved_svcs,
-        1u64,
-        upper_svcs,
-        2u64,
-        specs,
-        2u64
-    );
-    require_true(bound_fail.status == |prov|::CLOSURE_VERIFY_ERR_REACH_UPPER_BOUND);
-}
-
-public machine test_wired_all_direct_build_providers_modules(
-    _bufs: @mutable BuildProvidersTestBufs
-)
-    satisfies BuildProvidersTests::run
-    crashes? Trap {
-    require_true(|pe|::prov_role_canonical_tag(|acc|::ROLE_CONSOLE_IO) != |acc|::ROLE_INVALID);
+    require_true(|acc|::role_canonical_tag(|acc|::ROLE_CONSOLE_IO) != |acc|::ROLE_INVALID);
     let good_usage: |eb|::EvaluatedBindingUsage = |eb|::EvaluatedBindingUsage {
         usage_schema_version: 1u32,
         step_schedule_marker: 1u32,
@@ -1777,50 +1503,18 @@ public machine test_wired_all_direct_build_providers_modules(
         result_cells: 0u64,
         result_text_bytes: 0u64
     };
-    require_true(|pe|::prov_evaluated_binding_usage_validate(@good_usage) == |eb|::EVAL_BIND_OK);
-    let empty_u64: [u64; 0] = [];
-    mutable ext_apps: [|cr|::ExternalApplicationCheck; 8];
-    mutable svcs: [u64; 8];
-    mutable specs: [|cr|::SpecializationFilterRow; 8];
-    let bad_cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
-        plans_preserved: false,
-        toolchain_identities_preserved: true,
-        all_recovered_identities_retained: true,
-        report_fingerprint_matches: true,
-        reach_resolutions_match: true,
-        specializations_match: true,
-        external_applications_match: true,
-        identity_table_matches: true
-    };
-    let crec: |prov|::ClosureRecoveryVerificationResult = |pe|::prov_recover_and_verify_provider_closure(
-        bad_cmp,
-        @empty_u64[..],
-        0u64,
-        @empty_u64[..],
-        0u64,
-        @empty_u64[..],
-        0u64,
-        ext_apps,
-        0u64,
-        svcs,
-        0u64,
-        svcs,
-        0u64,
-        specs,
-        0u64
-    );
-    require_true(crec.status == |prov|::CLOSURE_VERIFY_ERR_CANDIDATE);
+    require_true(|eb|::evaluated_binding_usage_validate(@good_usage) == |eb|::EVAL_BIND_OK);
     let c1: |ri|::DomainCoordinate = |ri|::DomainCoordinate { arena_index: 1u32, generation: 0u32, semantic_id: 1u32 };
     let c2: |ri|::DomainCoordinate = |ri|::DomainCoordinate { arena_index: 2u32, generation: 0u32, semantic_id: 1u32 };
-    require_true(|pe|::prov_domain_coord_cmp(c1, c1) == 0i8);
-    require_true(|pe|::prov_domain_coord_cmp(c1, c2) < 0i8);
+    require_true(|ri|::domain_coord_cmp(c1, c1) == 0i8);
+    require_true(|ri|::domain_coord_cmp(c1, c2) < 0i8);
     let empty_meths: [|sel|::SchemaMethodSummary; 0] = [];
     let empty_rows: [|sel|::PlanRowSummary; 0] = [];
-    require_true(|pe|::prov_validate_provider_plan_rows(0u64, 1u64, 1u64, true, @empty_meths[..], @empty_rows[..]) == |sel|::PLAN_ERR_EMPTY_IDENTITY);
+    require_true(|sel|::validate_provider_plan_rows(0u64, 1u64, 1u64, true, @empty_meths[..], @empty_rows[..]) == |sel|::PLAN_ERR_EMPTY_IDENTITY);
     mutable d1: [u8; 32];
     d1[0u64] = 5u8;
     let cp: |ss|::ServiceCallingPlan = |ss|::ServiceCallingPlan { report_fingerprint: 7u64, commitment: d1, promise: d1 };
-    require_true(|pe|::prov_calling_plan_agrees(@cp, @cp, |ss|::AGREE_EXACT_APPLICATION));
+    require_true(|ss|::calling_plan_agrees(@cp, @cp, |ss|::AGREE_EXACT_APPLICATION));
 }
 
 machine fill_unbounded_calling_apps(
@@ -1911,19 +1605,19 @@ public machine test_unbounded_service_schemas_and_provider_plan_slices(
     mutable apps_rev: [|ss|::ServiceCallingApplication; 48];
     fill_unbounded_calling_apps(@mutable methods48[..], @mutable apps_fwd[..], @mutable apps_rev[..], 0u64);
 
-    require_true(|pe|::prov_schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_OK);
-    require_true(|pe|::prov_schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |ss|::AGREE_EXACT_APPLICATION));
+    require_true(|ss|::schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_OK);
+    require_true(|ss|::schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |ss|::AGREE_EXACT_APPLICATION));
 
     // Negative twins on index 47 (past fixed-32 cap): duplicate abi_key_hash, ABI mismatch, mismatched calling plan.
     let saved_app47: |ss|::ServiceCallingApplication = apps_fwd[47u64];
     apps_fwd[47u64].abi_key_hash = apps_fwd[0u64].abi_key_hash;
-    require_true(|pe|::prov_schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
+    require_true(|ss|::schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
     apps_fwd[47u64] = saved_app47;
     apps_fwd[47u64].abi_requirement = 999u32;
-    require_true(|pe|::prov_schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
+    require_true(|ss|::schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
     apps_fwd[47u64] = saved_app47;
     apps_rev[0u64].plan.report_fingerprint = 777777u64;
-    require_true(!|pe|::prov_schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |ss|::AGREE_EXACT_APPLICATION));
+    require_true(!|ss|::schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |ss|::AGREE_EXACT_APPLICATION));
 
     // 2. All 24 rows contribute to the digest in canonical order.
     let schema_digest: [u8; 32] = empty_schema("Sys", @mutable bufs.enc);
@@ -2014,7 +1708,7 @@ machine fill_unbounded_acceptance_inputs(
                 tens,
                 ones
             ];
-            let ins: |acc|::IdentitySliceInternResult = |pe|::prov_id_slice_intern(src_bytes, byte_len, src_spans, span_count, @name[..]);
+            let ins: |acc|::IdentitySliceInternResult = |acc|::id_slice_intern(src_bytes, byte_len, src_spans, span_count, @name[..]);
             transition ins.ok {
                 false -> ins,
                 true -> {
@@ -2047,15 +1741,15 @@ machine verify_sorted_reinterned_perms(
     terminates by out_perms.length - idx {
     transition idx < out_perms.length {
         true -> {
-            let id_ok: bool = (out_perms[idx].requirement_identity as u64) == idx && |pe|::prov_id_slice_text_valid(
+            let id_ok: bool = (out_perms[idx].requirement_identity as u64) == idx + 1 && |acc|::id_slice_text_valid(
                 out_bytes,
                 out_spans,
                 ident_count,
                 out_perms[idx].requirement_identity
-            ) && !|pe|::prov_id_slice_text_valid(out_bytes, out_spans, ident_count, 4294967295u32);
+            ) && !|acc|::id_slice_text_valid(out_bytes, out_spans, ident_count, 4294967295u32);
             let order_ok: bool = match idx > 0u64 {
                 true ->
-                    |pe|::prov_id_slice_cmp(out_bytes, out_spans, ident_count, out_perms[idx - 1u64].requirement_identity, out_perms[idx].requirement_identity) == -1i8,
+                    |acc|::id_slice_cmp(out_bytes, out_spans, ident_count, out_perms[idx - 1u64].requirement_identity, out_perms[idx].requirement_identity) == -1i8,
                 false -> true
             };
             match id_ok && order_ok {
@@ -2119,9 +1813,7 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
-    bufs.binding.permission_count = 0u64;
-
-    // 1. Provider acceptance permissions: 48 perms (> MAX_PERMISSIONS = 32) and 1152 ident bytes (> MAX_IDENT_BYTES = 1024).
+    // Canonical wire indices reserve one empty slot before the 48 permissions.
     mutable schema_digest: [u8; 32];
     schema_digest[0u64] = 91u8;
     schema_digest[31u64] = 19u8;
@@ -2142,8 +1834,8 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
     mutable scratch48: [|acc|::ServiceTerminalAuthorityPermission; 48];
     mutable out_perms48: [|acc|::ServiceTerminalAuthorityPermission; 48];
     mutable out_bytes: [u8; 1152];
-    mutable out_spans: [|acc|::TextSpan; 48];
-    let ok_res: |acc|::AcceptedPermissionsSliceResult = |pe|::prov_accepted_binding_validate_and_reintern_permissions_into(
+    mutable out_spans: [|acc|::TextSpan; 49];
+    let ok_res: |acc|::AcceptedPermissionsSliceResult = |acc|::accepted_binding_validate_and_reintern_permissions_into(
         |acc|::ROLE_CONSOLE_IO,
         @schema_digest,
         @perms48[..],
@@ -2156,11 +1848,11 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
         @mutable out_spans[..]
     );
     require_true(ok_res.status == |acc|::ACC_BIND_OK);
-    require_true(ok_res.permission_count == 48u64 && ok_res.ident_count == 48u64 && ok_res.ident_byte_len == 1152u64);
+    require_true(ok_res.permission_count == 48u64 && ok_res.ident_count == 49u64 && ok_res.ident_byte_len == 1152u64);
     require_true(verify_sorted_reinterned_perms(@out_perms48[..], @out_bytes[..], @out_spans[..], ok_res.ident_count, 0u64));
 
     // Negative twin 1: undersized out_bytes (1151 < 1152) fails closed with capacity error.
-    let short_bytes_res: |acc|::AcceptedPermissionsSliceResult = |pe|::prov_accepted_binding_validate_and_reintern_permissions_into(
+    let short_bytes_res: |acc|::AcceptedPermissionsSliceResult = |acc|::accepted_binding_validate_and_reintern_permissions_into(
         |acc|::ROLE_CONSOLE_IO,
         @schema_digest,
         @perms48[..],
@@ -2177,7 +1869,7 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
     // Negative twin 2: duplicate requirement identity at index 47 (past fixed-32 cap).
     let saved_req47: u32 = perms48[47u64].requirement_identity;
     perms48[47u64].requirement_identity = perms48[0u64].requirement_identity;
-    let dup_res: |acc|::AcceptedPermissionsSliceResult = |pe|::prov_accepted_binding_validate_and_reintern_permissions_into(
+    let dup_res: |acc|::AcceptedPermissionsSliceResult = |acc|::accepted_binding_validate_and_reintern_permissions_into(
         |acc|::ROLE_CONSOLE_IO,
         @schema_digest,
         @perms48[..],
@@ -2194,7 +1886,7 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
 
     // Negative twin 3: disallowed console authority mask at index 47.
     perms48[47u64].permitted_mask = |acc|::AUTH_FILESYSTEM;
-    let auth_res: |acc|::AcceptedPermissionsSliceResult = |pe|::prov_accepted_binding_validate_and_reintern_permissions_into(
+    let auth_res: |acc|::AcceptedPermissionsSliceResult = |acc|::accepted_binding_validate_and_reintern_permissions_into(
         |acc|::ROLE_CONSOLE_IO,
         @schema_digest,
         @perms48[..],
@@ -2209,78 +1901,20 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
     require_true(auth_res.status == |acc|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
 
     // 2. Closure recovery verification: 24 external apps, 24 upper-bound services, 16 resolved, 24 specs (> fixed-8 cap).
-    mutable selected24: [u64; 24];
-    mutable settled12: [u64; 12];
     mutable ext_apps24: [|cr|::ExternalApplicationCheck; 24];
     mutable upper24: [u64; 24];
     mutable resolved16: [u64; 16];
     mutable specs24: [|cr|::SpecializationFilterRow; 24];
-    fill_u64_stride_prov(@mutable selected24[..], 1000u64, 10u64, 0u64);
-    fill_u64_stride_prov(@mutable settled12[..], 1000u64, 20u64, 0u64);
     fill_u64_stride_prov(@mutable upper24[..], 10u64, 2u64, 0u64);
     fill_u64_stride_prov(@mutable resolved16[..], 10u64, 2u64, 0u64);
     fill_unbounded_closure_rows(@mutable ext_apps24[..], @mutable specs24[..], 0u64);
-    let clean_cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
-        plans_preserved: true,
-        toolchain_identities_preserved: true,
-        all_recovered_identities_retained: true,
-        report_fingerprint_matches: true,
-        reach_resolutions_match: true,
-        specializations_match: true,
-        external_applications_match: true,
-        identity_table_matches: true
-    };
-    let ok_closure: |prov|::ClosureRecoveryVerificationResult = |pe|::prov_recover_and_verify_provider_closure_slice(
-        clean_cmp,
-        @selected24[..],
-        24u64,
-        @settled12[..],
-        12u64,
-        @settled12[..],
-        12u64,
-        @ext_apps24[..],
-        @resolved16[..],
-        @upper24[..],
-        @specs24[..]
-    );
-    // 6 of 24 specs have idx % 4 == 0 (checked adapters), so 18 non-adapter rows remain and refresh is needed.
-    require_true(ok_closure.status == |prov|::CLOSURE_VERIFY_OK);
-    require_true(ok_closure.retained_non_adapter_specializations == 18u64 && ok_closure.needs_fingerprint_refresh);
-
-    // Negative twin 4: duplicate external application at index 23 fails closed.
-    ext_apps24[23u64].requirement_identity = ext_apps24[0u64].requirement_identity;
-    let bad_ext: |prov|::ClosureRecoveryVerificationResult = |pe|::prov_recover_and_verify_provider_closure_slice(
-        clean_cmp,
-        @selected24[..],
-        24u64,
-        @settled12[..],
-        12u64,
-        @settled12[..],
-        12u64,
-        @ext_apps24[..],
-        @resolved16[..],
-        @upper24[..],
-        @specs24[..]
-    );
-    require_true(bad_ext.status == |prov|::CLOSURE_VERIFY_ERR_EXTERNAL_APPS && bad_ext.detail_code == |cr|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
-    ext_apps24[23u64].requirement_identity = 123u64;
-
-    // Negative twin 5: resolved service at index 15 exceeding upper bound fails closed.
-    resolved16[15u64] = 999u64;
-    let bad_reach: |prov|::ClosureRecoveryVerificationResult = |pe|::prov_recover_and_verify_provider_closure_slice(
-        clean_cmp,
-        @selected24[..],
-        24u64,
-        @settled12[..],
-        12u64,
-        @settled12[..],
-        12u64,
-        @ext_apps24[..],
-        @resolved16[..],
-        @upper24[..],
-        @specs24[..]
-    );
-    require_true(bad_reach.status == |prov|::CLOSURE_VERIFY_ERR_REACH_UPPER_BOUND);
+    require_true(|cr|::validate_external_requirement_applications(@ext_apps24[..]) == |cr|::EXTERNAL_APP_OK);
+    require_true(|cr|::retained_specializations_without_checked_adapters(@specs24[..]) == 18u64);
+    require_true(|cr|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
+    ext_apps24[23].requirement_identity = ext_apps24[0].requirement_identity;
+    require_true(|cr|::validate_external_requirement_applications(@ext_apps24[..]) == |cr|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+    resolved16[15] = 999u64;
+    require_true(!|cr|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
 }
 
 machine intern_evaluated_receipts_loop(
@@ -2312,7 +1946,7 @@ machine intern_evaluated_receipts_loop(
             mutable name: [u8; 20] = "provider::bind_fn_00";
             name[18u64] = (48u64 + (idx / 10u64)) as u8;
             name[19u64] = (48u64 + (idx % 10u64)) as u8;
-            let step: |eb|::EvaluatedBindingSliceResult = |pe|::prov_evaluated_binding_receipt_new_into(
+            let step: |eb|::EvaluatedBindingSliceResult = |eb|::evaluated_binding_receipt_new_into(
                 true,
                 pkg_d,
                 @name[..],
@@ -2423,7 +2057,7 @@ public machine test_evaluated_binding_receipt_new_into_beyond_legacy_caps(
     require_true(|acc|::digest32_eq(@bufs.receipt_a.identity[..], @bufs.receipt_b.identity[..]));
 
     // 3. Negative twins: full span slice, full byte slice, and empty callable all fail closed without mutating counts.
-    let cap_spans: |eb|::EvaluatedBindingSliceResult = |pe|::prov_evaluated_binding_receipt_new_into(
+    let cap_spans: |eb|::EvaluatedBindingSliceResult = |eb|::evaluated_binding_receipt_new_into(
         true,
         pkg_d,
         @last_name[..],
@@ -2443,7 +2077,7 @@ public machine test_evaluated_binding_receipt_new_into_beyond_legacy_caps(
     );
     require_true(cap_spans.status == |eb|::EVAL_BIND_ERR_CAPACITY && cap_spans.ident_count == 70u64);
 
-    let cap_bytes: |eb|::EvaluatedBindingSliceResult = |pe|::prov_evaluated_binding_receipt_new_into(
+    let cap_bytes: |eb|::EvaluatedBindingSliceResult = |eb|::evaluated_binding_receipt_new_into(
         true,
         pkg_d,
         @last_name[..],
@@ -2464,7 +2098,7 @@ public machine test_evaluated_binding_receipt_new_into_beyond_legacy_caps(
     require_true(cap_bytes.status == |eb|::EVAL_BIND_ERR_CAPACITY && cap_bytes.ident_byte_len == 0u64);
 
     let empty_name: [u8; 0] = [];
-    let bad_name: |eb|::EvaluatedBindingSliceResult = |pe|::prov_evaluated_binding_receipt_new_into(
+    let bad_name: |eb|::EvaluatedBindingSliceResult = |eb|::evaluated_binding_receipt_new_into(
         true,
         pkg_d,
         @empty_name[..],
@@ -2553,7 +2187,6 @@ public machine test_resolve_root_service_reach_large_reverse_heapsort(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
-    let _unused_perm_count: u64 = bufs.binding.permission_count;
     mutable services: [|sel|::ServiceCatalogEntry; 64];
     mutable dep_upper_ids: [u64; 64];
     mutable res_pool: [u64; 128];
@@ -2700,23 +2333,23 @@ public machine test_service_schemas_indexed_and_binding_targets(
     mutable a_slots_prime: [u64; 127];
     poison_u64_bp(@mutable m_slots_prime[..], 555u64, 0u64);
     poison_u64_bp(@mutable a_slots_prime[..], 555u64, 0u64);
-    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_OK);
+    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_OK);
 
     mutable m_slots_exact: [u64; 96];
     mutable a_slots_exact: [u64; 96];
     poison_u64_bp(@mutable m_slots_exact[..], 999u64, 0u64);
     poison_u64_bp(@mutable a_slots_exact[..], 999u64, 0u64);
-    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_exact[..], @mutable a_slots_exact[..]) == |ss|::SCHEMA_OK);
+    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_exact[..], @mutable a_slots_exact[..]) == |ss|::SCHEMA_OK);
 
     // 1b. Fail-closed negative twins for schema_validate_calling_applications_indexed.
     // Undersized method_slots / abi_slots -> SCHEMA_ERR_CAPACITY.
-    require_true(|pe|::prov_schema_validate_calling_applications_indexed(
+    require_true(|ss|::schema_validate_calling_applications_indexed(
         @methods_96[..],
         @apps_96[..],
         @mutable m_slots_exact[0u64..40u64],
         @mutable a_slots_exact[..]
     ) == |ss|::SCHEMA_ERR_CAPACITY);
-    require_true(|pe|::prov_schema_validate_calling_applications_indexed(
+    require_true(|ss|::schema_validate_calling_applications_indexed(
         @methods_96[..],
         @apps_96[..],
         @mutable m_slots_exact[..],
@@ -2727,22 +2360,22 @@ public machine test_service_schemas_indexed_and_binding_targets(
     let saved_app: |ss|::ServiceCallingApplication = apps_96[95u64];
     apps_96[95u64].requirement = 9999u32;
     apps_96[95u64].abi_requirement = 9999u32;
-    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
+    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
     apps_96[95u64] = saved_app;
 
     // Duplicate abi_key_hash -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ.
     apps_96[95u64].abi_key_hash = apps_96[0u64].abi_key_hash;
-    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
+    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
     apps_96[95u64] = saved_app;
 
     // ABI requirement mismatch -> SCHEMA_ERR_ABI_IDENTITY_MISMATCH.
     apps_96[95u64].abi_requirement = 500u32;
-    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
+    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
     apps_96[95u64] = saved_app;
 
     // Empty plan evidence -> SCHEMA_ERR_EMPTY_PLAN_EVIDENCE.
     apps_96[95u64].plan.report_fingerprint = 0u64;
-    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
+    require_true(|ss|::schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
     apps_96[95u64] = saved_app;
 
     // 2. Indexed O(L + R) schema_calling_matches_indexed on 96 left vs 96 reversed right apps
@@ -2752,54 +2385,26 @@ public machine test_service_schemas_indexed_and_binding_targets(
     fill_calling_apps_96(@mutable left_96[..], 0u64, false, true, 700u32);
     fill_calling_apps_96(@mutable right_96[..], 0u64, true, true, 800u32);
     poison_u64_bp(@mutable a_slots_prime[..], 123u64, 0u64);
-    require_true(|pe|::prov_schema_calling_matches_indexed(
-        @left_96[..],
-        700u32,
-        @right_96[..],
-        800u32,
-        |ss|::AGREE_EXACT_APPLICATION,
-        @mutable a_slots_prime[..]
-    ));
+    require_true(|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_EXACT_APPLICATION, @mutable a_slots_prime[..]));
     poison_u64_bp(@mutable a_slots_exact[..], 321u64, 0u64);
-    require_true(|pe|::prov_schema_calling_matches_indexed(
-        @left_96[..],
-        700u32,
-        @right_96[..],
-        800u32,
-        |ss|::AGREE_EXACT_APPLICATION,
-        @mutable a_slots_exact[..]
-    ));
+    require_true(|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_EXACT_APPLICATION, @mutable a_slots_exact[..]));
 
     // Duplicate abi_key_hash with distinct plans: second entry in right agrees (multi-map probe parity).
     let saved_l1: |ss|::ServiceCallingApplication = left_96[1u64];
     let saved_r94: |ss|::ServiceCallingApplication = right_96[94u64];
     left_96[1u64].abi_key_hash = left_96[0u64].abi_key_hash;
     right_96[94u64].abi_key_hash = right_96[95u64].abi_key_hash;
-    require_true(|pe|::prov_schema_calling_matches_indexed(
-        @left_96[..],
-        700u32,
-        @right_96[..],
-        800u32,
-        |ss|::AGREE_EXACT_APPLICATION,
-        @mutable a_slots_prime[..]
-    ));
+    require_true(|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_EXACT_APPLICATION, @mutable a_slots_prime[..]));
     left_96[1u64] = saved_l1;
     right_96[94u64] = saved_r94;
 
     // Agreement mode differentiation (AGREE_PLAN_PROMISE vs AGREE_EXACT_APPLICATION).
     right_96[0u64].plan.report_fingerprint = right_96[0u64].plan.report_fingerprint ^ 1u64;
-    require_true(!|pe|::prov_schema_calling_matches_indexed(
-        @left_96[..],
-        700u32,
-        @right_96[..],
-        800u32,
-        |ss|::AGREE_EXACT_APPLICATION,
-        @mutable a_slots_prime[..]
-    ));
-    require_true(|pe|::prov_schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_PLAN_PROMISE, @mutable a_slots_prime[..]));
+    require_true(!|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_EXACT_APPLICATION, @mutable a_slots_prime[..]));
+    require_true(|ss|::schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_PLAN_PROMISE, @mutable a_slots_prime[..]));
 
     // Undersized right_slots fails closed with false.
-    require_true(!|pe|::prov_schema_calling_matches_indexed(
+    require_true(!|ss|::schema_calling_matches_indexed(
         @left_96[..],
         700u32,
         @right_96[..],
@@ -2845,4 +2450,12 @@ public machine test_selection_matches_schema_with_trait_key(
     require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, true, false, true, true));
     require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, true, true, false, true));
     require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, true, true, true, false));
+}
+
+machine test_digest(
+    key: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    digest[0] = key;
+    digest
 }

@@ -12,6 +12,9 @@
 // - `publication/`                — native/Wasm product publication and output directory custody
 // - `settings/`                   — normalized build settings and optimization requests
 
+use {compiler_build_providers}/providers.omg;
+use {compiler_build_providers}/validation/acceptance.omg as provider_acceptance;
+use {compiler_build_providers}/validation/selections.omg as provider_selections;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {source_admission}/custody.omg;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
@@ -238,9 +241,17 @@ public machine run_project_build_driver(
     setting_field_name: @[u8],
     explicit_elf_interpreter_path: @[u8],
     settings_request: @|project_build_driver|::SettingsPhaseRequest,
-    provider_declaration_path: @[u8],
-    provider_requirement_name: @[u8],
-    provider_request: @|project_build_driver|::ProviderPhaseRequest,
+    provider_request: |providers|::ProviderPhaseRequest,
+    declaration_path: @[u8],
+    permissions: @[|provider_acceptance|::ServiceTerminalAuthorityPermission],
+    permission_bytes: @[u8],
+    permission_ids: @[|provider_acceptance|::TextSpan],
+    schema_methods: @[|provider_selections|::SchemaMethodSummary],
+    plan_rows: @[|provider_selections|::PlanRowSummary],
+    selected_plans: @[|provider_selections|::SelectedPlanSummary],
+    recovered_settled_ids: @[u64],
+    resolved_service_ids: @[u64],
+    upper_bound_service_ids: @[u64],
     session_root_path: @[u8],
     candidate_staging_path: @[u8],
     tool_relative_path: @[u8],
@@ -276,7 +287,7 @@ public machine run_project_build_driver(
     transition plan.status != |manifest_planner|::PLAN_OK || !|prelude|::prelude_selected(@units, selection) {
         true -> {
             out_report.settings = |project_build_driver|::SettingsPhaseResult { .. };
-            out_report.providers = |project_build_driver|::ProviderPhaseResult { .. };
+            out_report.providers = |providers|::ProviderPhaseResult { .. };
             out_report.evaluation = |project_build_driver|::EvaluationPhaseResult { .. };
             out_report.project_build = |project_build_driver|::ProjectBuildPhaseResult { .. };
             out_report.tests = |results|::Checked { .. };
@@ -296,9 +307,17 @@ public machine run_project_build_driver(
                 setting_field_name,
                 explicit_elf_interpreter_path,
                 settings_request,
-                provider_declaration_path,
-                provider_requirement_name,
                 provider_request,
+                declaration_path,
+                permissions,
+                permission_bytes,
+                permission_ids,
+                schema_methods,
+                plan_rows,
+                selected_plans,
+                recovered_settled_ids,
+                resolved_service_ids,
+                upper_bound_service_ids,
                 session_root_path,
                 candidate_staging_path,
                 tool_relative_path,

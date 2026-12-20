@@ -3,10 +3,10 @@
 // Mirrors `source-rust/subsystems/compiler/build/providers/acceptance.rs`,
 // `acceptance/service_roles.rs`, and `acceptance/permissions.rs` 1:1.
 
-public const MAX_TEXT_LEN: u64 = 64u64;
+use {omega_source_text}/source_text.omg as text;
+
 public const MAX_IDENT_BYTES: u64 = 1024u64;
 public const MAX_IDENTS: u64 = 64u64;
-public const MAX_PERMISSIONS: u64 = 32u64;
 
 public const ROLE_INVALID: u8 = 0u8;
 public const ROLE_PROCESS_EXIT: u8 = 1u8;
@@ -48,17 +48,14 @@ public data ServiceTerminalAuthorityPermission [copy] {
     permitted_mask: u32;
 }
 
+// The wire table includes the absent identity at slot zero. The remaining
+// slots are in canonical permission order and borrow the retained text.
 public data AcceptedSemanticBinding [copy] {
     role: u8;
     package_digest: [u8; 32];
-    declaration_path: [u8; 64];
-    declaration_path_len: u64;
     normalized_schema_digest: [u8; 32];
     has_selected_plan_digest: bool;
     selected_provider_plan_digest: [u8; 32];
-    permissions: [ServiceTerminalAuthorityPermission; 32];
-    permission_count: u64;
-    identities: IdentityTable;
 }
 
 public machine role_canonical_tag(
@@ -89,8 +86,7 @@ public machine digest32_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    requires a.length == 32u64 && b.length == 32u64
-{
+    requires a.length == 32u64 && b.length == 32u64 {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
@@ -99,8 +95,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -115,8 +110,7 @@ public machine digest32_eq(
 public machine digest32_is_zero(
     a: @[u8]
 ) -> bool
-    requires a.length == 32u64
-{
+    requires a.length == 32u64 {
     loop_z(a, 0u64)
 
     machine loop_z(
@@ -124,8 +118,7 @@ public machine digest32_is_zero(
         i: u64
     ) -> bool
         requires a.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == 0u8 {
@@ -137,30 +130,30 @@ public machine digest32_is_zero(
     }
 }
 
-machine has_control_byte(
+machine invalid_text(
     bytes: @[u8],
     start: u64,
     len: u64
 ) -> bool
-    requires start <= bytes.length && len <= bytes.length - start
-{
-    scan(bytes, start, len, 0u64)
+    requires start <= bytes.length && len <= bytes.length - start {
+    !|text|::is_valid_utf8_range(bytes, start, start + len) || scan(bytes, start, len, 0u64, false)
 
     machine scan(
         bytes: @[u8],
         start: u64,
         len: u64,
-        i: u64
+        i: u64,
+        after_c2: bool
     ) -> bool
         requires start <= bytes.length && len <= bytes.length - start && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let b: u8 = bytes[start + i];
-                match b < 32u8 || b == 127u8 {
+                // Unicode C0, DEL and C1 controls in valid UTF-8.
+                match b < 32u8 || b == 127u8 || (after_c2 && b <= 159u8) {
                     true -> true,
-                    _ -> scan(bytes, start, len, i + 1u64)
+                    _ -> scan(bytes, start, len, i + 1u64, b == 194u8)
                 }
             },
             _ -> false
@@ -190,8 +183,7 @@ machine copy_slice_bytes(
     i: u64
 )
     requires dst.length == src.length && i <= dst.length
-    terminates by dst.length - i
-{
+    terminates by dst.length - i {
     transition i < dst.length {
         true -> {
             dst[i] = src[i];
@@ -208,8 +200,7 @@ public machine id_slice_intern(
     count: u64,
     text: @[u8]
 ) -> IdentitySliceInternResult
-    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length)
-{
+    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length) {
     let len: u64 = text.length;
     transition count < dst_spans.length && count < MAX_U32_U64 && byte_len <= dst_bytes.length && len <= dst_bytes.length - byte_len && byte_len <= MAX_U32_U64
             && len <= MAX_U32_U64 {
@@ -258,8 +249,7 @@ machine id_slice_intern_from(
     src_count: u64,
     src_id: u32
 ) -> IdentitySliceInternResult
-    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length)
-{
+    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length) {
     let sidx: u64 = src_id as u64;
     transition sidx < src_count && sidx < src_spans.length {
         false -> IdentitySliceInternResult {
@@ -302,7 +292,7 @@ public machine id_slice_text_valid(
             let s: u64 = sp.start as u64;
             let l: u64 = sp.len as u64;
             transition l > 0u64 && s <= bytes.length && l <= bytes.length - s {
-                true -> !has_control_byte(bytes, s, l),
+                true -> !invalid_text(bytes, s, l),
                 false -> false
             }
         }
@@ -317,8 +307,7 @@ machine cmp_slice_bytes(
     i: u64
 ) -> i8
     requires i <= a.length && i <= b.length
-    terminates by a.length - i
-{
+    terminates by a.length - i {
     transition i < a.length && i < b.length {
         true -> {
             let ca: u8 = a[i];
@@ -370,77 +359,78 @@ public machine id_slice_cmp(
     }
 }
 
-public machine id_table_cmp(
-    table: @IdentityTable,
-    a_id: u32,
-    b_id: u32
-) -> i8 {
-    id_slice_cmp(@table.bytes[..], @table.spans[..], table.count, a_id, b_id)
-}
-
-machine copy_decl_path(
-    dst: @mutable [u8],
-    src: @[u8]
-) -> u64
-    requires dst.length == MAX_TEXT_LEN && src.length <= MAX_TEXT_LEN
-{
-    copy_slice_bytes(@mutable dst[0u64..src.length], src, 0u64);
-    src.length
-}
-
-public machine accepted_binding_new(
+machine validate_single_pass_slice(
     role: u8,
-    package_digest: [u8; 32],
-    declaration_path: @[u8],
-    normalized_schema_digest: [u8; 32],
-    selected_provider_plan_digest: [u8; 32],
-    out: @mutable AcceptedSemanticBinding
-) -> u8 {
-    match role == ROLE_CONSOLE_IO || role == ROLE_PROCESS_EXIT {
-        false -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
-        _ ->
-            match declaration_path.length == 0u64 || declaration_path.length > MAX_TEXT_LEN || has_control_byte(declaration_path, 0u64, declaration_path.length) {
-                true -> ACC_BIND_ERR_INVALID_DECL_PATH,
-                _ -> {
-                    out.role = role;
-                    out.package_digest = package_digest;
-                    out.declaration_path_len = copy_decl_path(@mutable out.declaration_path[..], declaration_path);
-                    out.normalized_schema_digest = normalized_schema_digest;
-                    out.has_selected_plan_digest = true;
-                    out.selected_provider_plan_digest = selected_provider_plan_digest;
-                    out.permission_count = 0u64;
-                    out.identities.byte_len = 0u64;
-                    out.identities.count = 0u64;
-                    ACC_BIND_OK
-                }
+    schema_digest: @[u8; 32],
+    permissions: @[ServiceTerminalAuthorityPermission],
+    src_bytes: @[u8],
+    src_spans: @[TextSpan],
+    src_ident_count: u64,
+    i: u64
+) -> u8
+    requires i <= permissions.length
+    terminates by permissions.length - i {
+    transition i < permissions.length {
+        true -> {
+            let p: ServiceTerminalAuthorityPermission = permissions[i];
+            let console_bad: bool = role == ROLE_CONSOLE_IO && (p.permitted_mask & ~AUTH_CONSOLE_ALLOWED_MASK) != 0u32;
+            match console_bad {
+                true -> ACC_BIND_ERR_CONSOLE_AUTHORITY,
+                _ ->
+                    match !digest32_eq(@p.service_schema[..], @schema_digest[..]) {
+                        true -> ACC_BIND_ERR_SCHEMA_MISMATCH,
+                        _ ->
+                            match !id_slice_text_valid(src_bytes, src_spans, src_ident_count, p.requirement_identity) {
+                                true -> ACC_BIND_ERR_INVALID_REQ_IDENTITY,
+                                _ -> validate_single_pass_slice(role, schema_digest, permissions, src_bytes, src_spans, src_ident_count, i + 1u64)
+                            }
+                    }
             }
+        },
+        _ -> ACC_BIND_OK
     }
 }
 
-public machine accepted_binding_new_service(
-    role: u8,
-    package_digest: [u8; 32],
-    declaration_path: @[u8],
-    normalized_schema_digest: [u8; 32],
-    out: @mutable AcceptedSemanticBinding
+// Match AcceptedSemanticBinding::from_wire_parts. A recovered binding must
+// already have the form produced by permission normalization.
+public machine validate_accepted_binding(
+    binding: AcceptedSemanticBinding,
+    path: @[u8],
+    permissions: @[ServiceTerminalAuthorityPermission],
+    bytes: @[u8],
+    ids: @[TextSpan]
 ) -> u8 {
-    match role == ROLE_FILESYSTEM_HOST || role == ROLE_TIME_HOST {
-        false -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
-        _ ->
-            match declaration_path.length == 0u64 || declaration_path.length > MAX_TEXT_LEN || has_control_byte(declaration_path, 0u64, declaration_path.length) {
-                true -> ACC_BIND_ERR_INVALID_DECL_PATH,
-                _ -> {
-                    out.role = role;
-                    out.package_digest = package_digest;
-                    out.declaration_path_len = copy_decl_path(@mutable out.declaration_path[..], declaration_path);
-                    out.normalized_schema_digest = normalized_schema_digest;
-                    out.has_selected_plan_digest = false;
-                    out.permission_count = 0u64;
-                    out.identities.byte_len = 0u64;
-                    out.identities.count = 0u64;
-                    ACC_BIND_OK
-                }
+    let bound: bool = binding.role == ROLE_CONSOLE_IO || binding.role == ROLE_PROCESS_EXIT;
+    let count: u64 = permissions.length;
+    transition {
+        role_canonical_tag(binding.role) == ROLE_INVALID || bound != binding.has_selected_plan_digest -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
+        !bound && !digest32_is_zero(@binding.selected_provider_plan_digest[..]) -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
+        path.length == 0 || invalid_text(path, 0, path.length) -> ACC_BIND_ERR_INVALID_DECL_PATH,
+        count >= MAX_U32_U64 || ids.length == 0 || ids.length - 1 != count || ids[0].len != 0 -> ACC_BIND_ERR_INVALID_REQ_IDENTITY,
+        _ -> {
+            let checked: u8 = validate_single_pass_slice(binding.role, @binding.normalized_schema_digest, permissions, bytes, ids, ids.length, 0);
+            transition checked != ACC_BIND_OK {
+                true -> checked,
+                false -> canonical(permissions, bytes, ids, 0)
             }
+        }
+    }
+
+    machine canonical(
+        permissions: @[ServiceTerminalAuthorityPermission],
+        bytes: @[u8],
+        ids: @[TextSpan],
+        i: u64
+    ) -> u8
+        requires i <= permissions.length
+        terminates by permissions.length - i {
+        transition {
+            i == permissions.length -> ACC_BIND_OK,
+            (permissions[i].requirement_identity as u64) != i + 1 -> ACC_BIND_ERR_INVALID_REQ_IDENTITY,
+            i > 0 && id_slice_cmp(bytes, ids, ids.length, permissions[i - 1].requirement_identity, permissions[i].requirement_identity) != -1i8 ->
+                ACC_BIND_ERR_DUPLICATE_REQ,
+            _ -> canonical(permissions, bytes, ids, i + 1)
+        }
     }
 }
 
@@ -456,10 +446,9 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
     out_bytes: @mutable [u8],
     out_spans: @mutable [TextSpan]
 ) -> AcceptedPermissionsSliceResult
-    ensures result.permission_count <= out_permissions.length && result.ident_count <= out_spans.length && result.ident_byte_len <= out_bytes.length
-{
+    ensures result.permission_count <= out_permissions.length && result.ident_count <= out_spans.length && result.ident_byte_len <= out_bytes.length {
     let count: u64 = permissions.length;
-    transition count > scratch_sorted.length || count > out_permissions.length || count > out_spans.length || count >= MAX_U32_U64 {
+    transition count > scratch_sorted.length || count > out_permissions.length || count >= out_spans.length || count >= MAX_U32_U64 {
         true -> AcceptedPermissionsSliceResult {
                 status: ACC_BIND_ERR_CAPACITY,
                 permission_count: 0u64,
@@ -502,7 +491,8 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                                         ident_count: 0u64,
                                         ident_byte_len: 0u64
                                     },
-                                true ->
+                                true -> {
+                                    out_spans[0] = TextSpan { start: 0, len: 0 };
                                     reintern_slice_loop(
                                         @scratch_sorted[0u64..count],
                                         src_bytes,
@@ -512,46 +502,14 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                                         out_bytes,
                                         out_spans,
                                         0u64,
-                                        0u64,
+                                        1u64,
                                         0u64
                                     )
+                                }
                             }
                     }
                 }
             }
-        }
-    }
-
-    machine validate_single_pass_slice(
-        role: u8,
-        schema_digest: @[u8; 32],
-        permissions: @[ServiceTerminalAuthorityPermission],
-        src_bytes: @[u8],
-        src_spans: @[TextSpan],
-        src_ident_count: u64,
-        i: u64
-    ) -> u8
-        requires i <= permissions.length
-        terminates by permissions.length - i
-    {
-        transition i < permissions.length {
-            true -> {
-                let p: ServiceTerminalAuthorityPermission = permissions[i];
-                let console_bad: bool = role == ROLE_CONSOLE_IO && (p.permitted_mask & ~AUTH_CONSOLE_ALLOWED_MASK) != 0u32;
-                match console_bad {
-                    true -> ACC_BIND_ERR_CONSOLE_AUTHORITY,
-                    _ ->
-                        match !digest32_eq(@p.service_schema[..], @schema_digest[..]) {
-                            true -> ACC_BIND_ERR_SCHEMA_MISMATCH,
-                            _ ->
-                                match !id_slice_text_valid(src_bytes, src_spans, src_ident_count, p.requirement_identity) {
-                                    true -> ACC_BIND_ERR_INVALID_REQ_IDENTITY,
-                                    _ -> validate_single_pass_slice(role, schema_digest, permissions, src_bytes, src_spans, src_ident_count, i + 1u64)
-                                }
-                        }
-                }
-            },
-            _ -> ACC_BIND_OK
         }
     }
 
@@ -561,8 +519,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         i: u64
     )
         requires dst.length == src.length && i <= dst.length
-        terminates by dst.length - i
-    {
+        terminates by dst.length - i {
         transition i < dst.length {
             true -> {
                 dst[i] = src[i];
@@ -579,8 +536,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         src_spans: @[TextSpan],
         src_ident_count: u64
     )
-        requires count <= arr.length
-    {
+        requires count <= arr.length {
         transition count > 1u64 {
             true -> {
                 let last_parent: u64 = (count - 2u64) / 2u64;
@@ -600,8 +556,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         parent_index: u64
     )
         requires heap_size <= arr.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_perms_heap_down(arr, heap_size, src_bytes, src_spans, src_ident_count, parent_index);
         transition parent_index == 0u64 {
             true -> {},
@@ -617,8 +572,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         src_ident_count: u64
     )
         requires remaining_size <= arr.length
-        terminates by remaining_size
-    {
+        terminates by remaining_size {
         transition remaining_size <= 1u64 {
             true -> {},
             false -> {
@@ -641,8 +595,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         root_index: u64
     )
         requires heap_size <= arr.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -686,8 +639,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= arr.length
-        terminates by arr.length - i
-    {
+        terminates by arr.length - i {
         transition i < arr.length {
             true -> {
                 let cmp: i8 = id_slice_cmp(src_bytes, src_spans, src_ident_count, arr[i - 1u64].requirement_identity, arr[i].requirement_identity);
@@ -710,8 +662,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         used_bytes: u64
     ) -> bool
         requires i <= sorted.length && used_bytes <= out_byte_cap
-        terminates by sorted.length - i
-    {
+        terminates by sorted.length - i {
         transition i < sorted.length {
             true -> {
                 let id_u64: u64 = sorted[i].requirement_identity as u64;
@@ -748,8 +699,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         requires sorted.length <= out_permissions.length && sorted.length <= out_spans.length
         requires i <= sorted.length && ident_count <= out_spans.length && ident_byte_len <= out_bytes.length
         ensures result.permission_count <= out_permissions.length && result.ident_count <= out_spans.length && result.ident_byte_len <= out_bytes.length
-        terminates by sorted.length - i
-    {
+        terminates by sorted.length - i {
         transition i < sorted.length {
             true -> {
                 let p: ServiceTerminalAuthorityPermission = sorted[i];
@@ -799,39 +749,5 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                     ident_byte_len: ident_byte_len
                 }
         }
-    }
-}
-
-public machine accepted_binding_with_permissions(
-    binding: @mutable AcceptedSemanticBinding,
-    permissions: @[ServiceTerminalAuthorityPermission],
-    perm_count: u64,
-    perm_identities: @IdentityTable
-) -> u8
-    requires perm_count <= permissions.length
-{
-    let role: u8 = binding.role;
-    let schema_digest: [u8; 32] = binding.normalized_schema_digest;
-    mutable scratch_sorted: [ServiceTerminalAuthorityPermission; 32];
-    let res: AcceptedPermissionsSliceResult = accepted_binding_validate_and_reintern_permissions_into(
-        role,
-        @schema_digest,
-        @permissions[0u64..perm_count],
-        @perm_identities.bytes[..],
-        @perm_identities.spans[..],
-        perm_identities.count,
-        @mutable scratch_sorted[..],
-        @mutable binding.permissions[..],
-        @mutable binding.identities.bytes[..],
-        @mutable binding.identities.spans[..]
-    );
-    match res.status == ACC_BIND_OK {
-        true -> {
-            binding.permission_count = res.permission_count;
-            binding.identities.count = res.ident_count;
-            binding.identities.byte_len = res.ident_byte_len;
-            ACC_BIND_OK
-        },
-        false -> res.status
     }
 }

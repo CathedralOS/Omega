@@ -1,3 +1,4 @@
+use {compiler_build_providers}/providers.omg;
 use {build_evaluation_admission}/checking_and_admission.omg as admission;
 // Comprehensive positive and negative-twin tests for the canonical
 // `compiler_project_build_driver` pipeline across all 5 build phases:
@@ -16,8 +17,6 @@ use {compiler_build_settings}/settings_extract.omg;
 use {compiler_build_providers}/validation/acceptance.omg as provider_acceptance;
 use {compiler_build_providers}/validation/selections.omg as provider_selections;
 use {build_provider_schema_method_validation}/schema_method_validation.omg as schema_validation;
-use {build_providers_settled_roster}/settled_roster.omg;
-use {build_provider_closure_recovery}/closure_recovery.omg;
 use {build_time_evaluation}/demand.omg as build_demand;
 use {build_time_evaluation}/scalars.omg as build_scalars;
 use {compiler_build_model}/contracts.omg as model_contracts;
@@ -45,8 +44,7 @@ public trait ProjectBuildDriverTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -112,45 +110,36 @@ machine make_valid_settings_request(
     }
 }
 
+data ProviderFixture [copy] {
+    permissions: [|provider_acceptance|::ServiceTerminalAuthorityPermission; 1];
+    identities: [|provider_acceptance|::TextSpan; 2];
+    plan_header: |schema_validation|::PlanHeaderCheck;
+    schema_methods: [|provider_selections|::SchemaMethodSummary; 1];
+    plan_rows: [|provider_selections|::PlanRowSummary; 1];
+    selected_plans: [|provider_selections|::SelectedPlanSummary; 2];
+    recovered_settled_ids: [u64; 1];
+    resolved_service_ids: [u64; 2];
+    upper_bound_service_ids: [u64; 3];
+}
+
+machine provider_digest(
+    key: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    digest[0] = key;
+    digest[31] = 33u8;
+    digest
+}
+
 machine make_valid_provider_request(
-) -> |drv|::ProviderPhaseRequest {
-    let pkg_digest: [u8; 32] = make_nonzero_digest(0x11u8);
-    let schema_digest: [u8; 32] = make_nonzero_digest(0x22u8);
-    let plan_digest: [u8; 32] = make_nonzero_digest(0x33u8);
-    let empty_method: |provider_selections|::SchemaMethodSummary = |provider_selections|::SchemaMethodSummary {
-        requirement_id: 0u64,
-        is_template: false,
-        has_calling_commitment: false
-    };
-    let empty_row: |provider_selections|::PlanRowSummary = |provider_selections|::PlanRowSummary {
-        requirement_id: 0u64,
-        declared_requirement_id: 0u64,
-        binding_kind: 0u8,
-        has_calling_signature: false,
-        numeric_arg: 0i64,
-        machine_id: 0u64,
-        machine_pkg_id: 0u64
-    };
-    let empty_selected: |provider_selections|::SelectedPlanSummary = |provider_selections|::SelectedPlanSummary {
-        report_fingerprint: 0u64,
-        slot_id: 0u64,
-        target_id: 0u64,
-        provider_id: 0u64,
-        receiver_mask: 0u64,
-        origin_pkg_id: 0u64
-    };
-    let empty_desc: |settled_roster|::PlanDescriptor = |settled_roster|::PlanDescriptor {
-        identity: 0u64,
-        boundary_slot: 0u64,
-        toolchain_settled: false
-    };
-    |drv|::ProviderPhaseRequest {
-        binding_role: |provider_acceptance|::ROLE_CONSOLE_IO,
-        package_digest: pkg_digest,
-        schema_digest: schema_digest,
-        selected_plan_digest: plan_digest,
-        permitted_authority_mask: |provider_acceptance|::AUTH_PROCESS_OUTPUT,
-        duplicate_permission_req: false,
+) -> ProviderFixture {
+    let schema: [u8; 32] = make_nonzero_digest(0x22u8);
+    ProviderFixture {
+        permissions: [|provider_acceptance|::ServiceTerminalAuthorityPermission { service_schema: schema, requirement_identity: 1u32, permitted_mask: |provider_acceptance|::AUTH_PROCESS_OUTPUT }],
+        identities: [
+            |provider_acceptance|::TextSpan { start: 0u32, len: 0u32 },
+            |provider_acceptance|::TextSpan { start: 0u32, len: 12u32 }
+        ],
         plan_header: |schema_validation|::PlanHeaderCheck {
             numeric_realization_count: 0u64,
             row_count: 1u64,
@@ -160,89 +149,68 @@ machine make_valid_provider_request(
             selection_name_empty: false,
             trait_name_empty: false
         },
-        plan_id: 100u64,
-        slot_id: 10u64,
-        origin_package_id: 7u64,
-        has_provider_type: true,
-        schema_methods: [
-            |provider_selections|::SchemaMethodSummary {
-                requirement_id: 1001u64,
-                is_template: false,
-                has_calling_commitment: true
-            },
-            empty_method,
-            empty_method,
-            empty_method
-        ],
-        schema_method_count: 1u64,
-        plan_rows: [
-            |provider_selections|::PlanRowSummary {
-                requirement_id: 1001u64,
-                declared_requirement_id: 1001u64,
-                binding_kind: |provider_selections|::BINDING_IMPORT,
-                has_calling_signature: true,
-                numeric_arg: 0i64,
-                machine_id: 55u64,
-                machine_pkg_id: 7u64
-            },
-            empty_row,
-            empty_row,
-            empty_row
-        ],
-        plan_row_count: 1u64,
+        schema_methods: [|provider_selections|::SchemaMethodSummary { requirement_id: 1001u64, is_template: false, has_calling_commitment: true }],
+        plan_rows: [|provider_selections|::PlanRowSummary { requirement_id: 1001u64, declared_requirement_id: 1001u64, binding_kind: |provider_selections|::BINDING_IMPORT, has_calling_signature: true, numeric_arg: 0i64, machine_id: 55u64, machine_pkg_id: 7u64 }],
         selected_plans: [
             |provider_selections|::SelectedPlanSummary {
-                report_fingerprint: 7001u64,
-                slot_id: 10u64,
-                target_id: 2u64,
-                provider_id: 100u64,
-                receiver_mask: 1u64,
-                origin_pkg_id: 7u64
+                plan_digest: provider_digest(1u8),
+                schema_digest: schema,
+                toolchain_settled: false,
+                slot_id: 10,
+                target_id: 2,
+                provider_id: 100,
+                receiver_mask: 1,
+                origin_pkg_id: 7
             },
             |provider_selections|::SelectedPlanSummary {
-                report_fingerprint: 7002u64,
-                slot_id: 20u64,
-                target_id: 2u64,
-                provider_id: 200u64,
-                receiver_mask: 2u64,
-                origin_pkg_id: 8u64
-            },
-            empty_selected,
-            empty_selected
+                plan_digest: provider_digest(2u8),
+                schema_digest: schema,
+                toolchain_settled: true,
+                slot_id: 20,
+                target_id: 2,
+                provider_id: 200,
+                receiver_mask: 2,
+                origin_pkg_id: 8
+            }
         ],
-        selected_plan_count: 2u64,
-        roster_descriptors: [
-            |settled_roster|::PlanDescriptor {
-                identity: 7001u64,
-                boundary_slot: 10u64,
-                toolchain_settled: true
-            },
-            |settled_roster|::PlanDescriptor {
-                identity: 7002u64,
-                boundary_slot: 20u64,
-                toolchain_settled: false
-            },
-            empty_desc,
-            empty_desc
-        ],
-        roster_descriptor_count: 2u64,
-        recovered_settled_ids: [7001u64, 0u64, 0u64, 0u64],
-        recovered_settled_count: 1u64,
-        recovery_comparison: |closure_recovery|::CandidateRecoveryComparison {
-            plans_preserved: true,
-            toolchain_identities_preserved: true,
-            all_recovered_identities_retained: true,
-            report_fingerprint_matches: true,
-            reach_resolutions_match: true,
-            specializations_match: true,
-            external_applications_match: true,
-            identity_table_matches: true
-        },
-        resolved_service_ids: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        resolved_service_count: 2u64,
-        upper_bound_service_ids: [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        upper_bound_service_count: 3u64
+        recovered_settled_ids: [2u64],
+        resolved_service_ids: [10u64, 20u64],
+        upper_bound_service_ids: [10u64, 20u64, 30u64]
     }
+}
+
+machine provider_request(
+    f: @ProviderFixture
+) -> |providers|::ProviderPhaseRequest {
+    |providers|::ProviderPhaseRequest {
+        binding: |provider_acceptance|::AcceptedSemanticBinding {
+            role: |provider_acceptance|::ROLE_CONSOLE_IO,
+            package_digest: make_nonzero_digest(0x11u8),
+            normalized_schema_digest: make_nonzero_digest(0x22u8),
+            has_selected_plan_digest: true,
+            selected_provider_plan_digest: provider_digest(1u8)
+        },
+        plan_header: f.plan_header,
+        selected_index: 0
+    }
+}
+
+machine admit_fixture(
+    f: @ProviderFixture
+) -> |providers|::ProviderPhaseResult {
+    |providers|::admit_and_settle_providers(
+        provider_request(f),
+        "core/console/ConsoleIo",
+        @f.permissions[..],
+        "write_stdout",
+        @f.identities[..],
+        @f.schema_methods[..],
+        @f.plan_rows[..],
+        @f.selected_plans[..],
+        @f.recovered_settled_ids[..],
+        @f.resolved_service_ids[..],
+        @f.upper_bound_service_ids[..]
+    )
 }
 
 machine selected_entry(
@@ -273,8 +241,7 @@ machine check_entry(
 
 public machine test_build_entry_requires_one_selected_typed_machine()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable request: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
     mutable entry: |build_source|::BuildSourceSelection = selected_entry();
     mutable candidates: [|execution_inputs|::TypedMachineCandidate; 2] = [build_candidate(11u64), build_candidate(87u64)];
@@ -617,12 +584,11 @@ machine test_roster(
 
 public machine test_positive_end_to_end_project_build_and_publication()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roster_rows: TestRoster = test_roster();
     let settings: [|drv|::EngineSetting; 0] = [];
     let settings_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
-    let provider_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    let provider_req: ProviderFixture = make_valid_provider_request();
     let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
     let evaluation_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
     let project_req: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
@@ -638,9 +604,17 @@ public machine test_positive_end_to_end_project_build_and_publication()
         "proof",
         "/lib64/ld-linux-x86-64.so.2",
         @settings_req,
+        provider_request(@provider_req),
         "core/console/ConsoleIo",
+        @provider_req.permissions[..],
         "write_stdout",
-        @provider_req,
+        @provider_req.identities[..],
+        @provider_req.schema_methods[..],
+        @provider_req.plan_rows[..],
+        @provider_req.selected_plans[..],
+        @provider_req.recovered_settled_ids[..],
+        @provider_req.resolved_service_ids[..],
+        @provider_req.upper_bound_service_ids[..],
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
@@ -714,8 +688,7 @@ public machine test_positive_end_to_end_project_build_and_publication()
 
 public machine test_negative_settings_and_provider_refusal_twins()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_settings: |drv|::SettingsPhaseRequest = make_valid_settings_request();
 
     // Negative twin 1: unknown target fails closed at settings phase.
@@ -733,28 +706,27 @@ public machine test_negative_settings_and_provider_refusal_twins()
     require_true(rel_elf_res.status == |drv|::DRIVER_ERR_ELF_INTERPRETER_INVALID);
 
     // Negative twin 4: unauthorized console authority (FILESYSTEM bit on ROLE_CONSOLE_IO) fails closed.
-    mutable bad_perm_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
-    bad_perm_req.permitted_authority_mask = |provider_acceptance|::AUTH_FILESYSTEM;
-    let bad_perm_res: |drv|::ProviderPhaseResult = |drv|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @bad_perm_req);
-    require_true(bad_perm_res.status == |drv|::DRIVER_ERR_PROVIDER_PERMISSIONS);
+    mutable bad_perm_req: ProviderFixture = make_valid_provider_request();
+    bad_perm_req.permissions[0].permitted_mask = |provider_acceptance|::AUTH_FILESYSTEM;
+    let bad_perm_res: |providers|::ProviderPhaseResult = admit_fixture(@bad_perm_req);
+    require_true(bad_perm_res.status == |providers|::PROVIDER_ERR_PERMISSIONS);
 
     // Negative twin 5: duplicate provider slot across selected plans fails closed.
-    mutable dup_slot_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    mutable dup_slot_req: ProviderFixture = make_valid_provider_request();
     dup_slot_req.selected_plans[1].slot_id = 10u64;
-    let dup_slot_res: |drv|::ProviderPhaseResult = |drv|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @dup_slot_req);
-    require_true(dup_slot_res.status == |drv|::DRIVER_ERR_PROVIDER_DUPLICATE_OR_CONFLICT);
+    let dup_slot_res: |providers|::ProviderPhaseResult = admit_fixture(@dup_slot_req);
+    require_true(dup_slot_res.status == |providers|::PROVIDER_ERR_DUPLICATE_OR_CONFLICT);
 
     // Negative twin 6: resolved service reach escaping declared upper bound fails closed.
-    mutable bad_reach_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
-    bad_reach_req.resolved_service_ids = [10u64, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let bad_reach_res: |drv|::ProviderPhaseResult = |drv|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @bad_reach_req);
-    require_true(bad_reach_res.status == |drv|::DRIVER_ERR_PROVIDER_REACH_BOUND);
+    mutable bad_reach_req: ProviderFixture = make_valid_provider_request();
+    bad_reach_req.resolved_service_ids[1] = 99u64;
+    let bad_reach_res: |providers|::ProviderPhaseResult = admit_fixture(@bad_reach_req);
+    require_true(bad_reach_res.status == |providers|::PROVIDER_ERR_REACH_BOUND);
 }
 
 public machine test_negative_evaluation_capability_budget_and_cycle_twins()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
     // Negative twin 1: work units exceeding sponsor/invocation budget fails closed.
     mutable over_budget_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
@@ -841,8 +813,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
 
 public machine test_negative_project_build_and_publication_twins()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roster_rows: TestRoster = test_roster();
     let settings: [|drv|::EngineSetting; 0] = [];
     // Negative twin 1: source-join completion digest mismatch fails closed.
@@ -949,7 +920,7 @@ public machine test_negative_project_build_and_publication_twins()
 
     // Negative twin 7: end-to-end pipeline stops immediately at Publication phase on unsafe path.
     let settings_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
-    let provider_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    let provider_req: ProviderFixture = make_valid_provider_request();
     let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
     let evaluation_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
     mutable failed_report: |drv|::ProjectBuildPipelineReport;
@@ -961,9 +932,17 @@ public machine test_negative_project_build_and_publication_twins()
         "proof",
         "/lib64/ld-linux-x86-64.so.2",
         @settings_req,
+        provider_request(@provider_req),
         "core/console/ConsoleIo",
+        @provider_req.permissions[..],
         "write_stdout",
-        @provider_req,
+        @provider_req.identities[..],
+        @provider_req.schema_methods[..],
+        @provider_req.plan_rows[..],
+        @provider_req.selected_plans[..],
+        @provider_req.recovered_settled_ids[..],
+        @provider_req.resolved_service_ids[..],
+        @provider_req.upper_bound_service_ids[..],
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
@@ -997,8 +976,7 @@ public machine test_negative_project_build_and_publication_twins()
 
 public machine test_multistage_successor_and_additional_refusal_twins()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roster_rows: TestRoster = test_roster();
     let settings: [|drv|::EngineSetting; 0] = [];
     // Positive twin: 2-stage recursive project-build chain (stage 0 InterpretedBuild -> successor -> stage 1 Application).
@@ -1058,11 +1036,32 @@ public machine test_multistage_successor_and_additional_refusal_twins()
     );
     require_true(erased_setting_res.status == |drv|::DRIVER_ERR_SETTING_FIELD_INVALID);
 
-    // Negative twin 3: provider roster identity collision fails closed.
-    mutable roster_collision_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
-    roster_collision_req.roster_descriptors[1].identity = 7001u64;
-    let roster_collision_res: |drv|::ProviderPhaseResult = |drv|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @roster_collision_req);
-    require_true(roster_collision_res.status == |drv|::DRIVER_ERR_PROVIDER_ROSTER_REFUSED);
+    // Negative twin 3: recovery cannot promote an ordinary plan to the settled roster.
+    mutable roster_collision_req: ProviderFixture = make_valid_provider_request();
+    roster_collision_req.recovered_settled_ids[0] = 1u64;
+    let roster_collision_res: |providers|::ProviderPhaseResult = admit_fixture(@roster_collision_req);
+    require_true(roster_collision_res.status == |providers|::PROVIDER_ERR_CLOSURE_RECOVERY);
+
+    // Matching report keys cannot authorize a different plan or service.
+    mutable changed: ProviderFixture = make_valid_provider_request();
+    changed.selected_plans[0].plan_digest[31] = 12u8;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_ACCEPTANCE);
+    changed = make_valid_provider_request();
+    changed.selected_plans[0].schema_digest[31] = 12u8;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_ACCEPTANCE);
+    changed = make_valid_provider_request();
+    changed.plan_header.row_count = 2u64;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_PLAN_HEADER);
+
+    changed = make_valid_provider_request();
+    changed.selected_plans[1].plan_digest = provider_digest(1u8);
+    changed.selected_plans[1].plan_digest[31] = 34u8;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_DUPLICATE_OR_CONFLICT);
+    changed = make_valid_provider_request();
+    changed.selected_plans[0].toolchain_settled = true;
+    changed.selected_plans[1].toolchain_settled = false;
+    changed.recovered_settled_ids[0] = 1u64;
+    require_true(admit_fixture(@changed).status == |providers|::PROVIDER_ERR_CLOSURE_RECOVERY);
 
     // Negative twin 4: unverified Psi publication metadata fails closed.
     let text_pool: [u8; 40] = "svc::writelibcomp.soomega_writenotes.txt";
@@ -1099,8 +1098,7 @@ public machine test_multistage_successor_and_additional_refusal_twins()
 
 public machine test_project_build_honors_engine_policy_before_staging()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roster_rows: TestRoster = test_roster();
     mutable settings: [|drv|::EngineSetting; 1] = [|drv|::EngineSetting { group_index: 0, target_profile: |test_plan|::TARGET_PROFILE_LINUX_X64, engine_code: 1, policy_code: 2 }];
     mutable request: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
@@ -1232,8 +1230,7 @@ public machine test_project_build_honors_engine_policy_before_staging()
 
 public machine test_project_build_preserves_engine_pairs_and_validates_all_groups()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roster_rows: TestRoster = test_roster();
     mutable request: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
     request.test_execution_mode = |test_plan|::EXECUTION_MODE_AVAILABLE;
@@ -1376,7 +1373,7 @@ machine pipeline_results(
     let roster_rows: TestRoster = test_roster();
     let settings: [|drv|::EngineSetting; 0] = [];
     let settings_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
-    let provider_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    let provider_req: ProviderFixture = make_valid_provider_request();
     let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
     let evaluation_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
     let pub_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
@@ -1389,9 +1386,17 @@ machine pipeline_results(
         "proof",
         "/lib64/ld-linux-x86-64.so.2",
         @settings_req,
+        provider_request(@provider_req),
         "core/console/ConsoleIo",
+        @provider_req.permissions[..],
         "write_stdout",
-        @provider_req,
+        @provider_req.identities[..],
+        @provider_req.schema_methods[..],
+        @provider_req.plan_rows[..],
+        @provider_req.selected_plans[..],
+        @provider_req.recovered_settled_ids[..],
+        @provider_req.resolved_service_ids[..],
+        @provider_req.upper_bound_service_ids[..],
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
@@ -1425,8 +1430,7 @@ machine pipeline_results(
 
 public machine test_recheck_precedes_test_scheduling_and_publication()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable request: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
     let ends: [u64; 2] = [0, 0];
     let ran: [|results|::TestResult; 0] = [];
@@ -1474,8 +1478,7 @@ public machine test_recheck_precedes_test_scheduling_and_publication()
 
 public machine test_publication_requires_each_scheduled_observation()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable request: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
     let ends: [u64; 2] = [1, 2];
     mutable ran: [|results|::TestResult; 2] = [returned_test(0, 0), returned_test(1, 1)];
@@ -1527,8 +1530,7 @@ public machine test_publication_requires_each_scheduled_observation()
 
 public machine test_project_build_driver_entrypoints()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // driver: resolve_and_validate_settings positive + fail-closed unknown target
     let valid_settings: |drv|::SettingsPhaseRequest = make_valid_settings_request();
     let settings_ok: |drv|::SettingsPhaseResult = |drvep|::resolve_and_validate_settings(
@@ -1547,13 +1549,13 @@ public machine test_project_build_driver_entrypoints()
     require_true(settings_bad.status == |drv|::DRIVER_ERR_UNKNOWN_TARGET);
 
     // driver: admit_and_settle_providers positive + fail-closed unauthorized authority
-    let valid_prov: |drv|::ProviderPhaseRequest = make_valid_provider_request();
-    let prov_ok: |drv|::ProviderPhaseResult = |drvep|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @valid_prov);
+    let valid_prov: ProviderFixture = make_valid_provider_request();
+    let prov_ok: |providers|::ProviderPhaseResult = admit_fixture(@valid_prov);
     require_true(prov_ok.status == |drv|::DRIVER_OK);
-    mutable bad_prov: |drv|::ProviderPhaseRequest = make_valid_provider_request();
-    bad_prov.permitted_authority_mask = |provider_acceptance|::AUTH_FILESYSTEM;
-    let prov_bad: |drv|::ProviderPhaseResult = |drvep|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @bad_prov);
-    require_true(prov_bad.status == |drv|::DRIVER_ERR_PROVIDER_PERMISSIONS);
+    mutable bad_prov: ProviderFixture = make_valid_provider_request();
+    bad_prov.permissions[0].permitted_mask = |provider_acceptance|::AUTH_FILESYSTEM;
+    let prov_bad: |providers|::ProviderPhaseResult = admit_fixture(@bad_prov);
+    require_true(prov_bad.status == |providers|::PROVIDER_ERR_PERMISSIONS);
 
     // test_results: check_test_result_group positive + fail-closed missing observation
     mutable rows: [|results|::TestResult; 1] = [returned_test(0u64, 0u64)];
@@ -1599,7 +1601,6 @@ machine fill_provider_slices_loop(
     schema_methods: @mutable [|provider_selections|::SchemaMethodSummary],
     plan_rows: @mutable [|provider_selections|::PlanRowSummary],
     selected_plans: @mutable [|provider_selections|::SelectedPlanSummary],
-    roster_descriptors: @mutable [|settled_roster|::PlanDescriptor],
     recovered_settled_ids: @mutable [u64],
     resolved_service_ids: @mutable [u64],
     upper_bound_service_ids: @mutable [u64],
@@ -1608,13 +1609,11 @@ machine fill_provider_slices_loop(
     requires schema_methods.length == 12u64
     requires plan_rows.length == 12u64
     requires selected_plans.length == 12u64
-    requires roster_descriptors.length == 12u64
     requires recovered_settled_ids.length == 12u64
     requires resolved_service_ids.length == 12u64
     requires upper_bound_service_ids.length == 16u64
     requires entry_cursor <= 16u64
-    terminates by 16u64 - entry_cursor
-{
+    terminates by 16u64 - entry_cursor {
     transition entry_cursor < 16u64 {
         false -> {},
         true -> {
@@ -1623,7 +1622,7 @@ machine fill_provider_slices_loop(
                 true -> {
                     let req_id: u64 = 1000u64 + entry_cursor;
                     let slot_id: u64 = 10u64 + entry_cursor;
-                    let identity_id: u64 = 7000u64 + entry_cursor;
+                    let identity_id: u64 = 1u64 + entry_cursor;
                     schema_methods[entry_cursor] = |provider_selections|::SchemaMethodSummary {
                         requirement_id: req_id,
                         is_template: false,
@@ -1639,17 +1638,14 @@ machine fill_provider_slices_loop(
                         machine_pkg_id: 7u64
                     };
                     selected_plans[entry_cursor] = |provider_selections|::SelectedPlanSummary {
-                        report_fingerprint: identity_id,
+                        plan_digest: provider_digest(identity_id as u8),
+                        schema_digest: make_nonzero_digest(0x22u8),
+                        toolchain_settled: true,
                         slot_id: slot_id,
                         target_id: 2u64,
                         provider_id: 100u64 + entry_cursor,
                         receiver_mask: 1u64 << entry_cursor,
                         origin_pkg_id: 7u64 + entry_cursor
-                    };
-                    roster_descriptors[entry_cursor] = |settled_roster|::PlanDescriptor {
-                        identity: identity_id,
-                        boundary_slot: slot_id,
-                        toolchain_settled: true
                     };
                     recovered_settled_ids[entry_cursor] = identity_id;
                     resolved_service_ids[entry_cursor] = 100u64 + entry_cursor;
@@ -1660,7 +1656,6 @@ machine fill_provider_slices_loop(
                 schema_methods,
                 plan_rows,
                 selected_plans,
-                roster_descriptors,
                 recovered_settled_ids,
                 resolved_service_ids,
                 upper_bound_service_ids,
@@ -1680,8 +1675,7 @@ machine fill_evaluation_slices_loop(
     requires demand_deps.length == 11u64
     requires host_bindings.length == 10u64
     requires job_cursor <= 12u64
-    terminates by 12u64 - job_cursor
-{
+    terminates by 12u64 - job_cursor {
     transition job_cursor < 12u64 {
         false -> {},
         true -> {
@@ -1732,8 +1726,7 @@ machine fill_publication_slices_loop(
     requires component_spans.length == 6u64
     requires companion_rows.length == 6u64
     requires row_cursor <= 6u64
-    terminates by 6u64 - row_cursor
-{
+    terminates by 6u64 - row_cursor {
     transition row_cursor < 6u64 {
         false -> {},
         true -> {
@@ -1757,15 +1750,13 @@ machine fill_publication_slices_loop(
 
 public machine test_driver_phases_unbounded_with_slices()
     satisfies ProjectBuildDriverTests::run
-    crashes? Trap
-{
-    // Phase 2: 12 provider plans/methods/roster descriptors and 16 upper-bound services (> 4/8 legacy caps).
-    mutable prov_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    crashes? Trap {
+    // Phase 2: 12 provider plans and methods and 16 upper-bound services (> 4/8 legacy caps).
+    mutable prov_req: ProviderFixture = make_valid_provider_request();
     prov_req.plan_header.row_count = 12u64;
     mutable schema_methods: [|provider_selections|::SchemaMethodSummary; 12];
     mutable plan_rows: [|provider_selections|::PlanRowSummary; 12];
     mutable selected_plans: [|provider_selections|::SelectedPlanSummary; 12];
-    mutable roster_descriptors: [|settled_roster|::PlanDescriptor; 12];
     mutable recovered_settled_ids: [u64; 12];
     mutable resolved_service_ids: [u64; 12];
     mutable upper_bound_service_ids: [u64; 16];
@@ -1773,50 +1764,39 @@ public machine test_driver_phases_unbounded_with_slices()
         @mutable schema_methods[..],
         @mutable plan_rows[..],
         @mutable selected_plans[..],
-        @mutable roster_descriptors[..],
         @mutable recovered_settled_ids[..],
         @mutable resolved_service_ids[..],
         @mutable upper_bound_service_ids[..],
         0u64
     );
-    mutable roster_ids_scratch: [u64; 12];
-    mutable roster_slots_scratch: [u64; 12];
-    mutable settled_ids_scratch: [u64; 12];
-    let prov_ok: |drv|::ProviderPhaseResult = |drvep|::admit_and_settle_providers_with_slices(
+    let prov_ok: |providers|::ProviderPhaseResult = |providers|::admit_and_settle_providers(
+        provider_request(@prov_req),
         "core/console/ConsoleIo",
+        @prov_req.permissions[..],
         "write_stdout",
-        @prov_req,
+        @prov_req.identities[..],
         @schema_methods[..],
         @plan_rows[..],
         @selected_plans[..],
-        @roster_descriptors[..],
         @recovered_settled_ids[..],
         @resolved_service_ids[..],
-        @upper_bound_service_ids[..],
-        @mutable roster_ids_scratch[..],
-        @mutable roster_slots_scratch[..],
-        @mutable settled_ids_scratch[..]
+        @upper_bound_service_ids[..]
     );
     require_true(prov_ok.status == |drv|::DRIVER_OK && prov_ok.admitted_plan_count == 12u64 && prov_ok.settled_roster_count == 12u64);
-
-    // Phase 2 fail-closed: undersized settled_ids scratch refuses cleanly.
-    mutable short_settled_scratch: [u64; 4];
-    let prov_short: |drv|::ProviderPhaseResult = |drvep|::admit_and_settle_providers_with_slices(
+    let prov_short: |providers|::ProviderPhaseResult = |providers|::admit_and_settle_providers(
+        provider_request(@prov_req),
         "core/console/ConsoleIo",
+        @prov_req.permissions[..],
         "write_stdout",
-        @prov_req,
+        @prov_req.identities[..],
         @schema_methods[..],
         @plan_rows[..],
         @selected_plans[..],
-        @roster_descriptors[..],
-        @recovered_settled_ids[..],
+        @recovered_settled_ids[..11],
         @resolved_service_ids[..],
-        @upper_bound_service_ids[..],
-        @mutable roster_ids_scratch[..],
-        @mutable roster_slots_scratch[..],
-        @mutable short_settled_scratch[..]
+        @upper_bound_service_ids[..]
     );
-    require_true(prov_short.status == |drv|::DRIVER_ERR_PROVIDER_ROSTER_REFUSED);
+    require_true(prov_short.status == |providers|::PROVIDER_ERR_CLOSURE_RECOVERY);
 
     // Phase 3: 12 demand jobs (11 deps) and 10 host bindings (> 8/4 legacy caps).
     let eval_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
