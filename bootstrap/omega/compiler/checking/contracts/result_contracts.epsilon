@@ -3246,8 +3246,18 @@ machine OmegaScalarCompiler::check_result_contract(
         self.diagnostic_offset = row.start;
         transition self.prove_result_predicate(source, state_index, before, result_expression, row.expression) {
             1 -> next(index + 1, end, before)
+            _ -> fail(row.start)
+        }
+    }
+    machine fail(at: i32) {
+        transition self.status {
+            OmegaScalarCompilationStatus::Pending -> record_missing(at)
             _ -> 0
         }
+    }
+    machine record_missing(at: i32) {
+        self.record_incomplete(4, at);
+        return 0;
     }
 }
 
@@ -3266,11 +3276,55 @@ machine OmegaScalarCompiler::prove_result_predicate(
         }
     }
     machine split_match_expr(mrow: OmegaExpressionSyntax) {
-        transition (mrow.payload2 < 0) || (self.pure_value(mrow.payload2) == 1) ||
-            (self.read_only_value(mrow.payload2, 16) == 1) {
-            true -> split_match_start(mrow, self.value_guard, self.first_operand_fact, self.operand_fact_count)
+        transition ((mrow.payload2 < 0) || (self.pure_value(mrow.payload2) == 1) ||
+            (self.read_only_value(mrow.payload2, 16) == 1)) {
+            true -> split_match_check_conds(mrow, mrow.payload0)
+            _ -> split_match_impure_check(mrow)
+        }
+    }
+    machine split_match_check_conds(mrow: OmegaExpressionSyntax, idx: i32) {
+        transition idx >= 0 {
+            true -> split_match_check_one_cond(mrow, self.parser.match_arms[idx])
+            _ -> split_match_start(mrow, self.value_guard, self.first_operand_fact, self.operand_fact_count)
+        }
+    }
+    machine split_match_check_one_cond(mrow: OmegaExpressionSyntax, choice: OmegaValueMatchArm) {
+        transition (choice.condition < 0) || (self.pure_value(choice.condition) == 1) ||
+            (self.read_only_value(choice.condition, 16) == 1) {
+            true -> split_match_check_conds(mrow, choice.next_arm)
+            _ -> split_match_impure_check(mrow)
+        }
+    }
+    machine split_match_impure_check(mrow: OmegaExpressionSyntax) {
+        transition mrow.payload1 >= 0 {
+            true -> split_match_impure_next(mrow, mrow.payload0,
+                self.value_guard, self.first_operand_fact, self.operand_fact_count)
             _ -> eval_predicate(self.parser.expressions[expression])
         }
+    }
+    machine split_match_impure_next(mrow: OmegaExpressionSyntax, idx: i32,
+        m_outer: OmegaBranchFact, m_first: i32, m_count: i32) {
+        transition idx >= 0 {
+            true -> split_match_impure_arm(mrow, self.parser.match_arms[idx], m_outer, m_first, m_count)
+            _ -> split_match_impure_fallback(mrow.payload1, m_outer, m_first, m_count)
+        }
+    }
+    machine split_match_impure_arm(mrow: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        m_outer: OmegaBranchFact, m_first: i32, m_count: i32) {
+        self.expire_volatile_facts(state_index);
+        let ok: i32 = self.prove_result_predicate(source, state_index, before, choice.value, expression);
+        self.restore_branch_scope(m_outer, m_first, m_count);
+        transition ok {
+            1 -> split_match_impure_next(mrow, choice.next_arm, m_outer, m_first, m_count)
+            _ -> 0
+        }
+    }
+    machine split_match_impure_fallback(fallback: i32,
+        m_outer: OmegaBranchFact, m_first: i32, m_count: i32) {
+        self.expire_volatile_facts(state_index);
+        let ok: i32 = self.prove_result_predicate(source, state_index, before, fallback, expression);
+        self.restore_branch_scope(m_outer, m_first, m_count);
+        return ok;
     }
     machine split_match_start(mrow: OmegaExpressionSyntax,
         m_outer: OmegaBranchFact, m_first: i32, m_count: i32) {

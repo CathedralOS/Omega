@@ -864,6 +864,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         transition value.kind {
             OmegaExpressionKind::Integer -> scan_at(strict, lslot, loff, lfield, rslot, roff, rfield, lkind, value)
             OmegaExpressionKind::Path -> const_or_field_limit(strict, lslot, loff, lfield, rslot, roff, rfield, lkind, limit)
+            OmegaExpressionKind::Binary -> const_expr_at(strict, lslot, loff, lfield, rslot, roff, rfield, lkind, limit)
             _ -> unsupported()
         }
     }
@@ -931,6 +932,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         transition value.kind {
             OmegaExpressionKind::Integer -> field_var_sum_int_limit(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, value)
             OmegaExpressionKind::Path -> field_var_sum_path_limit(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, limit)
+            OmegaExpressionKind::Binary -> const_expr_at(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, limit)
             _ -> field_var_sum_limit(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, limit)
         }
     }
@@ -1015,6 +1017,17 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         transition value.kind {
             OmegaExpressionKind::Integer -> constant(strict, left, right, value)
             OmegaExpressionKind::Path -> named_limit(strict, left, right, limit)
+            OmegaExpressionKind::Binary -> const_expr_at(strict, left, 0, -1, right, 0, -1, self.parameter_types[left], limit)
+            _ -> unsupported()
+        }
+    }
+    machine const_expr_at(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, limit: i32) {
+        transition (strict < 2) && (omega_unsigned_width(kind) > 0) &&
+            (self.resolve_exit_const_word(source, state, limit, kind) == 1) &&
+            ((kind == 64) || (self.literal_high == 0)) &&
+            ((strict == 0) || (self.literal_value != 0) || (self.literal_high != 0)) {
+            true -> retain_strict(strict, left, loff, lfield, right, roff, rfield,
+                self.literal_value, self.literal_high)
             _ -> unsupported()
         }
     }
@@ -1635,18 +1648,103 @@ machine OmegaScalarCompiler::guard_expr_below_word_ceiling(
         (self.match_expr_below_word_ceiling(expr, low, high, strict) == 1);
 }
 
+// Fold a checked unsigned constant expression (Literal, WideLiteral, or checked
+// arithmetic over constants, unwrapping immutable locals) to its exact 64-bit
+// unsigned value `(low, high)` within its carrier width, or Unbounded.
+machine OmegaScalarCompiler::fold_checked_const_word(
+    @mutable self, expr: i32, depth: i32
+) -> OmegaWordUpper {
+    transition (expr >= 0) && (depth > 0) {
+        true -> origin_width(self.immutable_value_source(expr))
+        _ -> OmegaWordUpper::Unbounded()
+    }
+    machine origin_width(origin: i32) {
+        let width: i32 = omega_unsigned_width(self.cell_types[98304 + origin]);
+        transition width > 0 {
+            true -> kind(origin, width)
+            _ -> OmegaWordUpper::Unbounded()
+        }
+    }
+    machine kind(origin: i32, width: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Literal ->
+                OmegaWordUpper::AtMost(self.value_payloads[origin], 0)
+            OmegaCheckedValueKind::WideLiteral ->
+                OmegaWordUpper::AtMost(self.value_payloads[origin], self.wide_literal_highs[origin])
+            OmegaCheckedValueKind::ExactAddition ->
+                binary(width, OmegaBinaryOperatorKind::Add,
+                    self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactSubtraction ->
+                binary(width, OmegaBinaryOperatorKind::Subtract,
+                    self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic ->
+                word_bin(width, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic ->
+                word_bin(width, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> OmegaWordUpper::Unbounded()
+        }
+    }
+    machine word_bin(width: i32, row: OmegaBinaryExpressionSyntax) {
+        transition true { true -> binary(width, row.operator, row) }
+    }
+    machine binary(width: i32, op: OmegaBinaryOperatorKind, row: OmegaBinaryExpressionSyntax) {
+        transition self.fold_checked_const_word(row.left, depth - 1) {
+            OmegaWordUpper::AtMost{low, high} ->
+                match_right(width, op, low, high, self.fold_checked_const_word(row.right, depth - 1))
+            _ -> OmegaWordUpper::Unbounded()
+        }
+    }
+    machine match_right(width: i32, op: OmegaBinaryOperatorKind, llow: i32, lhigh: i32, right_u: OmegaWordUpper) {
+        transition right_u {
+            OmegaWordUpper::AtMost{low, high} -> apply_op(width, op, llow, lhigh, low, high)
+            _ -> OmegaWordUpper::Unbounded()
+        }
+    }
+    machine apply_op(width: i32, op: OmegaBinaryOperatorKind, llow: i32, lhigh: i32, rlow: i32, rhigh: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::Add -> check_carrier(width, omega_u64_add_upper(
+                OmegaWordUpper::AtMost(llow, lhigh), OmegaWordUpper::AtMost(rlow, rhigh)))
+            OmegaBinaryOperatorKind::Multiply -> check_carrier(width, omega_u64_mul_upper(
+                OmegaWordUpper::AtMost(llow, lhigh), OmegaWordUpper::AtMost(rlow, rhigh)))
+            OmegaBinaryOperatorKind::Subtract -> apply_sub(width, llow, lhigh, rlow, rhigh)
+            OmegaBinaryOperatorKind::Divide -> check_carrier(width, omega_unsigned_div_rem(0, llow, lhigh, rlow, rhigh))
+            OmegaBinaryOperatorKind::Modulo -> check_carrier(width, omega_unsigned_div_rem(1, llow, lhigh, rlow, rhigh))
+            _ -> OmegaWordUpper::Unbounded()
+        }
+    }
+    machine apply_sub(width: i32, llow: i32, lhigh: i32, rlow: i32, rhigh: i32) {
+        transition omega_word_at_most(rlow, rhigh, llow, lhigh) {
+            1 -> check_carrier(width, OmegaWordUpper::AtMost(
+                omega_u32_sub(llow, rlow), omega_word_sub_high(llow, lhigh, rlow, rhigh)))
+            _ -> OmegaWordUpper::Unbounded()
+        }
+    }
+    machine check_carrier(width: i32, val: OmegaWordUpper) {
+        transition val {
+            OmegaWordUpper::AtMost{low, high} -> carrier_ok(width, low, high)
+            _ -> OmegaWordUpper::Unbounded()
+        }
+    }
+    machine carrier_ok(width: i32, low: i32, high: i32) {
+        transition omega_word_fits_carrier(width, low, high) {
+            1 -> OmegaWordUpper::AtMost(low, high)
+            _ -> OmegaWordUpper::Unbounded()
+        }
+    }
+}
+
 machine OmegaScalarCompiler::folded_const_below_ceiling(
-    @mutable self, expr: i32, low: i32, high: i32, strict: i32
+    @mutable self, expr: i32, cap_low: i32, cap_high: i32, strict: i32
 ) -> i32 {
-    let folded: i32 = self.fold_small_const_u64(expr, 8);
-    transition folded >= 0 {
-        true -> check(folded)
+    transition self.fold_checked_const_word(expr, 8) {
+        OmegaWordUpper::AtMost{low, high} -> check(low, high)
         _ -> 0
     }
-    machine check(v: i32) {
+    machine check(vlow: i32, vhigh: i32) {
         transition strict {
-            0 -> omega_word_at_most(v, 0, low, high)
-            _ -> (v > 0) && (omega_word_at_most(v - 1, 0, low, high) == 1)
+            0 -> omega_word_at_most(vlow, vhigh, cap_low, cap_high)
+            _ -> ((vlow != 0) || (vhigh != 0)) &&
+                (omega_word_at_most(omega_previous_limb(vlow), omega_previous_high(vlow, vhigh), cap_low, cap_high) == 1)
         }
     }
 }

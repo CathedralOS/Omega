@@ -1,0 +1,23 @@
+const U32_MAX: u64 = 4294967295u64;
+
+data Loc [copy] {
+    off: u64;
+    sz: u64;
+}
+
+machine checked_add8(base: u64, len: u64) -> u64
+    requires base <= U32_MAX && len <= U32_MAX - base
+    requires base + len <= U32_MAX - 8u64 {
+    (base + len) + 8u64
+}
+
+public machine main() -> u8 {
+    let loc: Loc = Loc { off: 10u64, sz: 24u64 };
+    match loc.off <= U32_MAX && loc.sz <= U32_MAX - loc.off {
+        true -> {
+            let v: u64 = checked_add8(loc.off, loc.sz);
+            match v == 42u64 { true -> 42u8, false -> 1u8 }
+        },
+        false -> 1u8
+    }
+}

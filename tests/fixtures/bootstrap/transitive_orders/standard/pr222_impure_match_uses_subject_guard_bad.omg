@@ -1,0 +1,29 @@
+data Out [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine impure_check(aux: @mutable [u64], a: u64, b: u64) -> bool {
+    match aux.length > 0u64 {
+        true -> {
+            aux[0u64] = a;
+            a <= b
+        },
+        false -> false
+    }
+}
+
+machine bad_subject_guard(rows: @[u64], aux: @mutable [u64], n: u64) -> Out
+    ensures result.count <= rows.length || !result.ok {
+    match impure_check(aux, n, rows.length) {
+        true -> Out { ok: true, count: n },
+        false -> Out { ok: false, count: 0u64 }
+    }
+}
+
+public machine main() -> u8 {
+    let rows: [u64; 2] = [1u64, 2u64];
+    mutable aux: [u64; 1] = [0u64];
+    let r: Out = bad_subject_guard(@rows[..], @mutable aux[..], 1u64);
+    match r.ok { true -> 42u8, false -> 1u8 }
+}

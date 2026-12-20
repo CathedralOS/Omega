@@ -1770,3 +1770,11 @@ pr221_ensures_widened_result_missing_bound_bad	refuse	2	0	ensures (result as u64
 pr221_ensures_widened_result_weak_le_bad	refuse	2	0	ensures (result as u64) < cap
 pr221_ensures_narrowed_result_cast_bad	refuse	2	0	ensures (result as u16) < cap
 pr221_ensures_widened_result_wrong_param_bad	refuse	2	0	ensures (result as u64) < cap
+pr222_sum_ceiling_const_expr_ok	exit	42
+pr222_impure_match_result_ok	exit	42
+pr222_sum_ceiling_const_expr_too_loose_bad	refuse	2	0	checked_add8(loc.off, loc.sz)
+pr222_sum_ceiling_const_expr_missing_guard_bad	refuse	2	0	checked_add8(loc.off, loc.sz)
+pr222_sum_ceiling_const_expr_underflow_bad	refuse	2	0	<= 4u64 - 8u64
+pr222_impure_match_mutates_bound_param_bad	refuse	2	0	ensures result.count <= b.limit || !result.ok
+pr222_impure_match_bad_arm_bad	refuse	2	0	ensures result.state.row_count <= rows.length || !result.ok
+pr222_impure_match_uses_subject_guard_bad	refuse	2	0	ensures result.count <= rows.length || !result.ok
