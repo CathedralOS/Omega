@@ -101,6 +101,7 @@ data OmegaEntryBoundKind {
     case SignedNotEqual;
     case UnsignedNotEqual;
     case WideSignedBound(is_upper: i32);
+    case Signed128Bound(upper: i32, w2: i32, w3: i32);
     case SignedOrder(strict_mode: i32);
     case StrictOrder;
     case InclusiveOrder;
@@ -16998,11 +16999,20 @@ machine OmegaScalarCompiler::prove_wide128_arith(
         let rb: i32 = self.wide128_s_bits(source, state_index, before, row.right, 0);
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> check_i128_addsub(lb, rb)
-            OmegaBinaryOperatorKind::Subtract -> check_i128_addsub(lb, rb)
+            OmegaBinaryOperatorKind::Subtract -> check_i128_sub(lb, rb)
             OmegaBinaryOperatorKind::Multiply -> (lb + rb) <= 128
             OmegaBinaryOperatorKind::Divide -> check_i128_div_mod(lb)
             OmegaBinaryOperatorKind::Modulo -> check_i128_div_mod(lb)
             _ -> 0
+        }
+    }
+    machine check_i128_sub(lb: i32, rb: i32) {
+        // The only signed value that cannot be subtracted from zero is MIN.
+        transition (self.check_signed128_zero(row.left) == 1) &&
+            (self.immutable_integer_place(state_index, row.right) == 1) &&
+            (self.prove_wide128_bound(source, state_index, before, row.right, 129, 0, 1, 0, 0, -2147483648) == 1) {
+            true -> 1
+            _ -> check_i128_addsub(lb, rb)
         }
     }
     machine check_i128_addsub(lb: i32, rb: i32) {
@@ -17104,6 +17114,18 @@ machine OmegaScalarCompiler::is_i128_i64_product(
     }
 }
 
+machine OmegaScalarCompiler::check_signed128_zero(@mutable self, expr: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(expr);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Wide128Literal -> literal(self.value_payloads[origin])
+        _ -> 0
+    }
+    machine literal(slot: i32) {
+        return (self.wide128_w0[slot] == 0) && (self.wide128_w1[slot] == 0) &&
+            (self.wide128_w2[slot] == 0) && (self.wide128_w3[slot] == 0);
+    }
+}
+
 machine OmegaScalarCompiler::prove_wide128_cast(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     expr: i32, kind: i32, target: i32
@@ -17157,8 +17179,42 @@ machine OmegaScalarCompiler::prove_wide128_cast(
         transition kind == 128 {
             true -> (self.wide128_u_bits(source, state_index, before, expr, 0) <= uw) ||
                 (self.prove_wide128_upper_u(source, state_index, before, expr, 128, uw) == 1)
-            _ -> (self.prove_wide128_bound(source, state_index, before, expr, 129, 0, 0, 0, 0, 0) == 1) &&
-                (self.prove_wide128_upper_u(source, state_index, before, expr, 129, uw) == 1)
+            _ -> signed_to_unsigned(uw, self.immutable_value_source(expr))
+        }
+    }
+    machine signed_to_unsigned(uw: i32, origin: i32) {
+        transition (self.prove_wide128_bound(source, state_index, before, expr, 129, 0, 0, 0, 0, 0) == 1) &&
+            (self.prove_wide128_upper_u(source, state_index, before, expr, 129, uw) == 1) {
+            true -> 1
+            _ -> inspect_difference(uw, origin)
+        }
+    }
+    machine inspect_difference(uw: i32, origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Wide128Binary -> difference(uw, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> 0
+        }
+    }
+    machine difference(uw: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> magnitude(uw, row.left, row.right)
+            _ -> 0
+        }
+    }
+    // Exact 0 - x fits the unsigned target iff -MAX <= x <= 0.
+    machine magnitude(uw: i32, left: i32, right: i32) {
+        transition (self.check_signed128_zero(left) == 1) &&
+            (self.immutable_integer_place(state_index, right) == 1) &&
+            (self.prove_wide128_bound(source, state_index, before, right, 129, 1, 0, 0, 0, 0) == 1) {
+            true -> magnitude_floor(uw, right)
+            _ -> 0
+        }
+    }
+    machine magnitude_floor(uw: i32, right: i32) {
+        transition uw {
+            64 -> self.prove_wide128_bound(source, state_index, before, right, 129, 0, 1, 0, -1, -1)
+            32 -> self.prove_wide128_bound(source, state_index, before, right, 129, 0, 1, -1, -1, -1)
+            _ -> self.prove_wide128_bound(source, state_index, before, right, 129, 0, -omega_subword_ceiling(uw), -1, -1, -1)
         }
     }
     machine narrow_to_signed(sw: i32) {
@@ -17386,6 +17442,29 @@ machine OmegaScalarCompiler::check_wide128_cond(
     }
 }
 
+machine OmegaScalarCompiler::prove_signed128_argument(
+    @mutable self, source: @[u8], state: i32, before: i32, argument: i32,
+    guard: i32, truth: i32, upper: i32, w0: i32, w1: i32, w2: i32, w3: i32
+) -> i32 {
+    transition self.cell_types[98304 + argument] == 129 {
+        true -> actual(self.immutable_value_source(argument))
+        _ -> 0
+    }
+    machine actual(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Wide128Literal -> self.prove_wide128_bound(
+                source, state, before, origin, 129, upper, w0, w1, w2, w3)
+            OmegaCheckedValueKind::Place -> place(origin)
+            _ -> 0
+        }
+    }
+    machine place(origin: i32) {
+        return (self.immutable_integer_place(state, origin) == 1) &&
+            ((self.check_wide128_cond(origin, 129, upper, w0, w1, w2, w3, guard, truth, 0) == 1) ||
+             (self.prove_wide128_bound(source, state, before, origin, 129, upper, w0, w1, w2, w3) == 1));
+    }
+}
+
 machine OmegaScalarCompiler::prove_wide128_bound(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     expr: i32, kind: i32, is_upper: i32, b0: i32, b1: i32, b2: i32, b3: i32
@@ -17393,7 +17472,7 @@ machine OmegaScalarCompiler::prove_wide128_bound(
     let origin: i32 = self.immutable_value_source(expr);
     transition self.value_kinds[origin] {
         OmegaCheckedValueKind::Wide128Literal -> check_lit(self.value_payloads[origin])
-        _ -> check_value_guard()
+        _ -> check_value_guard(origin)
     }
     machine check_lit(slot: i32) {
         let c: i32 = omega_wide128_cmp(kind,
@@ -17404,7 +17483,34 @@ machine OmegaScalarCompiler::prove_wide128_bound(
             _ -> c >= 0
         }
     }
-    machine check_value_guard() {
+    machine check_value_guard(origin: i32) {
+        transition (kind == 129) && (self.immutable_integer_place(state_index, origin) == 1) &&
+            (self.place_fields[origin] < 0) && (self.place_offsets[origin] == 0) {
+            true -> entry(0, self.place_roots[origin])
+            _ -> guard()
+        }
+    }
+    machine entry(index: i32, root: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> inspect_bound(index, root, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> guard()
+        }
+    }
+    machine inspect_bound(index: i32, root: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::Signed128Bound{upper, w2, w3} -> compare_entry(index, root, bound, upper, w2, w3)
+            _ -> entry(index + 1, root)
+        }
+    }
+    machine compare_entry(index: i32, root: i32, bound: OmegaEntryBound, upper: i32, w2: i32, w3: i32) {
+        let cmp: i32 = omega_wide128_cmp(129, bound.maximum, bound.ceiling_high, w2, w3, b0, b1, b2, b3);
+        transition (root == bound.root) && (upper == is_upper) &&
+            (((upper == 1) && (cmp <= 0)) || ((upper == 0) && (cmp >= 0))) {
+            true -> 1
+            _ -> entry(index + 1, root)
+        }
+    }
+    machine guard() {
         transition (self.value_guard.condition >= 0) &&
             (self.check_wide128_cond(expr, kind, is_upper, b0, b1, b2, b3,
                 self.value_guard.condition, self.value_guard.truth, 0) == 1) {

@@ -1,0 +1,15 @@
+machine endpoint(value: i128) -> u64
+    requires value >= -18446744073709551615i128 && value <= 18446744073709551615i128 {
+    transition value < 0 {
+        true -> (0i128 - value) as u64,
+        false -> value as u64
+    }
+}
+
+public machine main() -> u8 {
+    match endpoint(-18446744073709551615i128) == 18446744073709551615u64 &&
+        endpoint(18446744073709551616i128) == 18446744073709551615u64 &&
+        endpoint(0i128) == 0u64 && endpoint(-42i128) == 42u64 {
+        true -> 42u8, false -> 1u8
+    }
+}

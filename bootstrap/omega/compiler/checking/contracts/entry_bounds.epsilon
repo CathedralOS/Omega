@@ -557,6 +557,67 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine literal(row: OmegaBinaryExpressionSyntax, kind: i32, right: OmegaExpressionSyntax) {
+        transition kind {
+            129 -> signed128_subject(row, self.place_roots[row.left], self.state_first_parameter(state_index))
+            _ -> word_literal(row, kind, right)
+        }
+    }
+    // The lower endpoint -(2^64 - 1) and 1 have the same low 64 bits.
+    // Keep all four limbs and compare them as signed i128 at each call.
+    machine signed128_subject(row: OmegaBinaryExpressionSyntax, root: i32, first: i32) {
+        transition (root >= first) && (root - first < self.state_parameter_count(state_index)) &&
+            (self.parameter_types[root] == 129) && (self.place_fields[row.left] < 0) &&
+            (self.place_offsets[row.left] == 0) && (self.place_indirect[row.left] == 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) &&
+            (self.bound_total < 16384) {
+            true -> signed128_relation(row, root)
+            _ -> unsupported()
+        }
+    }
+    machine signed128_relation(row: OmegaBinaryExpressionSyntax, root: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::GreaterEqual -> signed128_literal(row.right, root, 0)
+            OmegaBinaryOperatorKind::LessEqual -> signed128_literal(row.right, root, 1)
+            _ -> unsupported()
+        }
+    }
+    machine signed128_literal(rhs: i32, root: i32, upper: i32) {
+        transition self.parser.expressions[rhs].kind {
+            OmegaExpressionKind::Integer -> signed128_eval(rhs, root, upper, self.parser.expressions[rhs])
+            OmegaExpressionKind::Unary -> signed128_negative(rhs, root, upper, self.parser.unary_expressions[self.parser.expressions[rhs].payload0])
+            _ -> unsupported()
+        }
+    }
+    machine signed128_negative(rhs: i32, root: i32, upper: i32, unary: OmegaUnaryExpressionSyntax) {
+        transition unary.operator {
+            OmegaUnaryOperatorKind::Negate -> signed128_eval(rhs, root, upper, self.parser.expressions[unary.operand])
+            _ -> unsupported()
+        }
+    }
+    machine signed128_eval(rhs: i32, root: i32, upper: i32, digits: OmegaExpressionSyntax) {
+        transition digits.kind {
+            OmegaExpressionKind::Integer -> signed128_carrier(rhs, root, upper, self.literal_carrier(source, digits))
+            _ -> unsupported()
+        }
+    }
+    machine signed128_carrier(rhs: i32, root: i32, upper: i32, carrier: i32) {
+        transition ((carrier == 0) || (carrier == 129)) && (self.eval_const_expr(source, rhs, 129) == 1) {
+            true -> signed128_save(root, upper)
+            _ -> unsupported()
+        }
+    }
+    machine signed128_save(root: i32, upper: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::Signed128Bound(upper,
+            self.const_eval_w2, self.const_eval_w3);
+        self.entry_bounds[self.bound_total].root = root;
+        self.entry_bounds[self.bound_total].offset = 0;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].maximum = self.const_eval_low;
+        self.entry_bounds[self.bound_total].ceiling_high = self.const_eval_high;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine word_literal(row: OmegaBinaryExpressionSyntax, kind: i32, right: OmegaExpressionSyntax) {
         transition right.kind {
             OmegaExpressionKind::Integer -> scan(row, kind, right)
             OmegaExpressionKind::Unary -> signed_unary(row, kind, self.parser.unary_expressions[right.payload0])
@@ -1587,6 +1648,7 @@ machine OmegaScalarCompiler::operand_floor_at_read(
 
 machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Wide128Literal -> 1
         OmegaCheckedValueKind::Literal -> 1
         OmegaCheckedValueKind::WideLiteral -> 1
         OmegaCheckedValueKind::NegativeI32Literal -> 1
@@ -1814,6 +1876,9 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::UnsignedNotEqual -> proved_order(index, self.unsigned_not_equal_literal(
                 state_index, before, argument, bound.maximum, bound.ceiling_high, guard, truth))
             OmegaEntryBoundKind::WideSignedBound{is_upper} -> wide_signed_call(index, bound, argument, is_upper)
+            OmegaEntryBoundKind::Signed128Bound{upper, w2, w3} -> proved_order(index,
+                self.prove_signed128_argument(source, state_index, before, argument, guard, truth,
+                    upper, bound.maximum, bound.ceiling_high, w2, w3))
             OmegaEntryBoundKind::SignedOrder{strict_mode} -> signed_pair(index, bound, argument, strict_mode)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
             OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)
