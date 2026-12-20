@@ -1760,3 +1760,8 @@ pr219_i128_sdiv_literal_zero_bad	refuse	2	0	/ 0i128
 pr219_i128_sdiv_min_neg_one_bad	refuse	2	0	/ (coeff as i128)
 pr219_i64_ge_min_sub_one_bad	refuse	2	0	- 1i64
 pr219_i64_le_neg_max_sub_one_bad	refuse	2	0	- 1i64
+pr220_array_write_own_length_index_ok	exit	42
+pr220_scalar_array_write_own_length_ok	exit	42
+pr220_array_write_mutating_selector_bad	refuse	2	0	machine bad_mut_sel
+pr220_array_write_own_length_oob_bad	refuse	2	0	machine bad_oob
+pr220_array_write_own_length_underflow_bad	refuse	2	0	- pending - 1u64

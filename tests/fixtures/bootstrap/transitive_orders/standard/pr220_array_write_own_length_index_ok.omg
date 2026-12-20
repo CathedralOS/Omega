@@ -1,0 +1,32 @@
+data Row [copy] { a: u64; b: u64; }
+data Tbl {
+    rows: [Row; 4];
+    count: u64;
+    pending: u64;
+}
+machine push_row(table: @mutable Tbl, domain: Row) -> bool {
+    let pending: u64 = table.pending;
+    transition {
+        pending >= table.rows.length || table.count >= table.rows.length - pending -> false,
+        _ -> {
+            table.rows[table.rows.length - pending - 1u64] = domain;
+            table.pending = pending + 1u64;
+            true
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable tbl: Tbl = Tbl {
+        rows: [Row { a: 0u64, b: 0u64 }, Row { a: 0u64, b: 0u64 }, Row { a: 0u64, b: 0u64 }, Row { a: 0u64, b: 0u64 }],
+        count: 0u64,
+        pending: 0u64
+    };
+    let ok1: bool = push_row(@mutable tbl, Row { a: 20u64, b: 2u64 });
+    let ok2: bool = push_row(@mutable tbl, Row { a: 15u64, b: 5u64 });
+    match ok1 && ok2 && tbl.pending == 2u64 &&
+          tbl.rows[3u64].a == 20u64 && tbl.rows[3u64].b == 2u64 &&
+          tbl.rows[2u64].a == 15u64 && tbl.rows[2u64].b == 5u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
