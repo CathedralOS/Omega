@@ -1,0 +1,182 @@
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+// A reservation is not a grant of readable or writable storage. While a
+// writable extent is out, its receipt cannot itself release the mapping.
+public data Range {
+    base: u64;
+    length: u64;
+}
+
+public domain Range::Held access HeldAccess;
+public domain Range::CheckedOut access CheckedOutAccess;
+
+HeldAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only {
+                routes: [|reflect|::callable(reserve), |reflect|::callable(retire)]
+            }
+        );
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+CheckedOutAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(commit)] });
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public data Reservation [linear] {
+    region: Range in Range::Held;
+}
+
+public data ReserveResult {
+    case Failed;
+    case Ok(reservation: Reservation);
+}
+
+public data Writable [linear] {
+    receipt: Range in Range::CheckedOut;
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+}
+
+public data CommitResult {
+    case Failed(reservation: Reservation);
+    case Ok(pages: Writable);
+}
+
+public data RetireResult {
+    case Mismatch(pages: Writable);
+    case Returned(reservation: Reservation, applied: bool);
+}
+
+public data Protection [copy] {
+    case NoAccess;
+    case ReadOnly;
+    case Decommit;
+}
+
+boundary trait NativePages {
+    machine reserve(
+        length: u64
+    ) -> u64
+        reaches |vm|::OsPageMemory;
+
+    machine writable(
+        base: u64,
+        length: u64
+    ) -> bool
+        reaches |vm|::OsPageMemory;
+
+    machine restrict_pages(
+        base: u64,
+        length: u64,
+        protection: Protection
+    ) -> bool
+        reaches |vm|::OsPageMemory;
+
+    machine release(
+        base: u64,
+        length: u64
+    ) -> bool
+        reaches |vm|::OsPageMemory;
+}
+
+public machine reserve(
+    byte_count: u64
+) -> ReserveResult
+    reaches |vm|::OsPageMemory {
+    let length: u64 = |vm|::page_round_up_4k(byte_count);
+    transition byte_count > 0 && length > 0 {
+        true -> {
+            let base: u64 = NativePages::reserve(length);
+            match {
+                base == 0 -> ReserveResult::Failed,
+                base <= 18446744073709551615u64 - length ->
+                    ReserveResult::Ok {
+                        reservation: Reservation {
+                            region: Range { base: base, length: length } as + Range::Held
+                        }
+                    },
+                _ -> {
+                    _ = NativePages::release(base, length);
+                    ReserveResult::Failed
+                }
+            }
+        },
+        false -> ReserveResult::Failed
+    }
+}
+
+public machine commit(
+    reservation: Reservation
+) -> CommitResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let base: u64 = reservation.region.base;
+    let length: u64 = reservation.region.length;
+    transition base != 0 && length != 0 && base <= 18446744073709551615u64 - length && NativePages::writable(base, length) {
+        true -> {
+            let { region } = reservation;
+            let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |extent|::OsPageExtentProvider::grant(|extent|::Extent {
+                base: base as address,
+                length: length
+            }) as + Granted + Vacant;
+            CommitResult::Ok {
+                pages: Writable {
+                    receipt: Range { base: base, length: length } as + Range::CheckedOut,
+                    storage: storage
+                }
+            }
+        },
+        false -> CommitResult::Failed { reservation: reservation }
+    }
+}
+
+// A failed OS transition gives back only a reservation, never a writable
+// grant: protection changes may have applied to part of the range.
+public machine retire(
+    pages: Writable,
+    protection: Protection
+) -> RetireResult
+    reaches |vm|::OsPageMemory {
+    transition pages.receipt.base == (pages.storage.base as u64) && pages.receipt.length == pages.storage.length {
+        true -> {
+            let { receipt, storage } = pages;
+            let raw: |extent|::Extent = storage as - Granted - Vacant;
+            let { base, length } = raw;
+            let applied: bool = NativePages::restrict_pages(base as u64, length, protection);
+            RetireResult::Returned {
+                reservation: Reservation {
+                    region: Range { base: base as u64, length: length } as + Range::Held
+                },
+                applied: applied
+            }
+        },
+        false -> RetireResult::Mismatch { pages: pages }
+    }
+}
+
+public machine release(
+    reservation: Reservation
+) -> bool
+    reaches |vm|::OsPageMemory {
+    let { region } = reservation;
+    NativePages::release(region.base, region.length)
+}

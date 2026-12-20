@@ -1,3 +1,4 @@
+use virtual_memory/pages.omg;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use virtual_memory/platforms/windows/x86_64/virtual_memory.omg as windows_virtual_memory_impl;
@@ -36,6 +37,22 @@ machine configure(
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualFree" }
+        }
+    );
+    Build::select_provider::<|pages|::NativePages, |windows_virtual_memory_impl|::WindowsPages>(builder, windows_x86_64);
+    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_protect>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualProtect" }
+        }
+    );
+    Build::select_provider::<|pages|::NativePages, |windows_virtual_memory_impl|::WindowsPages>(builder, windows_arm64);
+    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_protect>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualProtect" }
         }
     );
 }

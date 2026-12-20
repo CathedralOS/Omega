@@ -60,6 +60,22 @@ uses the first general pasteboard item's UTF-8 plain text flavor. Call on
 the UI thread. A failed publication after clearing can leave the clipboard
 empty. Linux clipboard and display protocols are window-system concerns.
 
+### Reserving address space
+
+Use [pages](virtual_memory/pages.omg) for whole-region transitions on hosted
+targets. `reserve` reserves inaccessible address space; `commit` returns a
+writable, vacant extent and its receipt. A reservation alone is not storage.
+Keep the receipt, retire any live contents and return the same complete extent
+to `retire` with `ReadOnly`, `NoAccess` or `Decommit`. Mismatched ranges
+return the original pair without changing page permissions.
+
+Check `applied`: even on OS failure the returned reservation permits only
+recommit or release. On Unix, decommit removes access and requests discard
+with MADV_DONTNEED; do not rely on zero contents after recommit or on
+immediate physical reclamation. Windows uses MEM_DECOMMIT. Length follows
+the allocator's 4 KiB rounding; larger native pages stay within the single
+OS reservation. No executable protection or partial-page operations.
+
 ### Loading a native library
 
 [The loader](loader/loader.omg) opens an absolute path to an image you trust.
