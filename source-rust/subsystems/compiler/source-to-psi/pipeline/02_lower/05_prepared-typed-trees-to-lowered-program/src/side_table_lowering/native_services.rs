@@ -1147,6 +1147,73 @@ pub(super) fn build_calling_abi_storage_from_boundary(
     })
 }
 
+fn declaration_matches_package(
+    identities: &terminal_psi::TerminalIdentityTableBuilder,
+    declaration: terminal_psi::TerminalIdentityIndex,
+    expected: semantic_vocabulary::PackageKeyIdentity,
+) -> bool {
+    use application_identity::type_identity::{
+        TypeIdentityPackageOwnerVisitor, TypeIdentityVisitError, visit_type_identity_package_owners,
+    };
+    struct SingleOwner {
+        package: Option<semantic_vocabulary::PackageKeyIdentity>,
+        depth: usize,
+        remaining: usize,
+    }
+    impl TypeIdentityPackageOwnerVisitor for SingleOwner {
+        fn enter(&mut self) -> Result<(), TypeIdentityVisitError> {
+            if self.depth == 128 {
+                return Err(TypeIdentityVisitError::ResourceLimitExceeded);
+            }
+            self.depth += 1;
+            Ok(())
+        }
+        fn leave(&mut self) {
+            self.depth -= 1;
+        }
+        fn reserve(&mut self, bytes: usize) -> Result<(), TypeIdentityVisitError> {
+            self.remaining = self
+                .remaining
+                .checked_sub(bytes)
+                .ok_or(TypeIdentityVisitError::ResourceLimitExceeded)?;
+            Ok(())
+        }
+        fn package_owner(&mut self, digest: [u8; 32]) -> Result<(), TypeIdentityVisitError> {
+            let package = semantic_vocabulary::PackageKeyIdentity::from_digest(digest)
+                .ok_or(TypeIdentityVisitError::MalformedIdentity)?;
+            if self.package.replace(package).is_some() {
+                return Err(TypeIdentityVisitError::MalformedIdentity);
+            }
+            Ok(())
+        }
+        fn embedded_name(&mut self, _: &str) -> Result<(), TypeIdentityVisitError> {
+            Err(TypeIdentityVisitError::MalformedIdentity)
+        }
+    }
+    let Some(text) = identities.text(declaration) else {
+        return false;
+    };
+    let mut visitor = SingleOwner {
+        package: None,
+        depth: 0,
+        remaining: text.len(),
+    };
+    visit_type_identity_package_owners(text, &mut visitor).is_ok()
+        && visitor.package == Some(expected)
+}
+
+fn schema_has_package_owner(
+    identities: &terminal_psi::TerminalIdentityTableBuilder,
+    schemas: &[terminal_psi::TerminalServiceSchema],
+    application: terminal_psi::TerminalIdentityIndex,
+    expected: semantic_vocabulary::PackageKeyIdentity,
+) -> bool {
+    schemas.iter().any(|schema| {
+        schema.application == application
+            && declaration_matches_package(identities, schema.declaration, expected)
+    })
+}
+
 pub fn attach_native_services(
     mut elaboration: Elaboration,
     lowered: &[LoweredRequirement],
@@ -1527,7 +1594,14 @@ pub fn attach_native_services(
                 });
             updated_schemas = true;
         }
-        if let Some(pkg) = service.declaring_package {
+        if let Some(pkg) = service.declaring_package
+            && !schema_has_package_owner(
+                &identities,
+                &module.interfaces.service_schemas,
+                service_identity,
+                pkg,
+            )
+        {
             use application_identity::type_identity::encoding::{
                 CoordinateTag, atom, byte_atom, compound,
             };

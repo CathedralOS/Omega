@@ -1012,6 +1012,17 @@ impl<'a> Permissions<'_, 'a> {
         &self,
         subject: &Subject,
     ) -> Judged<Option<semantic_vocabulary::BoundaryMachineId>> {
+        if sorted_index_by_u64_id(&self.incoming, subject.machine.get(), |row| row.0.get())
+            .is_some()
+        {
+            return Ok(None);
+        }
+        self.routed_boundary(subject)
+    }
+    fn routed_boundary(
+        &self,
+        subject: &Subject,
+    ) -> Judged<Option<semantic_vocabulary::BoundaryMachineId>> {
         if subject.public_input.is_some()
             || self.module.entry == Some(TargetMachineCallable::Machine(subject.machine))
             || matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_))
@@ -1019,8 +1030,6 @@ impl<'a> Permissions<'_, 'a> {
                 subject.source,
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })
             )
-            || sorted_index_by_u64_id(&self.incoming, subject.machine.get(), |row| row.0.get())
-                .is_some()
         {
             return Ok(None);
         }
@@ -1076,7 +1085,7 @@ impl<'a> Permissions<'_, 'a> {
             && sorted_index_by_u64_id(&self.private_helpers, subject.machine.get(), |id| id.get())
                 .is_none()
         {
-            return Ok(self.uncalled_routed_boundary(subject)?.is_none());
+            return Ok(self.routed_boundary(subject)?.is_none());
         }
         if self.module.entry == Some(TargetMachineCallable::Machine(subject.machine)) {
             return Ok(true);
