@@ -912,4 +912,58 @@ public machine test_fail_closed_corrupt_limbs_rounding_modes_and_atomic_display(
     // Exact-fit positive writes succeed cleanly.
     let r_br_exact: |bt|::BignumWriteResult = |bt|::br_write_display(frac, @mutable bufs.out[..12], 0u64);
     require_true(r_br_exact.ok && r_br_exact.out_len == 12u64 && bytes_equal(@bufs.out[..], 12u64, "-12345/67891"));
+
+    // 5. Unnormalized inline limbs (trailing zeros / negative zero) normalize cleanly and fail closed on /0.
+    mutable unnorm_zero_neg: |bn|::BigInt = |bn|::bi_zero();
+    unnorm_zero_neg.len = 1u16;
+    unnorm_zero_neg.neg = 1u8;
+    mutable unnorm_zero_pos: |bn|::BigInt = |bn|::bi_zero();
+    unnorm_zero_pos.len = 2u16;
+    mutable unnorm_five: |bn|::BigInt = |bn|::bi_from_u64(5u64);
+    unnorm_five.len = 3u16;
+    mutable unnorm_one: |bn|::BigInt = |bn|::bi_one();
+    unnorm_one.len = 2u16;
+
+    // br_write_display rejects unnormalized zero denominator instead of emitting "5/0",
+    // and canonicalizes unnormalized zero numerator ("0") and unit denominator ("5").
+    let rat_zero_den: |bn|::BigRational = |bn|::BigRational {
+        num: |bn|::bi_from_u64(5u64),
+        den: unnorm_zero_pos,
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    let r_zero_den: |bt|::BignumWriteResult = |bt|::br_write_display(rat_zero_den, @mutable sentinel[..], 2u64);
+    require_true(!r_zero_den.ok && r_zero_den.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+    let rat_unnorm_zero: |bn|::BigRational = |bn|::BigRational {
+        num: unnorm_zero_neg,
+        den: |bn|::bi_from_u64(3u64),
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    let r_unnorm_zero: |bt|::BignumWriteResult = |bt|::br_write_display(rat_unnorm_zero, @mutable bufs.out[..], 0u64);
+    require_true(r_unnorm_zero.ok && r_unnorm_zero.out_len == 1u64 && bytes_equal(@bufs.out[..], 1u64, "0"));
+    let rat_unnorm_one: |bn|::BigRational = |bn|::BigRational {
+        num: unnorm_five,
+        den: unnorm_one,
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    let r_unnorm_one: |bt|::BignumWriteResult = |bt|::br_write_display(rat_unnorm_one, @mutable bufs.out[..], 0u64);
+    require_true(r_unnorm_one.ok && r_unnorm_one.out_len == 1u64 && bytes_equal(@bufs.out[..], 1u64, "5"));
+
+    // bi_to_u128_parts and bi_to_i128_parts normalize trailing zero limbs and never emit negative zero.
+    mutable u128_out: |bn|::U128Parts = |bn|::U128Parts { lo: 0u64, hi: 0u64 };
+    require_true(|bn|::bi_to_u128_parts(unnorm_five, @mutable u128_out) && u128_out.lo == 5u64 && u128_out.hi == 0u64);
+    require_true(|bn|::bi_to_u128_parts(unnorm_zero_neg, @mutable u128_out) && u128_out.lo == 0u64 && u128_out.hi == 0u64);
+    mutable i128_out: |bn|::I128Parts = |bn|::I128Parts { lo: 0u64, hi: 0u64, neg: true };
+    require_true(|bn|::bi_to_i128_parts(unnorm_zero_neg, @mutable i128_out) && i128_out.lo == 0u64 && i128_out.hi == 0u64 && !i128_out.neg);
+
+    // bi_shr_bits, bi_bitwise, and bi_cmp_shifted_mag normalize unnormalized zero / trailing-zero operands.
+    require_true(|bn|::bi_eq(|bo|::bi_shr_bits(unnorm_zero_neg, 64u64), |bn|::bi_zero()));
+    require_true(|bn|::bi_eq(|bo|::bi_bitwise(unnorm_zero_neg, |bn|::bi_zero(), |bn|::BITWISE_OR), |bn|::bi_zero()));
+    require_true(|bo|::bi_cmp_shifted_mag(unnorm_five, |bn|::bi_from_u64(5u64), 0u64) == |bn|::CMP_EQ);
+    require_true(|bo|::bi_cmp_shifted_mag(unnorm_zero_pos, |bn|::bi_zero(), 0u64) == |bn|::CMP_EQ);
 }

@@ -374,18 +374,28 @@ public machine bi_to_u128_parts(
     value: BigInt,
     out: @mutable U128Parts
 ) -> bool {
-    transition value.overflow == 0 && value.neg == 0 && value.len <= 2 {
+    transition value.overflow == 0 && value.len <= 16 {
         true -> {
-            let low_word: u64 = match value.len >= 1 {
-                true -> value.limbs[0],
-                _ -> 0
-            };
-            let high_word: u64 = match value.len == 2 {
-                true -> value.limbs[1],
-                _ -> 0
-            };
-            $out = U128Parts { lo: low_word, hi: high_word };
-            true
+            mutable normalized: BigInt = value;
+            bi_normalize(@mutable normalized);
+            transition normalized.overflow == 0 && normalized.neg == 0 && normalized.len <= 2 {
+                true -> {
+                    let low_word: u64 = match normalized.len >= 1 {
+                        true -> normalized.limbs[0],
+                        _ -> 0
+                    };
+                    let high_word: u64 = match normalized.len == 2 {
+                        true -> normalized.limbs[1],
+                        _ -> 0
+                    };
+                    $out = U128Parts { lo: low_word, hi: high_word };
+                    true
+                },
+                _ -> {
+                    $out = U128Parts { lo: 0, hi: 0 };
+                    false
+                }
+            }
         },
         _ -> {
             $out = U128Parts { lo: 0, hi: 0 };
@@ -398,8 +408,18 @@ public machine bi_to_i128_parts(
     value: BigInt,
     out: @mutable I128Parts
 ) -> bool {
-    transition value.overflow == 0 && value.len <= 2 {
-        true -> convert(value, out),
+    transition value.overflow == 0 && value.len <= 16 {
+        true -> {
+            mutable normalized: BigInt = value;
+            bi_normalize(@mutable normalized);
+            transition normalized.overflow == 0 && normalized.len <= 2 {
+                true -> convert(normalized, out),
+                _ -> {
+                    $out = I128Parts { lo: 0, hi: 0, neg: false };
+                    false
+                }
+            }
+        },
         _ -> {
             $out = I128Parts { lo: 0, hi: 0, neg: false };
             false

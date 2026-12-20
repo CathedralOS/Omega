@@ -1216,19 +1216,28 @@ public machine br_write_display(
     write_pos: u64
 ) -> BignumWriteResult
     requires write_pos <= out.length {
-    let well_formed: bool = rational.valid != 0 && rational.num.overflow == 0 && rational.num.len <= 16 && rational.den.overflow == 0 && rational.den.len >= 1
-        && rational.den.len <= 16 && rational.den.neg == 0;
-    transition !well_formed {
+    let shape_ok: bool = rational.valid != 0 && rational.num.overflow == 0 && rational.num.len <= 16 && rational.den.overflow == 0 && rational.den.len <= 16
+        && rational.den.neg == 0;
+    transition !shape_ok {
         true -> BignumWriteResult { ok: false, out_len: write_pos },
-        _ ->
-            match rational.num.len == 0 {
-                true -> write_byte(out, write_pos, 48u8),
+        _ -> {
+            mutable norm_num: |bn|::BigInt = rational.num;
+            mutable norm_den: |bn|::BigInt = rational.den;
+            |bn|::bi_normalize(@mutable norm_num);
+            |bn|::bi_normalize(@mutable norm_den);
+            transition norm_num.overflow != 0 || norm_den.overflow != 0 || norm_den.len == 0 || norm_den.neg != 0 {
+                true -> BignumWriteResult { ok: false, out_len: write_pos },
                 _ ->
-                    match |bn|::bi_is_one(rational.den) {
-                        true -> bi_write_decimal(rational.num, out, write_pos),
-                        _ -> emit_fraction_atomic(rational.num, rational.den, out, write_pos)
+                    match norm_num.len == 0 {
+                        true -> write_byte(out, write_pos, 48u8),
+                        _ ->
+                            match |bn|::bi_is_one(norm_den) {
+                                true -> bi_write_decimal(norm_num, out, write_pos),
+                                _ -> emit_fraction_atomic(norm_num, norm_den, out, write_pos)
+                            }
                     }
             }
+        }
     }
 
     machine copy_bytes(
