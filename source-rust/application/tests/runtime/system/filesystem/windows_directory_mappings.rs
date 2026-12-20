@@ -41,7 +41,7 @@ fn copy_transfer_calling_files(directory: &Path) {
 // Read `/in` (or `in`), verify `../outside` and `/junction/outside` are refused
 // with ERROR_ACCESS_DENIED (5), write the read byte to `/out`, and print the
 // read byte plus `1` if both escapes were refused (`0` otherwise).
-const DEFAULT_FILES_MAIN: &str = r#"use calling.omg as abi;
+const DEFAULT_FILES_MAIN: &str = r#"use calling/calling.omg as abi;
 use filesystem/platforms/windows/x86_64/filesystem_calling.omg as transfer_abi;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -191,7 +191,7 @@ machine build(plan: @mutable BuildPlan) {
 // Read `/r/x`, verify write-open on `/r/x` fails with ERROR_ACCESS_DENIED (5),
 // verify `/cwd_only` is outside the explicit grant (ERROR_ACCESS_DENIED = 5),
 // then write the byte read from `/r/x` to `/w/y` and print it to stdout.
-const MIXED_MOUNTS_MAIN: &str = r#"use calling.omg as abi;
+const MIXED_MOUNTS_MAIN: &str = r#"use calling/calling.omg as abi;
 use filesystem/platforms/windows/x86_64/filesystem_calling.omg as transfer_abi;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/authority/process_authority.omg as process;

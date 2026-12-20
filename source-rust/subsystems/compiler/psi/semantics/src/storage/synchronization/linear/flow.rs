@@ -200,6 +200,7 @@ struct Analysis<'a> {
     resolve: Resolver<'a>,
     summaries: Vec<Option<TokenSummary>>,
     offsets: Vec<usize>,
+    callable_values: std::cell::OnceCell<Option<crate::callable_values::CallableValueProgram<'a>>>,
 }
 
 impl Analysis<'_> {
@@ -284,6 +285,33 @@ impl Analysis<'_> {
         };
         let selected = self.module.execution.callables.descriptor(descriptor)?;
         (selected.contract == call.contract).then_some(selected.machine)
+    }
+
+    fn callbacks(
+        &self,
+        machine: &TerminalMachine,
+        operation: &terminal_psi::Operation,
+    ) -> Option<Vec<MachineId>> {
+        if let Some(callback) = self.callback(machine, operation) {
+            return Some(vec![callback]);
+        }
+        let call = operation.kind.callable_invocation()?;
+        let program = self
+            .callable_values
+            .get_or_init(|| crate::callable_values::terminal_callable_values(self.module).ok())
+            .as_ref()?;
+        let descriptors = program.closed_descriptors(machine.id, call.callee, call.contract)?;
+        let mut machines = Vec::with_capacity(descriptors.len());
+        for descriptor in descriptors {
+            let selected = self.module.execution.callables.descriptor(descriptor)?;
+            if selected.contract != call.contract {
+                return None;
+            }
+            if !machines.contains(&selected.machine) {
+                machines.push(selected.machine);
+            }
+        }
+        (!machines.is_empty()).then_some(machines)
     }
 
     fn pure_callback_contract(&self, contract_id: semantic_vocabulary::CallableContractId) -> bool {
@@ -455,17 +483,20 @@ impl Analysis<'_> {
                         });
                     }
                 } else if let Some(call) = operation.kind.callable_invocation() {
-                    if let Some(callback) = self.callback(machine, operation) {
-                        let first = summary.sites.len();
-                        self.call(
-                            &mut summary,
-                            state.snapshot(machine.id, at, Action::Local),
-                            Target::Machine(callback),
-                            &self.arguments(machine, &state, call.structural_arguments),
-                        );
-                        for site in &mut summary.sites[first..] {
-                            if let Action::Wait(target) = &site.action {
-                                site.action = Action::Callback(target.clone());
+                    if let Some(callbacks) = self.callbacks(machine, operation) {
+                        let actuals = self.arguments(machine, &state, call.structural_arguments);
+                        for callback in callbacks {
+                            let first = summary.sites.len();
+                            self.call(
+                                &mut summary,
+                                state.snapshot(machine.id, at, Action::Local),
+                                Target::Machine(callback),
+                                &actuals,
+                            );
+                            for site in &mut summary.sites[first..] {
+                                if let Action::Wait(target) = &site.action {
+                                    site.action = Action::Callback(target.clone());
+                                }
                             }
                         }
                     } else if self.pure_callback_contract(call.contract)
@@ -734,7 +765,7 @@ impl Analysis<'_> {
                 {
                     record(Action::Foreign);
                 }
-                if !boundary.published_synchronous_entries.is_empty() {
+                if !boundary.published_synchronous_entries.is_empty() && !caller.live.is_empty() {
                     record(Action::Unknown);
                 }
                 return;
@@ -908,6 +939,7 @@ pub(super) fn collect(
         resolve,
         summaries: vec![None; module.machines.len()],
         offsets,
+        callable_values: std::cell::OnceCell::new(),
     };
     if let Some(entry) = entry {
         analysis.build(entry);
