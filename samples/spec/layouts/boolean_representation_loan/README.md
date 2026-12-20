@@ -1,5 +1,5 @@
 # Boolean representation loan
 
-Both programs borrow a local byte as `@bool` and branch on the value read through that reference. The positive stores `1u8`, reads `true`, and exits 0. Its twin stores `2u8`. Forming the loan requires proof that the stored byte represents a Boolean.
+The [positive sample](local/main.omg) borrows a byte containing `2u8` as `@bool`. The read proves membership in `TrueOnly`. The program exits 0 when the value is true and the backing byte still holds `2u8`.
 
-[Positive](local/main.omg) · [Intended-invalid twin](invalid_local/main.omg) · [Representation-compatible recasts](../../../../wiki/spec/layouts/recasts.md)
+The [value-domain twin](invalid_local/main.omg) tries to prove the same read belongs to `FalseOnly`. The [reference-domain twin](invalid_recast/main.omg) tries to establish `FalseOnly` directly on the borrowed storage. The [binding twin](invalid_binding/main.omg) puts the same restriction on the destination alone. A [shared recast](../../../../wiki/spec/layouts/recasts.md#shared-and-mutable-views) cannot grant that domain.

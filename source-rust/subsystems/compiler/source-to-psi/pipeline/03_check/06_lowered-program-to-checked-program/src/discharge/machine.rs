@@ -1190,7 +1190,7 @@ fn check_prepared_machine(
                 RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
                 id,
                 Construct::Obligation(obligation),
-                "boolean representation view requires proof that the stored byte is 0 or 1",
+                "mutable boolean representation view requires proof that the stored byte is 0 or 1",
             )),
         };
         if let Err(unproved) = verdict {
