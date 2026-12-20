@@ -1,6 +1,15 @@
 // Types call and binary expressions in Stage 03, including receiver-method dispatch, free-machine overload disambiguation, static/const-trait argument checks, and generic signature instantiation.
 
 use super::*;
+use syntax_trees::expression::{TableBinaryExpression, TableUnaryExpression};
+
+// Only a freshly produced truth value can take its width from the
+// selected formal. A stored value or an operator machine has a fixed type.
+#[derive(Clone, Copy)]
+enum OverloadArgument {
+    Truth,
+    Fixed(TypeId),
+}
 
 enum MissingOperator {
     QualifiedComparison,
@@ -2231,10 +2240,13 @@ impl<'input> SideTableTyper<'input> {
                 if same_arity_candidates.len() == 1 {
                     target_symbol = Some(same_arity_candidates[0].0);
                 } else if same_arity_candidates.len() > 1 {
-                    let arg_types: Vec<Option<TypeId>> = argument_handles
+                    let arg_types: Vec<_> = argument_handles
                         .iter()
-                        .map(|&arg| self.type_expression(arg, None))
-                        .collect();
+                        .map(|&arg| self.overload_argument(arg))
+                        .collect::<Option<_>>()?;
+                    let contextual = arg_types
+                        .iter()
+                        .any(|arg| matches!(arg, OverloadArgument::Truth));
                     let destination_type = match destination {
                         Destination::Result => Some(self.state_return_type_ref),
                         Destination::Local(reference) => Some(reference),
@@ -2265,56 +2277,75 @@ impl<'input> SideTableTyper<'input> {
                             destination_type.and_then(|reference| self.binding_domain(reference))
                         }
                     };
-                    let mut compatible = same_arity_candidates.iter().filter(|&&(_, sig)| {
-                        let Some(row) = self.typed.type_pool.row(sig) else {
-                            return false;
-                        };
-                        let params = self
-                            .typed
-                            .type_pool
-                            .arguments_slice(row.data_first, row.data_second);
-                        params.iter().zip(arg_types.iter()).all(|(&p_raw, &a_opt)| {
-                            let Some(formal) = TypeId::new(p_raw) else {
+                    let mut compatible = same_arity_candidates
+                        .iter()
+                        .filter(|&&(_, sig)| {
+                            let Some(row) = self.typed.type_pool.row(sig) else {
                                 return false;
                             };
-                            let Some(actual) = a_opt else {
-                                return false;
-                            };
-                            self.overload_argument_compatible(formal, actual, 0)
+                            let params = self
+                                .typed
+                                .type_pool
+                                .arguments_slice(row.data_first, row.data_second);
+                            params.iter().zip(&arg_types).all(|(&raw, &argument)| {
+                                let Some(formal) = TypeId::new(raw) else {
+                                    return false;
+                                };
+                                match argument {
+                                    OverloadArgument::Truth => {
+                                        self.is_boolean_carrier(formal)
+                                            || self.is_generic_parameter_type(formal)
+                                    }
+                                    OverloadArgument::Fixed(actual) => {
+                                        self.overload_argument_compatible(formal, actual, 0)
+                                    }
+                                }
+                            })
                         })
-                    });
-                    if let Some((first, _)) = compatible.next() {
-                        target_symbol = Some(*first);
-                        if let Some(domain) = required_domain {
-                            let mut exact = std::iter::once(*first)
-                                .chain(compatible.map(|&(symbol, _)| symbol))
+                        .map(|&(symbol, _)| symbol);
+                    let first = compatible.next();
+                    let second = compatible.next();
+                    let selected = if let (Some(first), Some(second)) = (first, second)
+                        && (required_domain.is_some() || contextual)
+                    {
+                        let mut exact =
+                            [first, second]
+                                .into_iter()
+                                .chain(compatible)
                                 .filter(|&symbol| {
-                                    self.ast.roots.items.iter().any(|&item| {
-                                        let Item::Machine(machine) = self.ast.items.item(item)
-                                        else {
-                                            return false;
-                                        };
-                                        self.resolved.item_symbol(self.dense_index, item)
-                                            == Some(symbol)
-                                            && self
-                                                .ast
-                                                .items
-                                                .state_handles(machine.states)
-                                                .first()
-                                                .is_some_and(|&entry| {
-                                                    self.binding_domain(
-                                                        self.ast.items.state(entry).return_type,
-                                                    ) == Some(domain)
-                                                })
-                                    })
+                                    self.find_machine_for_symbol(symbol)
+                                        .and_then(|machine| {
+                                            self.ast.items.state_handles(machine.states).first()
+                                        })
+                                        .is_some_and(|&entry| {
+                                            self.binding_domain(
+                                                self.ast.items.state(entry).return_type,
+                                            ) == required_domain
+                                        })
                                 });
-                            if let Some(selected) = exact.next()
-                                && exact.next().is_none()
-                            {
-                                target_symbol = Some(selected);
-                            }
+                        match (exact.next(), exact.next()) {
+                            (Some(only), None) => Some(only),
+                            _ => None,
                         }
+                    } else {
+                        first
+                    };
+                    if contextual && selected.is_none() {
+                        let message = if second.is_some() {
+                            "ambiguous call: multiple overloads accept this truth argument"
+                        } else {
+                            "no matching overload accepts this truth argument"
+                        };
+                        self.record_diagnostic(
+                            TypeRefusalKind::UnresolvedSymbol,
+                            span,
+                            None,
+                            None,
+                            message.to_owned(),
+                        );
+                        return None;
                     }
+                    target_symbol = selected.or(first).or(target_symbol);
                 }
             }
         }
@@ -3660,6 +3691,112 @@ impl<'input> SideTableTyper<'input> {
             })
     }
 
+    fn comparison_argument(
+        &mut self,
+        left_handle: ExpressionHandle,
+        operator: BinaryOperator,
+        right_handle: ExpressionHandle,
+        span: SourceSpan,
+    ) -> Option<OverloadArgument> {
+        let left_type = self.type_expression(left_handle, None)?;
+        let right_type = self.type_expression(right_handle, None)?;
+        if self.refuse_implicit_read(left_handle, left_type, right_type)
+            || self.refuse_implicit_read(right_handle, right_type, left_type)
+        {
+            return None;
+        }
+        let literal_comparison = self.typed.type_pool.is_integer(left_type)
+            && self.typed.type_pool.is_integer(right_type)
+            && [left_handle, right_handle].into_iter().any(|operand| {
+                matches!(
+                    self.ast.expressions.expression(operand),
+                    ExpressionNode::Integer(_)
+                )
+            });
+        if self.needs_declared_operator(operator, left_handle, right_handle) && !literal_comparison
+        {
+            return self
+                .declared_operator_result(
+                    operator,
+                    left_type,
+                    right_type,
+                    [left_handle, right_handle],
+                    span,
+                    MissingOperator::QualifiedComparison,
+                )
+                .map(OverloadArgument::Fixed);
+        }
+        if let Some(unified) = self.unify_binary_types(left_type, right_type) {
+            let _ = self.apply_expected_type(left_handle, unified, left_type);
+            let _ = self.apply_expected_type(right_handle, unified, right_type);
+            Some(OverloadArgument::Truth)
+        } else if self.is_generic_parameter_type(left_type)
+            || self.is_generic_parameter_type(right_type)
+            || (self.typed.type_pool.is_integer(left_type)
+                && self.typed.type_pool.is_integer(right_type))
+            || (left_type == TypeId::STR && self.is_shared_u8_slice(right_type))
+            || (right_type == TypeId::STR && self.is_shared_u8_slice(left_type))
+            || (matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+                && self.typed.type_pool.peel_references(left_type)
+                    == self.typed.type_pool.peel_references(right_type))
+        {
+            Some(OverloadArgument::Truth)
+        } else {
+            self.declared_operator_result(
+                operator,
+                left_type,
+                right_type,
+                [left_handle, right_handle],
+                span,
+                MissingOperator::Builtin(TypeRefusalKind::TypeMismatch),
+            )
+            .map(OverloadArgument::Fixed)
+        }
+    }
+
+    fn overload_argument(&mut self, handle: ExpressionHandle) -> Option<OverloadArgument> {
+        if !handle.is_valid() {
+            return None;
+        }
+        let node = self.ast.expressions.expression(handle);
+        if matches!(
+            node,
+            ExpressionNode::Boolean(_)
+                | ExpressionNode::Unary(TableUnaryExpression {
+                    operator: UnaryOperator::LogicalNot,
+                    ..
+                })
+                | ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::And | BinaryOperator::Or,
+                    ..
+                })
+        ) {
+            return Some(OverloadArgument::Truth);
+        }
+        // A comparison may invoke an operator machine. Resolve it before
+        // treating the result as an input to another overload.
+        if let ExpressionNode::Binary(binary) = node
+            && matches!(
+                binary.operator,
+                BinaryOperator::Equal
+                    | BinaryOperator::NotEqual
+                    | BinaryOperator::Less
+                    | BinaryOperator::LessOrEqual
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterOrEqual
+            )
+        {
+            return self.comparison_argument(
+                binary.left,
+                binary.operator,
+                binary.right,
+                self.ast.expressions.source_span(handle),
+            );
+        }
+        self.type_expression(handle, None)
+            .map(OverloadArgument::Fixed)
+    }
+
     pub(super) fn type_binary_expression(
         &mut self,
         left_handle: ExpressionHandle,
@@ -3680,62 +3817,13 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::LessOrEqual
             | BinaryOperator::Greater
             | BinaryOperator::GreaterOrEqual => {
-                let left_type = self.type_expression(left_handle, None)?;
-                let right_type = self.type_expression(right_handle, None)?;
-                if self.refuse_implicit_read(left_handle, left_type, right_type)
-                    || self.refuse_implicit_read(right_handle, right_type, left_type)
-                {
-                    return None;
-                }
-                let literal_comparison = self.typed.type_pool.is_integer(left_type)
-                    && self.typed.type_pool.is_integer(right_type)
-                    && [left_handle, right_handle].into_iter().any(|operand| {
-                        matches!(
-                            self.ast.expressions.expression(operand),
-                            ExpressionNode::Integer(_)
-                        )
-                    });
-                if self.needs_declared_operator(operator, left_handle, right_handle)
-                    && !literal_comparison
-                {
-                    return self.declared_operator_result(
-                        operator,
-                        left_type,
-                        right_type,
-                        [left_handle, right_handle],
-                        span,
-                        MissingOperator::QualifiedComparison,
-                    );
-                }
-                // Only a built-in result receives the Boolean destination.
-                // Operand inference and declared returns are independent of it.
-                let builtin_result = expected_type
-                    .filter(|&ty| self.is_boolean_carrier(ty))
-                    .unwrap_or(TypeId::BOOL);
-                if let Some(unified) = self.unify_binary_types(left_type, right_type) {
-                    let _ = self.apply_expected_type(left_handle, unified, left_type);
-                    let _ = self.apply_expected_type(right_handle, unified, right_type);
-                    Some(builtin_result)
-                } else if self.is_generic_parameter_type(left_type)
-                    || self.is_generic_parameter_type(right_type)
-                    || (self.typed.type_pool.is_integer(left_type)
-                        && self.typed.type_pool.is_integer(right_type))
-                    || (left_type == TypeId::STR && self.is_shared_u8_slice(right_type))
-                    || (right_type == TypeId::STR && self.is_shared_u8_slice(left_type))
-                    || (matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-                        && self.typed.type_pool.peel_references(left_type)
-                            == self.typed.type_pool.peel_references(right_type))
-                {
-                    Some(builtin_result)
-                } else {
-                    self.declared_operator_result(
-                        operator,
-                        left_type,
-                        right_type,
-                        [left_handle, right_handle],
-                        span,
-                        MissingOperator::Builtin(TypeRefusalKind::TypeMismatch),
-                    )
+                match self.comparison_argument(left_handle, operator, right_handle, span)? {
+                    OverloadArgument::Fixed(ty) => Some(ty),
+                    OverloadArgument::Truth => Some(
+                        expected_type
+                            .filter(|&ty| self.is_boolean_carrier(ty))
+                            .unwrap_or(TypeId::BOOL),
+                    ),
                 }
             }
             BinaryOperator::Add

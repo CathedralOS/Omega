@@ -5463,7 +5463,14 @@ fn overloaded_truth_arguments_need_a_unique_width() {
             );
             let program = parse_resolve_and_type(&source);
             assert!(program.resolved.is_ok(), "{source}");
-            assert!(!program.typed.is_ok(), "{source} should be ambiguous");
+            assert!(
+                program
+                    .typing_diagnostics()
+                    .iter()
+                    .any(|diagnostic| diagnostic.message.contains("ambiguous call")),
+                "{source}: {:?}",
+                program.typing_diagnostics()
+            );
         }
     }
 }
@@ -5506,6 +5513,65 @@ fn overloaded_truth_arguments_use_the_selected_parameter() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn overloaded_truth_arguments_respect_result_domains() {
+    for (result, width) in [("u8 in Marked", 8), ("u8", 1)] {
+        let source = format!(
+            "domain u8::Marked;
+             machine pick(x: bool8) -> u8 in Marked {{ 2u8 as +Marked }}
+             machine pick(x: bool1) -> u8 {{ 1u8 }}
+             machine read() -> {result} {{ pick(true) }}"
+        );
+        let program = parse_resolve_and_type(&source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+        let literal = program
+            .ast
+            .expressions
+            .iter_expressions()
+            .find_map(|(handle, node)| matches!(node, ExpressionNode::Boolean(_)).then_some(handle))
+            .unwrap();
+        let ty = program.expression_type(literal).unwrap();
+        assert_eq!(
+            program.typed.type_pool.row(ty).unwrap().boolean_width(),
+            Some(width),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn overloaded_truth_arguments_keep_stored_and_declared_widths() {
+    for value in ["flag", "left == right"] {
+        let source = format!(
+            "domain f64::Marked;
+             machine == Marked::same(a: f64 in Marked, b: f64 in Marked) -> bool1 {{ true }}
+             machine pick(x: bool8) -> u8 {{ 2u8 }}
+             machine pick(x: bool1) -> u8 {{ 1u8 }}
+             machine read(flag: bool1, left: f64 in Marked, right: f64 in Marked) -> u8 {{ pick({value}) }}"
+        );
+        let program = parse_resolve_and_type(&source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn overloaded_truth_arguments_preserve_explicit_generic_parameters() {
+    let program = parse_resolve_and_type(
+        "machine pick<T>(x: T, tag: u8) -> T { x }
+         machine pick(x: u32, tag: u32) -> u32 { x }
+         machine read() -> bool8 { pick::<bool8>(true, 1u8) }",
+    );
+    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
 }
 
 #[test]
