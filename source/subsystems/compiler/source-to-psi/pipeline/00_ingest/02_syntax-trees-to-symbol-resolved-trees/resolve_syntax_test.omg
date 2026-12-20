@@ -80,6 +80,80 @@ public machine test_seed_builtins_and_domains()
     require_ok(|resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, wrap_name, |resolver|::NS_TYPE) == |resolver|::SYMBOL_NONE);
 }
 
+public machine test_named_openings_bind_only_in_their_own_scope_and_witness_slot()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    let source: @[u8] = "Reader State u64";
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let root: u32 = |resolver|::ROOT_SYMBOL;
+    let reader_name: u32 = |rside|::intern_name(@mutable resolved.names, "Reader");
+    let reader: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, root, reader_name, false, 0, 0, 6);
+    let scope: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, root, 0, false, 1, 0, 0);
+    require_ok(scope > 0);
+    match reader > 0 && (reader as u64) <= |rside|::MAX_SYMBOLS {
+        true -> {
+            let record_slot: u64 = (reader - 1) as u64;
+            resolved.type_parameters[record_slot] = make_span(0, 1);
+            resolved.generic_binders[record_slot].plain_types = false;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
+    tables.generics.types[0] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::SomeType, .. };
+    tables.generics.type_count = 1;
+    tables.type_references.names[0] = make_ident(0, 6);
+    tables.type_references.names[1] = make_ident(7, 12);
+    tables.type_references.used = 2;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { path: make_span(0, 1), .. },
+        arguments: make_span(0, 1),
+        ..
+    };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::SomeOpening { name: make_ident(7, 12) };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(1, 1),.. } };
+    tables.type_references.count = 3;
+    tables.type_references.arguments[0] = make_handle(1);
+    tables.type_references.argument_count = 1;
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    require_ok(|resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(0), scope, @mutable resolved) == reader);
+    let witness: u32 = resolved.type_syms[1];
+    let name: u32 = |resolver|::lookup_name_id(@resolved.names, "State");
+    require_ok(witness != 0 && |rside|::find_child_by_name_and_kind(@resolved, scope, name, |rside|::KIND_GENERIC_PARAM) == witness);
+    require_ok(|resolver|::lookup_lexical(@resolved, root, name, |resolver|::NS_TYPE) == 0);
+    require_ok(|resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(2), scope, @mutable resolved) == witness);
+
+    // A second opening with the same spelling must not reuse the first witness.
+    // It may omit a trailing witness, so the first slot still binds.
+    tables.generics.types[1] = tables.generics.types[0];
+    tables.generics.type_count = 2;
+    resolved.type_parameters[(reader - 1) as u64] = make_span(0, 2);
+    tables.type_references.nodes[3] = tables.type_references.nodes[1];
+    tables.type_references.count = 4;
+    tables.type_references.arguments[0] = make_handle(3);
+    require_ok(|resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(0), scope, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_BINDING_NAME_CONFLICT && resolved.refusal.existing_symbol == witness);
+    require_ok(resolved.type_syms[3] == 0 && resolved.refusal.span_start == 7 && resolved.refusal.span_end == 12);
+
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::SomeOpening { name: make_ident(13, 16) };
+    require_ok(|resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(0), scope, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_BINDING_NAME_CONFLICT && resolved.refusal.span_start == 13);
+
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    tables.generics.types[0].kind = |decl|::TypeParameterKind::Type;
+    tables.type_references.nodes[3] = tables.type_references.nodes[1];
+    require_ok(|resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(0), root, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION);
+    require_ok(|resolver|::lookup_lexical(@resolved, root, name, |resolver|::NS_TYPE) == 0);
+}
+
 public machine test_qualified_types_and_applied_cases_use_the_importers_file()
     satisfies ResolveSyntaxTests::run
     crashes? Trap {
@@ -2112,10 +2186,7 @@ public machine test_quotient_builtins_lift_and_define_twins()
     require_ok(bogus_sym == |resolver|::SYMBOL_NONE && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
 }
 
-// #23942 & #23958: End-to-end Stage 02 live resolver verification for
-// non-inheritable `data` value parameters across nested machines and
-// `SomeOpening` witness-slot alignment on transparent alias applications.
-public machine test_non_inheritable_data_value_param_and_some_opening_slots_end_to_end()
+public machine test_nested_machine_cannot_inherit_data_value_parameters()
     satisfies ResolveSyntaxTests::run
     crashes? Trap {
     // 0..3: "Box"  4..5: "N"  6..10: "read"
@@ -2158,10 +2229,14 @@ public machine test_non_inheritable_data_value_param_and_some_opening_slots_end_
     require_ok(nested_machine_sym != |resolver|::SYMBOL_NONE);
     let leaked_n: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0u64), nested_machine_sym, @mutable resolved);
     require_ok(leaked_n == |resolver|::SYMBOL_NONE && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
 
+public machine test_alias_openings_require_the_declared_witness_position()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
     // Positive twin (#23958): `SomeOpening` aligned with `PackageWitness` slot succeeds.
-    mutable alias_ok_resolved: |resolver|::ResolvedSyntaxSideTable;
-    |resolver|::init_side_table(@mutable alias_ok_resolved);
+    |resolver|::init_side_table(@mutable resolved);
     let valid_roles: [|decl_types|::GenericParamRole; 2] = [
         |decl_types|::GenericParamRole::PackageWitness,
         |decl_types|::GenericParamRole::TypeParam
@@ -2180,17 +2255,13 @@ public machine test_non_inheritable_data_value_param_and_some_opening_slots_end_
         @empty_active[..],
         0u64,
         3u64,
-        @mutable alias_ok_resolved
+        @mutable resolved
     );
-    require_ok(|resolver|::is_ok(@alias_ok_resolved));
-    match ok_outcome {
-        |decl_types|::AliasCheckOutcome::Valid -> {},
-        _ -> require_ok(false)
-    };
+    require_ok(|resolver|::is_ok(@resolved));
+    require_ok(ok_outcome in |decl_types|::AliasCheckOutcome::Valid);
 
     // Negative twin (#23958): `SomeOpening` occupying a non-`PackageWitness` slot fails closed in side-table.
-    mutable alias_bad_resolved: |resolver|::ResolvedSyntaxSideTable;
-    |resolver|::init_side_table(@mutable alias_bad_resolved);
+    |resolver|::init_side_table(@mutable resolved);
     let misaligned_roles: [|decl_types|::GenericParamRole; 2] = [
         |decl_types|::GenericParamRole::TypeParam,
         |decl_types|::GenericParamRole::PackageWitness
@@ -2204,11 +2275,8 @@ public machine test_non_inheritable_data_value_param_and_some_opening_slots_end_
         @empty_active[..],
         0u64,
         3u64,
-        @mutable alias_bad_resolved
+        @mutable resolved
     );
-    require_ok(!|resolver|::is_ok(@alias_bad_resolved) && alias_bad_resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
-    match bad_outcome {
-        |decl_types|::AliasCheckOutcome::InvalidSomeOpeningSlot -> {},
-        _ -> require_ok(false)
-    };
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+    require_ok(bad_outcome in |decl_types|::AliasCheckOutcome::InvalidSomeOpeningSlot);
 }

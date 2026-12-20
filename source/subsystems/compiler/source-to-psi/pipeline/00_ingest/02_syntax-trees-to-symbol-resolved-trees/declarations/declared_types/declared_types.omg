@@ -219,111 +219,44 @@ public machine insert_sorted_unique(
     }
 }
 
-machine count_public_roles_step(
+// A named opening occupies a declared witness position, but contributes
+// no public argument. Compare both lists in declaration order.
+data AliasApplicationShape [copy] {
+    public_parameters: u64;
+    public_arguments: u64;
+    misplaced_opening: bool;
+}
+
+machine application_shape(
     roles: @[GenericParamRole],
-    idx: u64,
-    acc: u64
-) -> u64
-    requires idx <= roles.length && acc <= idx
-    ensures result <= roles.length
-    terminates by roles.length - idx {
-    match idx >= roles.length {
-        true -> acc,
+    arguments: @[TypeArgKind],
+    position: u64,
+    limit: u64,
+    shape: AliasApplicationShape
+) -> AliasApplicationShape
+    requires position <= limit && shape.public_parameters <= position && shape.public_arguments <= position
+    terminates by limit - position {
+    transition position == limit {
+        true -> shape,
         false -> {
-            let role: GenericParamRole = roles[idx];
-            let next_acc: u64 = match role {
-                GenericParamRole::PackageWitness -> acc,
-                _ -> acc + 1u64
+            let witness: bool = position < roles.length && roles[position] in GenericParamRole::PackageWitness;
+            let opening: bool = position < arguments.length && arguments[position] in TypeArgKind::SomeOpening;
+            let next: AliasApplicationShape = AliasApplicationShape {
+                public_parameters: match position < roles.length && !witness {
+                    true -> shape.public_parameters + 1,
+                    false -> shape.public_parameters
+                },
+                public_arguments: match position < arguments.length && !opening {
+                    true -> shape.public_arguments + 1,
+                    false -> shape.public_arguments
+                },
+                misplaced_opening: shape.misplaced_opening || (opening && !witness)
             };
-            count_public_roles_step(roles, idx + 1u64, next_acc)
+            application_shape(roles, arguments, position + 1, limit, next)
         }
     }
 }
 
-machine has_opening_arg_step(
-    args: @[TypeArgKind],
-    idx: u64
-) -> bool
-    requires idx <= args.length
-    terminates by args.length - idx {
-    match idx >= args.length {
-        true -> false,
-        false -> {
-            let kind: TypeArgKind = args[idx];
-            let is_open: bool = match kind {
-                TypeArgKind::SomeOpening -> true,
-                _ -> false
-            };
-            match is_open {
-                true -> true,
-                false -> has_opening_arg_step(args, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine count_non_opening_args_step(
-    args: @[TypeArgKind],
-    idx: u64,
-    acc: u64
-) -> u64
-    requires idx <= args.length && acc <= idx
-    ensures result <= args.length
-    terminates by args.length - idx {
-    match idx >= args.length {
-        true -> acc,
-        false -> {
-            let kind: TypeArgKind = args[idx];
-            let next_acc: u64 = match kind {
-                TypeArgKind::SomeOpening -> acc,
-                _ -> acc + 1u64
-            };
-            count_non_opening_args_step(args, idx + 1u64, next_acc)
-        }
-    }
-}
-
-machine some_openings_match_witness_slots_step(
-    roles: @[GenericParamRole],
-    args: @[TypeArgKind],
-    argument_index: u64
-) -> bool
-    requires argument_index <= args.length
-    terminates by args.length - argument_index {
-    match argument_index >= args.length {
-        true -> true,
-        false -> {
-            let arg_kind: TypeArgKind = args[argument_index];
-            let is_opening: bool = match arg_kind {
-                TypeArgKind::SomeOpening -> true,
-                _ -> false
-            };
-            match is_opening {
-                false -> some_openings_match_witness_slots_step(roles, args, argument_index + 1u64),
-                true ->
-                    match argument_index < roles.length {
-                        false -> false,
-                        true -> {
-                            let occupies_witness: bool = match roles[argument_index] {
-                                GenericParamRole::PackageWitness -> true,
-                                _ -> false
-                            };
-                            match occupies_witness {
-                                false -> false,
-                                true -> some_openings_match_witness_slots_step(roles, args, argument_index + 1u64)
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-/*
-    Validates package witness rules, telescope arity, `some` opening slot
-    alignment (`#23958`), and recursive cycle guards before instantiating a
-    transparent type alias.
-*/
 public machine validate_alias_application(
     declared_lifetimes: u64,
     supplied_lifetimes: u64,
@@ -332,47 +265,21 @@ public machine validate_alias_application(
     declaration_id: u64,
     active_decls: @[u64]
 ) -> AliasCheckOutcome {
-    let public_count: u64 = count_public_roles_step(roles, 0u64, 0u64);
-    let has_witness: bool = public_count < roles.length;
-    let has_opening: bool = has_opening_arg_step(args, 0u64);
-    let effective_arg_count: u64 = match has_opening {
-        true -> count_non_opening_args_step(args, 0u64, 0u64),
+    let limit: u64 = match roles.length > args.length {
+        true -> roles.length,
         false -> args.length
     };
-    let opening_overflow: bool = has_opening && (args.length > roles.length);
-    let opening_slot_mismatch: bool = has_opening && !opening_overflow && !some_openings_match_witness_slots_step(roles, args, 0u64);
-    let witness_mismatch: bool = match has_opening {
-        true -> opening_overflow,
-        false -> {
-            match has_witness {
-                true -> args.length != public_count,
-                false -> false
-            }
-        }
-    };
-    match witness_mismatch {
-        true -> AliasCheckOutcome::PackageArgCountMismatch,
-        false -> {
-            match opening_slot_mismatch {
-                true -> AliasCheckOutcome::InvalidSomeOpeningSlot,
-                false -> {
-                    match declared_lifetimes != supplied_lifetimes {
-                        true -> AliasCheckOutcome::IncompleteTelescope,
-                        false -> {
-                            match effective_arg_count != public_count {
-                                true -> AliasCheckOutcome::IncompleteTelescope,
-                                false -> {
-                                    match contains_u64(active_decls, declaration_id) {
-                                        true -> AliasCheckOutcome::RecursiveCycle,
-                                        false -> AliasCheckOutcome::Valid
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let shape: AliasApplicationShape = application_shape(roles, args, 0, limit, AliasApplicationShape { .. });
+    let has_opening: bool = shape.public_arguments < args.length;
+    let has_witness: bool = shape.public_parameters < roles.length;
+    // Preserve diagnostic priority even when more than one check fails.
+    transition {
+        has_opening && args.length > roles.length -> AliasCheckOutcome::PackageArgCountMismatch,
+        !has_opening && has_witness && args.length != shape.public_parameters -> AliasCheckOutcome::PackageArgCountMismatch,
+        shape.misplaced_opening -> AliasCheckOutcome::InvalidSomeOpeningSlot,
+        declared_lifetimes != supplied_lifetimes || shape.public_arguments != shape.public_parameters -> AliasCheckOutcome::IncompleteTelescope,
+        contains_u64(active_decls, declaration_id) -> AliasCheckOutcome::RecursiveCycle,
+        _ -> AliasCheckOutcome::Valid
     }
 }
 
