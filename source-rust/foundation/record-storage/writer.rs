@@ -264,10 +264,12 @@ impl RecordWriter {
     // A writer for one value's bytes on their own, such as a key whose
     // encoding orders a collection. It writes numbers under this writer's
     // renumberings, preserves any external `Arc` binding, and respects the
-    // caller's remaining nesting depth so the order it gives matches what is
-    // written without serializing an external payload.
+    // caller's remaining byte, element, and nesting budgets so the order it
+    // gives matches what is written without serializing an external payload.
     pub fn scratch(&self) -> Self {
         let mut scratch_limits = self.limits;
+        scratch_limits.bytes = self.limits.bytes.saturating_sub(self.bytes.len());
+        scratch_limits.elements = self.remaining_elements;
         scratch_limits.depth = self.remaining_depth;
         let mut scratch = Self::new(scratch_limits);
         scratch.renumberings = self.renumberings.clone();
