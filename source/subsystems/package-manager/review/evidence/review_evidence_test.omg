@@ -136,9 +136,9 @@ public machine test_policy_row_predicates_and_subject_check(
     mutable old_header: |pa|::TerminalPermissionAcceptanceHeader = header;
     old_header.schema_version = 12u16;
     assert_true(|pa|::check_acceptance_subject(old_header, root, |ssel|::TARGET_LINUX_X86_64) == |pa|::ACCEPT_ERR_OBSOLETE_SCHEMA);
-    old_header.schema_version = 79u16;
+    old_header.schema_version = 80u16;
     assert_true(|pa|::check_acceptance_subject(old_header, root, |ssel|::TARGET_LINUX_X86_64) == |pa|::ACCEPT_ERR_OBSOLETE_SCHEMA);
-    old_header.schema_version = 81u16;
+    old_header.schema_version = 82u16;
     assert_true(|pa|::check_acceptance_subject(old_header, root, |ssel|::TARGET_LINUX_X86_64) == |pa|::ACCEPT_ERR_OBSOLETE_SCHEMA);
 }
 
@@ -496,9 +496,9 @@ public machine test_baseline_semantic_demands_assumptions_and_audits(
         }
     ];
     assert_true(|bv|::validate_semantic_dependencies(|bv|::PACKAGE_POLICY_BASELINE_VERSION, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_OK);
-    // Non-current schemas (79 and 81) are rejected before checking dependencies.
-    assert_true(|bv|::validate_semantic_dependencies(79u16, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_ERR_UNSUPPORTED_VERSION);
-    assert_true(|bv|::validate_semantic_dependencies(81u16, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_ERR_UNSUPPORTED_VERSION);
+    // Non-current schemas (80 and 82) are rejected before checking dependencies.
+    assert_true(|bv|::validate_semantic_dependencies(80u16, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_ERR_UNSUPPORTED_VERSION);
+    assert_true(|bv|::validate_semantic_dependencies(82u16, 7u64, @callables[..], @deps_ok[..]) == |bv|::BASELINE_ERR_UNSUPPORTED_VERSION);
 
     // Carried types disagreeing on supplier commitment -> rejected.
     let deps_bad_supplier: [|bv|::SemanticDependencyRow; 2] = [

@@ -56,6 +56,16 @@ public machine test_carrier_casts_and_quotient_fast_path()
     };
 
     // Policy cast on fixed-width int skips quotient lookup and adds Requalify.
+    mutable quotient: |c|::CarrierCastInput = base;
+    quotient.is_exec_quotient = true;
+    let parameters: [u64; 1] = [7u64];
+    let narrow: [u64; 1] = [10u64];
+    let wide: [u64; 1] = [11u64];
+    assert_true(|c|::plan_generic_quotient_cast(quotient, @parameters[..], @narrow[..], 7u64).conversion == |c|::CONV_QUOTIENT_RECORD);
+    assert_true(|c|::plan_generic_quotient_cast(quotient, @parameters[..], @wide[..], 7u64).status == |c|::STATUS_VIOLATION);
+    quotient.operand_type_id = 11u64;
+    assert_true(|c|::plan_generic_quotient_cast(quotient, @parameters[..], @wide[..], 7u64).conversion == |c|::CONV_QUOTIENT_RECORD);
+    assert_true(|c|::plan_generic_quotient_cast(quotient, @parameters[..], @wide[..], 8u64).status == |c|::STATUS_VIOLATION);
     let policy_cast: |c|::CarrierCastPlan = |c|::plan_carrier_cast(|c|::CarrierCastInput {
         has_semantic_domain: false,
         target_valid: true,

@@ -1267,6 +1267,10 @@ public machine test_service_qualification_alignment_and_callable_alias_merge()
             trait_name_id: 10u64
         }
     ];
+    let declaration_owners: [u64; 2] = [0u64, 9u64];
+    assert_true(|r|::schema_has_package_owner(@schemas[..], @declaration_owners[..], 10u64, 9u64));
+    assert_true(!|r|::schema_has_package_owner(@schemas[..], @declaration_owners[..], 10u64, 8u64));
+    assert_true(!|r|::schema_has_package_owner(@schemas[..], @declaration_owners[..], 11u64, 9u64));
     mutable selections: [|r|::ServiceQualificationBindingRow; 2] = [
         |r|::ServiceQualificationBindingRow { schema_declaration_id: 500u64, schema_application_id: 10u64 },
         |r|::ServiceQualificationBindingRow { schema_declaration_id: 501u64, schema_application_id: 10u64 }

@@ -665,6 +665,7 @@ mod tests {
                 callables,
             },
             selected_providers: PackagePolicySelectedProviders {
+                exports: Vec::new(),
                 package,
                 target,
                 plans: vec![],

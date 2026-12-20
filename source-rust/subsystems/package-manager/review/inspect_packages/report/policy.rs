@@ -585,6 +585,17 @@ impl Names<'_> {
             providers.plans().len(),
             providers.families().len()
         )?;
+        for export in providers.exports() {
+            writeln!(
+                output,
+                "    provider-export {} schema {}",
+                self.name(&export.provider),
+                self.name(&export.service.declaration)
+            )?;
+            for (requirement, callable) in &export.members {
+                writeln!(output, "      {requirement:?} -> {}", self.name(callable))?;
+            }
+        }
         for (index, plan) in providers.plans().iter().enumerate() {
             writeln!(
                 output,

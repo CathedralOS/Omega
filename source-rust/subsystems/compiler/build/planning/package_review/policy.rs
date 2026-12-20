@@ -12,6 +12,107 @@ use source_compiler::compile_product::{PackageDeclarations, ReviewedProduct};
 use source_provenance::DependencyScope;
 use syntax_trees::item::Item;
 use target::TargetProfile;
+// A static selection and an export can name the same provider independently.
+// Join by symbol and checked machine IDs before erasing module-local IDs.
+fn provider_exports(
+    module: &terminal_psi::TerminalModule,
+    checked: &ReviewedProduct,
+    declarations: &PackageDeclarations,
+    services: &[super::services::ReviewedService],
+    bodies: &[(semantic_vocabulary::MachineId, PackageReviewNominalIdentity)],
+) -> Result<Vec<PackagePolicyProviderExport>, Vec<Diagnostic>> {
+    let published = &module.interfaces.provider_exports;
+    let requested = &checked.prepared.provider_exports;
+    if published.len() != requested.len() {
+        return Err(unavailable("complete provider export coverage"));
+    }
+    let mut projected = Vec::with_capacity(published.len());
+    for export in published {
+        export.check_members(module).map_err(unavailable)?;
+        let first = export
+            .members
+            .first()
+            .ok_or_else(|| unavailable("nonempty provider export"))?;
+        let service_id = module
+            .boundary_machine(first.boundary)
+            .and_then(|header| header.owning_service)
+            .ok_or_else(|| unavailable("the exported boundary service"))?;
+        let service = services
+            .iter()
+            .find(|service| service.id == service_id)
+            .ok_or_else(|| unavailable("the reviewed export service"))?;
+        let owner = declarations
+            .service_owners
+            .get((service_id.get() - 1) as usize)
+            .copied()
+            .flatten()
+            .ok_or_else(|| unavailable("the exported service owner"))?;
+        let mut choices = requested.iter().filter(|choice| {
+            choice.subject.symbol.raw() == owner
+                && choice.subject.application.as_deref()
+                    == service
+                        .identity
+                        .application
+                        .as_ref()
+                        .map(|ty| ty.canonical.as_str())
+        });
+        let (Some(choice), None) = (choices.next(), choices.next()) else {
+            return Err(unavailable("one Build export per closed service"));
+        };
+        let helper = declarations
+            .indexed_helpers
+            .iter()
+            .find(|helper| helper.symbol == choice.provider.symbol.raw())
+            .ok_or_else(|| unavailable("the exported provider declaration"))?;
+        let mut members = Vec::with_capacity(export.members.len());
+        for member in &export.members {
+            if !helper
+                .member_instances
+                .iter()
+                .any(|&(_, id)| id == member.machine)
+                || module
+                    .boundary_machine(member.boundary)
+                    .and_then(|header| header.owning_service)
+                    != Some(service_id)
+            {
+                return Err(unavailable("the exact exported provider and service"));
+            }
+            let mut matches = bodies
+                .iter()
+                .filter(|(machine, _)| *machine == member.machine);
+            let (Some((_, callable)), None) = (matches.next(), matches.next()) else {
+                return Err(unavailable("one reviewed body for each exported member"));
+            };
+            let requirement = module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .find(|row| {
+                    row.boundary == member.boundary
+                        && row.candidate == member.machine
+                        && row.provider_identity == export.provider_identity
+                        && row.provider_declaration.identity() == export.provider_declaration
+                })
+                .and_then(|row| module.identities.text(row.source_requirement_identity))
+                .ok_or_else(|| unavailable("the exported member requirement"))?;
+            members.push((requirement.to_owned(), callable.clone()));
+        }
+        members.sort_unstable();
+        let mut provider = members[0].1.clone();
+        let (path, _) = provider
+            .path
+            .rsplit_once("::")
+            .ok_or_else(|| unavailable("the exported member owner"))?;
+        provider.path.truncate(path.len());
+        projected.push(PackagePolicyProviderExport {
+            service: service.identity.clone(),
+            provider,
+            members,
+        });
+    }
+    projected.sort_unstable_by(|left, right| left.service.cmp(&right.service));
+    Ok(projected)
+}
 
 fn reachable_from_retained(
     module: &terminal_psi::TerminalModule,
@@ -398,6 +499,7 @@ pub(super) fn project(
                     .providers
                     .iter()
                     .chain(checked.prepared.default_providers.iter())
+                    .chain(checked.prepared.provider_exports.iter())
                     .filter(|selection| selection.provider.symbol == symbol)
                 {
                     selected_for_review = true;
@@ -696,7 +798,16 @@ pub(super) fn project(
         files,
     };
     let mut public_retained_ids: Vec<semantic_vocabulary::MachineId> = Vec::new();
+    let mut exported_bodies = Vec::new();
     for (machine, identity, body, owner_lifetimes, inherited) in entries {
+        if module
+            .interfaces
+            .provider_exports
+            .iter()
+            .any(|export| export.members.iter().any(|member| member.machine == body))
+        {
+            exported_bodies.push((body, identity.clone()));
+        }
         let role = if machine.is_public {
             public_retained_ids.push(body);
             PackagePolicyCallableRole::Public
@@ -794,6 +905,13 @@ pub(super) fn project(
         input.sources().exact_toolchain_sources(),
         package,
         target,
+    )?;
+    let exports = provider_exports(
+        module,
+        checked,
+        declarations,
+        &reviewed_services,
+        &exported_bodies,
     )?;
     let mut provided_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = candidates
         .iter()
@@ -1161,10 +1279,6 @@ pub(super) fn project(
         (!all_candidates_covered, "checked provider candidates"),
         (!all_selections_covered, "published provider selections"),
         (
-            !module.interfaces.provider_exports.is_empty(),
-            "published provider exports",
-        ),
-        (
             has_unprojected_provider_candidates,
             "published provider candidates",
         ),
@@ -1366,6 +1480,7 @@ pub(super) fn project(
             package,
             target,
             plans: selected_plans,
+            exports,
             families: Vec::new(),
         },
         terminal_permissions: PackagePolicyTerminalPermissions {

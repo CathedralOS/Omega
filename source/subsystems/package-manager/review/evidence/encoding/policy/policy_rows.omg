@@ -1,7 +1,7 @@
 // Canonical package policy row schema version, kinds, tags, and consent predicates.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/policy_rows/policy_rows.rs` 1:1.
 
-public const PACKAGE_POLICY_ROW_VERSION: u16 = 80u16;
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 81u16;
 
 // Canonical PackagePolicyRowKind wire tags (exact values from tag_and_name).
 public const ROW_KIND_HEADER: u8 = 0u8;

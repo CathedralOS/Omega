@@ -33,7 +33,9 @@ use crate::record::{
     PackageReviewSynchronousInvocation, PackageReviewTypeIdentity,
 };
 pub use methods::PackagePolicyServiceMethod;
-pub use plans::{PackagePolicyProviderPlan, PackagePolicySelectedProviders};
+pub use plans::{
+    PackagePolicyProviderExport, PackagePolicyProviderPlan, PackagePolicySelectedProviders,
+};
 use semantic_vocabulary::PackageKeyIdentity;
 use service_surface::{
     ServiceProgressEstablishmentRouteKind, ServiceProgressSubject, ServiceSynchronousInvocation,

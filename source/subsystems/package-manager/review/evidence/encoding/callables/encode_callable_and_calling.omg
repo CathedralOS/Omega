@@ -2,7 +2,7 @@
 // callback materializations/layouts, representation policies, and trait parents.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/encode/{callable_policy.rs,representation.rs,calling/{calling.rs,callbacks.rs},declarations/traits.rs}` 1:1.
 
-public const POLICY_ENVELOPE_VERSION: u16 = 80u16;
+public const POLICY_ENVELOPE_VERSION: u16 = 81u16;
 
 public const ENCODE_STATUS_OK: u8 = 0u8;
 public const ENCODE_STATUS_BUFFER_FULL: u8 = 1u8;

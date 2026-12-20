@@ -1639,3 +1639,21 @@ public machine lookup_entry_float_sorted(
         }
     }
 }
+
+// Cleanup, hosted writes and call terminators always interrupt XMM residency.
+// A normalized foreign call uses the platform ABI. Private calls may use
+// System V even in a COFF image.
+public machine allow_float64_residency(
+    architecture: u8,
+    object_format: u8,
+    has_copy_float64: bool,
+    has_call: bool,
+    all_calls_microsoft_x64: bool,
+    has_normalized_foreign_call: bool,
+    has_unconditional_barrier: bool
+) -> bool {
+    let known_format: bool = object_format == FMT_COFF || object_format == FMT_ELF || object_format == FMT_MACHO;
+    let clobbers_xmm: bool = has_unconditional_barrier || (has_call && (!all_calls_microsoft_x64 || object_format != FMT_COFF)) || (has_normalized_foreign_call
+        && object_format != FMT_COFF);
+    has_copy_float64 && known_format && (architecture == ARCH_AARCH64 || (architecture == ARCH_X86_64 && !clobbers_xmm))
+}

@@ -2,7 +2,7 @@
 // carried-type, and symbolic boundary-owner validation from
 // `source-rust/subsystems/package-manager/review/evidence/src/record/baseline/`.
 
-public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 80u16;
+public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 81u16;
 public const BASELINE_OK: u8 = 0u8;
 public const BASELINE_ERROR_COMPONENT_MISMATCH: u8 = 1u8;
 public const BASELINE_ERROR_UNSUPPORTED_SCHEMA: u8 = 2u8;

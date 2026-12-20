@@ -614,6 +614,7 @@ public const RAT_NODE_ANON_DECIMAL: u8 = 1u8;
 public const RAT_NODE_ADD_SUB_MUL: u8 = 2u8;
 public const RAT_NODE_DIV: u8 = 3u8;
 public const RAT_NODE_OTHER: u8 = 4u8;
+public const RAT_NODE_BOUND_PARAMETER: u8 = 5u8;
 
 public data RationalMarkerResult [copy] {
     valid: bool;
@@ -660,6 +661,9 @@ public machine combine_anonymous_rational_marker(
                 true -> RationalMarkerResult { valid: true, is_rational: true },
                 false -> RationalMarkerResult { valid: false, is_rational: false }
             },
+        // For substituted parameters, left is the actual argument marker
+        // resolved in the caller scope. An unresolved argument stays invalid.
+        5u8 -> left,
         _ -> RationalMarkerResult { valid: false, is_rational: false }
     }
 }
@@ -673,14 +677,17 @@ public machine should_lower_as_rational_comparison(
     left_is_integer_math || right_is_integer_math || (left_marker.valid && right_marker.valid && (left_marker.is_rational || right_marker.is_rational))
 }
 
+// Reduced denominators are positive. Only a reduced unit denominator
+// permits an exact anonymous rational to participate in integer arithmetic.
 public machine admit_rational_integer_op(
     is_integer_only_op: bool,
-    left_is_rational: bool,
-    right_is_rational: bool
+    left_reduced_denominator: u64,
+    right_reduced_denominator: u64
 ) -> u8 {
-    match is_integer_only_op && (left_is_rational || right_is_rational) {
-        true -> RAT_ERR_NARROW_TO_INT,
-        false -> RAT_OK
+    match {
+        left_reduced_denominator == 0u64 || right_reduced_denominator == 0u64 -> RAT_ERR_DIV_BY_ZERO,
+        is_integer_only_op && (left_reduced_denominator != 1u64 || right_reduced_denominator != 1u64) -> RAT_ERR_NARROW_TO_INT,
+        _ -> RAT_OK
     }
 }
 
@@ -715,4 +722,74 @@ public machine compare_exact_rationals(
             }
         }
     }
+}
+
+// A divisor in requires must be proved before its clause can supply facts.
+public const DIVISOR_REJECT: u8 = 0u8;
+public const DIVISOR_PRIOR_PREMISES: u8 = 1u8;
+public const DIVISOR_POSTCONDITION: u8 = 2u8;
+
+public machine divisor_obligation(
+    in_requires: bool,
+    collects_clause_calls: bool
+) -> u8 {
+    match in_requires {
+        false -> DIVISOR_POSTCONDITION,
+        true ->
+            match collects_clause_calls {
+                true -> DIVISOR_PRIOR_PREMISES,
+                false -> DIVISOR_REJECT
+            }
+    }
+}
+
+public machine fixed_width_integer_carrier(
+    is_address: bool,
+    has_bit_width: bool
+) -> bool {
+    !is_address && has_bit_width
+}
+
+// The caller resolves each ordinary formal in the current substitution scope.
+// Nullary and polymorphic laws remain proof-only.
+public machine callable_scalar_predicate(
+    generic_parameter_count: u64,
+    resolved_scalar_parameters: @[bool]
+) -> bool {
+    generic_parameter_count == 0u64 && resolved_scalar_parameters.length > 0u64 && all_scalar(resolved_scalar_parameters, 0u64)
+
+    machine all_scalar(
+        parameters: @[bool],
+        index: u64
+    ) -> bool
+        requires index <= parameters.length
+        terminates by parameters.length - index {
+        transition index < parameters.length {
+            true -> {
+                transition parameters[index] {
+                    true -> all_scalar(parameters, index + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+// Unlanded contract literals default to a 64-bit carrier only after reading
+// the sign of the exact integer. Preserve an already inferred carrier.
+public machine contract_literal_carrier(
+    inferred_bits: u64,
+    inferred_signed: bool,
+    negative: bool
+) -> LiteralCarrier {
+    match inferred_bits == 0u64 {
+        true -> LiteralCarrier { bits: 64u64, is_signed: negative },
+        false -> LiteralCarrier { bits: inferred_bits, is_signed: inferred_signed }
+    }
+}
+
+public data LiteralCarrier [copy] {
+    bits: u64;
+    is_signed: bool;
 }

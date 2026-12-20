@@ -756,3 +756,65 @@ public machine service_schema_encoder_init(
     |dde|::dde_init(enc, @DOMAIN_SERVICE_SCHEMA_V10[..]);
     |dde|::dde_byte(enc, 0u8);
 }
+
+// Preserve exact identities for the first lookup. Only a nonempty trailing
+// decimal specialization can supply a second lookup key.
+public machine native_requirement_base_length(
+    identity: @[u8]
+) -> u64
+    ensures result <= identity.length {
+    scan(identity, identity.length)
+
+    machine scan(
+        identity: @[u8],
+        end: u64
+    ) -> u64
+        requires end <= identity.length
+        ensures result <= identity.length
+        terminates by end {
+        transition end > 0u64 {
+            false -> identity.length,
+            true -> {
+                let byte: u8 = identity[end - 1u64];
+                transition byte >= 48u8 && byte <= 57u8 {
+                    true -> scan(identity, end - 1u64),
+                    false ->
+                        match byte == 35u8 && end < identity.length && end > 1u64 {
+                            true -> end - 1u64,
+                            false -> identity.length
+                        }
+                }
+            }
+        }
+    }
+}
+
+// At the text-to-ID boundary try the exact ABI identity first. Only the
+// method lookup may use the shorter key. The ABI key remains specialized.
+public machine native_requirement_matches_method(
+    abi_identity: @[u8],
+    method_identity: @[u8]
+) -> bool {
+    match method_identity.length > 0u64 && (method_identity.length == abi_identity.length || method_identity.length == native_requirement_base_length(abi_identity)) {
+        false -> false,
+        true -> prefix_equal(abi_identity, method_identity, 0u64)
+    }
+
+    machine prefix_equal(
+        abi: @[u8],
+        method: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= method.length
+        terminates by method.length - index {
+        transition index < method.length {
+            false -> true,
+            true -> {
+                transition index < abi.length && abi[index] == method[index] {
+                    false -> false,
+                    true -> prefix_equal(abi, method, index + 1u64)
+                }
+            }
+        }
+    }
+}

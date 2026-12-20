@@ -30,8 +30,8 @@ pub use limits::PackagePolicyRecoveryLimits;
 #[cfg(any(test, feature = "full-policy-recovery"))]
 pub(crate) use recovery::{PackagePolicyRecoveryError, PackagePolicyRecoveryUsage};
 
-// Version 80 is disjoint from pre-release layouts, even where tags were reused.
-pub const PACKAGE_POLICY_BASELINE_VERSION: u16 = 80;
+// Version 81 separates independently exported members from selected slots.
+pub const PACKAGE_POLICY_BASELINE_VERSION: u16 = 81;
 pub(crate) const PACKAGE_POLICY_BASELINE_MAGIC: &[u8] = b"OMEGA-PACKAGE-POLICY\0";
 
 pub(crate) const EXTERNAL_SUPPLY_POLICY_MAGIC: &[u8] = b"OMEGA-EXTERNAL-SUPPLY-POLICY\0";

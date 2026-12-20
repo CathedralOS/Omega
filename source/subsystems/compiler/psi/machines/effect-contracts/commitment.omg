@@ -134,10 +134,10 @@ machine hash_portable_field_steps_loop(
         true -> true,
         false -> {
             let step: PortableFieldStep = field_steps[start + idx];
-            match step.owner_start <= text_pool.length && step.owner_len <= text_pool.length - step.owner_start {
+            match step.owner_len != 0u64 && step.owner_start <= text_pool.length && step.owner_len <= text_pool.length - step.owner_start {
                 false -> false,
                 true ->
-                    match step.field_start <= text_pool.length && step.field_len <= text_pool.length - step.field_start {
+                    match step.field_len != 0u64 && step.field_start <= text_pool.length && step.field_len <= text_pool.length - step.field_start {
                         false -> false,
                         true -> {
                             |dde|::dde_bytes(enc, @text_pool[step.owner_start..(step.owner_start + step.owner_len)]);

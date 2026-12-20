@@ -36,11 +36,12 @@ machine require_true(
 public machine test_fp_budgets_and_pure_expr_canonicalization()
     satisfies ViewDescriptorLoadsTests::run
     crashes? Trap {
-    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_COFF) == 10u64);
+    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_COFF, true) == 10u64);
+    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_COFF, false) == 0u64);
     require_true(|vdl|::max_cross_call_fp_constants(10u64) == 3u64);
-    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_AARCH64, |vdl|::FMT_MACHO) == 8u64);
+    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_AARCH64, |vdl|::FMT_MACHO, true) == 8u64);
     require_true(|vdl|::max_cross_call_fp_constants(8u64) == 2u64);
-    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_ELF) == 0u64);
+    require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_ELF, true) == 0u64);
     require_true(|vdl|::max_cross_call_fp_constants(0u64) == 0u64);
 
     require_true(|vdl|::pure_expr_is_same_block_only(|vdl|::EXPR_MATERIALIZE_I64));
@@ -1099,7 +1100,7 @@ public machine test_wired_all_view_descriptor_loads_entrypoints()
     require_true(|entry|::view_descriptor_loads_popcount_u64(11u64) == 3u64);
     let no_u32: [u32; 0] = [];
     require_true(|entry|::view_descriptor_loads_is_descriptor_function_immutable(1u32, false, 0u32, false, false, @no_u32[..], 0u64, @no_u32[..], 0u64));
-    require_true(|entry|::view_descriptor_loads_callee_saved_fp_registers(|vdl|::ARCH_AARCH64, 0u8) == 8u64);
+    require_true(|entry|::view_descriptor_loads_callee_saved_fp_registers(|vdl|::ARCH_AARCH64, 0u8, true) == 8u64);
 }
 
 machine fill_40_float_candidates(

@@ -706,7 +706,7 @@ public machine verify_all_package_manager_submodules_wired(
 
     // 10. source-acquisition entrypoints, snapshot_metadata_and_custody, git_tree_projection, transaction_entrypoints.
     let ok_acq: bool = |pm_w_acq|::acq_validate_single_char_entry_path(97u8, 1u64) == 0u64;
-    let id64: [u8; 64] = zero_value::<[u8; 64]>();
+    let id64: [u8; 64] = "0000000000000000000000000000000000000000000000000000000000000000";
     let enc_meta: |pm_w_smc|::EncodedMeta = |pm_w_smc|::encode_local_snapshot_metadata(1u64, 16u64, @id64);
     let ok_smc: bool = enc_meta.len > 4u64;
     let git_rows: [|pm_sub_22|::GitEntryRow; 16] = zero_value::<[|pm_sub_22|::GitEntryRow; 16]>();

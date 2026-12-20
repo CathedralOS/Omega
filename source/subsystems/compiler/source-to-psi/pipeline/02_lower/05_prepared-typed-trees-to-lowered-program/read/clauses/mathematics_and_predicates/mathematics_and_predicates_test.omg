@@ -772,13 +772,32 @@ public machine test_address_bound_width_and_exact_rational_comparisons()
         |math|::RationalMarkerResult { valid: false, is_rational: false }
     );
     let div_m: |math|::RationalMarkerResult = |math|::combine_anonymous_rational_marker(|math|::RAT_NODE_DIV, int_m, int_m);
+    let substituted: |math|::RationalMarkerResult = |math|::combine_anonymous_rational_marker(|math|::RAT_NODE_BOUND_PARAMETER, div_m, int_m);
+    assert_true(substituted.valid && substituted.is_rational);
+    let unresolved: |math|::RationalMarkerResult = |math|::RationalMarkerResult { valid: false, is_rational: false };
+    assert_true(!|math|::combine_anonymous_rational_marker(|math|::RAT_NODE_BOUND_PARAMETER, unresolved, int_m).valid);
     assert_true(int_m.valid && !int_m.is_rational);
     assert_true(dec_m.valid && dec_m.is_rational);
     assert_true(div_m.valid && div_m.is_rational);
     assert_true(|math|::should_lower_as_rational_comparison(false, false, div_m, int_m));
     assert_true(!|math|::should_lower_as_rational_comparison(false, false, int_m, int_m));
-    assert_true(|math|::admit_rational_integer_op(true, true, false) == |math|::RAT_ERR_NARROW_TO_INT);
-    assert_true(|math|::admit_rational_integer_op(true, false, false) == |math|::RAT_OK);
+    assert_true(|math|::admit_rational_integer_op(true, 2u64, 1u64) == |math|::RAT_ERR_NARROW_TO_INT);
+    assert_true(|math|::admit_rational_integer_op(true, 1u64, 1u64) == |math|::RAT_OK);
+    assert_true(|math|::admit_rational_integer_op(true, 0u64, 1u64) == |math|::RAT_ERR_DIV_BY_ZERO);
+    assert_true(|math|::divisor_obligation(true, false) == |math|::DIVISOR_REJECT);
+    assert_true(|math|::divisor_obligation(true, true) == |math|::DIVISOR_PRIOR_PREMISES);
+    assert_true(|math|::divisor_obligation(false, false) == |math|::DIVISOR_POSTCONDITION);
+    assert_true(|math|::fixed_width_integer_carrier(false, true));
+    let negative: |math|::LiteralCarrier = |math|::contract_literal_carrier(0u64, false, true);
+    assert_true(negative.bits == 64u64 && negative.is_signed);
+    assert_true(!|math|::contract_literal_carrier(0u64, false, false).is_signed);
+    assert_true(!|math|::contract_literal_carrier(32u64, false, true).is_signed);
+    assert_true(!|math|::fixed_width_integer_carrier(true, true));
+    assert_true(!|math|::fixed_width_integer_carrier(false, false));
+    let scalars: [bool; 2] = [true, false];
+    assert_true(|math|::callable_scalar_predicate(0u64, @scalars[..1u64]));
+    assert_true(!|math|::callable_scalar_predicate(1u64, @scalars[..1u64]));
+    assert_true(!|math|::callable_scalar_predicate(0u64, @scalars[..]));
 
     // Positive: 1/2 == 2/4, 1/3 < 1/2, negative denominator flips inequality: 1/(-2) < 1/2.
     let eq_res: |math|::RationalCompareOutcome = |math|::compare_exact_rationals(|math|::RAT_CMP_EQ, 1i64, 2i64, 2i64, 4i64);

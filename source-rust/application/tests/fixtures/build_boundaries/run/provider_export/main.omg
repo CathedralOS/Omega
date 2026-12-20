@@ -1,0 +1,12 @@
+use {output_api}/main.omg as api;
+
+Writer satisfies |api|::Output {
+    machine value(
+    ) -> u8
+        reaches none {
+        1u8
+    }
+}
+
+machine main() {
+}

@@ -34,6 +34,15 @@ impl PackagePolicyBaseline {
         self.public_api.validate_canonical_structure(self.package)?;
         self.callables.validate_canonical_structure()?;
         self.selected_providers.validate_canonical_structure()?;
+        for export in &self.selected_providers.exports {
+            for (_, identity) in &export.members {
+                if !self.find_callable(identity).is_some_and(|callable| {
+                    callable.supply == crate::record::PackageReviewCallableSupply::CheckedBody
+                }) {
+                    return Err("exported provider member lacks a reviewed checked body");
+                }
+            }
+        }
         self.terminal_permissions.validate_canonical_structure()?;
         self.representation.validate_canonical_structure()?;
         self.boundary_applications.validate_canonical_structure(
@@ -512,6 +521,7 @@ mod tests {
                 callables,
             },
             selected_providers: PackagePolicySelectedProviders {
+                exports: Vec::new(),
                 package: owner,
                 target,
                 plans: vec![],
@@ -549,6 +559,49 @@ mod tests {
             restricted_build_requests: vec![],
             component_assumptions: vec![],
         }
+    }
+
+    #[test]
+    fn independent_provider_export_round_trip_and_tampering() {
+        let owner = pkg(1);
+        let body = callable(owner, "main.omg::Writer::value", vec![], vec![]);
+        let export = crate::record::PackagePolicyProviderExport {
+            service: service(pkg(2), "api.omg::Output"),
+            provider: nominal(owner, "main.omg::Writer"),
+            members: vec![("Output::value".into(), body.identity.clone())],
+        };
+        let mut policy = baseline(owner, vec![body]);
+        policy.selected_providers.exports.push(export.clone());
+        let mut bytes = policy.canonical_bytes().unwrap();
+        let recovered =
+            PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+        assert_eq!(recovered, policy);
+        assert!(recovered.selected_providers.plans.is_empty());
+        let offset = bytes
+            .windows(b"Output::value".len())
+            .position(|window| window == b"Output::value")
+            .unwrap();
+        bytes[offset + 8] = b'x';
+        assert!(PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).is_err());
+        policy.selected_providers.exports.push(export.clone());
+        assert!(policy.validate_canonical_structure().is_err());
+        policy.selected_providers.exports.pop();
+        policy.selected_providers.exports[0].members[0].0 = "Foreign::value".into();
+        assert!(policy.validate_canonical_structure().is_err());
+        policy.selected_providers.exports[0] = export.clone();
+        policy.selected_providers.exports[0]
+            .members
+            .push(export.members[0].clone());
+        assert!(policy.validate_canonical_structure().is_err());
+        policy.selected_providers.exports[0].members.clear();
+        assert!(policy.validate_canonical_structure().is_err());
+        policy.selected_providers.exports[0] = export.clone();
+        policy.selected_providers.exports[0].provider.owner =
+            PackageReviewNominalOwner::Package(pkg(3));
+        assert!(policy.validate_canonical_structure().is_err());
+        policy.selected_providers.exports[0] = export;
+        policy.callables.callables.clear();
+        assert!(policy.validate_canonical_structure().is_err());
     }
 
     #[test]

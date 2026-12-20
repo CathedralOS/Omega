@@ -38,6 +38,10 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
     let arm_caps: |ifa|::FloatResidencyCaps = |ifa|::target_float_residency_caps(|ifa|::ARCH_AARCH64, |ifa|::FMT_MACHO);
     require_true(arm_caps.max_pure_vec_live == 12u64 && arm_caps.max_live_gpr_shadows == 12u64 && arm_caps.max_float64_block_params == 6u64);
 
+    require_true(|ifa|::allow_float64_residency(|ifa|::ARCH_X86_64, |ifa|::FMT_COFF, true, true, true, false, false));
+    require_true(!|ifa|::allow_float64_residency(|ifa|::ARCH_X86_64, |ifa|::FMT_COFF, true, true, false, false, false));
+    require_true(!|ifa|::allow_float64_residency(|ifa|::ARCH_X86_64, |ifa|::FMT_COFF, true, false, true, false, true));
+    require_true(!|ifa|::allow_float64_residency(|ifa|::ARCH_X86_64, |ifa|::FMT_ELF, true, false, true, true, false));
     let win_caps: |ifa|::FloatResidencyCaps = |ifa|::target_float_residency_caps(|ifa|::ARCH_X86_64, |ifa|::FMT_COFF);
     require_true(win_caps.max_pure_vec_live == 6u64 && win_caps.max_float64_block_params == 6u64 && win_caps.max_float64_entry_params == 4u64);
 
