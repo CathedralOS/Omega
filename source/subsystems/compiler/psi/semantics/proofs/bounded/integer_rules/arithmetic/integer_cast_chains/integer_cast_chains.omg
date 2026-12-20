@@ -1,14 +1,6 @@
-/*
-psi/semantics/proofs/bounded/integer_cast_chains/integer_cast_chains.omg:
-1:1 Omega port of:
-- `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/integer_cast/integer_cast.rs`
-  (cast carrier intervals, partial cast vs strict widen edge validation, parameter-width
-  targets, inline cycle checking, surviving root interval intersection, cast bound
-  conversion, and truth bounds).
-- `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_math_normalization.rs`
-  (fixed-carrier vs mathematical relation lifting/lowering and upfront kind-matched
-  normalization equivalence).
-*/
+// Native integer cast witnesses and bound conversion. Replay the checked
+// operand sequence, preserving the first origin of each surviving endpoint.
+// The fixed-native rule mirrors integer_rules/integer_cast/integer_cast.rs.
 
 public const CARRIER_FIXED: u8 = 0u8;
 public const CARRIER_UNBOUNDED: u8 = 1u8;
@@ -24,9 +16,6 @@ public const ERR_NON_PARTIAL_EDGE: u8 = 5u8;
 public const ERR_INVALID_WIDEN_EDGE: u8 = 6u8;
 public const ERR_CYCLIC_VALUE: u8 = 7u8;
 public const ERR_TARGET_MISMATCH: u8 = 8u8;
-public const ERR_EMPTY_SURVIVING: u8 = 9u8;
-public const ERR_BOUND_MISMATCH: u8 = 10u8;
-public const ERR_CHAIN_TOO_LONG: u8 = 11u8;
 
 public const REL_EQ: u8 = 0u8;
 public const REL_LT: u8 = 1u8;
@@ -39,12 +28,16 @@ public data CastCarrier [copy] {
     param_id: u32;
 }
 
+// Origin 0 is the root. Origin i + 1 is the carrier produced by step i.
+// A bound keeps the first carrier that attains it, as in cast_bound_evidence.
 public data IntervalBound [copy] {
+    min_origin: u64;
+    max_origin: u64;
     valid: bool;
     has_min: bool;
-    min_val: i64;
+    min_val: i128;
     has_max: bool;
-    max_val: i64;
+    max_val: i128;
 }
 
 public data CastStepAxiom [copy] {
@@ -63,15 +56,13 @@ public data CheckedCastChain [copy] {
     target_id: u32;
     root_carrier: CastCarrier;
     target_carrier: CastCarrier;
-    has_surviving: bool;
-    surviving_min: i64;
-    surviving_max: i64;
+    bounds: IntervalBound;
 }
 
 public data RelEndpoint [copy] {
     is_value: bool;
     val_id: u32;
-    lit_val: i64;
+    lit_val: i128;
     carrier: CastCarrier;
 }
 
@@ -94,117 +85,71 @@ public machine is_fixed_native(
     c: CastCarrier
 ) -> bool
     reaches none {
-    c.kind == 0u8 && (c.bits == 8u32 || c.bits == 16u32 || c.bits == 32u32 || c.bits == 63u32)
+    c.kind == CARRIER_FIXED && (c.bits == 8u32 || c.bits == 16u32 || c.bits == 32u32 || c.bits == 64u32)
 }
 
 public machine cast_chain_interval(
     c: CastCarrier
 ) -> IntervalBound
     reaches none {
-    match c.kind {
-        0u8 ->
-            match c.bits {
-                8u32 ->
-                    match c.is_signed {
-                        true -> IntervalBound {
-                                valid: true,
-                                has_min: true,
-                                min_val: -128i64,
-                                has_max: true,
-                                max_val: 127i64
-                            },
-                        _ -> IntervalBound {
-                                valid: true,
-                                has_min: true,
-                                min_val: 0i64,
-                                has_max: true,
-                                max_val: 255i64
-                            }
-                    },
-                16u32 ->
-                    match c.is_signed {
-                        true -> IntervalBound {
-                                valid: true,
-                                has_min: true,
-                                min_val: -32768i64,
-                                has_max: true,
-                                max_val: 32767i64
-                            },
-                        _ -> IntervalBound {
-                                valid: true,
-                                has_min: true,
-                                min_val: 0i64,
-                                has_max: true,
-                                max_val: 65535i64
-                            }
-                    },
-                32u32 ->
-                    match c.is_signed {
-                        true -> IntervalBound {
-                                valid: true,
-                                has_min: true,
-                                min_val: -2147483648i64,
-                                has_max: true,
-                                max_val: 2147483647i64
-                            },
-                        _ -> IntervalBound {
-                                valid: true,
-                                has_min: true,
-                                min_val: 0i64,
-                                has_max: true,
-                                max_val: 4294967295i64
-                            }
-                    },
-                63u32 ->
-                    match c.is_signed {
-                        true -> IntervalBound {
-                                valid: true,
-                                has_min: true,
-                                min_val: -4611686018427387904i64,
-                                has_max: true,
-                                max_val: 4611686018427387903i64
-                            },
-                        _ -> IntervalBound {
-                                valid: true,
-                                has_min: true,
-                                min_val: 0i64,
-                                has_max: true,
-                                max_val: 9223372036854775807i64
-                            }
-                    },
-                _ -> IntervalBound {
-                        valid: false,
-                        has_min: false,
-                        min_val: 0i64,
-                        has_max: false,
-                        max_val: 0i64
-                    }
-            },
-        1u8 ->
-            match c.is_signed {
-                true -> IntervalBound {
-                        valid: true,
-                        has_min: false,
-                        min_val: 0i64,
-                        has_max: false,
-                        max_val: 0i64
-                    },
-                _ -> IntervalBound {
-                        valid: true,
-                        has_min: true,
-                        min_val: 0i64,
-                        has_max: false,
-                        max_val: 0i64
-                    }
-            },
-        _ -> IntervalBound {
-                valid: false,
-                has_min: false,
-                min_val: 0i64,
+    transition c.bits > 0u32 && c.bits <= 64u32 && is_fixed_native(c) {
+        true -> {
+            let sign_bit: i128 = (1u64 << (c.bits - 1u32)) as i128;
+            let min_val: i128 = match c.is_signed {
+                true -> 0i128 -% sign_bit,
+                _ -> 0i128
+            };
+            let max_val: i128 = match c.is_signed {
+                true -> sign_bit -% 1i128,
+                _ -> (sign_bit +% sign_bit) -% 1i128
+            };
+            IntervalBound {
+                min_origin: 0u64,
+                max_origin: 0u64,
+                valid: true,
+                has_min: true,
+                min_val: min_val,
+                has_max: true,
+                max_val: max_val
+            }
+        },
+        _ ->
+            IntervalBound {
+                min_origin: 0u64,
+                max_origin: 0u64,
+                valid: c.kind == CARRIER_UNBOUNDED,
+                has_min: c.kind == CARRIER_UNBOUNDED && !c.is_signed,
+                min_val: 0i128,
                 has_max: false,
-                max_val: 0i64
+                max_val: 0i128
             }
     }
+}
+
+machine intersect(
+    bounds: IntervalBound,
+    candidate: IntervalBound,
+    origin: u64
+) -> IntervalBound
+    reaches none {
+    mutable next: IntervalBound = bounds;
+    match candidate.has_min && (!bounds.has_min || candidate.min_val > bounds.min_val) {
+        true -> {
+            next.has_min = true;
+            next.min_val = candidate.min_val;
+            next.min_origin = origin;
+        },
+        false -> {}
+    };
+    match candidate.has_max && (!bounds.has_max || candidate.max_val < bounds.max_val) {
+        true -> {
+            next.has_max = true;
+            next.max_val = candidate.max_val;
+            next.max_origin = origin;
+        },
+        false -> {}
+    };
+    next
 }
 
 public machine can_widen_to(
@@ -247,7 +192,7 @@ public machine parameter_width_target(
     dst: CastCarrier
 ) -> bool
     reaches none {
-    is_fixed_native(src) && dst.kind == 2u8 && can_exact_cast_to(src, dst)
+    is_fixed_native(src) && dst.kind == CARRIER_PARAM_WIDTH && can_exact_cast_to(src, dst)
 }
 
 public machine partial_cast(
@@ -275,21 +220,22 @@ public machine strict_widen(
     si.valid && di.valid && !carrier_eq(src, dst) && can_widen_to(src, dst)
 }
 
-machine seen_contains_loop(
-    seen: @[u32],
-    len: u64,
-    val_id: u32,
-    idx: u64
+// Each checked step consumes the previous result. Its operand prefix
+// therefore contains the root and every result before the new edge.
+machine repeats_operand(
+    steps: @[CastStepAxiom],
+    next: u32,
+    end: u64
 ) -> bool
-    requires idx <= seen.length
+    requires end <= steps.length
     reaches none
-    terminates by seen.length - idx {
-    match idx >= len || idx >= seen.length {
-        true -> false,
-        _ ->
-            match seen[idx] == val_id {
+    terminates by end {
+    transition end > 0u64 {
+        false -> false,
+        true ->
+            match steps[end - 1u64].operand_val_id == next {
                 true -> true,
-                _ -> seen_contains_loop(seen, len, val_id, idx + 1u64)
+                _ -> repeats_operand(steps, next, end - 1u64)
             }
     }
 }
@@ -306,203 +252,10 @@ machine fail_cast_chain(
         target_id: 0u32,
         root_carrier: zc,
         target_carrier: zc,
-        has_surviving: false,
-        surviving_min: 0i64,
-        surviving_max: 0i64
+        bounds: IntervalBound { .. }
     }
 }
 
-machine check_cast_steps_loop(
-    steps: @[CastStepAxiom],
-    idx: u64,
-    prev_axiom: u32,
-    has_prev: bool,
-    cur_val_id: u32,
-    cur_carrier: CastCarrier,
-    root_id: u32,
-    root_carrier: CastCarrier,
-    target_id: u32,
-    has_min: bool,
-    cur_min: i64,
-    has_max: bool,
-    cur_max: i64,
-    seen: @mutable [u32],
-    seen_len: u64
-) -> CheckedCastChain
-    requires idx <= steps.length
-    reaches none
-    terminates by steps.length - idx {
-    match idx >= steps.length {
-        true ->
-            match cur_val_id == target_id {
-                false -> fail_cast_chain(ERR_TARGET_MISMATCH),
-                _ -> {
-                    let has_surv: bool = has_min && has_max && cur_min <= cur_max;
-                    CheckedCastChain {
-                        ok: true,
-                        err_code: ERR_NONE,
-                        root_id: root_id,
-                        target_id: target_id,
-                        root_carrier: root_carrier,
-                        target_carrier: cur_carrier,
-                        has_surviving: has_surv,
-                        surviving_min: cur_min,
-                        surviving_max: cur_max
-                    }
-                }
-            },
-        _ -> {
-            let st: CastStepAxiom = steps[idx];
-            match has_prev && prev_axiom >= st.axiom_idx {
-                true -> fail_cast_chain(ERR_NON_CANONICAL_ORDER),
-                _ ->
-                    match st.operand_val_id == cur_val_id && carrier_eq(st.source_carrier, cur_carrier) {
-                        false -> fail_cast_chain(ERR_CAST_MISMATCH),
-                        _ ->
-                            match st.is_exact_cast && !partial_cast(st.source_carrier, st.target_carrier) {
-                                true -> fail_cast_chain(ERR_NON_PARTIAL_EDGE),
-                                _ ->
-                                    match !st.is_exact_cast && !strict_widen(st.source_carrier, st.target_carrier) {
-                                        true -> fail_cast_chain(ERR_INVALID_WIDEN_EDGE),
-                                        _ ->
-                                            match st.next_val_id == root_id || seen_contains_loop(seen, seen_len, st.next_val_id, 0u64) {
-                                                true -> fail_cast_chain(ERR_CYCLIC_VALUE),
-                                                _ ->
-                                                    match seen_len >= seen.length {
-                                                        true -> fail_cast_chain(ERR_CHAIN_TOO_LONG),
-                                                        _ -> {
-                                                            seen[seen_len] = st.next_val_id;
-                                                            let next_seen_len: u64 = seen_len + 1u64;
-                                                            match parameter_width_target(st.source_carrier, st.target_carrier) {
-                                                                true ->
-                                                                    match !st.is_exact_cast {
-                                                                        true -> fail_cast_chain(ERR_INVALID_WIDEN_EDGE),
-                                                                        _ ->
-                                                                            check_cast_steps_loop(
-                                                                                steps,
-                                                                                idx + 1u64,
-                                                                                st.axiom_idx,
-                                                                                true,
-                                                                                st.next_val_id,
-                                                                                st.target_carrier,
-                                                                                root_id,
-                                                                                root_carrier,
-                                                                                target_id,
-                                                                                has_min,
-                                                                                cur_min,
-                                                                                has_max,
-                                                                                cur_max,
-                                                                                seen,
-                                                                                next_seen_len
-                                                                            )
-                                                                    },
-                                                                _ -> {
-                                                                    let ti: IntervalBound = cast_chain_interval(st.target_carrier);
-                                                                    match ti.valid {
-                                                                        false -> fail_cast_chain(ERR_UNSUPPORTED_CARRIER),
-                                                                        _ -> {
-                                                                            let nh_min: bool = has_min || ti.has_min;
-                                                                            let n_min: i64 = match has_min && ti.has_min {
-                                                                                true ->
-                                                                                    match cur_min >= ti.min_val {
-                                                                                        true -> cur_min,
-                                                                                        _ -> ti.min_val
-                                                                                    },
-                                                                                _ ->
-                                                                                    match has_min {
-                                                                                        true -> cur_min,
-                                                                                        _ -> ti.min_val
-                                                                                    }
-                                                                            };
-                                                                            let nh_max: bool = has_max || ti.has_max;
-                                                                            let n_max: i64 = match has_max && ti.has_max {
-                                                                                true ->
-                                                                                    match cur_max <= ti.max_val {
-                                                                                        true -> cur_max,
-                                                                                        _ -> ti.max_val
-                                                                                    },
-                                                                                _ ->
-                                                                                    match has_max {
-                                                                                        true -> cur_max,
-                                                                                        _ -> ti.max_val
-                                                                                    }
-                                                                            };
-                                                                            check_cast_steps_loop(
-                                                                                steps,
-                                                                                idx + 1u64,
-                                                                                st.axiom_idx,
-                                                                                true,
-                                                                                st.next_val_id,
-                                                                                st.target_carrier,
-                                                                                root_id,
-                                                                                root_carrier,
-                                                                                target_id,
-                                                                                nh_min,
-                                                                                n_min,
-                                                                                nh_max,
-                                                                                n_max,
-                                                                                seen,
-                                                                                next_seen_len
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-        }
-    }
-}
-
-// Unbounded cast-chain witness checker lifting the legacy 16-step cap via
-// caller-owned `seen: @mutable [u32]` scratch (`seen.length >= steps.length`).
-// Fails closed with `ERR_CHAIN_TOO_LONG` when `steps.length > seen.length`.
-public machine check_integer_cast_chain_witness_slice(
-    root_id: u32,
-    root_carrier: CastCarrier,
-    target_id: u32,
-    steps: @[CastStepAxiom],
-    seen: @mutable [u32]
-) -> CheckedCastChain
-    reaches none {
-    let ri: IntervalBound = cast_chain_interval(root_carrier);
-    match ri.valid {
-        false -> fail_cast_chain(ERR_UNSUPPORTED_CARRIER),
-        _ ->
-            match steps.length == 0u64 {
-                true -> fail_cast_chain(ERR_EMPTY_CHAIN),
-                _ ->
-                    match steps.length > seen.length {
-                        true -> fail_cast_chain(ERR_CHAIN_TOO_LONG),
-                        _ ->
-                            check_cast_steps_loop(
-                                steps,
-                                0u64,
-                                0u32,
-                                false,
-                                root_id,
-                                root_carrier,
-                                root_id,
-                                root_carrier,
-                                target_id,
-                                ri.has_min,
-                                ri.min_val,
-                                ri.has_max,
-                                ri.max_val,
-                                seen,
-                                0u64
-                            )
-                    }
-            }
-    }
-}
-
-// Legacy 16-step compatibility wrapper delegating to `check_integer_cast_chain_witness_slice`.
 public machine check_integer_cast_chain_witness(
     root_id: u32,
     root_carrier: CastCarrier,
@@ -510,8 +263,96 @@ public machine check_integer_cast_chain_witness(
     steps: @[CastStepAxiom]
 ) -> CheckedCastChain
     reaches none {
-    mutable seen: [u32; 16];
-    check_integer_cast_chain_witness_slice(root_id, root_carrier, target_id, steps, @mutable seen[..])
+    let bounds: IntervalBound = cast_chain_interval(root_carrier);
+    match bounds.valid {
+        false -> fail_cast_chain(ERR_UNSUPPORTED_CARRIER),
+        _ ->
+            match steps.length == 0u64 {
+                true -> fail_cast_chain(ERR_EMPTY_CHAIN),
+                _ -> walk(steps, root_id, root_carrier, target_id, 0u64, root_id, root_carrier, bounds)
+            }
+    }
+
+    machine walk(
+        steps: @[CastStepAxiom],
+        root_id: u32,
+        root_carrier: CastCarrier,
+        target_id: u32,
+        idx: u64,
+        current: u32,
+        carrier: CastCarrier,
+        bounds: IntervalBound
+    ) -> CheckedCastChain
+        requires idx <= steps.length
+        reaches none
+        terminates by steps.length - idx {
+        transition idx < steps.length {
+            false ->
+                match current == target_id {
+                    false -> fail_cast_chain(ERR_TARGET_MISMATCH),
+                    _ ->
+                        CheckedCastChain {
+                            ok: true,
+                            err_code: ERR_NONE,
+                            root_id: root_id,
+                            target_id: target_id,
+                            root_carrier: root_carrier,
+                            target_carrier: carrier,
+                            bounds: bounds
+                        }
+                },
+            true -> {
+                let step: CastStepAxiom = steps[idx];
+                let error: u8 = check_step(steps, idx, current, carrier, step);
+                match error == ERR_NONE {
+                    false -> fail_cast_chain(error),
+                    _ -> {
+                        // Parameter widths contribute no fixed endpoints.
+                        let next: IntervalBound = match parameter_width_target(carrier, step.target_carrier) {
+                            true -> bounds,
+                            _ -> intersect(bounds, cast_chain_interval(step.target_carrier), idx + 1u64)
+                        };
+                        walk(steps, root_id, root_carrier, target_id, idx + 1u64, step.next_val_id, step.target_carrier, next)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_step(
+    steps: @[CastStepAxiom],
+    idx: u64,
+    current: u32,
+    carrier: CastCarrier,
+    step: CastStepAxiom
+) -> u8
+    requires idx < steps.length
+    reaches none {
+    let unordered: bool = match idx > 0u64 {
+        true -> steps[idx - 1u64].axiom_idx >= step.axiom_idx,
+        _ -> false
+    };
+    match unordered {
+        true -> ERR_NON_CANONICAL_ORDER,
+        _ ->
+            match step.operand_val_id != current || !carrier_eq(step.source_carrier, carrier) {
+                true -> ERR_CAST_MISMATCH,
+                _ ->
+                    match step.is_exact_cast && !partial_cast(carrier, step.target_carrier) {
+                        true -> ERR_NON_PARTIAL_EDGE,
+                        _ ->
+                            match !step.is_exact_cast && !strict_widen(carrier, step.target_carrier) {
+                                true -> ERR_INVALID_WIDEN_EDGE,
+                                _ ->
+                                    match repeats_operand(steps, step.next_val_id, idx + 1u64) {
+                                        true -> ERR_CYCLIC_VALUE,
+                                        _ -> ERR_NONE
+                                    }
+                            }
+                    }
+            }
+    }
 }
 
 machine endpoint_eq(
@@ -524,7 +365,7 @@ machine endpoint_eq(
 
 machine lit_fits_carrier(
     c: CastCarrier,
-    v: i64
+    v: i128
 ) -> bool
     reaches none {
     let iv: IntervalBound = cast_chain_interval(c);
@@ -547,80 +388,40 @@ machine endpoint_valid_for_rel(
     }
 }
 
-// 1:1 with `integer_cast.rs::check_integer_cast_bound_conversion`
+// Validate the typed endpoints before comparing their mathematical values.
 public machine check_integer_cast_bound_conversion(
     chain: CheckedCastChain,
     root_bound: SimpleRel,
     conclusion: SimpleRel
 ) -> bool
     reaches none {
-    match chain.ok {
-        false -> false,
-        _ -> {
-            let order_ok: bool = (root_bound.kind == 1u8 || root_bound.kind == 2u8) && root_bound.kind == conclusion.kind;
-            let lifted_ok: bool = match order_ok {
-                true -> {
-                    let left_root: bool = root_bound.left.is_value && root_bound.left.val_id == chain.root_id && carrier_eq(
-                        root_bound.left.carrier,
-                        chain.root_carrier
-                    );
-                    let left_target: bool = conclusion.left.is_value && conclusion.left.val_id == chain.target_id && carrier_eq(
-                        conclusion.left.carrier,
-                        chain.target_carrier
-                    );
-                    let right_root: bool = root_bound.right.is_value && root_bound.right.val_id == chain.root_id && carrier_eq(
-                        root_bound.right.carrier,
-                        chain.root_carrier
-                    );
-                    let right_target: bool = conclusion.right.is_value && conclusion.right.val_id == chain.target_id && carrier_eq(
-                        conclusion.right.carrier,
-                        chain.target_carrier
-                    );
-                    let same_rhs: bool = endpoint_valid_for_rel(root_bound.is_math, chain.root_carrier, root_bound.right) && endpoint_valid_for_rel(
-                        conclusion.is_math,
-                        chain.target_carrier,
-                        conclusion.right
-                    ) && ((!root_bound.right.is_value && !conclusion.right.is_value && root_bound.right.lit_val == conclusion.right.lit_val) || endpoint_eq(
-                        root_bound.right,
-                        conclusion.right
-                    ));
-                    let same_lhs: bool = endpoint_valid_for_rel(root_bound.is_math, chain.root_carrier, root_bound.left) && endpoint_valid_for_rel(
-                        conclusion.is_math,
-                        chain.target_carrier,
-                        conclusion.left
-                    ) && ((!root_bound.left.is_value && !conclusion.left.is_value && root_bound.left.lit_val == conclusion.left.lit_val) || endpoint_eq(
-                        root_bound.left,
-                        conclusion.left
-                    ));
-                    (left_root && left_target && same_rhs) || (right_root && right_target && same_lhs)
-                },
-                _ -> false
-            };
-            match lifted_ok {
-                true -> true,
-                _ -> {
-                    let le_ok: bool = !root_bound.is_math && !conclusion.is_math && root_bound.kind == 2u8 && conclusion.kind == 2u8;
-                    match le_ok {
-                        false -> false,
-                        _ -> {
-                            let root_left: bool = root_bound.left.is_value && root_bound.left.val_id == chain.root_id && !root_bound.right.is_value
-                                && conclusion.left.is_value && conclusion.left.val_id == chain.target_id && !conclusion.right.is_value && root_bound.right.lit_val == conclusion.right.lit_val
-                                && lit_fits_carrier(chain.root_carrier, root_bound.right.lit_val) && lit_fits_carrier(
-                                chain.target_carrier,
-                                conclusion.right.lit_val
-                            );
-                            let root_right: bool = root_bound.right.is_value && root_bound.right.val_id == chain.root_id && !root_bound.left.is_value
-                                && conclusion.right.is_value && conclusion.right.val_id == chain.target_id && !conclusion.left.is_value && root_bound.left.lit_val == conclusion.left.lit_val
-                                && lit_fits_carrier(chain.root_carrier, root_bound.left.lit_val) && lit_fits_carrier(
-                                chain.target_carrier,
-                                conclusion.left.lit_val
-                            );
-                            root_left || root_right
-                        }
-                    }
-                }
-            }
-        }
+    let order: bool = root_bound.kind == REL_LT || root_bound.kind == REL_LE;
+    chain.ok && order && root_bound.kind == conclusion.kind && (same_bound(
+        chain,
+        root_bound.is_math,
+        conclusion.is_math,
+        root_bound.left,
+        conclusion.left,
+        root_bound.right,
+        conclusion.right
+    ) || same_bound(chain, root_bound.is_math, conclusion.is_math, root_bound.right, conclusion.right, root_bound.left, conclusion.left))
+
+    machine same_bound(
+        chain: CheckedCastChain,
+        root_math: bool,
+        target_math: bool,
+        root: RelEndpoint,
+        target: RelEndpoint,
+        before: RelEndpoint,
+        after: RelEndpoint
+    ) -> bool
+        reaches none {
+        root.is_value && root.val_id == chain.root_id && carrier_eq(root.carrier, chain.root_carrier) && target.is_value && target.val_id == chain.target_id
+            && carrier_eq(target.carrier, chain.target_carrier) && endpoint_valid_for_rel(root_math, chain.root_carrier, before) && endpoint_valid_for_rel(
+            target_math,
+            chain.target_carrier,
+            after
+        ) && ((!before.is_value && !after.is_value && before.lit_val == after.lit_val) || endpoint_eq(before, after))
     }
 }
 

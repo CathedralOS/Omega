@@ -1,6 +1,5 @@
 // 1:1 port of `bounded_denotation/arithmetic/bounds/order_cast.rs`:
-// Constant-divisor quotient bound law selection, tightest carrier-origin
-// selection for cast chains, IEEE float exactness carrier/literal
+// Constant-divisor quotient bound law selection, IEEE float exactness carrier/literal
 // decomposition, and power-of-two order dispatch.
 
 public const QUOT_LAW_POS_UPPER: u64 = 1u64;
@@ -18,11 +17,6 @@ public const FLOAT_BINARY64: u64 = 1u64;
 public data QuotBoundDecision [copy] {
     next_lower: bool;
     law_kind: u64;
-}
-
-public data CastOriginSelection [copy] {
-    found: bool;
-    origin_index: u64;
 }
 
 public data FloatLiteralDecomp [copy] {
@@ -73,62 +67,6 @@ public machine classify_quot_const_law(
                 }
             }
         }
-    }
-}
-
-machine select_origin_slice_loop(
-    has_ep: @[bool],
-    ep_vals: @[i64],
-    lower: bool,
-    idx: u64,
-    found: bool,
-    best_idx: u64,
-    best_val: i64
-) -> CastOriginSelection
-    requires has_ep.length == ep_vals.length
-    requires idx <= has_ep.length
-    terminates by has_ep.length - idx {
-    transition idx == has_ep.length {
-        true -> CastOriginSelection { found: found, origin_index: best_idx },
-        false -> {
-            transition !has_ep[idx] {
-                true -> select_origin_slice_loop(has_ep, ep_vals, lower, idx + 1u64, found, best_idx, best_val),
-                false -> {
-                    let cand: i64 = ep_vals[idx];
-                    let better: bool = !found || (lower && cand > best_val) || (!lower && cand < best_val);
-                    transition better {
-                        true -> select_origin_slice_loop(has_ep, ep_vals, lower, idx + 1u64, true, idx, cand),
-                        false -> select_origin_slice_loop(has_ep, ep_vals, lower, idx + 1u64, found, best_idx, best_val)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Unbounded 1:1 with `cast_bound_evidence` tightest carrier endpoint selection (max min / min max).
-// Fails closed (`found: false`) when `has_ep` and `ep_vals` lengths differ.
-public machine select_tightest_cast_origin_slice(
-    has_ep: @[bool],
-    ep_vals: @[i64],
-    lower: bool
-) -> CastOriginSelection {
-    transition has_ep.length != ep_vals.length {
-        true -> CastOriginSelection { found: false, origin_index: 0u64 },
-        false -> select_origin_slice_loop(has_ep, ep_vals, lower, 0u64, false, 0u64, 0i64)
-    }
-}
-
-// Legacy 8-entry compatibility wrapper delegating to `select_tightest_cast_origin_slice`.
-public machine select_tightest_cast_origin(
-    has_ep: [bool; 8],
-    ep_vals: [i64; 8],
-    count: u64,
-    lower: bool
-) -> CastOriginSelection {
-    transition count > 8u64 {
-        true -> CastOriginSelection { found: false, origin_index: 0u64 },
-        false -> select_tightest_cast_origin_slice(@has_ep[0u64..count], @ep_vals[0u64..count], lower)
     }
 }
 

@@ -20,11 +20,13 @@ machine assert_true(
 public machine test_defs_layout_and_div_policy()
     satisfies BoundedBoundsChainParseTests::run
     crashes? Trap {
-    let lits: [bool; 8] = [true, false, true, false, false, false, false, false];
+    let lits: [bool; 3] = [true, false, true];
+    assert_true(!|bcp|::check_chain_defs_layout(3u64, @lits[..], 2u64));
+    assert_true(!|bcp|::check_chain_defs_layout(3u64, @lits[..], 18446744073709551615u64));
     // 3 defs + 2 literals = 5 evidence entries.
-    assert_true(|bcp|::check_chain_defs_layout(3u64, 3u64, lits, 5u64));
-    assert_true(!|bcp|::check_chain_defs_layout(3u64, 3u64, lits, 4u64));
-    assert_true(!|bcp|::check_chain_defs_layout(3u64, 2u64, lits, 5u64));
+    assert_true(|bcp|::check_chain_defs_layout(3u64, @lits[..], 5u64));
+    assert_true(!|bcp|::check_chain_defs_layout(3u64, @lits[..], 4u64));
+    assert_true(!|bcp|::check_chain_defs_layout(3u64, @lits[..2u64], 5u64));
 
     assert_true(|bcp|::classify_div_policy(|bcp|::DIV_OP_EXACT, false, true, 0i64) == |bcp|::DIV_POLICY_REJECT);
     assert_true(|bcp|::classify_div_policy(|bcp|::DIV_OP_EXACT, false, true, -1i64) == |bcp|::DIV_POLICY_EXACT);
@@ -87,15 +89,15 @@ machine fill_has_lit_32(
     }
 }
 
-public machine test_chain_defs_layout_slice_unbounded()
+public machine test_long_chain_definition_layout()
     satisfies BoundedBoundsChainParseTests::run
     crashes? Trap {
-    // 32 defs with 16 alternating literals => 48 evidence entries (exceeds legacy 8-def cap & 4-bit mask).
+    // 32 defs with 16 alternating literals => 48 evidence entries.
     mutable lits: [bool; 32];
     fill_has_lit_32(@mutable lits[..], 0u64);
-    assert_true(|bcp|::check_chain_defs_layout_slice(32u64, @lits[..], 48u64));
+    assert_true(|bcp|::check_chain_defs_layout(32u64, @lits[..], 48u64));
     // Negative twins: wrong defs_len and mismatched def_count fail closed.
-    assert_true(!|bcp|::check_chain_defs_layout_slice(32u64, @lits[..], 47u64));
-    assert_true(!|bcp|::check_chain_defs_layout_slice(31u64, @lits[..], 48u64));
-    assert_true(|bcp|::check_chain_defs_layout_slice(0u64, @lits[0u64..0u64], 0u64));
+    assert_true(!|bcp|::check_chain_defs_layout(32u64, @lits[..], 47u64));
+    assert_true(!|bcp|::check_chain_defs_layout(31u64, @lits[..], 48u64));
+    assert_true(|bcp|::check_chain_defs_layout(0u64, @lits[0u64..0u64], 0u64));
 }

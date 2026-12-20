@@ -1,9 +1,9 @@
 use admission/admission_and_classicality.omg as bd;
-use bounded_entrypoints.omg as bep;
 use integer_rules/arithmetic/open_terms_and_order.omg as ot;
 use kernel/equality_and_order_rules.omg as eo;
 use predicate_denotation/propositional_and_traversal.omg as pt;
-use floating_point/ieee_and_shift_cast_chains.omg as isc;
+use floating_point/ieee_order_chains.omg as ieee;
+use integer_rules/arithmetic/integer_shift_chains.omg as shift;
 use kernel/kernel_decision_rules.omg as kdr;
 use admission/wrapping_forbidden_and_truth.omg as wft;
 use floating_point/float_meaning_and_denotation.omg as fmd;
@@ -777,184 +777,131 @@ public machine test_propositional_and_scoped_traversal()
     require_true(imp.ambient_count == 0u64);
 }
 
-public machine test_ieee_order_shift_and_cast_chains()
+public machine test_ieee_order_and_shift_chains()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap {
     // 1. IEEE positive order chains: a <= b, b == c, c < d => a < d.
-    let ieee_goal_lt: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
-        kind: |isc|::IEEE_CMP_LT,
+    let ieee_goal_lt: |ieee|::IeeeOrderEdge = |ieee|::IeeeOrderEdge {
+        kind: |ieee|::IEEE_CMP_LT,
         format_id: 1u8,
         left: 10u32,
         right: 40u32
     };
-    let ieee_chain: [|isc|::IeeeOrderEdge; 3] = [
-        |isc|::IeeeOrderEdge {
-            kind: |isc|::IEEE_CMP_LE,
+    let ieee_chain: [|ieee|::IeeeOrderEdge; 3] = [
+        |ieee|::IeeeOrderEdge {
+            kind: |ieee|::IEEE_CMP_LE,
             format_id: 1u8,
             left: 10u32,
             right: 20u32
         },
-        |isc|::IeeeOrderEdge {
-            kind: |isc|::IEEE_CMP_EQ,
+        |ieee|::IeeeOrderEdge {
+            kind: |ieee|::IEEE_CMP_EQ,
             format_id: 1u8,
             left: 30u32,
             right: 20u32
         },
-        |isc|::IeeeOrderEdge {
-            kind: |isc|::IEEE_CMP_LT,
+        |ieee|::IeeeOrderEdge {
+            kind: |ieee|::IEEE_CMP_LT,
             format_id: 1u8,
             left: 30u32,
             right: 40u32
         }
     ];
-    require_true(|isc|::check_ieee_order_chain(ieee_goal_lt, @ieee_chain[..]) == |isc|::IEEE_OK);
+    require_true(|ieee|::check_ieee_order_chain(ieee_goal_lt, @ieee_chain[..]) == |ieee|::IEEE_OK);
 
     // Equality chain symmetry: c == b, b == a => a == c.
-    let ieee_goal_eq: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
-        kind: |isc|::IEEE_CMP_EQ,
+    let ieee_goal_eq: |ieee|::IeeeOrderEdge = |ieee|::IeeeOrderEdge {
+        kind: |ieee|::IEEE_CMP_EQ,
         format_id: 1u8,
         left: 10u32,
         right: 30u32
     };
-    let eq_chain: [|isc|::IeeeOrderEdge; 2] = [
-        |isc|::IeeeOrderEdge {
-            kind: |isc|::IEEE_CMP_EQ,
+    let eq_chain: [|ieee|::IeeeOrderEdge; 2] = [
+        |ieee|::IeeeOrderEdge {
+            kind: |ieee|::IEEE_CMP_EQ,
             format_id: 1u8,
             left: 30u32,
             right: 20u32
         },
-        |isc|::IeeeOrderEdge {
-            kind: |isc|::IEEE_CMP_EQ,
+        |ieee|::IeeeOrderEdge {
+            kind: |ieee|::IEEE_CMP_EQ,
             format_id: 1u8,
             left: 20u32,
             right: 10u32
         }
     ];
-    require_true(|isc|::check_ieee_order_chain(ieee_goal_eq, @eq_chain[..]) == |isc|::IEEE_OK);
+    require_true(|ieee|::check_ieee_order_chain(ieee_goal_eq, @eq_chain[..]) == |ieee|::IEEE_OK);
 
     // Negative IEEE cases: non-positive conclusion (NEQ / NaN complement), missing strict edge, order in equality chain.
-    let ieee_goal_neq: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
-        kind: |isc|::IEEE_CMP_NEQ,
+    let ieee_goal_neq: |ieee|::IeeeOrderEdge = |ieee|::IeeeOrderEdge {
+        kind: |ieee|::IEEE_CMP_NEQ,
         format_id: 1u8,
         left: 10u32,
         right: 40u32
     };
-    require_true(|isc|::check_ieee_order_chain(ieee_goal_neq, @ieee_chain[..]) == |isc|::IEEE_ERR_CONCLUSION_NOT_POSITIVE);
+    require_true(|ieee|::check_ieee_order_chain(ieee_goal_neq, @ieee_chain[..]) == |ieee|::IEEE_ERR_CONCLUSION_NOT_POSITIVE);
 
-    let weak_chain: [|isc|::IeeeOrderEdge; 2] = [
-        |isc|::IeeeOrderEdge {
-            kind: |isc|::IEEE_CMP_LE,
+    let weak_chain: [|ieee|::IeeeOrderEdge; 2] = [
+        |ieee|::IeeeOrderEdge {
+            kind: |ieee|::IEEE_CMP_LE,
             format_id: 1u8,
             left: 10u32,
             right: 20u32
         },
-        |isc|::IeeeOrderEdge {
-            kind: |isc|::IEEE_CMP_LE,
+        |ieee|::IeeeOrderEdge {
+            kind: |ieee|::IEEE_CMP_LE,
             format_id: 1u8,
             left: 20u32,
             right: 40u32
         }
     ];
-    require_true(|isc|::check_ieee_order_chain(ieee_goal_lt, @weak_chain[..]) == |isc|::IEEE_ERR_MISSING_STRICT_EDGE);
-    require_true(|isc|::check_ieee_order_chain(ieee_goal_eq, @weak_chain[..]) == |isc|::IEEE_ERR_ORDER_IN_EQUALITY_CHAIN);
+    require_true(|ieee|::check_ieee_order_chain(ieee_goal_lt, @weak_chain[..]) == |ieee|::IEEE_ERR_MISSING_STRICT_EDGE);
+    require_true(|ieee|::check_ieee_order_chain(ieee_goal_eq, @weak_chain[..]) == |ieee|::IEEE_ERR_ORDER_IN_EQUALITY_CHAIN);
 
     // 2. Exact integer shift chains: valid, out-of-width count, cyclic value, target mismatch.
-    let shift_ok: [|isc|::ShiftChainStep; 2] = [
-        |isc|::ShiftChainStep {
+    let shift_ok: [|shift|::ShiftChainStep; 2] = [
+        |shift|::ShiftChainStep {
             definition_axiom: 1u32,
-            direction: |isc|::SHIFT_LEFT,
+            direction: |shift|::SHIFT_LEFT,
             value_carrier: 2u8,
             operand_val: 100u32,
             next_val: 101u32,
             count: 3u16
         },
-        |isc|::ShiftChainStep {
+        |shift|::ShiftChainStep {
             definition_axiom: 4u32,
-            direction: |isc|::SHIFT_RIGHT,
+            direction: |shift|::SHIFT_RIGHT,
             value_carrier: 2u8,
             operand_val: 101u32,
             next_val: 102u32,
             count: 1u16
         }
     ];
-    require_true(|isc|::check_shift_chain_steps(100u32, 102u32, 2u8, 32u16, @shift_ok[..]) == |isc|::CHAIN_OK);
-    require_true(|isc|::check_shift_chain_steps(100u32, 103u32, 2u8, 32u16, @shift_ok[..]) == |isc|::CHAIN_ERR_TARGET_MISMATCH);
+    require_true(|shift|::check_shift_chain_steps(100u32, 102u32, 2u8, 32u16, @shift_ok[..]) == |shift|::CHAIN_OK);
+    require_true(|shift|::check_shift_chain_steps(100u32, 103u32, 2u8, 32u16, @shift_ok[..]) == |shift|::CHAIN_ERR_TARGET_MISMATCH);
 
-    let shift_oob: [|isc|::ShiftChainStep; 1] = [|isc|::ShiftChainStep { definition_axiom: 1u32, direction: |isc|::SHIFT_LEFT, value_carrier: 2u8, operand_val: 100u32, next_val: 101u32, count: 32u16 }];
-    require_true(|isc|::check_shift_chain_steps(100u32, 101u32, 2u8, 32u16, @shift_oob[..]) == |isc|::CHAIN_ERR_COUNT_OUTSIDE_WIDTH);
+    let shift_oob: [|shift|::ShiftChainStep; 1] = [|shift|::ShiftChainStep { definition_axiom: 1u32, direction: |shift|::SHIFT_LEFT, value_carrier: 2u8, operand_val: 100u32, next_val: 101u32, count: 32u16 }];
+    require_true(|shift|::check_shift_chain_steps(100u32, 101u32, 2u8, 32u16, @shift_oob[..]) == |shift|::CHAIN_ERR_COUNT_OUTSIDE_WIDTH);
 
-    let shift_cycle: [|isc|::ShiftChainStep; 2] = [
-        |isc|::ShiftChainStep {
+    let shift_cycle: [|shift|::ShiftChainStep; 2] = [
+        |shift|::ShiftChainStep {
             definition_axiom: 1u32,
-            direction: |isc|::SHIFT_LEFT,
+            direction: |shift|::SHIFT_LEFT,
             value_carrier: 2u8,
             operand_val: 100u32,
             next_val: 101u32,
             count: 1u16
         },
-        |isc|::ShiftChainStep {
+        |shift|::ShiftChainStep {
             definition_axiom: 2u32,
-            direction: |isc|::SHIFT_RIGHT,
+            direction: |shift|::SHIFT_RIGHT,
             value_carrier: 2u8,
             operand_val: 101u32,
             next_val: 100u32,
             count: 1u16
         }
     ];
-    require_true(|isc|::check_shift_chain_steps(100u32, 100u32, 2u8, 32u16, @shift_cycle[..]) == |isc|::CHAIN_ERR_CYCLIC_VALUE);
-
-    // 3. Exact integer cast/widen chains with interval intersection:
-    // i32 -> exact_cast u8 ([0, 255]) -> widen i16 ([-32768, 32767]) => intersection [0, 255].
-    let c_i32: |isc|::CastCarrier = |isc|::CastCarrier { signed: true, bits: 32u16 };
-    let c_u8: |isc|::CastCarrier = |isc|::CastCarrier { signed: false, bits: 8u16 };
-    let c_i16: |isc|::CastCarrier = |isc|::CastCarrier { signed: true, bits: 16u16 };
-    let cast_ok: [|isc|::CastChainStep; 2] = [
-        |isc|::CastChainStep {
-            definition_axiom: 10u32,
-            exact_cast: true,
-            source_carrier: c_i32,
-            target_carrier: c_u8,
-            operand_val: 1u32,
-            next_val: 2u32
-        },
-        |isc|::CastChainStep {
-            definition_axiom: 11u32,
-            exact_cast: false,
-            source_carrier: c_u8,
-            target_carrier: c_i16,
-            operand_val: 2u32,
-            next_val: 3u32
-        }
-    ];
-    let cast_res: |isc|::CastChainResult = |isc|::check_cast_chain_steps(1u32, 3u32, c_i32, @cast_ok[..]);
-    require_true(cast_res.status == |isc|::CHAIN_OK);
-    require_true(cast_res.has_interval);
-    require_true(cast_res.interval_min == 0i64);
-    require_true(cast_res.interval_max == 255i64);
-
-    // Negative cast cases: invalid edge (widen i32 -> u8) and cyclic value.
-    let cast_bad_edge: [|isc|::CastChainStep; 1] = [|isc|::CastChainStep { definition_axiom: 10u32, exact_cast: false, source_carrier: c_i32, target_carrier: c_u8, operand_val: 1u32, next_val: 2u32 }];
-    require_true(|isc|::check_cast_chain_steps(1u32, 2u32, c_i32, @cast_bad_edge[..]).status == |isc|::CHAIN_ERR_INVALID_CAST_EDGE);
-
-    let cast_cycle: [|isc|::CastChainStep; 2] = [
-        |isc|::CastChainStep {
-            definition_axiom: 10u32,
-            exact_cast: true,
-            source_carrier: c_i32,
-            target_carrier: c_u8,
-            operand_val: 1u32,
-            next_val: 2u32
-        },
-        |isc|::CastChainStep {
-            definition_axiom: 11u32,
-            exact_cast: false,
-            source_carrier: c_u8,
-            target_carrier: c_i32,
-            operand_val: 2u32,
-            next_val: 1u32
-        }
-    ];
-    require_true(|isc|::check_cast_chain_steps(1u32, 1u32, c_i32, @cast_cycle[..]).status == |isc|::CHAIN_ERR_CYCLIC_VALUE);
+    require_true(|shift|::check_shift_chain_steps(100u32, 100u32, 2u8, 32u16, @shift_cycle[..]) == |shift|::CHAIN_ERR_CYCLIC_VALUE);
 }
 
 public machine test_kernel_bitwise_additive_and_quotient_rules()
@@ -1513,9 +1460,9 @@ public machine test_root_modules_fail_closed_on_unknown_tags()
     let bad_aff_step: [|apm|::EndpointStep; 1] = [|apm|::EndpointStep { kind: 99u8, value: 1i64 }];
     require_true(|apm|::walk_affine_endpoint_steps(false, 0i64, 255i64, false, true, 0i64, @bad_aff_step[..]).status == |apm|::AFF_ERR_INVALID_RANGE);
 
-    // 3. ieee_and_shift_cast_chains: unknown shift direction fails closed.
-    let bad_shift_dir: [|isc|::ShiftChainStep; 1] = [|isc|::ShiftChainStep { definition_axiom: 1u32, direction: 9u8, value_carrier: 2u8, operand_val: 100u32, next_val: 101u32, count: 1u16 }];
-    require_true(|isc|::check_shift_chain_steps(100u32, 101u32, 2u8, 32u16, @bad_shift_dir[..]) == |isc|::CHAIN_ERR_MISMATCH);
+    // 3. integer_shift_chains: unknown shift direction fails closed.
+    let bad_shift_dir: [|shift|::ShiftChainStep; 1] = [|shift|::ShiftChainStep { definition_axiom: 1u32, direction: 9u8, value_carrier: 2u8, operand_val: 100u32, next_val: 101u32, count: 1u16 }];
+    require_true(|shift|::check_shift_chain_steps(100u32, 101u32, 2u8, 32u16, @bad_shift_dir[..]) == |shift|::CHAIN_ERR_MISMATCH);
 
     // 4. wrapping_forbidden_and_truth: unknown WrapRingNode kind, AffineBranchStep op, TruthImageStep kind.
     let bad_wrap_nodes: [|wft|::WrapRingNode; 2] = [
@@ -1758,31 +1705,31 @@ public machine test_quotient_reconstruction_orientation_and_divisor()
     require_true(!|kdr|::decide_quotient_reconstruction(@nodes[..], 0u16, 17u16));
 }
 
-public machine test_wired_all_bounded_entrypoints()
+public machine test_bounded_proof_rules()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap {
-    require_true(|bep|::pa_accepted_rule_foundation(|bd|::RULE_ASSUMPTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
-    require_true(|bep|::pa_accepted_rule_foundation(|bd|::RULE_SEMANTIC_AXIOM) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
+    require_true(|bd|::accepted_rule_foundation(|bd|::RULE_ASSUMPTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
+    require_true(|bd|::accepted_rule_foundation(|bd|::RULE_SEMANTIC_AXIOM) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
 
     let wnodes: [|wft|::WrapRingNode; 1] = [|wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 5i64 }];
-    require_true(|bep|::pa_decide_wrapping_equality(@wnodes[..], 0u16, 0u16, 64u16));
+    require_true(|wft|::decide_wrapping_equality(@wnodes[..], 0u16, 0u16, 64u16));
 
-    require_true(|bep|::pa_is_finite_nonzero_f32(0x3f800000u32));
-    require_true(!|bep|::pa_is_finite_nonzero_f32(0u32));
+    require_true(|fmd|::is_finite_nonzero_f32(0x3f800000u32));
+    require_true(!|fmd|::is_finite_nonzero_f32(0u32));
 
-    let edge: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
-        kind: |isc|::IEEE_CMP_LT,
+    let edge: |ieee|::IeeeOrderEdge = |ieee|::IeeeOrderEdge {
+        kind: |ieee|::IEEE_CMP_LT,
         format_id: 1u8,
         left: 1u32,
         right: 2u32
     };
-    let premises: [|isc|::IeeeOrderEdge; 1] = [edge];
-    require_true(|bep|::pa_check_ieee_order_chain(edge, @premises[..]) == |isc|::IEEE_OK);
+    let premises: [|ieee|::IeeeOrderEdge; 1] = [edge];
+    require_true(|ieee|::check_ieee_order_chain(edge, @premises[..]) == |ieee|::IEEE_OK);
 
-    let img: |apm|::PrefixImageResult = |bep|::pa_bitwise_prefix_image(0u64, 15u64, 7u64, true);
+    let img: |apm|::PrefixImageResult = |apm|::bitwise_prefix_image(0u64, 15u64, 7u64, true);
     require_true(img.ok && img.lower == 0u64 && img.upper == 7u64);
 
-    let mono: |ot|::Monomial = |bep|::pa_monomial_single(9u32);
+    let mono: |ot|::Monomial = |ot|::monomial_single(9u32);
     require_true(mono.len == 1u8);
 
     let refl_ok: |eo|::BinaryRelation = |eo|::BinaryRelation {
@@ -1801,15 +1748,15 @@ public machine test_wired_all_bounded_entrypoints()
         left: 4u32,
         right: 5u32
     };
-    require_true(|bep|::pa_check_reflexive_equality(refl_ok) == |eo|::RULE_CHECK_OK);
-    require_true(|bep|::pa_check_reflexive_equality(refl_bad) != |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_reflexive_equality(refl_ok) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_reflexive_equality(refl_bad) != |eo|::RULE_CHECK_OK);
 
     let qnodes: [|kdr|::IntMathTermNode; 1] = [|kdr|::IntMathTermNode { .. }];
-    require_true(!|bep|::pa_decide_quotient_reconstruction(@qnodes[..], 0u16, 0u16));
+    require_true(!|kdr|::decide_quotient_reconstruction(@qnodes[..], 0u16, 0u16));
 
     mutable ridx: [u32; 2] = [0u32, 0u32];
     mutable rprops: [u32; 2] = [0u32, 0u32];
-    require_true(|bep|::pa_roster_record(@mutable ridx[..], @mutable rprops[..], 0u64, 1u32, 77u32) == 1u64);
+    require_true(|pt|::roster_record(@mutable ridx[..], @mutable rprops[..], 0u64, 1u32, 77u32) == 1u64);
 }
 
 public machine test_unbounded_into_deciders_beyond_64_nodes()
@@ -1825,14 +1772,14 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
 
     mutable wtable: [|wft|::ModPoly4; 72];
     require_true(!|wft|::decide_wrapping_equality(@wnodes[..], 69u16, 71u16, 64u16));
-    require_true(!|bep|::pa_decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[0u64..71u64]));
-    require_true(|bep|::pa_decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[..]));
-    require_true(!|bep|::pa_decide_wrapping_equality_into(@wnodes[..], 68u16, 71u16, 64u16, @mutable wtable[..]));
-    require_true(|bep|::pa_decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 71u16, 0u16, 64u16, @mutable wtable[..]));
-    require_true(!|bep|::pa_decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 68u16, 0u16, 64u16, @mutable wtable[..]));
-    let proj_ok: |wft|::ModPoly4 = |bep|::pa_project_wrap_ring_poly_into(@wnodes[..], 69u16, 64u16, @mutable wtable[..]);
+    require_true(!|wft|::decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[0u64..71u64]));
+    require_true(|wft|::decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[..]));
+    require_true(!|wft|::decide_wrapping_equality_into(@wnodes[..], 68u16, 71u16, 64u16, @mutable wtable[..]));
+    require_true(|wft|::decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 71u16, 0u16, 64u16, @mutable wtable[..]));
+    require_true(!|wft|::decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 68u16, 0u16, 64u16, @mutable wtable[..]));
+    let proj_ok: |wft|::ModPoly4 = |wft|::project_wrap_ring_poly_into(@wnodes[..], 69u16, 64u16, @mutable wtable[..]);
     require_true(proj_ok.ok && proj_ok.c == 68u64 && proj_ok.k0 == 1u64);
-    let proj_short: |wft|::ModPoly4 = |bep|::pa_project_wrap_ring_poly_into(@wnodes[..], 69u16, 64u16, @mutable wtable[0u64..71u64]);
+    let proj_short: |wft|::ModPoly4 = |wft|::project_wrap_ring_poly_into(@wnodes[..], 69u16, 64u16, @mutable wtable[0u64..71u64]);
     require_true(!proj_short.ok);
 
     // 2. Float-meaning congruence beyond 64 nodes (72 nodes):
@@ -1867,7 +1814,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     mutable fm_sz: [u16; 72];
     mutable fm_repr: [bool; 72];
     require_true(|fmd|::check_float_meaning_congruence(@fm_init[..], @fm_prems[..], fm_goal_ok) == |fmd|::FM_ERR_LIMIT);
-    require_true(|bep|::pa_check_float_meaning_congruence_into(
+    require_true(|fmd|::check_float_meaning_congruence_into(
         @fm_init[..],
         @fm_prems[..],
         fm_goal_ok,
@@ -1876,7 +1823,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         @mutable fm_sz[..],
         @mutable fm_repr[..]
     ) == |fmd|::FM_ERR_LIMIT);
-    require_true(|bep|::pa_check_float_meaning_congruence_into(
+    require_true(|fmd|::check_float_meaning_congruence_into(
         @fm_init[..],
         @fm_prems[..],
         fm_goal_ok,
@@ -1885,7 +1832,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         @mutable fm_sz[..],
         @mutable fm_repr[..]
     ) == |fmd|::FM_OK);
-    require_true(|bep|::pa_check_float_meaning_congruence_into(
+    require_true(|fmd|::check_float_meaning_congruence_into(
         @fm_init[..],
         @fm_prems[..],
         fm_goal_no,
@@ -1925,7 +1872,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     let legacy_sub: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(@snodes[..], @sdefs[..], 71u16, 500u32);
     require_true(legacy_sub.status == |fmd|::DENOTE_ERR_INVALID);
 
-    let short_state: |fmd|::DenoteEvalResult = |bep|::pa_evaluate_value_equality_substitution_into(
+    let short_state: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution_into(
         @snodes[..],
         @sdefs[..],
         71u16,
@@ -1939,7 +1886,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     );
     require_true(short_state.status == |fmd|::DENOTE_ERR_INVALID);
 
-    let short_stk: |fmd|::DenoteEvalResult = |bep|::pa_evaluate_value_equality_substitution_into(
+    let short_stk: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution_into(
         @snodes[..],
         @sdefs[..],
         71u16,
@@ -1953,7 +1900,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     );
     require_true(short_stk.status == |fmd|::DENOTE_ERR_BUDGET);
 
-    let ok_sub: |fmd|::DenoteEvalResult = |bep|::pa_evaluate_value_equality_substitution_into(
+    let ok_sub: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution_into(
         @snodes[..],
         @sdefs[..],
         71u16,
@@ -1975,9 +1922,9 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     mutable bw_vals: [u64; 72];
 
     require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8) == |kdr|::KERNEL_DECIDE_LIMIT);
-    require_true(|bep|::pa_decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8, @mutable bw_vals[0u64..71u64]) == |kdr|::KERNEL_DECIDE_LIMIT);
-    require_true(|bep|::pa_decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
-    require_true(|bep|::pa_decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 69u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8, @mutable bw_vals[0u64..71u64]) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 69u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
 
     // 5. Additive DFA decider beyond 64 terms (72 terms: (x + 0) + 0 == x in u8).
     mutable add_terms: [|kdr|::AdditiveOp; 72];
@@ -2014,8 +1961,8 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     mutable add_vals: [bool; 72];
 
     require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16) == |kdr|::KERNEL_DECIDE_LIMIT);
-    require_true(|bep|::pa_decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[0u64..71u64]) == |kdr|::KERNEL_DECIDE_LIMIT);
-    require_true(|bep|::pa_decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[0u64..71u64]) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
     add_terms[1u64] = |kdr|::AdditiveOp {
         kind: |kdr|::ADD_LITERAL,
         a: 0u8,
@@ -2023,7 +1970,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         carry_bit: 0u16,
         literal_val: 1u64
     };
-    require_true(|bep|::pa_decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
 
     machine init_wrap_chain(
         buf: @mutable [|wft|::WrapRingNode],
@@ -2205,23 +2152,15 @@ public machine test_unbounded_propositional_and_traversal_slices()
 
     mutable prop_lhs: [u32; 96];
     mutable prop_rhs: [u32; 96];
-    require_true(|bep|::pa_prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
+    require_true(|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
     // Legacy fixed 64-entry stack fails closed on 72-deep chain.
     require_true(!|pt|::prop_eq(@eq_props[..], @eq_children[..], 73u32, 148u32));
     // Undersized and empty caller stacks fail closed.
-    require_true(!|bep|::pa_prop_eq_slice(
-        @eq_props[..],
-        @eq_children[..],
-        73u32,
-        148u32,
-        @mutable prop_lhs[0u64..16u64],
-        @mutable prop_rhs[0u64..16u64],
-        1024u64
-    ));
-    require_true(!|bep|::pa_prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..0u64], @mutable prop_rhs[0u64..0u64], 1024u64));
+    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..16u64], @mutable prop_rhs[0u64..16u64], 1024u64));
+    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..0u64], @mutable prop_rhs[0u64..0u64], 1024u64));
     // Leaf mismatch at depth 72 fails closed.
     eq_props[76u64].atom_id = 999u32;
-    require_true(!|bep|::pa_prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
+    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
 
     // 2. Unbounded proof DAG: 80 steps (> MAX_PROOF_NODES=64), 40 distinct ambient
     //    assumptions (> MAX_ROSTER=32), 37 nested IMPLICATION_INTRO scopes
@@ -2297,7 +2236,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     dirty_u32s(@mutable scope_stack[..], 777u32, 0u64);
     dirty_bools(@mutable uses_local_stack[..], 0u64);
 
-    let ok_res: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
+    let ok_res: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2327,7 +2266,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(ok_res.rules_mask == (|pt|::RULE_BIT_ASSUMPTION | |pt|::RULE_BIT_CONJUNCTION_INTRO | |pt|::RULE_BIT_IMPLICATION_INTRO));
 
     // Negative twin 1: verified_global shorter than steps.length -> TRAV_ERR_STACK_OVERFLOW.
-    let short_memo: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
+    let short_memo: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2354,7 +2293,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(short_memo.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 2: ambient roster capacity 39 (< 40 distinct ambient assumptions) -> TRAV_ERR_STACK_OVERFLOW.
-    let short_amb: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
+    let short_amb: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2381,7 +2320,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(short_amb.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 3: local assumptions capacity 36 (< 37 nested scopes) -> TRAV_ERR_STACK_OVERFLOW.
-    let short_local: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
+    let short_local: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2408,7 +2347,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(short_local.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 4: undersized pending stack -> TRAV_ERR_STACK_OVERFLOW.
-    let short_pending: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
+    let short_pending: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2435,7 +2374,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(short_pending.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 5: mismatched goal -> TRAV_ERR_GOAL_MISMATCH.
-    let bad_goal: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
+    let bad_goal: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2616,7 +2555,7 @@ public machine test_open_terms_unbounded_slices()
 
     mutable m_out_v: [u32; 8] = zero_value::<[u32; 8]>();
     mutable m_out_e: [u32; 8] = zero_value::<[u32; 8]>();
-    let mm: |ot|::MonomialSpanResult = |bep|::pa_monomial_span_mul_into(
+    let mm: |ot|::MonomialSpanResult = |ot|::monomial_span_mul_into(
         @a_vars[..],
         @a_exps[..],
         sa,
@@ -2635,17 +2574,7 @@ public machine test_open_terms_unbounded_slices()
     // Undersized factor buffer (7 < 8) fails closed.
     mutable m_small_v: [u32; 7] = zero_value::<[u32; 7]>();
     mutable m_small_e: [u32; 7] = zero_value::<[u32; 7]>();
-    require_true(!|bep|::pa_monomial_span_mul_into(
-        @a_vars[..],
-        @a_exps[..],
-        sa,
-        @b_vars[..],
-        @b_exps[..],
-        sb,
-        @mutable m_small_v[..],
-        @mutable m_small_e[..],
-        0u64
-    ).ok);
+    require_true(!|ot|::monomial_span_mul_into(@a_vars[..], @a_exps[..], sa, @b_vars[..], @b_exps[..], sb, @mutable m_small_v[..], @mutable m_small_e[..], 0u64).ok);
 
     // 2. O(N + M) sorted merge with 33 surviving terms (> MAX_POLY_TERMS = 16):
     //    left  = 5 + sum_{i=1..23} 2 * v_i  (24 terms)
@@ -2671,7 +2600,7 @@ public machine test_open_terms_unbounded_slices()
     mutable ot_coeffs: [i64; 40] = zero_value::<[i64; 40]>();
     mutable ot_vars: [u32; 64] = zero_value::<[u32; 64]>();
     mutable ot_exps: [u32; 64] = zero_value::<[u32; 64]>();
-    let mres: |ot|::PolySliceResult = |bep|::pa_nf_merge_into(
+    let mres: |ot|::PolySliceResult = |ot|::nf_merge_into(
         @lt[..],
         @lc[..],
         @lv[..],
@@ -2691,7 +2620,7 @@ public machine test_open_terms_unbounded_slices()
     );
     require_true(mres.ok && mres.term_count == 33u64 && mres.factor_len == 33u64);
     require_true(ot_coeffs[0u64] == 2i64 && ot_coeffs[10u64] == 5i64 && ot_coeffs[22u64] == 5i64 && ot_coeffs[23u64] == 3i64 && ot_coeffs[32u64] == 3i64);
-    require_true(|bep|::pa_nf_eq_slice(
+    require_true(|ot|::nf_eq_slice(
         @ot_terms[..33u64],
         @ot_coeffs[..33u64],
         @ot_vars[..33u64],
@@ -2703,7 +2632,7 @@ public machine test_open_terms_unbounded_slices()
     ));
 
     // Fail-closed checks: max_monomials = 32 (< 33) and undersized output slices fail closed.
-    let mres_cap: |ot|::PolySliceResult = |bep|::pa_nf_merge_into(
+    let mres_cap: |ot|::PolySliceResult = |ot|::nf_merge_into(
         @lt[..],
         @lc[..],
         @lv[..],
@@ -2725,7 +2654,7 @@ public machine test_open_terms_unbounded_slices()
 
     mutable small_t: [|ot|::MonomialSpan; 32] = zero_value::<[|ot|::MonomialSpan; 32]>();
     mutable small_c: [i64; 32] = zero_value::<[i64; 32]>();
-    let mres_oom: |ot|::PolySliceResult = |bep|::pa_nf_merge_into(
+    let mres_oom: |ot|::PolySliceResult = |ot|::nf_merge_into(
         @lt[..],
         @lc[..],
         @lv[..],
@@ -2749,7 +2678,7 @@ public machine test_open_terms_unbounded_slices()
     mutable lt2: [|ot|::MonomialSpan; 24] = lt;
     mutable lc2: [i64; 24] = lc;
     lc2[0u64] = -2i64;
-    let cd: |ot|::ConstDiffResult = |bep|::pa_nf_constant_difference_into(
+    let cd: |ot|::ConstDiffResult = |ot|::nf_constant_difference_into(
         @lt[..],
         @lc[..],
         @lv[..],
@@ -2784,7 +2713,7 @@ public machine test_open_terms_unbounded_slices()
     mutable prod_c: [i64; 24] = zero_value::<[i64; 24]>();
     mutable prod_v: [u32; 48] = zero_value::<[u32; 48]>();
     mutable prod_e: [u32; 48] = zero_value::<[u32; 48]>();
-    let pres: |ot|::PolySliceResult = |bep|::pa_nf_product_into(
+    let pres: |ot|::PolySliceResult = |ot|::nf_product_into(
         @p_terms[..],
         @p_coeffs[..],
         @p_vars[..],
@@ -2809,7 +2738,7 @@ public machine test_open_terms_unbounded_slices()
     // Undersized product output (20 < 21) fails closed.
     mutable prod_small_t: [|ot|::MonomialSpan; 20] = zero_value::<[|ot|::MonomialSpan; 20]>();
     mutable prod_small_c: [i64; 20] = zero_value::<[i64; 20]>();
-    require_true(!|bep|::pa_nf_product_into(
+    require_true(!|ot|::nf_product_into(
         @p_terms[..],
         @p_coeffs[..],
         @p_vars[..],
@@ -2835,11 +2764,11 @@ public machine test_open_terms_unbounded_slices()
     let subj_c: [i64; 2] = [250i64, 1i64];
     let subj_v: [u32; 1] = [7u32];
     let subj_e: [u32; 1] = [1u32];
-    let subj: |ot|::SubjectOffsetResult = |bep|::pa_nf_subject_offset_slice(@subj_t[..], @subj_c[..], @subj_v[..], @subj_e[..]);
+    let subj: |ot|::SubjectOffsetResult = |ot|::nf_subject_offset_slice(@subj_t[..], @subj_c[..], @subj_v[..], @subj_e[..]);
     require_true(subj.found && subj.var_id == 7u32 && subj.offset == 250i64);
 
     let opp_c: [i64; 2] = [6i64, -1i64];
-    require_true(!|bep|::pa_nf_compare_modulo_into(
+    require_true(!|ot|::nf_compare_modulo_into(
         @subj_t[..],
         @subj_c[..],
         @subj_v[..],
@@ -2856,7 +2785,7 @@ public machine test_open_terms_unbounded_slices()
         @mutable ot_vars[..],
         @mutable ot_exps[..]
     ));
-    require_true(|bep|::pa_nf_compare_modulo_into(
+    require_true(|ot|::nf_compare_modulo_into(
         @subj_t[..],
         @subj_c[..],
         @subj_v[..],
@@ -2899,35 +2828,16 @@ public machine test_open_terms_unbounded_slices()
     }
 }
 
-public machine test_shift_cast_slices_and_full_i64_truth_bounds()
+public machine test_long_shift_chain_and_full_i64_truth_bounds()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap {
-    // 1. Unbounded 70-step shift chain (> legacy 64 cap) via facade + fail-closed twins.
-    mutable ssteps: [|isc|::ShiftChainStep; 70] = zero_value::<[|isc|::ShiftChainStep; 70]>();
+    mutable ssteps: [|shift|::ShiftChainStep; 70] = zero_value::<[|shift|::ShiftChainStep; 70]>();
     fill_shift_steps(@mutable ssteps[..], 0u64);
-    mutable seen71: [u32; 71] = zero_value::<[u32; 71]>();
-    require_true(|bep|::pa_check_shift_chain_steps_slice(100u32, 170u32, 2u8, 64u16, @ssteps[..], @mutable seen71[..]) == |isc|::CHAIN_OK);
-    // Negative twin: undersized seen (70 <= 70) fails closed.
-    require_true(|bep|::pa_check_shift_chain_steps_slice(100u32, 170u32, 2u8, 64u16, @ssteps[..], @mutable seen71[0u64..70u64]) == |isc|::CHAIN_ERR_SCRATCH_TOO_SMALL);
-    // Negative twin: legacy wrapper still enforces 64-step cap.
-    require_true(|isc|::check_shift_chain_steps(100u32, 170u32, 2u8, 64u16, @ssteps[..]) == |isc|::CHAIN_ERR_EMPTY);
-    // Negative twin: cycle on final step 69 -> CHAIN_ERR_CYCLIC_VALUE.
+    require_true(|shift|::check_shift_chain_steps(100u32, 170u32, 2u8, 64u16, @ssteps[..]) == |shift|::CHAIN_OK);
+    ssteps[69u64].next_val = 117u32;
+    require_true(|shift|::check_shift_chain_steps(100u32, 117u32, 2u8, 64u16, @ssteps[..]) == |shift|::CHAIN_ERR_CYCLIC_VALUE);
     ssteps[69u64].next_val = 100u32;
-    require_true(|bep|::pa_check_shift_chain_steps_slice(100u32, 100u32, 2u8, 64u16, @ssteps[..], @mutable seen71[..]) == |isc|::CHAIN_ERR_CYCLIC_VALUE);
-
-    // 2. Unbounded 70-step cast/widen chain (> legacy 64 cap) starting on signed i64.
-    let c_i64: |isc|::CastCarrier = |isc|::CastCarrier { signed: true, bits: 64u16 };
-    let c_u32: |isc|::CastCarrier = |isc|::CastCarrier { signed: false, bits: 32u16 };
-    let c_i16: |isc|::CastCarrier = |isc|::CastCarrier { signed: true, bits: 16u16 };
-    mutable csteps: [|isc|::CastChainStep; 70] = zero_value::<[|isc|::CastChainStep; 70]>();
-    fill_cast_steps(@mutable csteps[..], c_i64, c_u32, c_i16, 0u64);
-    let cres: |isc|::CastChainResult = |bep|::pa_check_cast_chain_steps_slice(1u32, 71u32, c_i64, @csteps[..], @mutable seen71[..]);
-    require_true(cres.status == |isc|::CHAIN_OK && cres.has_interval && cres.interval_min == 0i64 && cres.interval_max == 32767i64);
-    // Negative twin: undersized seen (70 <= 70) fails closed.
-    require_true(|bep|::pa_check_cast_chain_steps_slice(1u32, 71u32, c_i64, @csteps[..], @mutable seen71[0u64..70u64]).status == |isc|::CHAIN_ERR_SCRATCH_TOO_SMALL);
-    // Negative twin: cycle on final step 69 -> CHAIN_ERR_CYCLIC_VALUE.
-    csteps[69u64].next_val = 1u32;
-    require_true(|bep|::pa_check_cast_chain_steps_slice(1u32, 1u32, c_i64, @csteps[..], @mutable seen71[..]).status == |isc|::CHAIN_ERR_CYCLIC_VALUE);
+    require_true(|shift|::check_shift_chain_steps(100u32, 100u32, 2u8, 64u16, @ssteps[..]) == |shift|::CHAIN_ERR_CYCLIC_VALUE);
 
     // 3. Wrapping ring regression: -I64_MAX (-9223372036854775807i64) vs I64_MIN (-9223372036854775808i64) mod 2^64.
     let wnodes: [|wft|::WrapRingNode; 7] = [
@@ -2963,7 +2873,7 @@ public machine test_shift_cast_slices_and_full_i64_truth_bounds()
         |wft|::AffineBranchStep { op: |wft|::BRANCH_MUL, literal: 2i64 },
         |wft|::AffineBranchStep { op: |wft|::BRANCH_ADD, literal: 5000000000000i64 }
     ];
-    let big_form: |wft|::AffineForm = |bep|::pa_compose_affine_branch(@big_steps[..]);
+    let big_form: |wft|::AffineForm = |wft|::compose_affine_branch(@big_steps[..]);
     require_true(big_form.ok && big_form.coeff == 2i64 && big_form.offset == 5000000000000i64);
 
     // Negative twin: true i64 multiplication overflow still fails closed.
@@ -2971,10 +2881,10 @@ public machine test_shift_cast_slices_and_full_i64_truth_bounds()
         |wft|::AffineBranchStep { op: |wft|::BRANCH_MUL, literal: 9223372036854775807i64 },
         |wft|::AffineBranchStep { op: |wft|::BRANCH_MUL, literal: 2i64 }
     ];
-    require_true(!|bep|::pa_compose_affine_branch(@ovf_steps[..]).ok);
+    require_true(!|wft|::compose_affine_branch(@ovf_steps[..]).ok);
 
     // Full i64 interval [-2^63, 2^63-1] with divisor (x - 5_000_000_000) hits root_zero = 5_000_000_000.
-    let big_part: |wft|::ForbiddenRootVerdict = |bep|::pa_analyze_correlated_forbidden_roots(
+    let big_part: |wft|::ForbiddenRootVerdict = |wft|::analyze_correlated_forbidden_roots(
         1i64,
         0i64,
         1i64,
@@ -2986,7 +2896,7 @@ public machine test_shift_cast_slices_and_full_i64_truth_bounds()
     require_true(big_part.status == |wft|::FORBIDDEN_PARTIALLY_UNSAFE && big_part.root_zero_hit && big_part.root_zero == 5000000000i64);
 
     // Full i64 MIN / -1 singleton forbidden interval [-1, -1]: dividend = x - I64_MAX, divisor = x.
-    let big_min: |wft|::ForbiddenRootVerdict = |bep|::pa_analyze_correlated_forbidden_roots(
+    let big_min: |wft|::ForbiddenRootVerdict = |wft|::analyze_correlated_forbidden_roots(
         1i64,
         -9223372036854775807i64,
         1i64,
@@ -2998,7 +2908,7 @@ public machine test_shift_cast_slices_and_full_i64_truth_bounds()
     require_true(big_min.status == |wft|::FORBIDDEN_EMPTY_FALSEHOOD && big_min.root_min_hit && big_min.root_min == -1i64);
 
     // Safe large interval [6_000_000_000, 7_000_000_000] avoids divisor x - 5_000_000_000 == 0 or -1.
-    let big_safe: |wft|::ForbiddenRootVerdict = |bep|::pa_analyze_correlated_forbidden_roots(
+    let big_safe: |wft|::ForbiddenRootVerdict = |wft|::analyze_correlated_forbidden_roots(
         1i64,
         0i64,
         1i64,
@@ -3018,39 +2928,39 @@ public machine test_shift_cast_slices_and_full_i64_truth_bounds()
         |wft|::TruthImageStep { kind: |wft|::TRUTH_SHR, value: 40i64 },
         |wft|::TruthImageStep { kind: |wft|::TRUTH_SHL, value: 20i64 }
     ];
-    let sh_res: |wft|::TruthBoundsResult = |bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @sh_steps[..]);
+    let sh_res: |wft|::TruthBoundsResult = |wft|::compute_affine_truth_bounds(true, i64_min, i64_max, @sh_steps[..]);
     require_true(sh_res.status == |wft|::TRUTH_OK && sh_res.min_val == -8796093022208i64 && sh_res.max_val == 8796091973632i64);
 
     // x >> 63 on full i64 -> [-1, 0].
     let shr63_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_SHR, value: 63i64 }];
-    let shr63_res: |wft|::TruthBoundsResult = |bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @shr63_steps[..]);
+    let shr63_res: |wft|::TruthBoundsResult = |wft|::compute_affine_truth_bounds(true, i64_min, i64_max, @shr63_steps[..]);
     require_true(shr63_res.status == |wft|::TRUTH_OK && shr63_res.min_val == -1i64 && shr63_res.max_val == 0i64);
 
     // x % I64_MIN on signed i64 -> [-I64_MAX, +I64_MAX] without negation overflow.
     let rem_min_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_REM, value: i64_min }];
-    let rem_min_res: |wft|::TruthBoundsResult = |bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @rem_min_steps[..]);
+    let rem_min_res: |wft|::TruthBoundsResult = |wft|::compute_affine_truth_bounds(true, i64_min, i64_max, @rem_min_steps[..]);
     require_true(rem_min_res.status == |wft|::TRUTH_OK && rem_min_res.min_val == -9223372036854775807i64 && rem_min_res.max_val == i64_max);
 
     // Saturating add +5_000_000_000_000 on full i64 clamps upper endpoint in i128 without overflow.
     let sat_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_SAT_ADD, value: 5000000000000i64 }];
-    let sat_res: |wft|::TruthBoundsResult = |bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @sat_steps[..]);
+    let sat_res: |wft|::TruthBoundsResult = |wft|::compute_affine_truth_bounds(true, i64_min, i64_max, @sat_steps[..]);
     require_true(sat_res.status == |wft|::TRUTH_OK && sat_res.min_val == -9223367036854775808i64 && sat_res.max_val == i64_max);
 
     // Negative twins: shr 64 overflows; shl 63 on [-2, 2] overflows; signed div -1 is non-total.
     let shr64_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_SHR, value: 64i64 }];
-    require_true(|bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @shr64_steps[..]).status == |wft|::TRUTH_ERR_OVERFLOW);
+    require_true(|wft|::compute_affine_truth_bounds(true, i64_min, i64_max, @shr64_steps[..]).status == |wft|::TRUTH_ERR_OVERFLOW);
 
     let shl_ovf_steps: [|wft|::TruthImageStep; 2] = [
         |wft|::TruthImageStep { kind: |wft|::TRUTH_SHR, value: 62i64 },
         |wft|::TruthImageStep { kind: |wft|::TRUTH_SHL, value: 63i64 }
     ];
-    require_true(|bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @shl_ovf_steps[..]).status == |wft|::TRUTH_ERR_OVERFLOW);
+    require_true(|wft|::compute_affine_truth_bounds(true, i64_min, i64_max, @shl_ovf_steps[..]).status == |wft|::TRUTH_ERR_OVERFLOW);
 
     let div_m1_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_DIV, value: -1i64 }];
-    require_true(|bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @div_m1_steps[..]).status == |wft|::TRUTH_ERR_NON_TOTAL_DIV);
+    require_true(|wft|::compute_affine_truth_bounds(true, i64_min, i64_max, @div_m1_steps[..]).status == |wft|::TRUTH_ERR_NON_TOTAL_DIV);
 
     machine fill_shift_steps(
-        steps: @mutable [|isc|::ShiftChainStep],
+        steps: @mutable [|shift|::ShiftChainStep],
         i: u64
     )
         requires steps.length == 70u64 && i <= 70u64
@@ -3059,10 +2969,10 @@ public machine test_shift_cast_slices_and_full_i64_truth_bounds()
             false -> {},
             true -> {
                 let dir: u8 = match (i % 2u64) == 0u64 {
-                    true -> |isc|::SHIFT_LEFT,
-                    _ -> |isc|::SHIFT_RIGHT
+                    true -> |shift|::SHIFT_LEFT,
+                    _ -> |shift|::SHIFT_RIGHT
                 };
-                steps[i] = |isc|::ShiftChainStep {
+                steps[i] = |shift|::ShiftChainStep {
                     definition_axiom: (i + 1u64) as u32,
                     direction: dir,
                     value_carrier: 2u8,
@@ -3071,72 +2981,6 @@ public machine test_shift_cast_slices_and_full_i64_truth_bounds()
                     count: 1u16
                 };
                 fill_shift_steps(steps, i + 1u64)
-            }
-        }
-    }
-
-    machine fill_cast_steps(
-        steps: @mutable [|isc|::CastChainStep],
-        c_i64: |isc|::CastCarrier,
-        c_u32: |isc|::CastCarrier,
-        c_i16: |isc|::CastCarrier,
-        i: u64
-    )
-        requires steps.length == 70u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
-            false -> {},
-            true -> {
-                // Step 0: exact_cast i64 -> u32 ([0, 2^32-1]);
-                // Step 1: widen u32 -> i64;
-                // Step 2: exact_cast i64 -> i16 ([0, 32767]);
-                // Step 3+: alternate widen i16 -> i64 and exact_cast i64 -> i16.
-                let step: |isc|::CastChainStep = match i == 0u64 {
-                    true ->
-                        |isc|::CastChainStep {
-                            definition_axiom: 1u32,
-                            exact_cast: true,
-                            source_carrier: c_i64,
-                            target_carrier: c_u32,
-                            operand_val: 1u32,
-                            next_val: 2u32
-                        },
-                    _ ->
-                        match i == 1u64 {
-                            true ->
-                                |isc|::CastChainStep {
-                                    definition_axiom: 2u32,
-                                    exact_cast: false,
-                                    source_carrier: c_u32,
-                                    target_carrier: c_i64,
-                                    operand_val: 2u32,
-                                    next_val: 3u32
-                                },
-                            _ ->
-                                match (i % 2u64) == 0u64 {
-                                    true ->
-                                        |isc|::CastChainStep {
-                                            definition_axiom: (i + 1u64) as u32,
-                                            exact_cast: true,
-                                            source_carrier: c_i64,
-                                            target_carrier: c_i16,
-                                            operand_val: (i + 1u64) as u32,
-                                            next_val: (i + 2u64) as u32
-                                        },
-                                    _ ->
-                                        |isc|::CastChainStep {
-                                            definition_axiom: (i + 1u64) as u32,
-                                            exact_cast: false,
-                                            source_carrier: c_i16,
-                                            target_carrier: c_i64,
-                                            operand_val: (i + 1u64) as u32,
-                                            next_val: (i + 2u64) as u32
-                                        }
-                                }
-                        }
-                };
-                steps[i] = step;
-                fill_cast_steps(steps, c_i64, c_u32, c_i16, i + 1u64)
             }
         }
     }
