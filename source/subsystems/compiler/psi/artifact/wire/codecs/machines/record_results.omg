@@ -58,7 +58,7 @@ public machine prove(
                     body.result_bound.fields
                 },
                 first > table.returns.rows.length || count > table.returns.rows.length - first -> bad,
-                !publish(@bytes[span.start..span.end], @bytes[start..end], root, @fields[..count], @mutable table.returns.rows[first..first + count]) -> bad,
+                !publish(@bytes[span.start..span.end], @bytes[start..end], root, @fields[..count], @mutable table.returns.rows[first..first + count], 0) -> bad,
                 _ -> {
                     table.returns.count = first + count;
                     pos.offset = end;
@@ -107,23 +107,25 @@ machine publish(
     clauses: @[u8],
     root: u64,
     fields: @[|predicates|::Field],
-    output: @mutable [|ranges|::ScalarInterval]
+    output: @mutable [|ranges|::ScalarInterval],
+    index: u64
 ) -> bool
-    terminates by fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
     transition {
-        fields.length == 0 -> true,
-        output.length == 0 -> false,
+        index == fields.length -> true,
+        index >= output.length -> false,
         _ -> {
-            let field: |predicates|::Field = fields[0];
+            let field: |predicates|::Field = fields[index];
             let declared: |ranges|::ScalarInterval = match requirements.length == 0 {
                 true -> |ranges|::full_range(field.value.ty),
                 false -> |rules|::field_range(requirements, |predicates|::Subject { root: 1,.. }, false, field.key, field.value.ty)
             };
             let ensured: |ranges|::ScalarInterval = |rules|::field_range(clauses, |predicates|::Subject { root: root,.. }, true, field.key, field.value.ty);
             let value: |ranges|::ScalarInterval = |ranges|::intersection(declared, ensured);
-            output[0] = value;
+            output[index] = value;
             transition value.valid && value.lo <= value.hi {
-                true -> publish(requirements, clauses, root, @fields[1..], @mutable output[1..]),
+                true -> publish(requirements, clauses, root, fields, output, index + 1),
                 false -> false
             }
         }
