@@ -198,7 +198,27 @@ pub fn optimize_selected_instructions(
             // so allocation must split or spill the conflicting range before emission.
             #[cfg(feature = "dag-bytes")]
             census.finish(&verified_input_plan);
-            return Ok(publish(publish_live_ranges(ranges)));
+            let mut facts = publish_live_ranges(ranges);
+            // A phase with no admissible rewrite ends at its input plan. Record the
+            // exact handle without claiming a transformation or issuing legality.
+            let output =
+                selected_instructions::SelectedInstructionPlanHandle::of(&facts.selected.plan);
+            match phase {
+                OptimizationExecutionPhase::SelectedLowering => {
+                    facts.history.selected_lowering_output = Some(output)
+                }
+                OptimizationExecutionPhase::PreAllocation => {
+                    facts.history.pre_allocation_output = Some(output)
+                }
+                OptimizationExecutionPhase::Psi
+                | OptimizationExecutionPhase::TargetOperations
+                | OptimizationExecutionPhase::AllocationRecovery
+                | OptimizationExecutionPhase::PostAllocationMachine
+                | OptimizationExecutionPhase::FunctionRelativeLayout => {
+                    return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+                }
+            }
+            return Ok(publish(facts));
         }
     };
     let current = match phase {

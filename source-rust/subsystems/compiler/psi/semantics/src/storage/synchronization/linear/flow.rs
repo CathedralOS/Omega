@@ -1081,7 +1081,8 @@ impl Analysis<'_> {
                 pending.extend(
                     machine
                         .operations()
-                        .filter_map(|operation| self.callback(machine, operation))
+                        .filter_map(|operation| self.callbacks(machine, operation))
+                        .flatten()
                         .map(|callee| (callee, false)),
                 );
                 for call in machine.boundary_invocations() {
