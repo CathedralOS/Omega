@@ -319,3 +319,58 @@ public machine test_const_callable_arity_and_polymorphic_redirect()
     let redirect_unbound: |cb|::PolymorphicCallableRedirect = |cb|::plan_polymorphic_callable_redirect(true, false, 404u64, false, false);
     assert_true(!redirect_unbound.redirected && redirect_unbound.target_machine_symbol == 0u64 && !redirect_unbound.preserves_conformance_owner);
 }
+
+// #24198: RequirementBinding static arguments, builtin-spelled const-param
+// machine spec symbols, finite generic ceilings, and explicit `reaches none`.
+public machine test_requirement_bindings_spec_symbols_and_service_ceilings()
+    satisfies Stage04CallableBinderTests::run
+    crashes? Trap {
+    let inline_ok: |cb|::RequirementBindingInput = |cb|::RequirementBindingInput {
+        argument_kind: |cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING,
+        binding_is_inline: true,
+        binding_is_const_aliased: false,
+        binding_is_forwarded: false,
+        binding_satisfies_contract: true
+    };
+    assert_true(|cb|::validate_requirement_binding_static_arg(inline_ok) == |cb|::VERDICT_OK);
+
+    let aliased_ok: |cb|::RequirementBindingInput = |cb|::RequirementBindingInput {
+        argument_kind: |cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING,
+        binding_is_inline: false,
+        binding_is_const_aliased: true,
+        binding_is_forwarded: false,
+        binding_satisfies_contract: true
+    };
+    assert_true(|cb|::validate_requirement_binding_static_arg(aliased_ok) == |cb|::VERDICT_OK);
+
+    let forwarded_unsatisfied: |cb|::RequirementBindingInput = |cb|::RequirementBindingInput {
+        argument_kind: |cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING,
+        binding_is_inline: false,
+        binding_is_const_aliased: false,
+        binding_is_forwarded: true,
+        binding_satisfies_contract: false
+    };
+    assert_true(|cb|::validate_requirement_binding_static_arg(forwarded_unsatisfied) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+
+    let unknown_kind: |cb|::RequirementBindingInput = |cb|::RequirementBindingInput {
+        argument_kind: 99u8,
+        binding_is_inline: true,
+        binding_is_const_aliased: false,
+        binding_is_forwarded: false,
+        binding_satisfies_contract: true
+    };
+    assert_true(|cb|::validate_requirement_binding_static_arg(unknown_kind) == |cb|::VERDICT_REJECT_UNKNOWN_STATIC_ARG);
+
+    assert_true(|cb|::should_preserve_machine_spec_symbol(|cb|::PARAM_KIND_CONST, true, true));
+    assert_true(|cb|::should_preserve_machine_spec_symbol(|cb|::PARAM_KIND_CONST, true, false));
+    assert_true(!|cb|::should_preserve_machine_spec_symbol(|cb|::PARAM_KIND_TYPE, true, true));
+    assert_true(!|cb|::should_preserve_machine_spec_symbol(|cb|::PARAM_KIND_CONST, false, true));
+
+    assert_true(|cb|::classify_requirement_binding_evidence(|cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING, 2u64, 8u64) == |cb|::EVIDENCE_STATUS_CLOSED);
+    assert_true(|cb|::classify_requirement_binding_evidence(|cb|::STATIC_ARG_KIND_REQUIREMENT_BINDING, 8u64, 8u64) == |cb|::EVIDENCE_STATUS_EXCEEDED_CEILING);
+    assert_true(|cb|::classify_requirement_binding_evidence(|cb|::STATIC_ARG_KIND_TYPE, 2u64, 8u64) == |cb|::EVIDENCE_STATUS_OPEN);
+
+    assert_true(|cb|::validate_callback_service_ceiling(true, true) == |cb|::VERDICT_REJECT_SERVICE_CEILING);
+    assert_true(|cb|::validate_callback_service_ceiling(true, false) == |cb|::VERDICT_OK);
+    assert_true(|cb|::validate_callback_service_ceiling(false, true) == |cb|::VERDICT_OK);
+}
