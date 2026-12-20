@@ -528,3 +528,61 @@ public machine open_conformance_member_contracts_admitted(
     reaches none {
     contract_lowering_ok && contract_spec_arg_count >= conformance_type_param_count && (contract_spec_arg_count - conformance_type_param_count) == member_spec_arg_count
 }
+
+// --- #24227 Nested conformance trait arguments and inherited member types ---
+
+public data ConformanceTraitArgCheck [copy] {
+    conformance_trait_matches_bound: bool;
+    expected_arg_count: u64;
+    raw_arg_count: u64;
+    substituted_args_match_expected: bool;
+}
+
+public data InheritedMemberParamPair [copy] {
+    signature_param_name_id: u64;
+    concrete_param_name_id: u64;
+}
+
+machine param_names_match_loop(
+    pairs: @[InheritedMemberParamPair],
+    pair_index: u64
+) -> bool
+    reaches none
+    requires pair_index <= pairs.length
+    terminates by pairs.length - pair_index {
+    match pair_index == pairs.length {
+        true -> true,
+        false ->
+            match pairs[pair_index].signature_param_name_id == pairs[pair_index].concrete_param_name_id {
+                false -> false,
+                true -> param_names_match_loop(pairs, pair_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `#24227` Stage 03 `type_references.rs`:
+// matches nested conformance trait bounds against trait arguments after
+// applying the conformance's own generic bindings.
+public machine nested_conformance_trait_args_match(
+    check: ConformanceTraitArgCheck
+) -> bool
+    reaches none {
+    check.conformance_trait_matches_bound && check.raw_arg_count == check.expected_arg_count && check.substituted_args_match_expected
+}
+
+// Mirrors `#24227` `package_review/contracts.rs::inherited_requirement_clauses`:
+// selects the concrete implementing state's parameter/return types when owner
+// type parameters are present and signature/concrete parameter lists match in
+// arity and spelling.
+public machine use_concrete_inherited_member_types(
+    has_owner_type_params: bool,
+    signature_param_count: u64,
+    concrete_param_count: u64,
+    param_pairs: @[InheritedMemberParamPair]
+) -> bool
+    reaches none {
+    has_owner_type_params && signature_param_count == concrete_param_count && param_pairs.length == signature_param_count && param_names_match_loop(
+        param_pairs,
+        0u64
+    )
+}

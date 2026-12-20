@@ -430,3 +430,49 @@ public machine test_open_generic_args_and_open_conformance_contracts()
     assert_true(!|ac|::open_conformance_member_contracts_admitted(false, 2u64, 1u64, 3u64));
     assert_true(!|ac|::open_conformance_member_contracts_admitted(true, 2u64, 1u64, 2u64));
 }
+
+// #24227: nested conformance trait argument substitution and inherited member types.
+public machine test_nested_conformance_trait_args_and_inherited_member_types()
+    satisfies Stage04AppliedConformancesTests::run
+    crashes? Trap {
+    let matched: |ac|::ConformanceTraitArgCheck = |ac|::ConformanceTraitArgCheck {
+        conformance_trait_matches_bound: true,
+        expected_arg_count: 2u64,
+        raw_arg_count: 2u64,
+        substituted_args_match_expected: true
+    };
+    assert_true(|ac|::nested_conformance_trait_args_match(matched));
+
+    mutable mismatched_sub: |ac|::ConformanceTraitArgCheck = matched;
+    mismatched_sub.substituted_args_match_expected = false;
+    assert_true(!|ac|::nested_conformance_trait_args_match(mismatched_sub));
+
+    mutable mismatched_arity: |ac|::ConformanceTraitArgCheck = matched;
+    mismatched_arity.raw_arg_count = 1u64;
+    assert_true(!|ac|::nested_conformance_trait_args_match(mismatched_arity));
+
+    let matching_params: [|ac|::InheritedMemberParamPair; 2] = [
+        |ac|::InheritedMemberParamPair {
+            signature_param_name_id: 11u64,
+            concrete_param_name_id: 11u64
+        },
+        |ac|::InheritedMemberParamPair {
+            signature_param_name_id: 22u64,
+            concrete_param_name_id: 22u64
+        }
+    ];
+    assert_true(|ac|::use_concrete_inherited_member_types(true, 2u64, 2u64, @matching_params[..]));
+    assert_true(!|ac|::use_concrete_inherited_member_types(false, 2u64, 2u64, @matching_params[..]));
+
+    let renamed_params: [|ac|::InheritedMemberParamPair; 2] = [
+        |ac|::InheritedMemberParamPair {
+            signature_param_name_id: 11u64,
+            concrete_param_name_id: 11u64
+        },
+        |ac|::InheritedMemberParamPair {
+            signature_param_name_id: 22u64,
+            concrete_param_name_id: 33u64
+        }
+    ];
+    assert_true(!|ac|::use_concrete_inherited_member_types(true, 2u64, 2u64, @renamed_params[..]));
+}

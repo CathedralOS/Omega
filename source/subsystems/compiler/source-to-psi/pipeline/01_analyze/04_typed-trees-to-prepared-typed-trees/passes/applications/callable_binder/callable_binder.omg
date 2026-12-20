@@ -926,3 +926,43 @@ public machine validate_callback_result_relation_access(
         _ -> RESULT_REL_OK
     }
 }
+
+// --- #24236 Nested generic reflection queries and package witness callables ---
+
+public const REFLECTION_ARG_OK: u8 = 0u8;
+public const REFLECTION_ARG_DEPTH_EXCEEDED: u8 = 1u8;
+public const REFLECTION_ARG_UNRESOLVED: u8 = 2u8;
+
+// Mirrors `#24236` Stage 05 `bodies/expressions.rs`:
+// preserves the machine's own concrete signature when the expected callable
+// contract mentions an uninstantiated hidden package witness record (direct,
+// borrowed reference, or nested identity containing a witness).
+public machine preserve_machine_signature_over_package_witness(
+    has_package_schemas: bool,
+    expected_mentions_direct_witness: bool,
+    expected_mentions_witness_reference: bool,
+    expected_mentions_nested_witness_identity: bool
+) -> bool
+    reaches none {
+    has_package_schemas && (expected_mentions_direct_witness || expected_mentions_witness_reference || expected_mentions_nested_witness_identity)
+}
+
+// Mirrors `#24236` Stage 05 `bodies/intrinsics.rs`:
+// validates nested generic reflection schema arguments substituted from
+// enclosing type parameters or builtin type spellings within a recursion bound.
+public machine resolve_nested_generic_reflection_arg(
+    recursion_depth: u64,
+    max_depth: u64,
+    matches_enclosing_type_param: bool,
+    spec_type_arg_present: bool,
+    is_builtin_type_spelling: bool
+) -> u8
+    reaches none {
+    match {
+        recursion_depth >= max_depth -> REFLECTION_ARG_DEPTH_EXCEEDED,
+        matches_enclosing_type_param && spec_type_arg_present -> REFLECTION_ARG_OK,
+        matches_enclosing_type_param && !spec_type_arg_present -> REFLECTION_ARG_UNRESOLVED,
+        is_builtin_type_spelling -> REFLECTION_ARG_OK,
+        _ -> REFLECTION_ARG_UNRESOLVED
+    }
+}
