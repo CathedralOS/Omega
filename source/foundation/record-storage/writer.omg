@@ -878,8 +878,10 @@ machine insert_rehashed_entry(
     }
 }
 
-/// Rehashes all live entries (`identity != 0`) from `old_slots` into a larger
-/// power-of-two `new_slots` table (`#20367` `SharedValues::grow_table` 1:1).
+/// Rehashes all live entries (`identity != 0`) from `old_slots` into a
+/// power-of-two `new_slots` table (`#20367` `SharedValues::grow_table` 1:1),
+/// failing atomically without mutating `new_slots` if `new_slots` would exceed
+/// the 70% max load factor (guaranteeing at least one empty probe slot).
 public machine rw_shared_table_rehash(
     old_slots: @[SharedKeyEntry],
     new_slots: @mutable [SharedKeyEntry]
@@ -887,8 +889,11 @@ public machine rw_shared_table_rehash(
     reaches none {
     transition new_slots.length < 2u64 || !is_pow2_slots(new_slots.length) {
         true -> false,
-        false ->
-            match count_live(old_slots, 0u64, 0u64) <= new_slots.length {
+        false -> {
+            let live_count: u64 = count_live(old_slots, 0u64, 0u64);
+            let fits_load_cap: bool = live_count < new_slots.length && live_count <= 1844674407370955161u64 && new_slots.length <= 1844674407370955161u64
+                && live_count * 10u64 <= new_slots.length * 7u64;
+            match fits_load_cap {
                 false -> false,
                 true -> {
                     zero_new_slots(new_slots, 0u64);
@@ -896,6 +901,7 @@ public machine rw_shared_table_rehash(
                     rehash_loop(old_slots, new_slots, mask, 0u64)
                 }
             }
+        }
     }
 
     machine count_live(
