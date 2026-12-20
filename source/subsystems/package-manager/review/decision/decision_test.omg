@@ -2208,3 +2208,247 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         }
     }
 }
+
+public machine test_review_decision_and_render_atomicity_and_u64_max_limit(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap {
+    bufs.pad = 1u64;
+
+    // 1. render_build_lineage, render_build_request, and render_package_policy_review are atomic
+    //    on out_buf and return written_bytes == 0 on error.
+    let pool: @[u8] = "octocathello-world";
+    let lin: |dr|::ReviewLineage = |dr|::ReviewLineage {
+        kind: |dr|::LINEAGE_GITHUB,
+        git_transport: 0u8,
+        has_git_user: false,
+        git_user: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+        primary: |dr|::TextSpan { offset: 0u64, length: 7u64 },
+        secondary: |dr|::TextSpan { offset: 7u64, length: 11u64 },
+        has_git_port: false,
+        git_port: 0u16,
+        library_digest: make_digest(0u8)
+    };
+    mutable lin_full: [u8; 128] = zero_value::<[u8; 128]>();
+    let r_lin_full: |dr|::RenderDocumentResult = |dr|::render_build_lineage(pool, lin, |dr|::GIT_FIELDS_POSITIONAL, 128u64, @mutable lin_full[..]);
+    let lin_len: u64 = r_lin_full.written_bytes;
+    require_true(r_lin_full.status == |doc|::DOC_OK);
+    match lin_len > 4u64 && lin_len <= lin_full.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable lin_buf: [u8; 128] = zero_value::<[u8; 128]>();
+            lin_buf[0u64] = 0xA5u8;
+            lin_buf[lin_len - 2u64] = 0x5Au8;
+            let r_lin_short: |dr|::RenderDocumentResult = |dr|::render_build_lineage(
+                pool,
+                lin,
+                |dr|::GIT_FIELDS_POSITIONAL,
+                128u64,
+                @mutable lin_buf[0u64..lin_len - 1u64]
+            );
+            require_true(r_lin_short.status == |doc|::DOC_ERR_BYTE_LIMIT && r_lin_short.written_bytes == 0u64);
+            require_true(lin_buf[0u64] == 0xA5u8 && lin_buf[lin_len - 2u64] == 0x5Au8);
+            let r_lin_exact: |dr|::RenderDocumentResult = |dr|::render_build_lineage(
+                pool,
+                lin,
+                |dr|::GIT_FIELDS_POSITIONAL,
+                lin_len,
+                @mutable lin_buf[0u64..lin_len]
+            );
+            require_true(r_lin_exact.status == |doc|::DOC_OK && r_lin_exact.written_bytes == lin_len);
+        }
+    };
+
+    let empty_spans: [|dr|::TextSpan; 0] = [];
+    let empty_grants: [|dr|::ReviewBuildGrant; 0] = [];
+    let req: |dr|::ReviewBuildRequest = zero_value::<|dr|::ReviewBuildRequest>();
+    mutable req_full: [u8; 512] = zero_value::<[u8; 512]>();
+    let r_req_full: |dr|::RenderDocumentResult = |dr|::render_build_request(pool, @empty_spans[..], @empty_grants[..], req, 512u64, @mutable req_full[..]);
+    let req_len: u64 = r_req_full.written_bytes;
+    require_true(r_req_full.status == |doc|::DOC_OK);
+    match req_len > 4u64 && req_len <= req_full.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable req_buf: [u8; 512] = zero_value::<[u8; 512]>();
+            req_buf[0u64] = 0xB4u8;
+            req_buf[req_len - 2u64] = 0x4Bu8;
+            let r_req_short: |dr|::RenderDocumentResult = |dr|::render_build_request(
+                pool,
+                @empty_spans[..],
+                @empty_grants[..],
+                req,
+                req_len - 1u64,
+                @mutable req_buf[..]
+            );
+            require_true(r_req_short.status == |doc|::DOC_ERR_BYTE_LIMIT && r_req_short.written_bytes == 0u64);
+            require_true(req_buf[0u64] == 0xB4u8 && req_buf[req_len - 2u64] == 0x4Bu8);
+            let r_req_exact: |dr|::RenderDocumentResult = |dr|::render_build_request(
+                pool,
+                @empty_spans[..],
+                @empty_grants[..],
+                req,
+                req_len,
+                @mutable req_buf[0u64..req_len]
+            );
+            require_true(r_req_exact.status == |doc|::DOC_OK && r_req_exact.written_bytes == req_len);
+        }
+    };
+
+    let hdr: |dr|::ReviewChangeSetHeader = |dr|::ReviewChangeSetHeader {
+        comparison: make_digest(7u8),
+        has_baseline_source_subject: false,
+        baseline_source_subject: make_digest(0u8),
+        candidate_source_subject: make_digest(8u8),
+        audit_recommended: false,
+        root_role_change: zero_value::<|dr|::ReviewRootRoleChange>()
+    };
+    let empty_reps: [|dr|::ReviewSourceReplacement; 0] = [];
+    let empty_steps: [|dr|::ReviewPathStep; 0] = [];
+    let empty_ctxs: [|dr|::ReviewCheckedContext; 0] = [];
+    let empty_reqs: [|dr|::ReviewBuildRequest; 0] = [];
+    let empty_rows: [|dr|::ReviewPolicyRowChange; 0] = [];
+    let empty_pkgs: [|dr|::ReviewPackageChange; 0] = [];
+    mutable doc_full: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let r_doc_full: |dr|::RenderDocumentResult = |dr|::render_package_policy_review(
+        hdr,
+        pool,
+        @empty_reps[..],
+        @empty_steps[..],
+        @empty_ctxs[..],
+        @empty_spans[..],
+        @empty_grants[..],
+        @empty_reqs[..],
+        @empty_rows[..],
+        @empty_pkgs[..],
+        1024u64,
+        @mutable doc_full[..]
+    );
+    let doc_len: u64 = r_doc_full.written_bytes;
+    require_true(r_doc_full.status == |doc|::DOC_OK);
+    match doc_len > 16u64 && doc_len <= doc_full.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable doc_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+            doc_buf[0u64] = 0xC3u8;
+            doc_buf[doc_len - 2u64] = 0x3Cu8;
+            let r_doc_short: |dr|::RenderDocumentResult = |dr|::render_package_policy_review(
+                hdr,
+                pool,
+                @empty_reps[..],
+                @empty_steps[..],
+                @empty_ctxs[..],
+                @empty_spans[..],
+                @empty_grants[..],
+                @empty_reqs[..],
+                @empty_rows[..],
+                @empty_pkgs[..],
+                1024u64,
+                @mutable doc_buf[0u64..doc_len - 1u64]
+            );
+            require_true(r_doc_short.status == |doc|::DOC_ERR_BYTE_LIMIT && r_doc_short.written_bytes == 0u64);
+            require_true(doc_buf[0u64] == 0xC3u8 && doc_buf[doc_len - 2u64] == 0x3Cu8);
+        }
+    };
+
+    // 2. resolve_package_policy_decisions_into preserves out_decisions on duplicate/missing/invalid errors
+    //    and reports canonical smallest duplicate when multiple duplicates exist.
+    let fp: [u8; 32] = make_digest(11u8);
+    let root_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
+    let repl_subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject {
+        kind: |dec|::SUBJECT_SOURCE_REPLACEMENT,
+        digest: make_digest(12u8)
+    };
+    let row_subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: make_digest(13u8) };
+    let row_subj2: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: make_digest(14u8) };
+    let specs: [|dec|::PackagePolicyChangeSubjectSpec; 4] = [
+        |dec|::PackagePolicyChangeSubjectSpec { subject: root_subj, requires_decision: true },
+        |dec|::PackagePolicyChangeSubjectSpec { subject: repl_subj, requires_decision: true },
+        |dec|::PackagePolicyChangeSubjectSpec { subject: row_subj, requires_decision: true },
+        |dec|::PackagePolicyChangeSubjectSpec { subject: row_subj2, requires_decision: true }
+    ];
+    let sentinel_dec: |dec|::PackagePolicyDecision = |dec|::PackagePolicyDecision {
+        subject: |dec|::PackagePolicyDecisionSubject { kind: 77u8, digest: make_digest(99u8) },
+        disposition: 88u8
+    };
+    mutable sorted_subjs: [|dec|::PackagePolicyChangeSubjectSpec; 4] = zero_value::<[|dec|::PackagePolicyChangeSubjectSpec; 4]>();
+    mutable out_decs: [|dec|::PackagePolicyDecision; 4] = [sentinel_dec, sentinel_dec, sentinel_dec, sentinel_dec];
+
+    // Two distinct duplicates (row_subj then repl_subj) -> reports smaller repl_subj, leaves out_decs untouched.
+    let two_dups: [|dec|::PackagePolicyDecision; 4] = [
+        |dec|::PackagePolicyDecision { subject: row_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: row_subj, disposition: |dec|::DISPOSITION_REJECT },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT }
+    ];
+    let res_dup: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @two_dups[..],
+        @mutable sorted_subjs[..],
+        @mutable out_decs[..]
+    );
+    require_true(res_dup.error == |dec|::DECISION_ERR_DUPLICATE_DECISION && |dec|::subject_eq(res_dup.error_subject, repl_subj));
+    require_true(out_decs[0u64].disposition == 88u8 && out_decs[0u64].subject.kind == 77u8);
+
+    // Missing required decision leaves out_decs untouched.
+    let missing_decs: [|dec|::PackagePolicyDecision; 2] = [
+        |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: row_subj, disposition: |dec|::DISPOSITION_ACCEPT }
+    ];
+    let res_miss: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @missing_decs[..],
+        @mutable sorted_subjs[..],
+        @mutable out_decs[..]
+    );
+    require_true(res_miss.error == |dec|::DECISION_ERR_MISSING_DECISION && |dec|::subject_eq(res_miss.error_subject, repl_subj));
+    require_true(out_decs[0u64].disposition == 88u8 && out_decs[0u64].subject.kind == 77u8);
+
+    // 3. recover_package_policy_review_into preserves scanned_decisions and out_decisions when a later line fails.
+    let tpl_text: @[u8] = "omega-package-review 1\ndecision root-role pending\nend-review\n";
+    let bad_actual: @[u8] = "omega-package-review 1\ndecision root-role accept\ntampered-end\n";
+    let tpl_subjs: [|dec|::PackagePolicyDecisionSubject; 1] = [root_subj];
+    let one_spec: [|dec|::PackagePolicyChangeSubjectSpec; 1] = [|dec|::PackagePolicyChangeSubjectSpec { subject: root_subj, requires_decision: true }];
+    mutable scanned_decs: [|dec|::PackagePolicyDecision; 2] = [sentinel_dec, sentinel_dec];
+    let rec_bad: |doc|::DocumentRecoverySliceResult = |doc|::recover_package_policy_review_into(
+        fp,
+        @one_spec[..],
+        tpl_text,
+        @tpl_subjs[..],
+        bad_actual,
+        1024u64,
+        @mutable scanned_decs[..],
+        @mutable sorted_subjs[..],
+        @mutable out_decs[..]
+    );
+    require_true(rec_bad.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
+    require_true(scanned_decs[0u64].disposition == 88u8 && out_decs[0u64].disposition == 88u8);
+
+    // 4. Streaming recovery verifier accepts maximum_bytes == u64::MAX (no artificial 1 GiB cap).
+    let ok_actual: @[u8] = "omega-package-review 1\ndecision root-role accept\nend-review\n";
+    mutable sh: |doc|::StreamingRecoveryVerifierHeader = |doc|::begin_streaming_recovery_header(ok_actual, 18446744073709551615u64);
+    |doc|::verify_streaming_line_header(@mutable sh, ok_actual, "omega-package-review 1");
+    |doc|::verify_streaming_choice_into(@mutable sh, @mutable scanned_decs[..], ok_actual, "decision root-role ", root_subj);
+    |doc|::verify_streaming_line_header(@mutable sh, ok_actual, "end-review");
+    let fin: |doc|::DocumentRecoverySliceResult = |doc|::finish_streaming_recovery_into(
+        @sh,
+        @scanned_decs[..],
+        ok_actual,
+        fp,
+        @one_spec[..],
+        @mutable sorted_subjs[..],
+        @mutable out_decs[..]
+    );
+    require_true(fin.status == |doc|::DOC_OK && fin.resolution.decisions_len == 1u64);
+    require_true(out_decs[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
+}

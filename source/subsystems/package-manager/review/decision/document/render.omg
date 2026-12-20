@@ -18,6 +18,7 @@ use document/document.omg as doc;
 
 public const EMIT_MODE_BUFFER: u8 = 0u8;
 public const EMIT_MODE_VERIFY: u8 = 1u8;
+public const EMIT_MODE_MEASURE: u8 = 2u8;
 
 public const GIT_FIELDS_POSITIONAL: u8 = 0u8;
 public const GIT_FIELDS_LABELLED: u8 = 1u8;
@@ -282,8 +283,8 @@ machine emit_byte(
     transition emitter.status != |doc|::DOC_OK {
         true -> {},
         false -> {
-            transition emitter.mode == EMIT_MODE_BUFFER {
-                true -> {
+            transition {
+                emitter.mode == EMIT_MODE_BUFFER -> {
                     let pos: u64 = emitter.written_bytes;
                     transition pos < emitter.maximum_bytes && pos < out_buf.length {
                         true -> {
@@ -295,7 +296,18 @@ machine emit_byte(
                         }
                     }
                 },
-                false -> {
+                emitter.mode == EMIT_MODE_MEASURE -> {
+                    let pos: u64 = emitter.written_bytes;
+                    transition pos < emitter.maximum_bytes && pos < out_buf.length {
+                        true -> {
+                            emitter.written_bytes = pos + 1u64;
+                        },
+                        false -> {
+                            emitter.status = |doc|::DOC_ERR_BYTE_LIMIT;
+                        }
+                    }
+                },
+                _ -> {
                     let line_pos: u64 = emitter.line_len;
                     transition line_pos < LINE_BUFFER_CAPACITY {
                         true -> {
@@ -546,7 +558,7 @@ machine emit_newline(
     transition emitter.status != |doc|::DOC_OK {
         true -> {},
         false -> {
-            transition emitter.mode == EMIT_MODE_BUFFER {
+            transition emitter.mode != EMIT_MODE_VERIFY {
                 true -> emit_byte(emitter, out_buf, 10u8),
                 false -> {
                     let line_len: u64 = emitter.line_len;
@@ -600,7 +612,7 @@ machine emit_choice(
             transition emitter.status != |doc|::DOC_OK {
                 true -> {},
                 false -> {
-                    transition emitter.mode == EMIT_MODE_BUFFER {
+                    transition emitter.mode != EMIT_MODE_VERIFY {
                         true -> {
                             emit_bytes(emitter, out_buf, "pending");
                             emit_byte(emitter, out_buf, 10u8)
@@ -1786,6 +1798,7 @@ machine emit_change_set_document(
 
 // 1:1 mirror of `document.rs::render_build_lineage` (and `rendering.rs::source_lineage`
 // with configurable `GIT_FIELDS_POSITIONAL` or `GIT_FIELDS_LABELLED`).
+// Runs a read-only measure pass before mutating `out_buf`.
 public machine render_build_lineage(
     pool: @[u8],
     lineage: ReviewLineage,
@@ -1794,13 +1807,24 @@ public machine render_build_lineage(
     out_buf: @mutable [u8]
 ) -> RenderDocumentResult
     reaches none {
-    mutable emitter: ReviewEmitter = new_emitter(EMIT_MODE_BUFFER, maximum_bytes);
+    mutable measure: ReviewEmitter = new_emitter(EMIT_MODE_MEASURE, maximum_bytes);
     mutable dummy_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery("", 0u64);
-    emit_source_lineage_line(@mutable emitter, out_buf, @mutable dummy_verifier, "", pool, lineage, git_fields_mode);
-    RenderDocumentResult { status: emitter.status, written_bytes: emitter.written_bytes }
+    emit_source_lineage_line(@mutable measure, out_buf, @mutable dummy_verifier, "", pool, lineage, git_fields_mode);
+    transition measure.status != |doc|::DOC_OK {
+        true -> RenderDocumentResult { status: measure.status, written_bytes: 0u64 },
+        false -> {
+            mutable emitter: ReviewEmitter = new_emitter(EMIT_MODE_BUFFER, maximum_bytes);
+            emit_source_lineage_line(@mutable emitter, out_buf, @mutable dummy_verifier, "", pool, lineage, git_fields_mode);
+            transition emitter.status != |doc|::DOC_OK {
+                true -> RenderDocumentResult { status: emitter.status, written_bytes: 0u64 },
+                false -> RenderDocumentResult { status: |doc|::DOC_OK, written_bytes: emitter.written_bytes }
+            }
+        }
+    }
 }
 
 // 1:1 mirror of `document.rs::render_build_request`.
+// Runs a read-only measure pass before mutating `out_buf`.
 public machine render_build_request(
     pool: @[u8],
     path_spans: @[TextSpan],
@@ -1810,13 +1834,24 @@ public machine render_build_request(
     out_buf: @mutable [u8]
 ) -> RenderDocumentResult
     reaches none {
-    mutable emitter: ReviewEmitter = new_emitter(EMIT_MODE_BUFFER, maximum_bytes);
+    mutable measure: ReviewEmitter = new_emitter(EMIT_MODE_MEASURE, maximum_bytes);
     mutable dummy_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery("", 0u64);
-    emit_build_request_block(@mutable emitter, out_buf, @mutable dummy_verifier, "", pool, path_spans, grants, request);
-    RenderDocumentResult { status: emitter.status, written_bytes: emitter.written_bytes }
+    emit_build_request_block(@mutable measure, out_buf, @mutable dummy_verifier, "", pool, path_spans, grants, request);
+    transition measure.status != |doc|::DOC_OK {
+        true -> RenderDocumentResult { status: measure.status, written_bytes: 0u64 },
+        false -> {
+            mutable emitter: ReviewEmitter = new_emitter(EMIT_MODE_BUFFER, maximum_bytes);
+            emit_build_request_block(@mutable emitter, out_buf, @mutable dummy_verifier, "", pool, path_spans, grants, request);
+            transition emitter.status != |doc|::DOC_OK {
+                true -> RenderDocumentResult { status: emitter.status, written_bytes: 0u64 },
+                false -> RenderDocumentResult { status: |doc|::DOC_OK, written_bytes: emitter.written_bytes }
+            }
+        }
+    }
 }
 
 // 1:1 mirror of `document.rs::render_package_policy_review`.
+// Runs a read-only measure pass before mutating `out_buf`.
 public machine render_package_policy_review(
     header: ReviewChangeSetHeader,
     pool: @[u8],
@@ -1832,10 +1867,10 @@ public machine render_package_policy_review(
     out_buf: @mutable [u8]
 ) -> RenderDocumentResult
     reaches none {
-    mutable emitter: ReviewEmitter = new_emitter(EMIT_MODE_BUFFER, maximum_bytes);
+    mutable measure: ReviewEmitter = new_emitter(EMIT_MODE_MEASURE, maximum_bytes);
     mutable dummy_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery("", 0u64);
     emit_change_set_document(
-        @mutable emitter,
+        @mutable measure,
         out_buf,
         @mutable dummy_verifier,
         "",
@@ -1850,7 +1885,32 @@ public machine render_package_policy_review(
         policy_rows,
         packages
     );
-    RenderDocumentResult { status: emitter.status, written_bytes: emitter.written_bytes }
+    transition measure.status != |doc|::DOC_OK {
+        true -> RenderDocumentResult { status: measure.status, written_bytes: 0u64 },
+        false -> {
+            mutable emitter: ReviewEmitter = new_emitter(EMIT_MODE_BUFFER, maximum_bytes);
+            emit_change_set_document(
+                @mutable emitter,
+                out_buf,
+                @mutable dummy_verifier,
+                "",
+                header,
+                pool,
+                replacements,
+                path_steps,
+                contexts,
+                build_path_spans,
+                build_grants,
+                build_requests,
+                policy_rows,
+                packages
+            );
+            transition emitter.status != |doc|::DOC_OK {
+                true -> RenderDocumentResult { status: emitter.status, written_bytes: 0u64 },
+                false -> RenderDocumentResult { status: |doc|::DOC_OK, written_bytes: emitter.written_bytes }
+            }
+        }
+    }
 }
 
 // 1:1 mirror of `document.rs::recover_package_policy_review`: streams the canonical

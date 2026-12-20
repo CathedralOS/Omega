@@ -162,7 +162,8 @@ machine scan_document_lines_slice(
     template_subjects: @[|dec|::PackagePolicyDecisionSubject],
     subj_idx: u64,
     decisions: @mutable [|dec|::PackagePolicyDecision],
-    state: @mutable RecoveryScanHeader
+    state: @mutable RecoveryScanHeader,
+    dry_run: bool
 ) -> u8
     requires t_pos <= template.length && a_pos <= actual.length && subj_idx <= template_subjects.length
     reaches none
@@ -188,80 +189,82 @@ machine scan_document_lines_slice(
                         true -> a_nl + 1u64,
                         _ -> actual.length
                     };
-                    transition t_next > t_pos && t_next <= template.length && a_next <= actual.length && template.length - t_next < template.length - t_pos {
-                        false -> DOC_ERR_CHANGED_FINDINGS,
+                    let t_line: @[u8] = template[t_pos..t_nl];
+                    let a_line: @[u8] = actual[a_pos..a_nl];
+                    transition starts_with_bytes(t_line, "comparison ") {
                         true -> {
-                            let t_line: @[u8] = template[t_pos..t_nl];
-                            let a_line: @[u8] = actual[a_pos..a_nl];
-                            transition starts_with_bytes(t_line, "comparison ") {
+                            transition bytes_eq(t_line, a_line) {
+                                true -> scan_document_lines_slice(template, t_next, actual, a_next, template_subjects, subj_idx, decisions, state, dry_run),
+                                _ -> DOC_ERR_DECISION_FAILED
+                            }
+                        },
+                        _ -> {
+                            transition starts_with_bytes(t_line, "decision ") {
                                 true -> {
-                                    transition bytes_eq(t_line, a_line) {
-                                        true -> scan_document_lines_slice(template, t_next, actual, a_next, template_subjects, subj_idx, decisions, state),
-                                        _ -> DOC_ERR_DECISION_FAILED
-                                    }
-                                },
-                                _ -> {
-                                    transition starts_with_bytes(t_line, "decision ") {
+                                    transition ends_with_bytes(t_line, "pending") && t_line.length >= 7u64 && subj_idx < template_subjects.length {
+                                        false -> DOC_ERR_CHANGED_FINDINGS,
                                         true -> {
-                                            transition ends_with_bytes(t_line, "pending") && t_line.length >= 7u64 && subj_idx < template_subjects.length {
+                                            let prefix_len: u64 = t_line.length - 7u64;
+                                            let prefix: @[u8] = t_line[0u64..prefix_len];
+                                            transition starts_with_bytes(a_line, prefix) && a_line.length >= prefix_len {
                                                 false -> DOC_ERR_CHANGED_FINDINGS,
                                                 true -> {
-                                                    let prefix_len: u64 = t_line.length - 7u64;
-                                                    let prefix: @[u8] = t_line[0u64..prefix_len];
-                                                    transition starts_with_bytes(a_line, prefix) && a_line.length >= prefix_len {
-                                                        false -> DOC_ERR_CHANGED_FINDINGS,
+                                                    let subj: |dec|::PackagePolicyDecisionSubject = template_subjects[subj_idx];
+                                                    let tok: u8 = parse_disposition_token(a_line[prefix_len..a_line.length]);
+                                                    transition tok == 2u8 {
                                                         true -> {
-                                                            let subj: |dec|::PackagePolicyDecisionSubject = template_subjects[subj_idx];
-                                                            let tok: u8 = parse_disposition_token(a_line[prefix_len..a_line.length]);
-                                                            transition tok == 2u8 {
-                                                                true -> {
-                                                                    let already: bool = state.has_unresolved;
-                                                                    let keep_subj: |dec|::PackagePolicyDecisionSubject = match already {
-                                                                        true -> state.unresolved,
-                                                                        _ -> subj
-                                                                    };
-                                                                    state.has_unresolved = true;
-                                                                    state.unresolved = keep_subj;
-                                                                    scan_document_lines_slice(
-                                                                        template,
-                                                                        t_next,
-                                                                        actual,
-                                                                        a_next,
-                                                                        template_subjects,
-                                                                        subj_idx + 1u64,
-                                                                        decisions,
-                                                                        state
-                                                                    )
-                                                                },
+                                                            let already: bool = state.has_unresolved;
+                                                            let keep_subj: |dec|::PackagePolicyDecisionSubject = match already {
+                                                                true -> state.unresolved,
+                                                                _ -> subj
+                                                            };
+                                                            state.has_unresolved = true;
+                                                            state.unresolved = keep_subj;
+                                                            scan_document_lines_slice(
+                                                                template,
+                                                                t_next,
+                                                                actual,
+                                                                a_next,
+                                                                template_subjects,
+                                                                subj_idx + 1u64,
+                                                                decisions,
+                                                                state,
+                                                                dry_run
+                                                            )
+                                                        },
+                                                        _ -> {
+                                                            transition tok == 3u8 {
+                                                                true -> DOC_ERR_INVALID_DECISION,
                                                                 _ -> {
-                                                                    transition tok == 3u8 {
-                                                                        true -> DOC_ERR_INVALID_DECISION,
-                                                                        _ -> {
-                                                                            let dlen: u64 = state.decisions_len;
-                                                                            transition dlen < decisions.length && dlen < 18446744073709551615u64 {
-                                                                                false -> DOC_ERR_ALLOCATION_FAILED,
-                                                                                true -> {
-                                                                                    let disp: u8 = match tok == 0u8 {
-                                                                                        true -> |dec|::DISPOSITION_ACCEPT,
-                                                                                        _ -> |dec|::DISPOSITION_REJECT
-                                                                                    };
+                                                                    let dlen: u64 = state.decisions_len;
+                                                                    transition dlen < decisions.length && dlen < 18446744073709551615u64 {
+                                                                        false -> DOC_ERR_ALLOCATION_FAILED,
+                                                                        true -> {
+                                                                            let disp: u8 = match tok == 0u8 {
+                                                                                true -> |dec|::DISPOSITION_ACCEPT,
+                                                                                _ -> |dec|::DISPOSITION_REJECT
+                                                                            };
+                                                                            match dry_run {
+                                                                                true -> {},
+                                                                                false -> {
                                                                                     decisions[dlen] = |dec|::PackagePolicyDecision {
                                                                                         subject: subj,
                                                                                         disposition: disp
                                                                                     };
-                                                                                    state.decisions_len = dlen + 1u64;
-                                                                                    scan_document_lines_slice(
-                                                                                        template,
-                                                                                        t_next,
-                                                                                        actual,
-                                                                                        a_next,
-                                                                                        template_subjects,
-                                                                                        subj_idx + 1u64,
-                                                                                        decisions,
-                                                                                        state
-                                                                                    )
                                                                                 }
-                                                                            }
+                                                                            };
+                                                                            state.decisions_len = dlen + 1u64;
+                                                                            scan_document_lines_slice(
+                                                                                template,
+                                                                                t_next,
+                                                                                actual,
+                                                                                a_next,
+                                                                                template_subjects,
+                                                                                subj_idx + 1u64,
+                                                                                decisions,
+                                                                                state,
+                                                                                dry_run
+                                                                            )
                                                                         }
                                                                     }
                                                                 }
@@ -270,14 +273,14 @@ machine scan_document_lines_slice(
                                                     }
                                                 }
                                             }
-                                        },
-                                        _ -> {
-                                            transition bytes_eq(t_line, a_line) {
-                                                true ->
-                                                    scan_document_lines_slice(template, t_next, actual, a_next, template_subjects, subj_idx, decisions, state),
-                                                _ -> DOC_ERR_CHANGED_FINDINGS
-                                            }
                                         }
+                                    }
+                                },
+                                _ -> {
+                                    transition bytes_eq(t_line, a_line) {
+                                        true ->
+                                            scan_document_lines_slice(template, t_next, actual, a_next, template_subjects, subj_idx, decisions, state, dry_run),
+                                        _ -> DOC_ERR_CHANGED_FINDINGS
                                     }
                                 }
                             }
@@ -292,6 +295,7 @@ machine scan_document_lines_slice(
 // Unbounded caller-slice mirror of `document.rs::recover_package_policy_review`:
 // verifies `actual_text` against `template_text` and `template_subjects`, then
 // resolves recovered decisions into `out_decisions` via `resolve_package_policy_decisions_into`.
+// Runs a read-only dry-run scan before populating `scanned_decisions`.
 public machine recover_package_policy_review_into(
     changes_fingerprint: [u8; 32],
     subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
@@ -328,8 +332,8 @@ public machine recover_package_policy_review_into(
                         resolution: empty_res
                     },
                 _ -> {
-                    mutable state: RecoveryScanHeader = RecoveryScanHeader { decisions_len: 0u64, has_unresolved: false, unresolved: z };
-                    let scan_st: u8 = scan_document_lines_slice(
+                    mutable dry_state: RecoveryScanHeader = RecoveryScanHeader { decisions_len: 0u64, has_unresolved: false, unresolved: z };
+                    let dry_st: u8 = scan_document_lines_slice(
                         template_text,
                         0u64,
                         actual_text,
@@ -337,33 +341,33 @@ public machine recover_package_policy_review_into(
                         template_subjects,
                         0u64,
                         scanned_decisions,
-                        @mutable state
+                        @mutable dry_state,
+                        true
                     );
-                    transition scan_st != DOC_OK {
+                    transition dry_st != DOC_OK {
                         true -> {
-                            let derr: u8 = match scan_st == DOC_ERR_DECISION_FAILED {
+                            let derr: u8 = match dry_st == DOC_ERR_DECISION_FAILED {
                                 true -> |dec|::DECISION_ERR_WRONG_COMPARISON,
                                 _ -> |dec|::DECISION_OK
                             };
                             DocumentRecoverySliceResult {
-                                status: scan_st,
+                                status: dry_st,
                                 decision_error: derr,
                                 unresolved_subject: z,
                                 resolution: empty_res
                             }
                         },
                         _ -> {
-                            transition state.has_unresolved {
+                            transition dry_state.has_unresolved {
                                 true ->
                                     DocumentRecoverySliceResult {
                                         status: DOC_ERR_UNRESOLVED_DECISION,
                                         decision_error: |dec|::DECISION_OK,
-                                        unresolved_subject: state.unresolved,
+                                        unresolved_subject: dry_state.unresolved,
                                         resolution: empty_res
                                     },
                                 _ -> {
-                                    let dlen: u64 = state.decisions_len;
-                                    transition dlen <= scanned_decisions.length {
+                                    transition dry_state.decisions_len <= scanned_decisions.length {
                                         false ->
                                             DocumentRecoverySliceResult {
                                                 status: DOC_ERR_ALLOCATION_FAILED,
@@ -372,29 +376,56 @@ public machine recover_package_policy_review_into(
                                                 resolution: empty_res
                                             },
                                         true -> {
-                                            let res: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
-                                                changes_fingerprint,
-                                                subjects_in,
-                                                changes_fingerprint,
-                                                @scanned_decisions[0u64..dlen],
-                                                sorted_subjects,
-                                                out_decisions
+                                            mutable state: RecoveryScanHeader = RecoveryScanHeader { decisions_len: 0u64, has_unresolved: false, unresolved: z };
+                                            let scan_st: u8 = scan_document_lines_slice(
+                                                template_text,
+                                                0u64,
+                                                actual_text,
+                                                0u64,
+                                                template_subjects,
+                                                0u64,
+                                                scanned_decisions,
+                                                @mutable state,
+                                                false
                                             );
-                                            transition res.error != |dec|::DECISION_OK {
+                                            let dlen: u64 = state.decisions_len;
+                                            transition scan_st != DOC_OK || dlen > scanned_decisions.length {
                                                 true ->
                                                     DocumentRecoverySliceResult {
-                                                        status: DOC_ERR_DECISION_FAILED,
-                                                        decision_error: res.error,
-                                                        unresolved_subject: res.error_subject,
-                                                        resolution: res
-                                                    },
-                                                _ ->
-                                                    DocumentRecoverySliceResult {
-                                                        status: DOC_OK,
+                                                        status: match scan_st != DOC_OK {
+                                                            true -> scan_st,
+                                                            false -> DOC_ERR_ALLOCATION_FAILED
+                                                        },
                                                         decision_error: |dec|::DECISION_OK,
                                                         unresolved_subject: z,
-                                                        resolution: res
+                                                        resolution: empty_res
+                                                    },
+                                                false -> {
+                                                    let res: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+                                                        changes_fingerprint,
+                                                        subjects_in,
+                                                        changes_fingerprint,
+                                                        @scanned_decisions[0u64..dlen],
+                                                        sorted_subjects,
+                                                        out_decisions
+                                                    );
+                                                    transition res.error != |dec|::DECISION_OK {
+                                                        true ->
+                                                            DocumentRecoverySliceResult {
+                                                                status: DOC_ERR_DECISION_FAILED,
+                                                                decision_error: res.error,
+                                                                unresolved_subject: res.error_subject,
+                                                                resolution: res
+                                                            },
+                                                        _ ->
+                                                            DocumentRecoverySliceResult {
+                                                                status: DOC_OK,
+                                                                decision_error: |dec|::DECISION_OK,
+                                                                unresolved_subject: z,
+                                                                resolution: res
+                                                            }
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -549,6 +580,34 @@ public machine begin_streaming_recovery(
     }
 }
 
+machine charge_generated_bytes(
+    verifier: @mutable StreamingRecoveryVerifierHeader,
+    delta: u64
+) -> bool
+    reaches none {
+    let max_b: u64 = verifier.maximum_bytes;
+    let gen_b: u64 = verifier.generated_bytes;
+    transition delta <= max_b {
+        false -> {
+            verifier.status = DOC_ERR_BYTE_LIMIT;
+            false
+        },
+        true -> {
+            let rem: u64 = max_b - delta;
+            transition gen_b <= rem {
+                false -> {
+                    verifier.status = DOC_ERR_BYTE_LIMIT;
+                    false
+                },
+                true -> {
+                    verifier.generated_bytes = gen_b + delta;
+                    true
+                }
+            }
+        }
+    }
+}
+
 public machine verify_streaming_line_header(
     verifier: @mutable StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
@@ -558,19 +617,15 @@ public machine verify_streaming_line_header(
     transition verifier.status != DOC_OK {
         true -> {},
         false -> {
-            let valid_len: bool = expected_line.length < 1073741824u64 && verifier.maximum_bytes <= 1073741824u64;
-            transition !valid_len {
+            transition expected_line.length == 18446744073709551615u64 {
                 true -> {
                     verifier.status = DOC_ERR_BYTE_LIMIT;
                 },
                 false -> {
                     let line_bytes: u64 = expected_line.length + 1u64;
-                    transition line_bytes > verifier.maximum_bytes || verifier.generated_bytes > verifier.maximum_bytes - line_bytes {
+                    transition charge_generated_bytes(verifier, line_bytes) {
+                        false -> {},
                         true -> {
-                            verifier.status = DOC_ERR_BYTE_LIMIT;
-                        },
-                        false -> {
-                            verifier.generated_bytes = verifier.generated_bytes + line_bytes;
                             let cursor: u64 = verifier.actual_cursor;
                             transition cursor >= actual_text.length {
                                 true -> {
@@ -633,20 +688,16 @@ public machine verify_streaming_choice_into(
     transition verifier.status != DOC_OK {
         true -> {},
         false -> {
-            let valid_len: bool = choice_prefix.length < 1073741824u64 && verifier.maximum_bytes <= 1073741824u64;
-            transition !valid_len {
+            transition choice_prefix.length > 18446744073709551615u64 - 8u64 {
                 true -> {
                     verifier.status = DOC_ERR_BYTE_LIMIT;
                 },
                 false -> {
                     // Canonical template line is `{choice_prefix}pending\n` (+8 bytes).
                     let template_line_bytes: u64 = choice_prefix.length + 8u64;
-                    transition template_line_bytes > verifier.maximum_bytes || verifier.generated_bytes > verifier.maximum_bytes - template_line_bytes {
+                    transition charge_generated_bytes(verifier, template_line_bytes) {
+                        false -> {},
                         true -> {
-                            verifier.status = DOC_ERR_BYTE_LIMIT;
-                        },
-                        false -> {
-                            verifier.generated_bytes = verifier.generated_bytes + template_line_bytes;
                             let cursor: u64 = verifier.actual_cursor;
                             transition cursor >= actual_text.length {
                                 true -> {

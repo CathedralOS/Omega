@@ -477,104 +477,54 @@ machine heapsort_decisions(
     }
 }
 
-machine find_duplicate_decision(
-    arr: @[PackagePolicyDecision],
-    count: u64,
-    idx: u64,
-    dup_out: @mutable SubjectOut
-) -> bool
-    requires count <= arr.length && idx <= count
-    reaches none
-    terminates by count - idx {
-    transition idx < count {
-        false -> false,
-        true -> {
-            transition idx == 0u64 {
-                true -> find_duplicate_decision(arr, count, 1u64, dup_out),
-                false -> {
-                    let prev: PackagePolicyDecisionSubject = arr[idx - 1u64].subject;
-                    let cur: PackagePolicyDecisionSubject = arr[idx].subject;
-                    match subject_eq(prev, cur) {
-                        true -> {
-                            dup_out.value = prev;
-                            true
-                        },
-                        false -> find_duplicate_decision(arr, count, idx + 1u64, dup_out)
-                    }
-                }
-            }
-        }
-    }
-}
-
-data CollectDecisionsResult [copy] {
-    is_strictly_asc: bool;
-    error: u8;
-}
-
-// Validates each decision against sorted `subjects[0..subject_count]` and copies into
-// `out[0..decisions.length]`, tracking whether decisions are already strictly ascending.
-machine collect_valid_decisions(
+// Read-only validation pass: checks kind, disposition, known subject, and requires_decision
+// without mutating `out_decisions` or `sorted_subjects`.
+machine validate_decisions_against_subjects(
     subjects: @[PackagePolicyChangeSubjectSpec],
     subject_count: u64,
     decisions: @[PackagePolicyDecision],
     i: u64,
-    is_asc: bool,
-    out: @mutable [PackagePolicyDecision],
     err_subject: @mutable SubjectOut
-) -> CollectDecisionsResult
-    requires subject_count <= subjects.length && decisions.length <= out.length && i <= decisions.length
+) -> u8
+    requires subject_count <= subjects.length && i <= decisions.length
     reaches none
     terminates by decisions.length - i {
     transition i < decisions.length {
-        false -> CollectDecisionsResult { is_strictly_asc: is_asc, error: DECISION_OK },
+        false -> DECISION_OK,
         true -> {
             let d: PackagePolicyDecision = decisions[i];
             transition d.subject.kind > SUBJECT_ROW {
                 true -> {
                     err_subject.value = d.subject;
-                    CollectDecisionsResult { is_strictly_asc: false, error: DECISION_ERR_UNKNOWN_SUBJECT }
+                    DECISION_ERR_UNKNOWN_SUBJECT
                 },
                 false -> {
                     transition d.disposition != DISPOSITION_ACCEPT && d.disposition != DISPOSITION_REJECT {
                         true -> {
                             err_subject.value = d.subject;
-                            CollectDecisionsResult {
-                                is_strictly_asc: false,
-                                error: DECISION_ERR_INVALID_DISPOSITION
-                            }
+                            DECISION_ERR_INVALID_DISPOSITION
                         },
                         false -> {
                             let s_pos: u64 = lookup_subject_lb(subjects, subject_count, d.subject);
                             transition s_pos < subject_count {
                                 false -> {
                                     err_subject.value = d.subject;
-                                    CollectDecisionsResult { is_strictly_asc: false, error: DECISION_ERR_UNKNOWN_SUBJECT }
+                                    DECISION_ERR_UNKNOWN_SUBJECT
                                 },
                                 true -> {
                                     let spec: PackagePolicyChangeSubjectSpec = subjects[s_pos];
                                     transition !subject_eq(spec.subject, d.subject) {
                                         true -> {
                                             err_subject.value = d.subject;
-                                            CollectDecisionsResult { is_strictly_asc: false, error: DECISION_ERR_UNKNOWN_SUBJECT }
+                                            DECISION_ERR_UNKNOWN_SUBJECT
                                         },
                                         _ -> {
                                             transition !spec.requires_decision {
                                                 true -> {
                                                     err_subject.value = d.subject;
-                                                    CollectDecisionsResult {
-                                                        is_strictly_asc: false,
-                                                        error: DECISION_ERR_NON_BLOCKING_CHANGE
-                                                    }
+                                                    DECISION_ERR_NON_BLOCKING_CHANGE
                                                 },
-                                                _ -> {
-                                                    let next_asc: bool = match is_asc && i > 0u64 {
-                                                        true -> subject_cmp(out[i - 1u64].subject, d.subject) < 0i8,
-                                                        false -> is_asc
-                                                    };
-                                                    out[i] = d;
-                                                    collect_valid_decisions(subjects, subject_count, decisions, i + 1u64, next_asc, out, err_subject)
-                                                }
+                                                _ -> validate_decisions_against_subjects(subjects, subject_count, decisions, i + 1u64, err_subject)
                                             }
                                         }
                                     }
@@ -588,49 +538,130 @@ machine collect_valid_decisions(
     }
 }
 
-machine verify_all_required_present(
-    subjects: @[PackagePolicyChangeSubjectSpec],
+// Marks seen required subjects in `sorted_subjects` scratch without touching `out_decisions`,
+// recording the canonical smallest duplicate subject if any decision repeats a subject.
+machine mark_decisions_and_find_min_duplicate(
+    sorted_subjects: @mutable [PackagePolicyChangeSubjectSpec],
     subject_count: u64,
     decisions: @[PackagePolicyDecision],
-    decision_count: u64,
-    si: u64,
-    di: u64,
-    missing_out: @mutable SubjectOut
-) -> u8
-    requires subject_count <= subjects.length && decision_count <= decisions.length && si <= subject_count && di <= decision_count
+    i: u64,
+    has_dup: bool,
+    min_dup: PackagePolicyDecisionSubject,
+    dup_out: @mutable SubjectOut
+) -> bool
+    requires subject_count <= sorted_subjects.length && i <= decisions.length
     reaches none
-    terminates by subject_count - si {
-    transition si < subject_count {
-        true -> {
-            let spec: PackagePolicyChangeSubjectSpec = subjects[si];
-            transition spec.requires_decision {
-                false -> verify_all_required_present(subjects, subject_count, decisions, decision_count, si + 1u64, di, missing_out),
+    terminates by decisions.length - i {
+    transition i < decisions.length {
+        false -> {
+            match has_dup {
                 true -> {
-                    transition di < decision_count {
-                        false -> {
-                            missing_out.value = spec.subject;
-                            DECISION_ERR_MISSING_DECISION
-                        },
+                    dup_out.value = min_dup;
+                    true
+                },
+                false -> false
+            }
+        },
+        true -> {
+            let d: PackagePolicyDecision = decisions[i];
+            let s_pos: u64 = lookup_subject_lb(@sorted_subjects[..], subject_count, d.subject);
+            transition s_pos < subject_count {
+                false -> mark_decisions_and_find_min_duplicate(sorted_subjects, subject_count, decisions, i + 1u64, has_dup, min_dup, dup_out),
+                true -> {
+                    transition sorted_subjects[s_pos].requires_decision {
                         true -> {
-                            transition subject_eq(decisions[di].subject, spec.subject) {
-                                false -> {
-                                    missing_out.value = spec.subject;
-                                    DECISION_ERR_MISSING_DECISION
-                                },
-                                true -> verify_all_required_present(subjects, subject_count, decisions, decision_count, si + 1u64, di + 1u64, missing_out)
-                            }
+                            sorted_subjects[s_pos].requires_decision = false;
+                            mark_decisions_and_find_min_duplicate(sorted_subjects, subject_count, decisions, i + 1u64, has_dup, min_dup, dup_out)
+                        },
+                        false -> {
+                            let next_min: PackagePolicyDecisionSubject = match !has_dup || subject_cmp(d.subject, min_dup) < 0i8 {
+                                true -> d.subject,
+                                false -> min_dup
+                            };
+                            mark_decisions_and_find_min_duplicate(sorted_subjects, subject_count, decisions, i + 1u64, true, next_min, dup_out)
                         }
                     }
                 }
             }
-        },
-        _ -> DECISION_OK
+        }
+    }
+}
+
+machine find_first_missing_required(
+    sorted_subjects: @[PackagePolicyChangeSubjectSpec],
+    subject_count: u64,
+    si: u64,
+    missing_out: @mutable SubjectOut
+) -> u8
+    requires subject_count <= sorted_subjects.length && si <= subject_count
+    reaches none
+    terminates by subject_count - si {
+    transition si < subject_count {
+        false -> DECISION_OK,
+        true -> {
+            let spec: PackagePolicyChangeSubjectSpec = sorted_subjects[si];
+            transition spec.requires_decision {
+                true -> {
+                    missing_out.value = spec.subject;
+                    DECISION_ERR_MISSING_DECISION
+                },
+                false -> find_first_missing_required(sorted_subjects, subject_count, si + 1u64, missing_out)
+            }
+        }
+    }
+}
+
+machine restore_required_flags(
+    sorted_subjects: @mutable [PackagePolicyChangeSubjectSpec],
+    subject_count: u64,
+    decisions: @[PackagePolicyDecision],
+    i: u64
+)
+    requires subject_count <= sorted_subjects.length && i <= decisions.length
+    reaches none
+    terminates by decisions.length - i {
+    transition i < decisions.length {
+        false -> {},
+        true -> {
+            let s_pos: u64 = lookup_subject_lb(@sorted_subjects[..], subject_count, decisions[i].subject);
+            match s_pos < subject_count {
+                true -> {
+                    sorted_subjects[s_pos].requires_decision = true;
+                },
+                false -> {}
+            };
+            restore_required_flags(sorted_subjects, subject_count, decisions, i + 1u64)
+        }
+    }
+}
+
+machine copy_decisions_into(
+    decisions: @[PackagePolicyDecision],
+    i: u64,
+    is_asc: bool,
+    out: @mutable [PackagePolicyDecision]
+) -> bool
+    requires decisions.length <= out.length && i <= decisions.length
+    reaches none
+    terminates by decisions.length - i {
+    transition i < decisions.length {
+        false -> is_asc,
+        true -> {
+            let d: PackagePolicyDecision = decisions[i];
+            let next_asc: bool = match is_asc && i > 0u64 {
+                true -> subject_cmp(out[i - 1u64].subject, d.subject) < 0i8,
+                false -> is_asc
+            };
+            out[i] = d;
+            copy_decisions_into(decisions, i + 1u64, next_asc, out)
+        }
     }
 }
 
 // Unbounded slice-backed policy decision resolution. Caller supplies `sorted_subjects`
 // (at least `subjects_in.length` entries) and `out_decisions` (at least `decisions_in.length`
 // entries); fails closed with `DECISION_ERR_ALLOCATION_FAILED` if either slice is too small.
+// Guarantees `out_decisions` remains untouched on any error.
 public machine resolve_package_policy_decisions_into(
     changes_fingerprint: [u8; 32],
     subjects_in: @[PackagePolicyChangeSubjectSpec],
@@ -703,49 +734,49 @@ public machine resolve_package_policy_decisions_into(
                                                         error_subject: err_subj.value
                                                     },
                                                 true -> {
-                                                    let d_res: CollectDecisionsResult = collect_valid_decisions(
+                                                    let d_err: u8 = validate_decisions_against_subjects(
                                                         @sorted_subjects[..],
                                                         subjects_in.length,
                                                         decisions_in,
                                                         0u64,
-                                                        true,
-                                                        out_decisions,
                                                         @mutable err_subj
                                                     );
-                                                    transition d_res.error != DECISION_OK {
+                                                    transition d_err != DECISION_OK {
                                                         true ->
                                                             PackagePolicySliceResolution {
                                                                 comparison: changes_fingerprint,
                                                                 decisions_len: 0u64,
-                                                                error: d_res.error,
+                                                                error: d_err,
                                                                 error_subject: err_subj.value
                                                             },
                                                         false -> {
-                                                            let has_dec_dup: bool = match d_res.is_strictly_asc {
-                                                                true -> false,
-                                                                false -> {
-                                                                    heapsort_decisions(out_decisions, decisions_in.length);
-                                                                    find_duplicate_decision(@out_decisions[..], decisions_in.length, 0u64, @mutable err_subj)
-                                                                }
-                                                            };
+                                                            let has_dec_dup: bool = mark_decisions_and_find_min_duplicate(
+                                                                sorted_subjects,
+                                                                subjects_in.length,
+                                                                decisions_in,
+                                                                0u64,
+                                                                false,
+                                                                zero_subject(),
+                                                                @mutable err_subj
+                                                            );
                                                             transition has_dec_dup {
-                                                                true ->
+                                                                true -> {
+                                                                    restore_required_flags(sorted_subjects, subjects_in.length, decisions_in, 0u64);
                                                                     PackagePolicySliceResolution {
                                                                         comparison: changes_fingerprint,
                                                                         decisions_len: 0u64,
                                                                         error: DECISION_ERR_DUPLICATE_DECISION,
                                                                         error_subject: err_subj.value
-                                                                    },
+                                                                    }
+                                                                },
                                                                 false -> {
-                                                                    let m_err: u8 = verify_all_required_present(
+                                                                    let m_err: u8 = find_first_missing_required(
                                                                         @sorted_subjects[..],
                                                                         subjects_in.length,
-                                                                        @out_decisions[..],
-                                                                        decisions_in.length,
-                                                                        0u64,
                                                                         0u64,
                                                                         @mutable err_subj
                                                                     );
+                                                                    restore_required_flags(sorted_subjects, subjects_in.length, decisions_in, 0u64);
                                                                     transition m_err != DECISION_OK {
                                                                         true ->
                                                                             PackagePolicySliceResolution {
@@ -754,13 +785,21 @@ public machine resolve_package_policy_decisions_into(
                                                                                 error: m_err,
                                                                                 error_subject: err_subj.value
                                                                             },
-                                                                        _ ->
+                                                                        _ -> {
+                                                                            let is_asc: bool = copy_decisions_into(decisions_in, 0u64, true, out_decisions);
+                                                                            match is_asc {
+                                                                                true -> {},
+                                                                                false -> {
+                                                                                    heapsort_decisions(out_decisions, decisions_in.length);
+                                                                                }
+                                                                            };
                                                                             PackagePolicySliceResolution {
                                                                                 comparison: changes_fingerprint,
                                                                                 decisions_len: decisions_in.length,
                                                                                 error: DECISION_OK,
                                                                                 error_subject: err_subj.value
                                                                             }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
