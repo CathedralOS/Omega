@@ -2554,7 +2554,7 @@ public machine reference_type(
     }
 }
 
-data ReferenceOriginList [copy] {
+public data ReferenceOriginList [copy] {
     place_ids: [u64; 16];
     count: u64;
     cursor: u64;
