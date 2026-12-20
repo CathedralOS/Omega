@@ -327,3 +327,15 @@ public machine collect_profile_provider_declarations(
         }
     }
 }
+
+// Mirrors `#24464` `compile_product/execution.rs`: entryless subject-checking
+// scopes with target facts must still settle demanded layout storage plans.
+public machine should_settle_entryless_layout_scope(
+    has_roots: bool,
+    has_entry_spec: bool,
+    checks_subject: bool,
+    has_target_facts: bool
+) -> bool
+    reaches none {
+    !has_roots && !has_entry_spec && checks_subject && has_target_facts
+}

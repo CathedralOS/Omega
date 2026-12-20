@@ -479,3 +479,402 @@ public machine should_rewrite_ordinary_native_callable(
 ) -> bool {
     !has_specialization && (requirement_is_named_callable || !declaration_is_named_callable)
 }
+
+// --- #24467 Native service qualification identity alignment ---
+
+public const SERVICE_QUALIFY_OK: u8 = 0u8;
+public const SERVICE_QUALIFY_COLLISION: u8 = 1u8;
+
+public data ServiceQualificationReceiverRow [copy] {
+    application_id: u64;
+    trait_name_id: u64;
+    trait_package_id: u64;
+    arguments_digest: u64;
+    lifetimes_digest: u64;
+    requirements_digest: u64;
+}
+
+public data ServiceQualificationSchemaRow [copy] {
+    declaration_id: u64;
+    application_id: u64;
+    root_application_id: u64;
+    trait_name_id: u64;
+}
+
+public data ServiceQualificationBindingRow [copy] {
+    schema_declaration_id: u64;
+    schema_application_id: u64;
+}
+
+public data ServiceQualificationQuestionRow [copy] {
+    application_id: u64;
+    provider_owning_service_id: u64;
+    provider_owner_declaration_id: u64;
+}
+
+public data ServiceMethodSignatureRow [copy] {
+    short_name_id: u64;
+    parameter_count: u64;
+    has_result: bool;
+}
+
+machine receiver_rows_equal(
+    left: ServiceQualificationReceiverRow,
+    right: ServiceQualificationReceiverRow
+) -> bool {
+    left.trait_package_id == right.trait_package_id && left.trait_name_id == right.trait_name_id && left.application_id == right.application_id
+        && left.arguments_digest == right.arguments_digest && left.lifetimes_digest == right.lifetimes_digest && left.requirements_digest == right.requirements_digest
+}
+
+machine rewrite_receivers_loop(
+    receivers: @mutable [ServiceQualificationReceiverRow],
+    receiver_count: u64,
+    previous_id: u64,
+    qualified_id: u64,
+    receiver_index: u64
+)
+    requires receiver_count <= receivers.length && receiver_index <= receiver_count
+    terminates by receiver_count - receiver_index {
+    match receiver_index == receiver_count {
+        true -> {},
+        false -> {
+            let row: ServiceQualificationReceiverRow = receivers[receiver_index];
+            let next_application_id: u64 = match row.application_id == previous_id {
+                true -> qualified_id,
+                false -> row.application_id
+            };
+            let next_trait_name_id: u64 = match row.trait_name_id == previous_id {
+                true -> qualified_id,
+                false -> row.trait_name_id
+            };
+            receivers[receiver_index] = ServiceQualificationReceiverRow {
+                application_id: next_application_id,
+                trait_name_id: next_trait_name_id,
+                trait_package_id: row.trait_package_id,
+                arguments_digest: row.arguments_digest,
+                lifetimes_digest: row.lifetimes_digest,
+                requirements_digest: row.requirements_digest
+            };
+            rewrite_receivers_loop(receivers, receiver_count, previous_id, qualified_id, receiver_index + 1u64)
+        }
+    }
+}
+
+machine receiver_collision_inner(
+    receivers: @[ServiceQualificationReceiverRow],
+    receiver_count: u64,
+    left_index: u64,
+    right_index: u64
+) -> bool
+    requires receiver_count <= receivers.length && left_index < receiver_count && right_index <= receiver_count
+    terminates by receiver_count - right_index {
+    match right_index == receiver_count {
+        true -> false,
+        false ->
+            match receiver_rows_equal(receivers[left_index], receivers[right_index]) {
+                true -> true,
+                false -> receiver_collision_inner(receivers, receiver_count, left_index, right_index + 1u64)
+            }
+    }
+}
+
+machine receiver_collision_outer(
+    receivers: @[ServiceQualificationReceiverRow],
+    receiver_count: u64,
+    left_index: u64
+) -> bool
+    requires receiver_count <= receivers.length && left_index <= receiver_count
+    terminates by receiver_count - left_index {
+    match left_index == receiver_count {
+        true -> false,
+        false ->
+            match receiver_collision_inner(receivers, receiver_count, left_index, left_index + 1u64) {
+                true -> true,
+                false -> receiver_collision_outer(receivers, receiver_count, left_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `#24467` `native_services.rs::qualify_service_references`: rewrites
+// receiver `application_id`/`trait_name_id` and fails closed on receiver collision.
+public machine qualify_service_receiver_applications(
+    receivers: @mutable [ServiceQualificationReceiverRow],
+    receiver_count: u64,
+    previous_id: u64,
+    qualified_id: u64
+) -> u8
+    requires receiver_count <= receivers.length {
+    rewrite_receivers_loop(receivers, receiver_count, previous_id, qualified_id, 0u64);
+    match receiver_collision_outer(@receivers[..], receiver_count, 0u64) {
+        true -> SERVICE_QUALIFY_COLLISION,
+        false -> SERVICE_QUALIFY_OK
+    }
+}
+
+machine renamed_declarations_contains(
+    renamed_declarations: @[u64],
+    renamed_count: u64,
+    declaration_id: u64,
+    scan_index: u64
+) -> bool
+    requires renamed_count <= renamed_declarations.length && scan_index <= renamed_count
+    terminates by renamed_count - scan_index {
+    match scan_index == renamed_count {
+        true -> false,
+        false ->
+            match renamed_declarations[scan_index] == declaration_id {
+                true -> true,
+                false -> renamed_declarations_contains(renamed_declarations, renamed_count, declaration_id, scan_index + 1u64)
+            }
+    }
+}
+
+machine rename_schemas_loop(
+    schemas: @mutable [ServiceQualificationSchemaRow],
+    schema_count: u64,
+    previous_id: u64,
+    qualified_id: u64,
+    renamed_declarations: @mutable [u64],
+    scan_index: u64,
+    renamed_count: u64
+) -> u64
+    requires schema_count <= schemas.length && schema_count <= renamed_declarations.length
+    requires scan_index <= schema_count && renamed_count <= scan_index
+    ensures result <= schema_count
+    terminates by schema_count - scan_index {
+    match scan_index == schema_count {
+        true -> renamed_count,
+        false -> {
+            let row: ServiceQualificationSchemaRow = schemas[scan_index];
+            let next_trait_name_id: u64 = match row.trait_name_id == previous_id {
+                true -> qualified_id,
+                false -> row.trait_name_id
+            };
+            match row.application_id == previous_id && row.root_application_id == qualified_id {
+                true -> {
+                    schemas[scan_index] = ServiceQualificationSchemaRow {
+                        declaration_id: row.declaration_id,
+                        application_id: qualified_id,
+                        root_application_id: row.root_application_id,
+                        trait_name_id: next_trait_name_id
+                    };
+                    renamed_declarations[renamed_count] = row.declaration_id;
+                    rename_schemas_loop(schemas, schema_count, previous_id, qualified_id, renamed_declarations, scan_index + 1u64, renamed_count + 1u64)
+                },
+                false -> {
+                    schemas[scan_index] = ServiceQualificationSchemaRow {
+                        declaration_id: row.declaration_id,
+                        application_id: row.application_id,
+                        root_application_id: row.root_application_id,
+                        trait_name_id: next_trait_name_id
+                    };
+                    rename_schemas_loop(schemas, schema_count, previous_id, qualified_id, renamed_declarations, scan_index + 1u64, renamed_count)
+                }
+            }
+        }
+    }
+}
+
+machine rename_bindings_loop(
+    bindings: @mutable [ServiceQualificationBindingRow],
+    binding_count: u64,
+    previous_id: u64,
+    qualified_id: u64,
+    renamed_declarations: @[u64],
+    renamed_count: u64,
+    binding_index: u64
+)
+    requires binding_count <= bindings.length && renamed_count <= renamed_declarations.length
+    requires binding_index <= binding_count
+    terminates by binding_count - binding_index {
+    match binding_index == binding_count {
+        true -> {},
+        false -> {
+            let row: ServiceQualificationBindingRow = bindings[binding_index];
+            match row.schema_application_id == previous_id && renamed_declarations_contains(
+                    renamed_declarations,
+                    renamed_count,
+                    row.schema_declaration_id,
+                    0u64
+                ) {
+                true -> {
+                    bindings[binding_index] = ServiceQualificationBindingRow {
+                        schema_declaration_id: row.schema_declaration_id,
+                        schema_application_id: qualified_id
+                    };
+                },
+                false -> {}
+            };
+            rename_bindings_loop(bindings, binding_count, previous_id, qualified_id, renamed_declarations, renamed_count, binding_index + 1u64)
+        }
+    }
+}
+
+machine rename_questions_loop(
+    questions: @mutable [ServiceQualificationQuestionRow],
+    question_count: u64,
+    service_id: u64,
+    previous_id: u64,
+    qualified_id: u64,
+    renamed_declarations: @[u64],
+    renamed_count: u64,
+    question_index: u64
+)
+    requires question_count <= questions.length && renamed_count <= renamed_declarations.length
+    requires question_index <= question_count
+    terminates by question_count - question_index {
+    match question_index == question_count {
+        true -> {},
+        false -> {
+            let row: ServiceQualificationQuestionRow = questions[question_index];
+            let owns_service: bool = row.provider_owning_service_id == service_id || renamed_declarations_contains(
+                renamed_declarations,
+                renamed_count,
+                row.provider_owner_declaration_id,
+                0u64
+            );
+            match row.application_id == previous_id && owns_service {
+                true -> {
+                    questions[question_index] = ServiceQualificationQuestionRow {
+                        application_id: qualified_id,
+                        provider_owning_service_id: row.provider_owning_service_id,
+                        provider_owner_declaration_id: row.provider_owner_declaration_id
+                    };
+                },
+                false -> {}
+            };
+            rename_questions_loop(questions, question_count, service_id, previous_id, qualified_id, renamed_declarations, renamed_count, question_index + 1u64)
+        }
+    }
+}
+
+// Mirrors `#24467` `native_services.rs::attach_native_services`: propagates a
+// qualified service identity across `service_schemas`, `provider_selections`,
+// `provider_exports`, `program_entry_contracts`, and `static_conformances`.
+public machine align_renamed_service_identities(
+    schemas: @mutable [ServiceQualificationSchemaRow],
+    schema_count: u64,
+    selections: @mutable [ServiceQualificationBindingRow],
+    selection_count: u64,
+    exports: @mutable [ServiceQualificationBindingRow],
+    export_count: u64,
+    entry_contracts: @mutable [ServiceQualificationBindingRow],
+    entry_contract_count: u64,
+    questions: @mutable [ServiceQualificationQuestionRow],
+    question_count: u64,
+    service_id: u64,
+    previous_id: u64,
+    qualified_id: u64,
+    renamed_declarations: @mutable [u64]
+) -> u64
+    requires schema_count <= schemas.length && schema_count <= renamed_declarations.length
+    requires selection_count <= selections.length && export_count <= exports.length
+    requires entry_contract_count <= entry_contracts.length && question_count <= questions.length {
+    match previous_id == qualified_id {
+        true -> 0u64,
+        false -> {
+            let renamed_count: u64 = rename_schemas_loop(schemas, schema_count, previous_id, qualified_id, renamed_declarations, 0u64, 0u64);
+            match renamed_count == 0u64 {
+                true -> 0u64,
+                false -> {
+                    rename_bindings_loop(selections, selection_count, previous_id, qualified_id, @renamed_declarations[..], renamed_count, 0u64);
+                    rename_bindings_loop(exports, export_count, previous_id, qualified_id, @renamed_declarations[..], renamed_count, 0u64);
+                    rename_bindings_loop(entry_contracts, entry_contract_count, previous_id, qualified_id, @renamed_declarations[..], renamed_count, 0u64);
+                    rename_questions_loop(questions, question_count, service_id, previous_id, qualified_id, @renamed_declarations[..], renamed_count, 0u64);
+                    renamed_count
+                }
+            }
+        }
+    }
+}
+
+machine find_matching_method(
+    left_method: ServiceMethodSignatureRow,
+    right_methods: @[ServiceMethodSignatureRow],
+    right_index: u64
+) -> bool
+    requires right_index <= right_methods.length
+    terminates by right_methods.length - right_index {
+    match right_index == right_methods.length {
+        true -> false,
+        false -> {
+            let right_method: ServiceMethodSignatureRow = right_methods[right_index];
+            match left_method.short_name_id == right_method.short_name_id && left_method.parameter_count == right_method.parameter_count && left_method.has_result == right_method.has_result {
+                true -> true,
+                false -> find_matching_method(left_method, right_methods, right_index + 1u64)
+            }
+        }
+    }
+}
+
+machine all_methods_match(
+    left_methods: @[ServiceMethodSignatureRow],
+    right_methods: @[ServiceMethodSignatureRow],
+    left_index: u64
+) -> bool
+    requires left_index <= left_methods.length
+    terminates by left_methods.length - left_index {
+    match left_index == left_methods.length {
+        true -> true,
+        false ->
+            match find_matching_method(left_methods[left_index], right_methods, 0u64) {
+                false -> false,
+                true -> all_methods_match(left_methods, right_methods, left_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `#24467` `qualified_same_trait` check when a native service schema was
+// renamed to its qualified identity.
+public machine service_schemas_qualified_same_trait(
+    schema_was_renamed: bool,
+    left_methods: @[ServiceMethodSignatureRow],
+    right_methods: @[ServiceMethodSignatureRow]
+) -> bool {
+    schema_was_renamed && left_methods.length == right_methods.length && all_methods_match(left_methods, right_methods, 0u64)
+}
+
+// --- #24464 Colliding callable alias contract preservation ---
+
+public data CallableAliasContractSummary [copy] {
+    identity_id: u64;
+    operational_id: u64;
+    reaches_id: u64;
+    invokes_id: u64;
+    crashes_id: u64;
+    termination_id: u64;
+    requires_origins_id: u64;
+    envelope_invocations_id: u64;
+}
+
+public machine should_lower_explicit_callable_signature(
+    is_machine_type: bool,
+    has_explicit_signature: bool,
+    is_finite_family: bool
+) -> bool {
+    is_machine_type && has_explicit_signature && !is_finite_family
+}
+
+public machine merge_colliding_callable_alias_contract(
+    expected_has_package_witness: bool,
+    expression_contract: CallableAliasContractSummary,
+    expected_contract: CallableAliasContractSummary
+) -> CallableAliasContractSummary {
+    let ceilings_differ: bool = expression_contract.operational_id != expected_contract.operational_id || expression_contract.reaches_id != expected_contract.reaches_id
+        || expression_contract.invokes_id != expected_contract.invokes_id || expression_contract.crashes_id != expected_contract.crashes_id || expression_contract.termination_id != expected_contract.termination_id
+        || expression_contract.envelope_invocations_id != expected_contract.envelope_invocations_id;
+    match expected_has_package_witness && ceilings_differ {
+        true ->
+            CallableAliasContractSummary {
+                identity_id: expression_contract.identity_id,
+                operational_id: expected_contract.operational_id,
+                reaches_id: expected_contract.reaches_id,
+                invokes_id: expected_contract.invokes_id,
+                crashes_id: expected_contract.crashes_id,
+                termination_id: expected_contract.termination_id,
+                requires_origins_id: expression_contract.requires_origins_id,
+                envelope_invocations_id: expected_contract.envelope_invocations_id
+            },
+        false -> expression_contract
+    }
+}

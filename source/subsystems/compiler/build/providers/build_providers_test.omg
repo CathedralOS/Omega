@@ -45,8 +45,7 @@ public trait BuildProvidersTests {
 public data BuildProvidersTestFn = machine(bufs: @mutable BuildProvidersTestBufs) crashes? Trap;
 
 public machine with_build_providers_bufs<const Test: BuildProvidersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: BuildProvidersTestBufs;
     Test(@mutable bufs);
 }
@@ -54,8 +53,7 @@ public machine with_build_providers_bufs<const Test: BuildProvidersTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -65,8 +63,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -84,8 +81,7 @@ machine fill32(
         byte_index: u64
     )
         requires out.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             true -> {
                 out[byte_index] = b;
@@ -100,8 +96,7 @@ public machine test_reviewed_binding_roles_keep_persisted_tags(
     _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     sweep(0u64)
 
     machine sweep(
@@ -109,8 +104,7 @@ public machine test_reviewed_binding_roles_keep_persisted_tags(
     )
         requires tag <= 256u64
         crashes? Trap
-        terminates by 256u64 - tag
-    {
+        terminates by 256u64 - tag {
         match tag < 256u64 {
             true -> {
                 let t: u8 = tag as u8;
@@ -138,8 +132,7 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pkg: [u8; 32] = fill32(7u8);
     let schema: [u8; 32] = fill32(3u8);
     let other_schema: [u8; 32] = fill32(4u8);
@@ -227,8 +220,7 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
         i: u64
     )
         requires i <= dst.length
-        terminates by dst.length - i
-    {
+        terminates by dst.length - i {
         transition i < dst.length {
             true -> {
                 dst[i] = 120u8;
@@ -243,8 +235,7 @@ public machine test_evaluated_binding_receipt_identity_and_build_origin(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.identities.byte_len = 0u64;
     bufs.identities.count = 0u64;
     let usage: |eb|::EvaluatedBindingUsage = |eb|::EvaluatedBindingUsage {
@@ -358,8 +349,7 @@ public machine test_service_schema_calling_applications_and_binding_digests(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty schemas agree immediately via empty fast-path.
     bufs.schema_a.method_count = 1u64;
     bufs.schema_a.method_requirements[0u64] = 10u32;
@@ -468,8 +458,7 @@ public machine test_provider_plan_schema_and_selection_validation(
     _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid plan: 2 concrete methods + 1 template method, 2 covering rows (Import + CheckedAdapter).
     let methods: [|sel|::SchemaMethodSummary; 3] = [
         |sel|::SchemaMethodSummary {
@@ -583,8 +572,7 @@ public machine test_installation_reach_and_requirement_resolution(
     _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plans: [|sel|::SelectedPlanSummary; 2] = [
         |sel|::SelectedPlanSummary {
             report_fingerprint: 11u64,
@@ -667,8 +655,7 @@ public machine test_provider_plan_digests_report_fingerprint_and_selection_order
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name_posix: [u8; 8] = "posix.fs";
     let name_beta: [u8; 4] = "beta";
     let ptype: [u8; 7] = "PosixFs";
@@ -782,8 +769,7 @@ public machine test_provider_review_indexed_lookups(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Touch bufs to keep test fixture signature uniform.
     bufs.plan_a.row_count = 0u64;
 
@@ -856,8 +842,7 @@ public machine test_sorted_subset_and_installation_reach_lookup(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.plan_a.row_count = 0u64;
 
     let empty_slice: [u64; 0] = [];
@@ -1037,8 +1022,7 @@ public machine test_root_service_reach_and_earliest_duplicate(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.plan_a.row_count = 0u64;
 
     // 1. earliest_duplicate_key_index returns smallest repeated index or length when unique.
@@ -1191,8 +1175,7 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `validate_provider_plan_rows` accepts valid FunctionField/Import bindings
     // and rejects unknown binding_kind discriminants fail-closed.
     let methods: [|sel|::SchemaMethodSummary; 1] = [|sel|::SchemaMethodSummary { requirement_id: 100u64, is_template: false, has_calling_commitment: true }];
@@ -1359,8 +1342,7 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     )
         requires i <= kinds.length
         crashes? Trap
-        terminates by kinds.length - i
-    {
+        terminates by kinds.length - i {
         match i < kinds.length {
             true -> {
                 let row: [|sel|::PlanRowSummary; 1] = [|sel|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: kinds[i], has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
@@ -1376,8 +1358,7 @@ public machine test_wired_provider_subpackage_entrypoints(
     _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. acceptance-and-validation: plan header validation (positive + fail-closed).
     mutable hdr: |smv|::PlanHeaderCheck = |smv|::PlanHeaderCheck {
         numeric_realization_count: 2u64,
@@ -1425,8 +1406,7 @@ public machine test_wired_provider_plan_admission_and_closure_recovery(
     _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable identities: [u64; 4];
     mutable boundary_slots: [u64; 4];
     mutable settled_identities: [u64; 4];
@@ -1753,8 +1733,7 @@ public machine test_wired_all_direct_build_providers_modules(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|pe|::prov_role_canonical_tag(|acc|::ROLE_CONSOLE_IO) != |acc|::ROLE_INVALID);
     let good_usage: |eb|::EvaluatedBindingUsage = |eb|::EvaluatedBindingUsage {
         usage_schema_version: 1u32,
@@ -1824,8 +1803,7 @@ machine fill_unbounded_calling_apps(
     idx: u64
 )
     requires methods.length == 48u64 && apps_fwd.length == 48u64 && apps_rev.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition idx < 48u64 {
         true -> {
             let req: u32 = (100u64 + idx) as u32;
@@ -1858,8 +1836,7 @@ machine fill_unbounded_plan_rows(
     idx: u64
 )
     requires rows_fwd.length == 24u64 && rows_rev.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         true -> {
             mutable method_st: |pl|::ShortText = |pl|::empty_short_text();
@@ -1909,8 +1886,7 @@ public machine test_unbounded_service_schemas_and_provider_plan_slices(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Service schemas: 48 methods & 48 calling apps (> MAX_METHODS = 32 / MAX_CALLING_APPS = 32).
     mutable methods48: [u32; 48];
     mutable apps_fwd: [|ss|::ServiceCallingApplication; 48];
@@ -1998,8 +1974,7 @@ machine fill_unbounded_acceptance_inputs(
 ) -> |acc|::IdentitySliceInternResult
     requires perms.length == 48u64 && src_bytes.length == 1152u64 && src_spans.length == 48u64 && idx <= 48u64
     requires byte_len <= 1152u64 && span_count <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition idx < 48u64 {
         true -> {
             // 24-byte requirement identity in descending order ("req_id_padding_00000_047" down to "..._000")
@@ -2063,8 +2038,7 @@ machine verify_sorted_reinterned_perms(
     idx: u64
 ) -> bool
     requires idx <= out_perms.length
-    terminates by out_perms.length - idx
-{
+    terminates by out_perms.length - idx {
     transition idx < out_perms.length {
         true -> {
             let id_ok: bool = (out_perms[idx].requirement_identity as u64) == idx && |pe|::prov_id_slice_text_valid(
@@ -2094,8 +2068,7 @@ machine fill_u64_stride_prov(
     idx: u64
 )
     requires idx <= dst.length && dst.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     transition idx < dst.length {
         true -> {
             dst[idx] = base + idx * step;
@@ -2111,8 +2084,7 @@ machine fill_unbounded_closure_rows(
     idx: u64
 )
     requires ext_apps.length == 24u64 && specs.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         true -> {
             ext_apps[idx] = |cr|::ExternalApplicationCheck {
@@ -2140,8 +2112,7 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.binding.permission_count = 0u64;
 
     // 1. Provider acceptance permissions: 48 perms (> MAX_PERMISSIONS = 32) and 1152 ident bytes (> MAX_IDENT_BYTES = 1024).
@@ -2323,8 +2294,7 @@ machine intern_evaluated_receipts_loop(
 ) -> |eb|::EvaluatedBindingSliceResult
     requires idx <= 70u64 && byte_len <= dst_bytes.length && ident_count <= dst_spans.length
     crashes? Trap
-    terminates by 70u64 - idx
-{
+    terminates by 70u64 - idx {
     transition idx < 70u64 {
         false -> |eb|::EvaluatedBindingSliceResult {
                 status: |eb|::EVAL_BIND_OK,
@@ -2383,8 +2353,7 @@ public machine test_evaluated_binding_receipt_new_into_beyond_legacy_caps(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pkg_d: [u8; 32] = fill32(1u8);
     let closure_d: [u8; 32] = fill32(2u8);
     let eval_d: [u8; 32] = fill32(3u8);
@@ -2522,8 +2491,7 @@ machine fill_large_reach_services(
     requires count <= dep_upper_ids.length
     requires count + count <= res_pool.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -2545,8 +2513,7 @@ machine fill_reverse_concrete_services(
     requires count <= 128u64
     requires count <= concrete.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -2565,8 +2532,7 @@ machine verify_sorted_service_ids(
     requires count <= out.length
     requires index <= count
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < count {
         false -> {},
         true -> {
@@ -2580,8 +2546,7 @@ public machine test_resolve_root_service_reach_large_reverse_heapsort(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _unused_perm_count: u64 = bufs.binding.permission_count;
     mutable services: [|sel|::ServiceCatalogEntry; 64];
     mutable dep_upper_ids: [u64; 64];
@@ -2634,8 +2599,7 @@ machine poison_u64_bp(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = val;
@@ -2650,8 +2614,7 @@ machine fill_methods_96(
     idx: u64
 )
     requires idx <= 96u64 && methods.length >= 96u64
-    terminates by 96u64 - idx
-{
+    terminates by 96u64 - idx {
     transition idx == 96u64 {
         true -> {},
         false -> {
@@ -2669,8 +2632,7 @@ machine fill_calling_apps_96(
     req_override: u32
 )
     requires idx <= 96u64 && apps.length >= 96u64
-    terminates by 96u64 - idx
-{
+    terminates by 96u64 - idx {
     transition idx == 96u64 {
         true -> {},
         false -> {
@@ -2706,8 +2668,7 @@ machine fill_long_text_96(
     idx: u64
 )
     requires idx <= 96u64 && buf.length >= 96u64
-    terminates by 96u64 - idx
-{
+    terminates by 96u64 - idx {
     transition idx == 96u64 {
         true -> {},
         false -> {
@@ -2721,8 +2682,7 @@ public machine test_service_schemas_indexed_and_unbounded_binding_summary(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Validate 96 methods & 96 calling applications (> legacy MAX_METHODS=32 / MAX_CALLING_APPS=32)
     //    on poisoned prime (127) and exact 100%-load (96) open-addressed tables.
     mutable methods_96: [u32; 96];
@@ -2912,4 +2872,21 @@ public machine test_service_schemas_indexed_and_unbounded_binding_summary(
         @rec_d[..],
         @sel_d[..]
     ));
+}
+
+public machine test_selection_matches_schema_with_trait_key(
+    _bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap {
+    // Mirrors `#24467` `providers.rs::selection_matches_schema`.
+    require_true(|sel|::selection_matches_schema_with_trait_key(true, false, false, false, false, false, false));
+    require_true(|sel|::selection_matches_schema_with_trait_key(false, true, false, false, false, false, false));
+    require_true(|sel|::selection_matches_schema_with_trait_key(false, false, true, true, true, true, true));
+    // Fail-closed negative twins: missing uniqueness, selection, key, or match rejects.
+    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, false, true, true, true, true));
+    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, false, true, true, true));
+    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, true, false, true, true));
+    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, true, true, false, true));
+    require_true(!|sel|::selection_matches_schema_with_trait_key(false, false, true, true, true, true, false));
 }
