@@ -615,6 +615,20 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    pub(super) fn is_open_boolean(&self, ty: TypeId) -> bool {
+        self.boolean_family.is_some_and(|family| {
+            self.typed.type_pool.row(ty).is_some_and(|row| {
+                row.kind == TypeKind::GenericInstance
+                    && row.data_first == family.raw()
+                    && row.data_third == 1
+            })
+        })
+    }
+
+    pub(super) fn is_boolean_carrier(&self, ty: TypeId) -> bool {
+        self.typed.type_pool.kind(ty) == Some(TypeKind::Bool) || self.is_open_boolean(ty)
+    }
+
     pub(super) fn is_generic_width_integer(&self, ty: TypeId) -> Option<u32> {
         let row = self.typed.type_pool.row(ty)?;
         if row.kind != TypeKind::GenericInstance || row.data_third != 1 {
@@ -854,6 +868,9 @@ impl<'input> SideTableTyper<'input> {
     ) -> bool {
         if depth > 12 {
             return false;
+        }
+        if self.is_open_boolean(expected_ty) && self.is_open_boolean(actual_ty) {
+            return expected_ty == actual_ty;
         }
         if expected_ty == actual_ty
             || self.is_generic_parameter_type(expected_ty)

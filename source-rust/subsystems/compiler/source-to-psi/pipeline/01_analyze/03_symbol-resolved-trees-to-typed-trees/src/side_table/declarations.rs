@@ -962,6 +962,26 @@ impl<'input> SideTableTyper<'input> {
         match row.kind {
             TypeKind::GenericInstance => {
                 let owner = row.data_first;
+                if self.is_open_boolean(type_id)
+                    && let [argument] = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(row.data_second, row.data_third)
+                    && let Some(width) = TypeId::new(*argument)
+                        .and_then(|argument| self.typed.type_pool.const_u64_value(argument))
+                {
+                    if let Some(closed) = self.typed.type_pool.intern_boolean(width) {
+                        return closed;
+                    }
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        None,
+                        Some(type_id),
+                        "a Boolean width must be positive (TypeMismatch)".to_owned(),
+                    );
+                    return type_id;
+                }
                 if let Some(signed) = self.is_generic_width_integer(type_id)
                     && let [argument] = self
                         .typed
@@ -2194,6 +2214,51 @@ impl<'input> SideTableTyper<'input> {
             .then_some(carrier_row.data_first)
     }
 
+    // Keep only direct entry facts about this machine's own const u64
+    // parameters. A concrete caller cannot prove a generic declaration.
+    fn record_positive_widths(&mut self, machine: &Machine, owner: u32) {
+        let parameters = self.ast.items.type_parameters(machine.type_parameters);
+        if parameters.is_empty() {
+            return;
+        }
+        for contract in self.ast.items.capability_contracts(machine.contracts) {
+            if contract.kind != CapabilityContractKind::Requires {
+                continue;
+            }
+            for fact in self.ast.items.proof_facts(contract.facts) {
+                let ProofFact::Expression(handle) = fact else {
+                    continue;
+                };
+                let ExpressionNode::Binary(binary) = self.ast.expressions.expression(*handle)
+                else {
+                    continue;
+                };
+                let (subject, bound) = if binary.operator == BinaryOperator::Greater {
+                    (binary.left, binary.right)
+                } else if binary.operator == BinaryOperator::Less {
+                    (binary.right, binary.left)
+                } else {
+                    continue;
+                };
+                if matches!(self.ast.expressions.expression(bound), ExpressionNode::Integer(literal) if literal.value_u64() == Some(0))
+                    && matches!(
+                        self.ast.expressions.expression(subject),
+                        ExpressionNode::Name { .. }
+                    )
+                    && let Some(symbol) = self.resolved.expression_symbol(self.dense_index, subject)
+                    && let Some(parameter) = self.const_parameter(symbol)
+                    && parameter.owner_symbol == owner
+                    && parameter.const_type == Some(TypeId::U64)
+                    && parameters
+                        .get(parameter.param_index as usize)
+                        .is_some_and(|p| matches!(p.kind, TypeParameterKind::Const { .. }))
+                {
+                    self.positive_widths.insert(symbol.raw(), owner);
+                }
+            }
+        }
+    }
+
     pub(super) fn lower_machine_signature(
         &mut self,
         machine: &'input Machine,
@@ -2201,6 +2266,7 @@ impl<'input> SideTableTyper<'input> {
     ) -> TypeId {
         let saved_lifetimes = self.push_lifetimes(&machine.lifetime_parameters);
         let saved_generics = self.push_generic_parameters(generic_owner, machine.type_parameters);
+        self.record_positive_widths(machine, generic_owner);
         let state_handles = self.ast.items.state_handles(machine.states);
         let machine_type = if let Some(&entry_state_handle) = state_handles.first() {
             let entry_state = self.ast.items.state(entry_state_handle);

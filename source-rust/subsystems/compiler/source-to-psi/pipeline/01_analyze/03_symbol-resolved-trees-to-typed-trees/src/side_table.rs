@@ -332,6 +332,8 @@ fn new_typer<'input>(
         type_aliases: FlatFnvMap::new(),
         active_alias_stack: Vec::new(),
         active_const_param_values: Vec::new(),
+        boolean_family: None,
+        positive_widths: FlatFnvMap::new(),
         type_argument_depth: 0,
         type_lowering_depth: 0,
         type_argument_owner: None,
@@ -824,6 +826,9 @@ struct SideTableTyper<'input> {
     type_aliases: FlatFnvMap<u32, TypeReferenceHandle>,
     active_alias_stack: Vec<u32>, // Cycle-detection stack for recursive type-alias expansion.
     active_const_param_values: Vec<(SymbolId, u64)>,
+    boolean_family: Option<SymbolId>,
+    // Resolved const parameter -> its declaring machine, only for proven widths.
+    positive_widths: FlatFnvMap<u32, u32>,
     type_argument_depth: usize,
     type_lowering_depth: u16,
     type_argument_owner: Option<u32>,

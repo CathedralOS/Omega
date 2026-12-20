@@ -5340,6 +5340,42 @@ fn named_boolean_width_accepts_proven_operands_and_results() {
 }
 
 #[test]
+fn named_boolean_width_keeps_the_binder_in_the_type_table() {
+    use syntax_trees::types::TypeReferenceNode;
+    use typed_trees::side_table::TypeKind;
+
+    let program = parse_resolve_and_type(
+        "machine keep<const N: u64>(flag: bool<N>) -> bool<N> requires N > 0 { flag }",
+    );
+    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+    let pool = &program.typed.type_pool;
+    let mut applications = Vec::new();
+    for (handle, node) in program.ast.type_references.iter_type_references() {
+        if let TypeReferenceNode::Generic { arguments, .. } = node {
+            let [index] = program
+                .ast
+                .type_references
+                .type_reference_handles(*arguments)
+            else {
+                panic!("expected one width");
+            };
+            let binder = program.type_reference_type(*index).unwrap();
+            assert_eq!(pool.kind(binder), Some(TypeKind::GenericParam));
+            let carrier = program.type_reference_type(handle).unwrap();
+            let row = pool.row(carrier).unwrap();
+            assert_eq!(row.kind, TypeKind::GenericInstance);
+            assert_eq!(
+                pool.arguments_slice(row.data_second, row.data_third),
+                &[binder.raw()]
+            );
+            applications.push(carrier);
+        }
+    }
+    assert_eq!(applications.len(), 2);
+    assert_eq!(applications[0], applications[1]);
+}
+
+#[test]
 fn named_boolean_width_needs_the_exact_positive_const_parameter() {
     for source in [
         "machine flag<const N: u64>() -> bool<N> { true }",

@@ -546,8 +546,9 @@ impl<'input> SideTableTyper<'input> {
         ) {
             // Only fresh truth results take a width here. A binding or a call
             // already has a carrier, even when it has the legacy truth type.
-            (Some(TypeKind::Bool), Some(TypeKind::Bool))
+            (Some(TypeKind::Bool | TypeKind::GenericInstance), Some(TypeKind::Bool))
                 if actual == TypeId::BOOL
+                    && self.is_boolean_carrier(expected)
                     && matches!(
                         self.ast.expressions.expression(expression),
                         ExpressionNode::Boolean(_)
@@ -565,6 +566,18 @@ impl<'input> SideTableTyper<'input> {
                     let _ = self.typed.bind_expression_type(slot, expected);
                 }
                 return Some(expected);
+            }
+            (Some(TypeKind::GenericInstance), Some(TypeKind::GenericInstance))
+                if self.is_open_boolean(expected) && self.is_open_boolean(actual) =>
+            {
+                // Distinct width binders cannot act as type wildcards.
+                self.record_refusal(
+                    TypeRefusalKind::TypeMismatch,
+                    self.ast.expressions.source_span(expression),
+                    Some(expected),
+                    Some(actual),
+                );
+                return None;
             }
             (Some(TypeKind::Int), Some(TypeKind::UntypedInt)) => {
                 if let Some(slot) = expression_slot {
@@ -1516,9 +1529,7 @@ impl<'input> SideTableTyper<'input> {
                 let operand_type = self.type_expression(unary.operand, None)?;
                 match unary.operator {
                     UnaryOperator::LogicalNot => {
-                        if self.typed.type_pool.kind(operand_type) == Some(TypeKind::Bool)
-                            || operand_type == TypeId::NEVER
-                        {
+                        if self.is_boolean_carrier(operand_type) || operand_type == TypeId::NEVER {
                             Some(TypeId::BOOL)
                         } else {
                             self.record_refusal(

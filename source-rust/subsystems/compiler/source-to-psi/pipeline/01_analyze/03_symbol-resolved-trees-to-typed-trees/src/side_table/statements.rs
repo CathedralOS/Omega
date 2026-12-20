@@ -2385,7 +2385,7 @@ impl<'input> SideTableTyper<'input> {
         let Some(condition_type) = self.type_expression(expression, Some(TypeId::BOOL)) else {
             return;
         };
-        if self.typed.type_pool.kind(condition_type) != Some(TypeKind::Bool)
+        if !self.is_boolean_carrier(condition_type)
             && condition_type != TypeId::NEVER
             && !self.refuse_implicit_read(expression, condition_type, TypeId::BOOL)
         {
