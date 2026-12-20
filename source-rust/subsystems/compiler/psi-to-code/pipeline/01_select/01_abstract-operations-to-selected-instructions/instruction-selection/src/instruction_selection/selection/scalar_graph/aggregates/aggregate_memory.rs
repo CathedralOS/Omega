@@ -12,6 +12,7 @@ pub(crate) fn load(
     output: VirtualRegisterId,
     byte_offset: u32,
     byte_size: u32,
+    provenance: selected_instructions::SelectedInstructionProvenance,
 ) -> Result<(), SelectedInstructionError> {
     let mut operands = vec![pointer, output];
     let (kind, key) = if byte_size == 16 {
@@ -41,7 +42,7 @@ pub(crate) fn load(
         kind,
         key.ok_or_else(|| SelectedInstructionError::custody())?,
         &operands,
-        Default::default(),
+        provenance,
     )
 }
 

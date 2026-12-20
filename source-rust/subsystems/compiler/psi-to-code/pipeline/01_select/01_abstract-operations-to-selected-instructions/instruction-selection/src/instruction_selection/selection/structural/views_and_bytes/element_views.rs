@@ -13,7 +13,6 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
     Builder, IntegerSign, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
     SelectedInstructionProvenance, SelectedMemoryAccessRole, VirtualRegisterId, memory,
 };
-use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
 use crate::instruction_selection::structural_inputs::structural_reference_input::element_leaf_geometry;
 use terminal_psi::StructuralTypeShape;
 
@@ -177,12 +176,12 @@ fn element_view_read(
             accepted_fact,
         },
     )?;
-    let (kind, constraint) =
-        load_transfer(&builder.constraints.keys, byte_count, displacement).ok_or_else(invalid)?;
-    builder.emit(
-        kind,
-        constraint.ok_or_else(|| invalid())?,
-        &[address, output],
+    crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::load(
+        builder,
+        address,
+        output,
+        displacement,
+        byte_count,
         operation_provenance(row, vec![index, length, definition.value]),
     )?;
     crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::normalize_storage_load(builder, definition, output)

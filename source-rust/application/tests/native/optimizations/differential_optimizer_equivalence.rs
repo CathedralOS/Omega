@@ -132,7 +132,9 @@ machine wrap_shl_u64(value: u64, shift: u64) -> u64
     (wv << ws) as - |numeric_policy|::Wrapping
 }
 
-machine emit_hex_u64(value: u64) reaches |process_authority|::StandardOutput {
+"#;
+
+const HEX_OUTPUT: &str = r#"machine emit_hex_u64(value: u64) reaches |process_authority|::StandardOutput {
     let hex_chars: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102];
     emit_loop(value, 16u64, @hex_chars[..]);
 
@@ -455,7 +457,7 @@ fn generate_cfg_diamonds_early_return(seed_index: usize) -> String {
     let mod_mask = (1u64 << rng.range_u64(3, 5)) - 1;
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 machine early_return_diamond(step: u64, carry: u64) -> u64 {{
     let w_step: u64 in |numeric_policy|::Wrapping = step as + |numeric_policy|::Wrapping;
     let w_carry: u64 in |numeric_policy|::Wrapping = carry as + |numeric_policy|::Wrapping;
@@ -525,7 +527,7 @@ fn generate_nested_loops_licm_fusion(seed_index: usize) -> String {
     let init_literal = init_vals.join(", ");
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 machine inner_scan(outer_idx: u64, inv_x: u64, inv_y: u64, data: @[u64], acc_in: u64) -> u64
     requires data.length == {array_len}u64
 {{
@@ -622,7 +624,7 @@ fn generate_switch_jump_table_match_chains(seed_index: usize) -> String {
     let seed_start = rng.next_u64() & 0x0fff_ffff;
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 data Packet [copy] {{
     case Empty;
     case Small(tag: u8, payload: u32);
@@ -727,7 +729,7 @@ fn generate_cse_gvn_aegraph_high_pressure(seed_index: usize) -> String {
     let init_b = rng.next_u64() & 0xffff_ffff;
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 machine dag_pressure_kernel(in_a: u64, in_b: u64, in_c: u64) -> u64 {{
     let a: u64 in |numeric_policy|::Wrapping = in_a as + |numeric_policy|::Wrapping;
     let b: u64 in |numeric_policy|::Wrapping = in_b as + |numeric_policy|::Wrapping;
@@ -800,7 +802,7 @@ fn generate_bitpack_shift_mask_extension(seed_index: usize) -> String {
     let base_seed = rng.next_u64();
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 machine bitpack_and_extend(raw: u64, step: u64) -> u64 {{
     // Zero- and sign-extension chains across u8/i8/u16/i16/u32/i32/u64/i64.
     let byte_u: u8 = (raw & 255u64) as u8;
@@ -872,7 +874,7 @@ fn generate_mutable_slices_dse_forwarding(seed_index: usize) -> String {
         .collect();
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 machine mutate_window(window: @mutable [u64], tag: u64)
     requires window.length >= 4u64
 {{
@@ -967,7 +969,7 @@ fn generate_struct_field_aliasing_views(seed_index: usize) -> String {
     let init_d = rng.range_u64(1, 60000);
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 data InnerCounters [copy] {{
     tag: u8;
     small: u16;
@@ -1068,7 +1070,7 @@ fn generate_multi_callee_inlining_ipra(seed_index: usize) -> String {
     let cold_period = rng.range_u64(5, 9);
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 machine leaf_alpha(v: u64, salt: u64) -> u64 {{
     let w_v: u64 in |numeric_policy|::Wrapping = v as + |numeric_policy|::Wrapping;
     let w_s: u64 in |numeric_policy|::Wrapping = salt as + |numeric_policy|::Wrapping;
@@ -1149,7 +1151,7 @@ fn generate_mixed_float_int_simd(seed_index: usize) -> String {
     let bias = format!("{:.2}f64", (rng.range_i32(-8, 8) as f64) * 0.25);
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
     requires xs.length == {len}u64 && ys.length == {len}u64
 {{
@@ -1223,7 +1225,7 @@ fn generate_kitchen_sink_chaos(seed_index: usize) -> String {
         .collect();
 
     format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
 data ChaosState [copy] {{
     acc: u64;
     bias: i32;
@@ -1472,7 +1474,7 @@ fn packet_trace(selector: u64, stamp: u64) -> String {
 #[test]
 fn case_switch_preserves_saved_values_and_adjacent_elements() {
     let source = format!(
-        "{PROGRAM_PRELUDE}\n{}",
+        "{PROGRAM_PRELUDE}{HEX_OUTPUT}\n{}",
         include_str!("../../fixtures/optimizations/run/case_switch/main.omg")
     );
     let guards = packet_trace(1, 254) + &packet_trace(6, 253);

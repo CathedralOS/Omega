@@ -378,7 +378,9 @@ pub(crate) fn lower(
                         .ok()?
                     {
                         semantic_vocabulary::ClosedScalarType::Integer(integer)
-                            if integer.bits() == 128 && !integer.is_address() =>
+                            if (integer.bits() <= 64 || integer.bits() == 128)
+                                && integer.carrier()
+                                    == semantic_vocabulary::IntegerCarrier::Fixed =>
                         {
                             Some(calling_conventions::ValueShape::field_integer(integer))
                         }

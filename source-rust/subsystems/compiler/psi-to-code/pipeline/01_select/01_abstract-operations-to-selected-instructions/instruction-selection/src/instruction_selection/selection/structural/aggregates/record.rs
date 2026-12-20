@@ -916,11 +916,12 @@ pub(crate) fn store(
         u32::from(width),
         SelectedMemoryAccessRole::WritePlace,
     )?;
-    builder.emit_store(
-        displacement,
-        width,
+    crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::store(
+        builder,
         pointer,
         value,
+        displacement,
+        u32::from(width),
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 values,

@@ -1469,6 +1469,27 @@ pub enum SelectedInstructionKind {
 }
 
 impl SelectedInstructionKind {
+    /// Normalize a whole-byte payload load to its semantic integer width.
+    pub fn case_payload_extension(
+        scalar_type: semantic_vocabulary::ClosedScalarType,
+    ) -> Option<SelectedInstructionKind> {
+        let semantic_vocabulary::ClosedScalarType::Integer(integer) = scalar_type else {
+            return None;
+        };
+        if !matches!(integer.bits(), 8 | 16 | 32 | 64) {
+            return IntegerWordExtension::for_integer(integer)
+                .map(SelectedInstructionKind::ExtendIntegerWord);
+        }
+        if integer.sign() != semantic_vocabulary::IntegerSign::Signed {
+            return None;
+        }
+        match integer.bits() {
+            8 => Some(SelectedInstructionKind::SignExtendI8),
+            16 => Some(SelectedInstructionKind::SignExtendI16),
+            32 => Some(SelectedInstructionKind::SignExtendI32),
+            _ => None,
+        }
+    }
     pub const fn indexed_load_bytes(self) -> Option<u16> {
         // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for fixed-width indexed loads.
         #[allow(clippy::wildcard_enum_match_arm)]

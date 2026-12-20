@@ -1040,7 +1040,9 @@ fn parameter_definitions(
                     }
                     let closed_scalar = payload.semantic.parameter.scalar_type;
                     let (load_register, load_instruction, place, byte_offset) =
-                        if let Some(sign_extend) = case_payload_sign_extension(closed_scalar) {
+                        if let Some(extension) =
+                            SelectedInstructionKind::case_payload_extension(closed_scalar)
+                        {
                             let VirtualRegisterOrigin::AbiTransport {
                                 instruction: norm_instruction,
                                 place,
@@ -1054,14 +1056,25 @@ fn parameter_definitions(
                             let [input, output] = norm.operands.as_slice() else {
                                 return Err(RuntimeSpillError::UnsupportedUse);
                             };
+                            let expected_key = if matches!(
+                                extension,
+                                SelectedInstructionKind::ExtendIntegerWord(_)
+                            ) {
+                                environment.selected_keys().extend_integer_word
+                            } else {
+                                environment.selected_keys().copy_i64
+                            };
+                            let constraint = environment
+                                .constraint(expected_key)
+                                .ok_or(RuntimeSpillError::UnsupportedUse)?;
                             if norm_owner != block_index
                                 || norm.id != norm_instruction
-                                || norm.kind != sign_extend
-                                || norm.constraint != environment.selected_keys().copy_i64
+                                || norm.kind != extension
+                                || norm.constraint != expected_key
                                 || norm.provenance.edges != [edge]
-                                || !norm.implicit_uses.is_empty()
-                                || !norm.implicit_defs.is_empty()
-                                || !norm.clobbers.is_empty()
+                                || norm.implicit_uses != constraint.implicit_uses
+                                || norm.implicit_defs != constraint.implicit_defs
+                                || norm.clobbers != constraint.clobbers
                                 || input.operand != 0
                                 || input.access != RegisterOperandAccess::Use
                                 || output.operand != 1
@@ -1790,23 +1803,6 @@ fn unwrap_local_spill_reload(
     }
 }
 
-fn case_payload_sign_extension(
-    scalar_type: semantic_vocabulary::ClosedScalarType,
-) -> Option<SelectedInstructionKind> {
-    let semantic_vocabulary::ClosedScalarType::Integer(integer) = scalar_type else {
-        return None;
-    };
-    if integer.sign() != semantic_vocabulary::IntegerSign::Signed {
-        return None;
-    }
-    match integer.bits() {
-        8 => Some(SelectedInstructionKind::SignExtendI8),
-        16 => Some(SelectedInstructionKind::SignExtendI16),
-        32 => Some(SelectedInstructionKind::SignExtendI32),
-        _ => None,
-    }
-}
-
 fn case_payload_load_width(
     scalar_type: semantic_vocabulary::ClosedScalarType,
     kind: SelectedInstructionKind,
@@ -1817,19 +1813,18 @@ fn case_payload_load_width(
         ClosedScalarType::Callable(_) => 8,
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => 4,
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => 8,
-        ClosedScalarType::Integer(integer) => match integer.bits() {
-            8 => 1,
-            16 => 2,
-            32 => 4,
-            64 => 8,
-            _ => return None,
-        },
+        ClosedScalarType::Integer(integer) => u32::from(integer.bits().div_ceil(8)),
     };
     match (expected_bytes, kind) {
         (1, SelectedInstructionKind::Load8 { byte_offset }) => Some((1, byte_offset)),
         (2, SelectedInstructionKind::Load16 { byte_offset }) => Some((2, byte_offset)),
         (4, SelectedInstructionKind::Load32 { byte_offset }) => Some((4, byte_offset)),
         (8, SelectedInstructionKind::Load64 { byte_offset }) => Some((8, byte_offset)),
+        (bytes, SelectedInstructionKind::LoadPacked { byte_offset, width })
+            if u32::from(width.byte_size()) == bytes =>
+        {
+            Some((bytes, byte_offset))
+        }
         _ => None,
     }
 }
@@ -1843,6 +1838,44 @@ mod tests {
         SelectedInstruction, SelectedOperand, SelectedSuccessor, SelectedValueBinding,
     };
     use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId};
+
+    #[test]
+    fn case_payload_storage_and_extension_preserve_the_declared_width() {
+        use selected_instructions::PackedByteWidth;
+        use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
+
+        for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
+            for bits in 1..64 {
+                let integer = ClosedIntegerType::new(sign, bits).unwrap();
+                let scalar = ClosedScalarType::Integer(integer);
+                if !matches!(bits, 8 | 16 | 32) {
+                    let Some(SelectedInstructionKind::ExtendIntegerWord(extension)) =
+                        SelectedInstructionKind::case_payload_extension(scalar)
+                    else {
+                        panic!("missing normalization for {integer:?}");
+                    };
+                    assert_eq!(u16::from(extension.bits()), bits);
+                    assert_eq!(extension.is_signed(), sign == IntegerSign::Signed);
+                }
+                for width in [
+                    PackedByteWidth::Three,
+                    PackedByteWidth::Five,
+                    PackedByteWidth::Six,
+                    PackedByteWidth::Seven,
+                ] {
+                    let load = SelectedInstructionKind::LoadPacked {
+                        byte_offset: 16,
+                        width,
+                    };
+                    let bytes = u32::from(bits.div_ceil(8));
+                    assert_eq!(
+                        case_payload_load_width(scalar, load),
+                        (bytes == u32::from(width.byte_size())).then_some((bytes, 16))
+                    );
+                }
+            }
+        }
+    }
     use std::sync::Arc;
     use target_vocabulary::ValueBinding;
 

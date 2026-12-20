@@ -1,7 +1,7 @@
 //! Set OMEGA_DIFF_SEED and OMEGA_DIFF_COUNT for a consecutive sweep.
 //! A seed alone replays one program, including its single contract mutation.
 use super::{
-    OptimizationProfile, PROGRAM_PRELUDE, SeededGenerator, composable_full_opt_rules,
+    HEX_OUTPUT, OptimizationProfile, SeededGenerator, composable_full_opt_rules,
     output_declaration, render_build_file,
 };
 use crate::project;
@@ -36,7 +36,9 @@ fn generate(seed: u64) -> Program {
     let invalid_call = format!("increment({maximum}{word})");
     let index = random.range_u64(0, 2);
     let mut source = format!(
-        r#"{PROGRAM_PRELUDE}
+        r#"use {{omega}}/language/core/authority/process_authority.omg;
+use {{omega}}/language/core/numeric/numeric_policy.omg;
+{HEX_OUTPUT}
 data Boxed<Item> {{ payload: Item; }}
 trait Read<Item> {{ machine read(item: @Item) -> {word} reaches none; }}
 Payload satisfies Read<Boxed<{word}>> {{
@@ -191,13 +193,17 @@ fn verify_status(seed: u64, stage: &str, output: &Output, expected: i32) {
 }
 
 fn verify(seed: u64, build: &str, declaration: &str) {
+    eprintln!("OMEGA_DIFF_SEED={seed}");
     let program = generate(seed);
     let source = format!("{declaration}\n{}", program.source);
+    let reference = render_build_file("seeded", TargetProfile::host(), &[]);
     let scratch = project::stage(
         "omega-seeded",
-        &[("main.omg", &source), ("build.omg", build)],
+        &[("main.omg", &source), ("build.omg", &reference)],
     );
     let root = scratch.path();
+    let accepted = project::omega(root, &["--check", "build.omg"]);
+    verify_status(seed, "positive check", &accepted, 0);
     let psi = project::omega(root, &["run", "build.omg"]);
     verify_status(seed, "Psi", &psi, 0);
     assert_eq!(
@@ -206,25 +212,19 @@ fn verify(seed: u64, build: &str, declaration: &str) {
         "seed {seed} Psi\n{source}"
     );
     assert!(psi.stderr.is_empty(), "seed {seed}: {psi:?}");
-    for options in [&["--no-opt"][..], &[]] {
+    project::write(root, &[("build.omg", build)]);
+    for (mode, options) in [("no-opt", &["--no-opt"][..]), ("full-opt", &[])] {
         let built = project::build_and_run_command(
             Command::new(env!("CARGO_BIN_EXE_omega"))
                 .arg("build")
                 .args(options)
-                .args([
-                    "--every-validator",
-                    "--build-input",
-                    "build.omg",
-                    "--build-input",
-                    "main.omg",
-                    "build.omg",
-                ])
+                .args(["--every-validator", "build.omg"])
                 .current_dir(root)
                 .stdin(Stdio::null()),
         );
-        verify_status(seed, "native build", &built.compiler, 0);
+        verify_status(seed, &format!("{mode} build"), &built.compiler, 0);
         let native = built.execution.unwrap();
-        verify_status(seed, "native execution", &native, 0);
+        verify_status(seed, &format!("{mode} execution"), &native, 0);
         assert_eq!(
             native.stdout, psi.stdout,
             "seed {seed} {options:?}\n{source}"
@@ -234,12 +234,12 @@ fn verify(seed: u64, build: &str, declaration: &str) {
 
     assert_eq!(source.matches(&program.valid_call).count(), 1);
     let twin = source.replace(&program.valid_call, &program.invalid_call);
-    project::write(root, &[("main.omg", &twin)]);
-    let rejected = project::omega(root, &["run", "build.omg"]);
+    project::write(root, &[("main.omg", &twin), ("build.omg", &reference)]);
+    let rejected = project::omega(root, &["--check", "build.omg"]);
     verify_status(seed, "negative twin", &rejected, 1);
     let diagnostics = String::from_utf8_lossy(&rejected.stderr);
     assert!(
-        diagnostics.contains("input precondition") && diagnostics.contains("increment"),
+        diagnostics.contains("cannot prove requires contract for call increment"),
         "seed {seed}: {diagnostics}"
     );
 }
@@ -250,17 +250,23 @@ fn seeded_compositions() {
     let rules = composable_full_opt_rules(host, OptimizationProfile::FullPipeline);
     let build = render_build_file("seeded", host, &rules);
     let declaration = output_declaration(host);
-    let start = std::env::var("OMEGA_DIFF_SEED")
-        .ok()
-        .map(|value| value.parse::<u64>().unwrap());
-    let count = std::env::var("OMEGA_DIFF_COUNT")
-        .map_or(if start.is_some() { 1 } else { 6 }, |value| {
-            value.parse::<u64>().unwrap()
-        });
+    let first = std::env::var("OMEGA_DIFF_SEED").ok();
+    let count = std::env::var("OMEGA_DIFF_COUNT").ok();
+    if first.is_none() && count.is_none() {
+        // One trace per width, including three-byte sum payloads and slice elements.
+        for seed in [0, 1, 2, 4, 9] {
+            verify(seed, &build, &declaration);
+        }
+        return;
+    }
+    let first = first.map_or(0, |value| {
+        value.parse::<u64>().expect("invalid OMEGA_DIFF_SEED")
+    });
+    let count = count.map_or(1, |value| {
+        value.parse::<u64>().expect("invalid OMEGA_DIFF_COUNT")
+    });
     assert!(count > 0);
     for offset in 0..count {
-        let seed = start.unwrap_or(0).wrapping_add(offset);
-        eprintln!("OMEGA_DIFF_SEED={seed}");
-        verify(seed, &build, &declaration);
+        verify(first.wrapping_add(offset), &build, &declaration);
     }
 }
