@@ -4707,3 +4707,22 @@ public machine test_boundary_parent_symbols_are_direct_and_distinct()
     require_ok(workspace.resolved.boundary_parent_count == 1 && device > 0 && device <= workspace.resolved.has_applied_boundary_parent.length
         && !workspace.resolved.has_applied_boundary_parent[device - 1]);
 }
+
+public trait ProjectedArrayTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_nested_array_update()
+    satisfies ProjectedArrayTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine update(state: @mutable State) { state.row.values[1] = 5; let value: i32 = state.row.values[1]; state.row.values[0] = value; } machine main() { mutable state: State; update(@mutable state); }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let outside: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine update(state: @mutable State) { state.row.values[2] = 5; } machine main() { mutable state: State; update(@mutable state); }";
+    require_ok(|envelope|::parse_through_check_text(outside, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}

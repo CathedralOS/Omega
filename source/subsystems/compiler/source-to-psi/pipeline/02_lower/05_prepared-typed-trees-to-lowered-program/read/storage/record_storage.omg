@@ -461,11 +461,7 @@ public machine close_records(
             index >= program.field_count || index >= program.fields.length || program.fields[index].erased -> false,
             _ -> {
                 let field: u32 = program.fields[index].type_id;
-                let ready: bool = match |types|::array_length(pool, field) {
-                    // An empty array contains no element to establish.
-                    |types|::FixedArrayLength::Literal { value } -> value == 0 || available(pool, program, |types|::type_data_a(pool, field)),
-                    _ -> available(pool, program, field)
-                };
+                let ready: bool = available(pool, program, field, 8);
                 transition ready {
                     false -> false,
                     true -> established(pool, program, index + 1, left - 1)
@@ -477,11 +473,27 @@ public machine close_records(
     machine available(
         pool: @|types|::TypePool,
         program: @|ir|::LoweredProgram,
-        value: u32
-    ) -> bool {
+        value: u32,
+        depth: u32
+    ) -> bool
+        terminates by depth {
         let kind: u8 = |types|::type_kind(pool, value);
-        value == |types|::TYPE_BOOL || kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_POLICY_INTEGER || (kind == |types|::TY_KIND_DATA
-            && |ir|::can_zero_record(program, |types|::type_data_a(pool, value)))
+        transition {
+            kind == |types|::TY_KIND_ARRAY && depth > 0 -> {
+                transition |types|::array_length(pool, value) {
+                    |types|::FixedArrayLength::Literal { value as length } -> {
+                        transition length == 0 {
+                            true -> true,
+                            false -> available(pool, program, |types|::type_data_a(pool, value), depth - 1)
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            kind == |types|::TY_KIND_DATA -> |ir|::can_zero_record(program, |types|::type_data_a(pool, value)),
+            _ ->
+                value == |types|::TYPE_BOOL || value == |types|::TYPE_F32 || value == |types|::TYPE_F64 || kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_POLICY_INTEGER
+        }
     }
 }
 
@@ -607,28 +619,53 @@ machine direct_field(
         false -> false,
         true -> {
             let ty: u32 = typed.type_ref_types[ref - 1];
-            let node: |references|::TypeReferenceNode = tables.type_references.nodes[ref - 1];
-            transition node {
-                |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, context),
-                |references|::TypeReferenceNode::Constrained { .. } -> policy_field(policy_source, tables, resolved, typed, ref, ty, context),
-                |references|::TypeReferenceNode::FixedArray { element_type, length } ->
-                    element_type.generation == field.type_reference.generation && same_extent(
-                        length,
-                        match context {
-                            FieldUse::Default -> |types|::array_length(@typed.pool, ty),
-                            FieldUse::Record -> |types|::scalar_array_extent(@typed.pool, ty),
-                            FieldUse::Payload -> |types|::FixedArrayLength::Missing
+            supported(policy_source, tables, resolved, typed, ref, ty, context, 8)
+        }
+    }
+
+    // Check every written dimension against its resolved extent. A nested
+    // array cannot hide a refinement or an unresolved element reference.
+    machine supported(
+        policy_source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        ref: u64,
+        ty: u32,
+        context: FieldUse,
+        depth: u32
+    ) -> bool
+        terminates by depth {
+        transition {
+            ref == 0 || ref > tables.type_references.count || ref > tables.type_references.nodes.length || ref > typed.type_ref_types.length || ty == 0 || typed.type_ref_types[ref - 1] != ty ->
+                false,
+            _ -> {
+                let node: |references|::TypeReferenceNode = tables.type_references.nodes[ref - 1];
+                transition node {
+                    |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, context),
+                    |references|::TypeReferenceNode::Constrained { .. } -> policy_field(policy_source, tables, resolved, typed, ref, ty, context),
+                    |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
+                        transition depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation
+                                && same_extent(length, |types|::array_length(@typed.pool, ty)) && (context in FieldUse::Default || |types|::type_kind(
+                                @typed.pool,
+                                |types|::type_data_a(@typed.pool, ty)
+                            ) == |types|::TY_KIND_ARRAY || |types|::scalar_array_extent(@typed.pool, ty) in |types|::FixedArrayLength::Literal) {
+                            false -> false,
+                            true ->
+                                supported(
+                                    policy_source,
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    element_type.arena_index as u64,
+                                    |types|::type_data_a(@typed.pool, ty),
+                                    context,
+                                    depth - 1
+                                )
                         }
-                    ) && (named(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context) || policy_field(
-                        policy_source,
-                        tables,
-                        resolved,
-                        typed,
-                        element_type.arena_index as u64,
-                        |types|::type_data_a(@typed.pool, ty),
-                        context
-                    )),
-                _ -> false
+                    },
+                    _ -> false
+                }
             }
         }
     }
@@ -714,7 +751,7 @@ machine direct_field(
                         transition {
                             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_count -> false,
                             resolved.symbol_kind[slot] == |symbols|::KIND_BUILTIN_TYPE ->
-                                ty == |types|::TYPE_BOOL || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT,
+                                ty == |types|::TYPE_BOOL || ty == |types|::TYPE_F32 || ty == |types|::TYPE_F64 || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT,
                             _ ->
                                 // Explicit records and case payloads share the
                                 // same root declaration and type identity checks.
