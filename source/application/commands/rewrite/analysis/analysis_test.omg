@@ -1,4 +1,8 @@
 use analysis.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 use {omega_source_text}/source_text.omg as text;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {omega_source}/source.omg;
@@ -6,6 +10,7 @@ use {source_rewrite}/plan.omg as edits;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
 public data TestWorkspace {
+    roots: |parser|::ParsedRootItems;
     resolved: |symbols|::ResolvedSyntaxSideTable;
     program: |lowered|::LoweredProgram;
     scratch: |analysis|::Workspace;
@@ -42,9 +47,22 @@ machine require_true(
     }
 }
 
+machine set_helper_declaration(
+    workspace: @mutable TestWorkspace,
+    declaration: |machines|::Machine
+) {
+    mutable helper: |machines|::Machine = declaration;
+    helper.span.span.end = 32; // End of the declaration in plan_helper.
+    workspace.roots.items[0] = |parser|::Root::Machine { declaration: helper };
+}
+
 machine prepare_helper(
     workspace: @mutable TestWorkspace
 ) {
+    workspace.roots.count = 1;
+    set_helper_declaration(workspace, |machines|::Machine { .. });
+    workspace.resolved.machine_name_spans[0].span.start = 8;
+    workspace.resolved.machine_name_spans[0].span.end = 14;
     workspace.resolved.symbol_count = 1;
     workspace.resolved.symbol_kind[0] = |symbols|::KIND_MACHINE;
     let helper_name: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "helper");
@@ -62,6 +80,7 @@ machine plan_helper(
     |analysis|::plan(
         "machine helper() terminates? { }",
         |source|::REWRITE_MASK_TERMINATES,
+        @workspace.roots,
         @workspace.resolved,
         @workspace.program,
         @mutable workspace.scratch,
@@ -91,6 +110,57 @@ public machine test_checked_body(
             crash Trap;
         }
     }
+}
+
+public machine test_protected_declarations(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_helper(workspace);
+    let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1, generation: 1 };
+    require_protected(workspace, |machines|::Machine { satisfies_clause: first,.. });
+    require_protected(workspace, |machines|::Machine { is_public: true,.. });
+    require_protected(workspace, |machines|::Machine { boundary: true,.. });
+    require_protected(workspace, |machines|::Machine { bodyless: true,.. });
+    workspace.roots.tables.statements.handle_count = 1;
+    workspace.roots.tables.statements.handles[0] = first;
+    workspace.roots.tables.statements.count = 1;
+    workspace.roots.tables.statements.statements[0] = |flow|::StatementNode::AuthoredAssembly { handle: first };
+    let body: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: 1 };
+    require_protected(workspace, |machines|::Machine { statements: body,.. });
+
+    machine require_protected(
+        workspace: @mutable TestWorkspace,
+        declaration: |machines|::Machine
+    )
+        crashes? Trap
+    {
+        set_helper_declaration(workspace, declaration);
+        require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+        require_true(workspace.planned.edit_count == 0);
+    }
+}
+
+public machine test_name_must_belong_to_the_writable_declaration(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_helper(workspace);
+    workspace.resolved.machine_name_spans[0].source_id = 1;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+    workspace.resolved.machine_name_spans[0].source_id = 0;
+    workspace.resolved.machine_name_spans[0].span.start = 9;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+    workspace.resolved.machine_name_spans[0].span.start = 8;
+    mutable other: |machines|::Machine;
+    other.span.span.start = 16;
+    other.span.span.end = 32;
+    workspace.roots.items[0] = |parser|::Root::Machine { declaration: other };
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 }
 
 public machine test_ambiguous_name_across_machine_pages(
@@ -142,6 +212,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     let outcome: |analysis|::Outcome = |analysis|::plan(
         @header[..length],
         |source|::REWRITE_MASK_EFFECT_CLAUSES,
+        @workspace.roots,
         @workspace.resolved,
         @workspace.program,
         @mutable workspace.scratch,

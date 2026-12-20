@@ -48,8 +48,10 @@ or a usage error. The [dispatcher](application.omg) passes the request through
 
 Follow `execute_rewrite_in_workspace` to see target and input selection.
 `analyze_and_apply_checked_rewrite` passes the checked program and source
-to [analysis](commands/rewrite/analysis/analysis.omg). It scans once,
-computes machine effects and plans deletions against those same tokens.
+to [analysis](commands/rewrite/analysis/analysis.omg). For a clause edit, the
+name span must match a private root machine with an ordinary body and no
+conformance contract. The planner scans once, computes machine effects
+and plans deletions against those same tokens.
 The command rechecks only a complete plan. With `--check`, it reports the
 edits and leaves files alone.
 For a write, [commit_file_edit](commands/rewrite/commit.omg) checks for a

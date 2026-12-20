@@ -669,7 +669,7 @@ pub fn analyze_source_rewrites_from_side_tables(
                 });
             }
 
-            if !machine.is_public {
+            if can_rewrite_machine_clauses(&syntax, machine) {
                 let checked_slot = find_unique_machine_slot(machine_name);
                 let is_call_free_leaf = syntax_machine_is_call_free_leaf(&syntax, machine);
 
@@ -841,6 +841,37 @@ pub fn analyze_source_rewrites_from_side_tables(
         findings,
         snapshots,
     })
+}
+
+// A call marker belongs to its expression. Only the machine-clause rules
+// require a private Omega body with no conformance contract.
+fn can_rewrite_machine_clauses(
+    syntax: &syntax_trees::SyntaxTrees,
+    machine: &syntax_trees::item::Machine,
+) -> bool {
+    use syntax_trees::statement::StatementNode;
+
+    if machine.is_public
+        || machine.boundary
+        || machine.bodyless
+        || !machine.satisfies.is_empty()
+        || !machine.default_body_trait.as_str(syntax).is_empty()
+    {
+        return false;
+    }
+    let Some(&entry) = syntax.items.state_handles(machine.states).first() else {
+        return false;
+    };
+    // The assembly parser stores the entire graph as one entry statement.
+    let statements = syntax
+        .items
+        .statements(syntax.items.state(entry).statements);
+    !matches!(
+        statements
+            .first()
+            .map(|&handle| syntax.statements.statement(handle)),
+        Some(StatementNode::AuthoredAssembly(_) | StatementNode::Assembly(_))
+    )
 }
 
 /// Fail-closed check over frozen `SyntaxTrees`: returns `true` only when every
@@ -1201,6 +1232,32 @@ mod tests {
         assert_eq!(causes[0], vec![CrashCause::Trap, CrashCause::Abort]);
     }
 
+    fn analyze_fixture(source: &str, query: SourceRewriteQuery) -> SourceRewriteAnalysis {
+        let root = Path::new("rewrite_side_table");
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source_id = sources
+            .add_checked_instance(
+                root.join("main.omg"),
+                source,
+                root.to_owned(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed =
+            crate::ParsedStageSources::parse(Arc::new(sources), vec![source_id], Vec::new())
+                .expect("parse rewrite fixture");
+        analyze_source_rewrites_from_side_tables(
+            &parsed,
+            query,
+            root,
+            &mut CompileTimings::default(),
+        )
+        .expect("analyze rewrites via side tables")
+    }
+
     #[test]
     fn side_table_rewrite_analysis_detects_redundant_effect_clause_without_typed_trees() {
         let source_text = "\
@@ -1212,32 +1269,13 @@ machine main() -> u64 blocks? {
     blocks? pure_helper(41)
 }
 ";
-        let mut sources = crate::source_inputs::SourceMap::default();
-        let source_id = sources
-            .add_checked_instance(
-                PathBuf::from("rewrite_side_table/main.omg"),
-                source_text,
-                PathBuf::from("rewrite_side_table"),
-                None,
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let parsed =
-            crate::ParsedStageSources::parse(Arc::new(sources), vec![source_id], Vec::new())
-                .expect("parse rewrite side-table fixture");
-
-        let analysis = analyze_source_rewrites_from_side_tables(
-            &parsed,
+        let analysis = analyze_fixture(
+            source_text,
             SourceRewriteQuery {
                 redundant_effect_clauses: true,
                 ..Default::default()
             },
-            Path::new("rewrite_side_table"),
-            &mut CompileTimings::default(),
-        )
-        .expect("analyze rewrites via side tables");
+        );
 
         assert!(
             analysis.findings.iter().any(|finding| {
@@ -1249,6 +1287,34 @@ machine main() -> u64 blocks? {
             "must detect redundant blocks? on pure_helper: {:?}",
             analysis.findings
         );
+    }
+
+    #[test]
+    fn machine_clauses_preserve_conformance_and_public_contracts() {
+        let source = "\
+trait Checks {
+    machine check() blocks?;
+}
+machine implementation() satisfies Checks::check blocks? { }
+public machine exported() blocks? { }
+machine helper() blocks? { }
+machine main() { }
+";
+        let analysis = analyze_fixture(
+            source,
+            SourceRewriteQuery {
+                redundant_effect_clauses: true,
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(analysis.findings.len(), 1, "{:?}", analysis.findings);
+        let SourceRewriteFindingKind::MachineBlocksOptOut { keyword_span } =
+            analysis.findings[0].kind
+        else {
+            panic!("only the private helper has a removable clause");
+        };
+        assert_eq!(keyword_span.start, source.rfind("blocks?").unwrap());
     }
 
     #[test]
@@ -1275,32 +1341,13 @@ machine main() -> u64 terminates? {
     first
 }
 ";
-        let mut sources = crate::source_inputs::SourceMap::default();
-        let source_id = sources
-            .add_checked_instance(
-                PathBuf::from("rewrite_term/main.omg"),
-                source_text,
-                PathBuf::from("rewrite_term"),
-                None,
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let parsed =
-            crate::ParsedStageSources::parse(Arc::new(sources), vec![source_id], Vec::new())
-                .expect("parse terminates rewrite fixture");
-
-        let analysis = analyze_source_rewrites_from_side_tables(
-            &parsed,
+        let analysis = analyze_fixture(
+            source_text,
             SourceRewriteQuery {
                 redundant_terminates: true,
                 ..Default::default()
             },
-            Path::new("rewrite_term"),
-            &mut CompileTimings::default(),
-        )
-        .expect("analyze redundant terminates via side tables");
+        );
 
         assert!(
             analysis.findings.iter().any(|finding| {
