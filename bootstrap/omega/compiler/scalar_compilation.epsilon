@@ -552,7 +552,7 @@ data OmegaScalarCompiler {
     dynamic_frames: i32;
     emit_current_state: i32;
     word_helper_labels: [i32; 7];
-    wide128_helper_labels: [i32; 9];
+    wide128_helper_labels: [i32; 10];
     literal_w2: i32;
     literal_w3: i32;
     const_eval_w2: i32;
@@ -4218,7 +4218,9 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine wide128_comparison_kind(left: i32, right: i32) {
-        transition left == right {
+        transition (left == right) ||
+            ((left == 129) && (omega_unsigned_width(right) > 0) && (omega_unsigned_width(right) <= 64)) ||
+            ((right == 129) && (omega_unsigned_width(left) > 0) && (omega_unsigned_width(left) <= 64)) {
             true -> retain(OmegaCheckedValueKind::Wide128Comparison, self.parser.expressions[expression].payload0)
             _ -> unsupported(self.diagnostic_offset)
         }
@@ -6188,6 +6190,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.wide128_helper_labels[6] = -1;
     self.wide128_helper_labels[7] = -1;
     self.wide128_helper_labels[8] = -1;
+    self.wide128_helper_labels[9] = -1;
     self.wide128_count = 0;
     self.state_invocation_count = 0;
     self.reach_member_count = 0;

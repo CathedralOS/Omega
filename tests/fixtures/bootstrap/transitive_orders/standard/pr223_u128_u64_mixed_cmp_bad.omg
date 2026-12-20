@@ -1,0 +1,4 @@
+machine bad_cmp(a: u128, b: u64) -> bool {
+    a > b
+}
+public machine main() -> u8 { 42u8 }

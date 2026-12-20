@@ -1069,6 +1069,7 @@ machine OmegaScalarCompiler::parameter_order(
             OmegaEntryBoundKind::EqualOrder -> identity(index, need, row, 0, 1)
             OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
                 conditional(index, need, row, flag_slot, flag_want, bound_strict)
+            OmegaEntryBoundKind::OffsetOrder{shift} -> offset_order_row(index, need, row, shift)
             OmegaEntryBoundKind::Equation{term} -> eq_successor(index, need, row, term)
             _ -> bound(index + 1, need)
         }
@@ -1109,8 +1110,16 @@ machine OmegaScalarCompiler::parameter_order(
             _ -> bound(index + 1, need)
         }
     }
+    machine offset_order_row(index: i32, need: i32, row: OmegaEntryBound, shift: i32) {
+        transition (left_offset == 0) && (row.root == left) && (row.offset == 0) &&
+            (row.field < 0) && (row.right >= 0) && (row.right_field < 0) &&
+            (row.right != left) && ((shift == 0) || (shift == 1)) {
+            true -> eq_successor_check(index, need, row.right, row.right_offset, shift)
+            _ -> bound(index + 1, need)
+        }
+    }
     machine eq_add_only_inclusive(index: i32, need: i32, a: i32, b: i32) {
-        transition need == 0 {
+        transition (need == 0) || (need == 1) {
             true -> eq_successor_pair(index, need, self.equation_terms[a], self.equation_terms[b], 1)
             _ -> bound(index + 1, need)
         }
@@ -1157,7 +1166,7 @@ machine OmegaScalarCompiler::parameter_order(
     }
     machine eq_successor_const(index: i32, need: i32, base: i32, second: OmegaEquationTerm, first: OmegaEquationTerm, retry: i32) {
         transition second {
-            OmegaEquationTerm::Constant{step} -> eq_successor_check(index, need, base, step)
+            OmegaEquationTerm::Constant{step} -> eq_successor_check(index, need, base, 0, step)
             _ -> eq_successor_retry(index, need, second, first, retry)
         }
     }
@@ -1167,12 +1176,66 @@ machine OmegaScalarCompiler::parameter_order(
             _ -> bound(index + 1, need)
         }
     }
-    machine eq_successor_check(index: i32, need: i32, base: i32, step: i32) {
+    machine eq_successor_check(index: i32, need: i32, base: i32, base_off: i32, step: i32) {
         transition ((step == 0) || (step == 1)) && (base != left) &&
-            (self.preserve_entry_place(state_index, before, base, 0) == 1) &&
-            (self.entry_order_path(state_index, base, 0, right, offset, -1, step) == 1) {
+            (self.preserve_entry_place(state_index, before, base, base_off) == 1) {
+            true -> eq_successor_mode(index, need, base, base_off, step)
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_successor_mode(index: i32, need: i32, base: i32, base_off: i32, step: i32) {
+        transition need == 0 {
+            true -> eq_successor_inclusive(index, need, base, base_off, step)
+            _ -> eq_successor_strict(index, need, base, base_off, step)
+        }
+    }
+    machine eq_successor_inclusive(index: i32, need: i32, base: i32, base_off: i32, step: i32) {
+        transition (self.entry_order_path(state_index, base, base_off, right, offset, -1, step) == 1) ||
+            ((step == 1) && (self.entry_guarded_strict_order(state_index, before, base, base_off, right, offset, guard, truth) == 1)) {
             true -> 1
             _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_successor_strict(index: i32, need: i32, base: i32, base_off: i32, step: i32) {
+        transition step == 0 {
+            true -> eq_successor_strict_zero(index, need, base, base_off)
+            _ -> eq_successor_mid_scan(index, need, base, base_off, 0)
+        }
+    }
+    machine eq_successor_strict_zero(index: i32, need: i32, base: i32, base_off: i32) {
+        transition (self.entry_order_path(state_index, base, base_off, right, offset, -1, 1) == 1) ||
+            (self.entry_guarded_strict_order(state_index, before, base, base_off, right, offset, guard, truth) == 1) {
+            true -> 1
+            _ -> bound(index + 1, need)
+        }
+    }
+    // For left <= base + 1, a preserved cell mid with base < mid and mid < right
+    // proves base + 1 <= mid < right, so left < right.
+    machine eq_successor_mid_scan(index: i32, need: i32, base: i32, base_off: i32, mid_idx: i32) {
+        transition mid_idx < self.bound_count[state_index] {
+            true -> eq_successor_mid_kind(index, need, base, base_off, mid_idx,
+                self.entry_bounds[self.bound_first[state_index] + mid_idx])
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine eq_successor_mid_kind(index: i32, need: i32, base: i32, base_off: i32, mid_idx: i32, mrow: OmegaEntryBound) {
+        transition mrow.kind {
+            OmegaEntryBoundKind::StrictOrder -> eq_successor_mid_check(index, need, base, base_off, mid_idx, mrow)
+            OmegaEntryBoundKind::InclusiveOrder -> eq_successor_mid_check(index, need, base, base_off, mid_idx, mrow)
+            OmegaEntryBoundKind::EqualOrder -> eq_successor_mid_check(index, need, base, base_off, mid_idx, mrow)
+            _ -> eq_successor_mid_scan(index, need, base, base_off, mid_idx + 1)
+        }
+    }
+    machine eq_successor_mid_check(index: i32, need: i32, base: i32, base_off: i32, mid_idx: i32, mrow: OmegaEntryBound) {
+        transition (mrow.field < 0) && (mrow.right_field < 0) &&
+            (self.preserve_entry_place(state_index, before, mrow.root, mrow.offset) == 1) &&
+            (((self.entry_order_path(state_index, mrow.root, mrow.offset, right, offset, -1, 1) == 1) &&
+              ((self.entry_order_path(state_index, base, base_off, mrow.root, mrow.offset, -1, 1) == 1) ||
+               (self.entry_guarded_strict_order(state_index, before, base, base_off, mrow.root, mrow.offset, guard, truth) == 1))) ||
+             ((self.entry_order_path(state_index, base, base_off, mrow.root, mrow.offset, -1, 1) == 1) &&
+              (self.entry_guarded_strict_order(state_index, before, mrow.root, mrow.offset, right, offset, guard, truth) == 1))) {
+            true -> 1
+            _ -> eq_successor_mid_scan(index, need, base, base_off, mid_idx + 1)
         }
     }
     machine identity(index: i32, need: i32, row: OmegaEntryBound, evidence: i32, reversible: i32) {

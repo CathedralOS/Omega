@@ -1,0 +1,11 @@
+machine write_next(steps: @[u32], seen: @mutable [u32], seen_count: u64, i: u64) -> u32
+    requires steps.length < seen.length && i <= steps.length && seen_count == i + 2u64 {
+    transition i < steps.length {
+        true -> {
+            seen[seen_count] = 42u32;
+            seen[seen_count]
+        },
+        _ -> 1u32
+    }
+}
+public machine main() -> u8 { 42u8 }
