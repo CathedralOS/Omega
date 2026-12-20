@@ -54,6 +54,16 @@ class ClosureProbeTests(unittest.TestCase):
         self.assertEqual(len(paths), len(set(paths)))
         self.assertFalse(any(path.endswith(("/build.omg", "_test.omg")) for path in paths))
 
+    def test_source_to_psi_packet_supplies_the_implicit_core_import(self):
+        case = next(case for case in probe.LADDER if case[0] == "compiler_source_to_psi")
+        wire, _, locations = probe.packet(*case)
+        arena = wire[-struct.unpack_from("<I", wire, 32)[0]:]
+        start, end, _ = locations[0]
+        self.assertIn(b"|subject|::STAGE02_ROOT_SYMBOL == 1u32", arena[start:end])
+        paths = [path for _, _, path in locations]
+        self.assertEqual(paths.count("source/library/core/collections/byte_observation.omg"), 1)
+        self.assertFalse(any(path.endswith(("/build.omg", "_test.omg")) for path in paths))
+
     def test_only_a_nonempty_tape_reaches_alpha(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(probe, "execute") as execute, \
                 patch.object(probe, "run_alpha_tape") as alpha:

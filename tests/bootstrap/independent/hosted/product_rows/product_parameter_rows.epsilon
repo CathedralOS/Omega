@@ -42,6 +42,8 @@ machine Main::main(@mutable self) {
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 0;
     self.incomplete();
+    self.deferred(65534);
+    self.deferred(65535);
     self.observation();
     self.switch_files();
     self.console.exit_process(42);
@@ -125,4 +127,50 @@ machine Main::visit(@mutable self, source: @[u8], unit: i32, row: i32, state: i3
     assert self.compiler.parameter_syntax_row(16387) == row;
     assert self.compiler.construction.parameter_states[16387] == state;
     assert self.compiler.parameter_type(source, 16387) == width;
+}
+
+// A dependency gains a nested parameter only when its body is loaded.
+// At capacity the last slot must stay distinct from the first local.
+// One more root must refuse expansion before publishing new state IDs.
+machine Main::deferred(@mutable self, prefix_count: i32) {
+    let entry: @[u8] = "machine main() -> u8 { 42u8 }";
+    let source: @[u8] = "machine main() -> u8 { 42u8 }machine outer(x: u8) -> u8 { inner(x) machine inner(y: u8) -> u8 { y } }";
+    self.compiler.parser.sources.single(entry.len);
+    self.compiler.parser.sources.package_count = 2;
+    self.compiler.parser.sources.packages[1].role = 0;
+    self.compiler.parser.sources.unit_count = 2;
+    self.compiler.parser.sources.units[1].package = 1;
+    self.compiler.parser.sources.units[1].start = entry.len;
+    self.compiler.parser.sources.units[1].end = source.len;
+    self.compiler.parser.sources.units[1].path.start = 0;
+    self.compiler.parser.sources.units[1].path.end = 0;
+    self.compiler.reset_construction_directory();
+    self.prefix(prefix_count);
+    self.compiler.index_construction_units(source, "main");
+    assert self.compiler.construction.active == 1;
+    assert self.compiler.construction.total.state_count == 2;
+    assert self.compiler.construction.units[1].nested_parameter_len == 0;
+    self.compiler.load_construction_unit(source, 1, 1);
+    transition prefix_count == 65534 { true -> fits(source) _ -> overflow() }
+    machine fits(source: @[u8]) {
+        self.complete();
+        assert self.compiler.construction.units[1].nested_parameter_len == 1;
+        assert self.compiler.state_first_parameter(3) == 65535;
+        assert self.compiler.construction.parameter_states[65535] == 3;
+        let kind: i32 = self.compiler.parameter_type(source, 65535);
+        self.compiler.parameter_types[65535] = kind;
+        self.compiler.cell_types[65536] = 32;
+        assert self.compiler.view_cell_type(65535) == 8;
+        assert self.compiler.view_cell_type(65536) == 32;
+    }
+    machine overflow() {
+        transition self.compiler.parser.status {
+            OmegaParserStatus::InternalFailure -> refused()
+            _ -> self.console.exit_process(12)
+        }
+    }
+    machine refused() {
+        assert self.compiler.construction.total.state_count == 2;
+        assert self.compiler.construction.units[1].nested_parameter_len == 0;
+    }
 }

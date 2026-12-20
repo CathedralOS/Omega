@@ -73,6 +73,7 @@ LADDER = (
         out[20] == 19u8 && out[21] == 1u8 && out[22] == 2u8 &&
         out[29] == 0u8 && out[30] == 0u8""",
      "encoding.omg"),
+    ("compiler_source_to_psi", "source_to_psi_envelope.omg", "match |subject|::STAGE02_ROOT_SYMBOL == 1u32"),
     ("alpha_entry", "alpha_entry.omg", "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
 )
 ROOTS = {name: (Path(root), role) for name, root, role in construct.CLI_PACKAGES}
@@ -97,7 +98,7 @@ def packet(subject, filename, check, second_unit=None):
     pending = [subject]
     # Bundled core is implicit in the hosted graph. These closures import it
     # through {omega}/language/core/ without a named dependency edge.
-    if subject in ("bound_framed_machine", "backend_isa_alpha", "alpha_entry"):
+    if subject in ("bound_framed_machine", "backend_isa_alpha", "compiler_source_to_psi", "alpha_entry"):
         pending.append("omega_language_core")
     indices = {name: index for index, name in enumerate(pending, 1)}
     for owner, name in enumerate(pending, 1):
