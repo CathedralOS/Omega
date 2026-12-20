@@ -948,8 +948,61 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .any(|vt| matches!(vt, ValueType::Record(rec_id, ..) if is_witness_record(*rec_id)))
                 });
                 let result_type = if expected_has_package_witness {
-                    result_type.or(expected
-                        .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _))))
+                    if let (
+                        Some(ValueType::Scalar(ScalarType::Callable(expr_contract_id), expr_qual)),
+                        Some(ValueType::Scalar(ScalarType::Callable(expected_contract_id), _)),
+                    ) = (result_type, expected)
+                        && expr_contract_id != expected_contract_id
+                        && let (Some(expr_contract), Some(expected_contract)) = (
+                            self.context
+                                .callables
+                                .contracts
+                                .get(expr_contract_id)
+                                .cloned(),
+                            self.context
+                                .callables
+                                .contracts
+                                .get(expected_contract_id)
+                                .cloned(),
+                        )
+                        && (expr_contract.signature.operational
+                            != expected_contract.signature.operational
+                            || expr_contract.signature.reaches
+                                != expected_contract.signature.reaches
+                            || expr_contract.signature.invokes
+                                != expected_contract.signature.invokes
+                            || expr_contract.signature.crashes
+                                != expected_contract.signature.crashes
+                            || expr_contract.signature.termination
+                                != expected_contract.signature.termination
+                            || expr_contract.envelope.invocations
+                                != expected_contract.envelope.invocations)
+                    {
+                        // Keep the concrete witness-substituted parameter/result types from
+                        // `result_type` while preserving the expected field/alias contract's
+                        // operational ceilings so distinct callable aliases sharing a `TypeId`
+                        // never intern a bogus descriptor against a colliding alias.
+                        let mut merged_sig = expr_contract.signature;
+                        merged_sig.operational = expected_contract.signature.operational;
+                        merged_sig.reaches = expected_contract.signature.reaches;
+                        merged_sig.invokes = expected_contract.signature.invokes;
+                        merged_sig.crashes = expected_contract.signature.crashes;
+                        merged_sig.termination = expected_contract.signature.termination;
+                        let merged_contract_id = self.context.intern_callable_contract(
+                            expr_contract.identity,
+                            merged_sig,
+                            expr_contract.requires_origins,
+                            expected_contract.envelope.invocations,
+                        );
+                        Some(ValueType::Scalar(
+                            ScalarType::Callable(merged_contract_id),
+                            expr_qual,
+                        ))
+                    } else {
+                        result_type.or(expected.filter(|ty| {
+                            matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _))
+                        }))
+                    }
                 } else {
                     expected
                         .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _)))

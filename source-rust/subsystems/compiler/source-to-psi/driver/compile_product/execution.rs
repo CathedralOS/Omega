@@ -1354,6 +1354,19 @@ pub(super) fn compile_product_for_extent_target(
                 None
             };
             if scope_roots.is_empty() && scope_entry_spec.is_none() {
+                if scope.checks_subject
+                    && let Some(target_facts) = &scope.facts
+                {
+                    crate::compile_time_invocations::settle_demanded_layout_storage_plans_from_side_tables(
+                        &typed.ast,
+                        &typed.dense_index,
+                        &typed.resolved,
+                        &typed.typed,
+                        &mut prepared_side_table,
+                        std::slice::from_ref(target_facts),
+                        None,
+                    )?;
+                }
                 continue;
             }
             let demanded = collect_demanded_layout_storage_types_for_scope(
