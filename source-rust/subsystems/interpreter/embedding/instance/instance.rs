@@ -248,6 +248,10 @@ fn classify_synchronization_rows(
                         _ => 252,
                     }
                 } else if let Some(expected @ Supply::ComponentProvider { .. }) = supply
+                    && !descriptors.contains(&id)
+                    && !numeric.contains(&id)
+                    && !timers.contains(&id)
+                    && !synchronous.contains(&id)
                     && !bindings.contains_key(&id)
                     && !external_bindings_contains(id)
                     && components.get(&id).is_some_and(|component| {
