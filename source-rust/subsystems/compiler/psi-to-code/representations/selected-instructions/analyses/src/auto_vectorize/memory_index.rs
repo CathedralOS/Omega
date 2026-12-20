@@ -354,6 +354,13 @@ impl MemoryPlaceIndex {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum VectorWidth {
+    Bits128,
+    Bits256,
+    Bits512,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct VectorMemory {
     pub(super) profile: &'static crate::simd_cost::SimdProfile,
@@ -361,17 +368,29 @@ pub(super) struct VectorMemory {
     pub(super) store: RegisterConstraintKey,
     pub(super) indexed: bool,
     pub(super) x86: bool,
-    pub(super) wide: bool,
+    pub(super) width: VectorWidth,
 }
 
 impl VectorMemory {
+    pub(super) fn wide(self) -> bool {
+        self.width != VectorWidth::Bits128
+    }
+
     pub(super) fn sign_extension(
         self,
         count: u8,
         constraints: &SelectedSelectionConstraints,
     ) -> [(SelectedInstructionKind, Option<RegisterConstraintKey>); 2] {
         let keys = &constraints.keys;
-        if self.wide {
+        if self.width == VectorWidth::Bits512 {
+            use selected_instructions::instructions::IntegerUnary512 as Unary;
+            [Unary::LeftDword(count), Unary::RightArithmeticDword(count)].map(|operation| {
+                (
+                    SelectedInstructionKind::PackedIntegerUnary512 { operation },
+                    keys.packed_copy_512_reg,
+                )
+            })
+        } else if self.wide() {
             [
                 (
                     SelectedInstructionKind::PackedSllI32x8Reg { count },

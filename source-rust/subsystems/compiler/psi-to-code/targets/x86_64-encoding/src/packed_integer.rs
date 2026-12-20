@@ -18,6 +18,50 @@
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Instruction {
+    BroadcastGprZmm {
+        lane: ZmmLane,
+        destination_zmm: u8,
+        source_gpr: u8,
+    },
+    BinaryZmm {
+        operation: ZmmBinary,
+        destination_zmm: u8,
+        left_zmm: u8,
+        right_zmm: u8,
+    },
+    UnaryZmm {
+        operation: ZmmUnary,
+        destination_zmm: u8,
+        source: u8,
+    },
+    ShiftZmm {
+        operation: ZmmShift,
+        destination_zmm: u8,
+        source_zmm: u8,
+        count: u8,
+    },
+    InsertI64x4 {
+        destination_zmm: u8,
+        low_zmm: u8,
+        high_ymm: u8,
+    },
+    ExtractI64x4 {
+        destination_ymm: u8,
+        source_zmm: u8,
+        high: bool,
+    },
+    LoadIntegerZmm {
+        lane: ZmmLane,
+        destination_zmm: u8,
+        base: u8,
+        displacement: i32,
+    },
+    StoreIntegerZmm {
+        lane: ZmmLane,
+        source_zmm: u8,
+        base: u8,
+        displacement: i32,
+    },
     Vfmadd231psZmm {
         accumulator_zmm: u8,
         left_zmm: u8,
@@ -1479,3 +1523,4 @@ mod vex_encode;
 mod tests;
 
 mod evex;
+pub use evex::{ZmmBinary, ZmmLane, ZmmShift, ZmmUnary};

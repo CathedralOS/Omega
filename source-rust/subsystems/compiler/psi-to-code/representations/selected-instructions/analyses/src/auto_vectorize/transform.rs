@@ -54,7 +54,12 @@ pub(super) fn transform_loop(
     {
         return Err(VectorizationError::MalformedLoop);
     }
-    let vector_bytes: u32 = if memory.wide { 32 } else { 16 };
+    let vector_bytes: u32 = match memory.width {
+        VectorWidth::Bits128 => 16,
+        VectorWidth::Bits256 => 32,
+        VectorWidth::Bits512 => 64,
+    };
+    let zmm = memory.width == VectorWidth::Bits512;
     let vl = u64::from(vector_bytes) / u64::from(lp.domain.elem_size());
     let vec128_class = row(
         catalog,
@@ -103,9 +108,9 @@ pub(super) fn transform_loop(
             .map_err(|_| VectorizationError::MalformedLoop)?,
     );
 
-    let vector_ty = if memory.wide {
+    let vector_ty = if memory.wide() {
         ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 256)
+            IntegerType::new(IntegerSign::Unsigned, if zmm { 512 } else { 256 })
                 .map_err(|_| VectorizationError::MalformedLoop)?,
         )
     } else {
@@ -554,7 +559,9 @@ pub(super) fn transform_loop(
     for (base, lane_bytes) in needed_bases {
         let mut address = match base {
             BasePointerSource::Direct { ptr_vreg } => ptr_vreg,
-            BasePointerSource::Field { root, .. } if memory.x86 && base.sib_displacement() != 0 => {
+            BasePointerSource::Field { root, .. }
+                if memory.x86 && memory.indexed && base.sib_displacement() != 0 =>
+            {
                 root
             }
             BasePointerSource::Field { root, byte_offset } => {
@@ -642,7 +649,8 @@ pub(super) fn transform_loop(
     // Wider offsets that cannot be advanced safely in bytes still share a
     // single element-to-byte conversion per iteration.
     let mut body_insts = Vec::new();
-    let byte_off_vreg = if memory.x86 || group_index || byte_index || shift == 0 {
+    let byte_off_vreg = if (memory.x86 && memory.indexed) || group_index || byte_index || shift == 0
+    {
         initial_offset
     } else {
         to_bytes(function, &mut body_insts, lp.iv, next_inst_id)?
@@ -720,7 +728,7 @@ pub(super) fn transform_loop(
                 };
                 (loaded, SelectedMemoryAccessRole::ReadPlace, key, kind)
             }
-            None if byte_count == 16 && memory.wide => {
+            None if byte_count == 16 && memory.wide() => {
                 let loaded = push_vreg(function, vec128_class, vec128_ty, instruction, 2)?;
                 let key = constraints
                     .keys
@@ -735,7 +743,9 @@ pub(super) fn transform_loop(
             None => {
                 let operand = if memory.indexed { 2 } else { 1 };
                 let loaded = push_vreg(function, vector_class, vector_ty, instruction, operand)?;
-                let kind = if memory.wide {
+                let kind = if zmm {
+                    SelectedInstructionKind::PackedLoadInteger512 { lane_bytes }
+                } else if memory.wide() {
                     SelectedInstructionKind::PackedLoad256Indexed {
                         byte_offset,
                         scale: lane_bytes,
@@ -767,7 +777,7 @@ pub(super) fn transform_loop(
                 memory.store,
                 SelectedInstructionKind::PackedStore32Indexed,
             ),
-            Some(value) if lp.narrow.is_some() && !memory.wide => (
+            Some(value) if lp.narrow.is_some() && !memory.wide() => (
                 value,
                 SelectedMemoryAccessRole::WritePlace,
                 constraints
@@ -780,7 +790,9 @@ pub(super) fn transform_loop(
                 },
             ),
             Some(value) => {
-                let kind = if memory.wide && lp.narrow.is_none() {
+                let kind = if zmm {
+                    SelectedInstructionKind::PackedStoreInteger512 { lane_bytes }
+                } else if memory.wide() && lp.narrow.is_none() {
                     SelectedInstructionKind::PackedStore256Indexed { byte_offset, scale }
                 } else if memory.indexed {
                     SelectedInstructionKind::PackedStore128Indexed {
@@ -863,7 +875,7 @@ pub(super) fn transform_loop(
                     let widening::Operation::Extend(extension, input) = *operation else {
                         return Err(VectorizationError::MalformedLoop);
                     };
-                    let (kind, key) = x86::widen_instruction(extension, memory.wide, constraints)
+                    let (kind, key) = x86::widen_instruction(extension, memory.wide(), constraints)
                         .ok_or(VectorizationError::MalformedLoop)?;
                     let instruction = alloc_inst(next_inst_id);
                     let result = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
@@ -928,7 +940,7 @@ pub(super) fn transform_loop(
                 {
                     let instruction = alloc_inst(next_inst_id);
                     let vector = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
-                    let (kind, key) = if memory.wide {
+                    let (kind, key) = if memory.wide() {
                         (
                             SelectedInstructionKind::PackedSplatF32x8Reg,
                             constraints.keys.packed_splat_f32x8_reg,
@@ -993,7 +1005,12 @@ pub(super) fn transform_loop(
                 let instruction = alloc_inst(next_inst_id);
                 let vector = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
                 let lane_bytes = lp.domain.elem_size();
-                let (kind, key) = if memory.wide {
+                let (kind, key) = if zmm {
+                    (
+                        SelectedInstructionKind::PackedBroadcastGpr512 { lane_bytes },
+                        constraints.keys.packed_load_512,
+                    )
+                } else if memory.wide() {
                     (
                         SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes },
                         constraints.keys.packed_load_256,
@@ -1019,7 +1036,7 @@ pub(super) fn transform_loop(
             }
             VecDagNode::Binary { op, lhs, rhs } => {
                 if memory.x86 && x86::is_u8_sad(lp, *op) {
-                    let (kind, key) = if memory.wide {
+                    let (kind, key) = if memory.wide() {
                         (
                             SelectedInstructionKind::PackedSadU8x32Reg,
                             constraints
@@ -1039,7 +1056,7 @@ pub(super) fn transform_loop(
                                 .ok_or(VectorizationError::MalformedLoop)?,
                         )
                     };
-                    let (left, right, copy) = if !memory.wide {
+                    let (left, right, copy) = if !memory.wide() {
                         x86::destructive_inputs(lp, &last_use, position, *op, *lhs, *rhs)
                     } else {
                         (*lhs, *rhs, false)
@@ -1078,11 +1095,11 @@ pub(super) fn transform_loop(
                 if memory.x86
                     && let VectorBinaryOp::Difference { operation, .. } = *op
                     && let Some(((max_kind, max_key), (min_kind, min_key), (sub_kind, sub_key))) =
-                        x86::ordered_difference_ops(operation, memory.wide, constraints)
+                        x86::ordered_difference_ops(operation, memory.width, constraints)
                 {
                     let vlhs = dag_vregs[*lhs];
                     let vrhs = dag_vregs[*rhs];
-                    let max_val = if memory.wide {
+                    let max_val = if memory.wide() {
                         let id = alloc_inst(next_inst_id);
                         let res = push_vreg(function, vector_class, vector_ty, id, 2)?;
                         body_insts.push(build_inst(
@@ -1120,7 +1137,7 @@ pub(super) fn transform_loop(
                         )?);
                         res
                     };
-                    let min_val = if memory.wide {
+                    let min_val = if memory.wide() {
                         let id = alloc_inst(next_inst_id);
                         let res = push_vreg(function, vector_class, vector_ty, id, 2)?;
                         body_insts.push(build_inst(
@@ -1256,7 +1273,7 @@ pub(super) fn transform_loop(
                 Kind::PackedNarrowI32x4ToI16x4SaturatingReg,
                 keys.packed_narrow_i32x4_to_i16x4_saturating_reg,
             ),
-            NarrowConversion::Wrapping(_) if memory.wide => {
+            NarrowConversion::Wrapping(_) if memory.wide() => {
                 // PACKSSDW is exact only after every low halfword was sign extended.
                 // Packing a duplicate input and restoring linear order puts all
                 // eight original low halves in the first XMM lane.
@@ -1613,6 +1630,7 @@ pub(super) fn transform_loop(
     if advance_bytes
         || lp.widening
         || (memory.x86
+            && !zmm
             && lp.narrow.is_none()
             && (!single_vector || matches!(lp.output, LoopOutput::Reduce(_))))
     {

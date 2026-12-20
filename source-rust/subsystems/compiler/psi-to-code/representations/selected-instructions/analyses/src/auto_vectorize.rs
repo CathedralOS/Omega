@@ -5,8 +5,9 @@
 //! runtime NEON maps, a partial final group reuses the same body at end minus
 //! its width. Short ranges use a single vector or the original scalar loop.
 //! Accumulators and reductions always process each lane exactly once. Hosted x86 uses scaled
-//! element indices and selects 32-byte integer vectors only with guaranteed
-//! AVX2. NEON shares a byte offset, or a group counter for mixed widths, and
+//! element indices with SSE and AVX2. AVX-512F+BW deployments can select
+//! 64-byte integer maps with a shared byte offset and a scalar tail.
+//! NEON shares a byte offset, or a group counter for mixed widths, and
 //! also unrolls independent f32 maps and wrapping word reductions.
 //! See [`reduction`] for the scalar recurrence proof.
 //! Mixed-width maps count groups from zero, except that a full byte-to-word
@@ -228,7 +229,7 @@ pub fn vectorize_scalar_loops(
             store,
             indexed: true,
             x86,
-            wide: false,
+            width: VectorWidth::Bits128,
         },
         _ if x86 => return Ok(()),
         _ => VectorMemory {
@@ -237,7 +238,7 @@ pub fn vectorize_scalar_loops(
             store: store128_key,
             indexed: false,
             x86,
-            wide: false,
+            width: VectorWidth::Bits128,
         },
     };
     if promoted

@@ -441,6 +441,10 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
 
     // EVEX-only registers are volatile on both ABIs and disjoint from
     // the legacy XMM/YMM bank, including implicit scratch and vzeroupper.
+    // Win64 preserves only the low 128 bits of xmm6..15. A future AVX-512VL
+    // bank needs overlapping 128/256/512 units for each high register, with
+    // upper-zero writes, call clobbers and EVEX-only constraints on every
+    // use (including copies and spills). VEX cannot name registers 16..31.
     for index in 16..32 {
         let unit = builder.unit(
             format!("zmm{index}.bits0_511"),

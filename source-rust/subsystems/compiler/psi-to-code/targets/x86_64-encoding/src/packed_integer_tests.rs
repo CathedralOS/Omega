@@ -1986,6 +1986,133 @@ fn evex_ymm_byte_dot_round_trips_only_unmasked_register_forms() {
 }
 
 #[test]
+fn evex_integer_forms_preserve_register_extensions_and_reject_bad_prefixes() {
+    let round_trip = |instruction: Instruction| {
+        let mut bytes = Vec::new();
+        instruction.encode(&mut bytes).unwrap();
+        assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
+        for end in 0..bytes.len() {
+            assert_eq!(Instruction::decode(&bytes[..end]), None);
+        }
+        for flag in [1, 0x10, 0x80] {
+            let mut invalid = bytes.clone();
+            invalid[3] |= flag;
+            assert_eq!(Instruction::decode(&invalid), None);
+        }
+    };
+    for register in 0..32 {
+        for &operation in ZmmBinary::ALL {
+            round_trip(BinaryZmm {
+                operation,
+                destination_zmm: register,
+                left_zmm: register ^ 16,
+                right_zmm: register ^ 7,
+            });
+        }
+        for &operation in ZmmUnary::ALL {
+            round_trip(UnaryZmm {
+                operation,
+                destination_zmm: register,
+                source: register ^ 24,
+            });
+        }
+        for &operation in ZmmShift::ALL {
+            round_trip(ShiftZmm {
+                operation,
+                destination_zmm: register,
+                source_zmm: register ^ 24,
+                count: 15,
+            });
+        }
+        round_trip(InsertI64x4 {
+            destination_zmm: register,
+            low_zmm: 13,
+            high_ymm: 9,
+        });
+        round_trip(ExtractI64x4 {
+            destination_ymm: 8,
+            source_zmm: register,
+            high: true,
+        });
+        for lane in [ZmmLane::Byte, ZmmLane::Word, ZmmLane::Dword] {
+            round_trip(BroadcastGprZmm {
+                lane,
+                destination_zmm: register,
+                source_gpr: register & 15,
+            });
+            for displacement in [0, -64, 31, i32::MAX] {
+                let base = register & 15;
+                round_trip(LoadIntegerZmm {
+                    lane,
+                    destination_zmm: register,
+                    base,
+                    displacement,
+                });
+                round_trip(StoreIntegerZmm {
+                    lane,
+                    source_zmm: register,
+                    base,
+                    displacement,
+                });
+            }
+        }
+    }
+    assert!(
+        BinaryZmm {
+            operation: ZmmBinary::AddWord,
+            destination_zmm: 32,
+            left_zmm: 2,
+            right_zmm: 3
+        }
+        .encode_fixed()
+        .is_none()
+    );
+}
+
+#[test]
+fn evex_integer_opcodes_pin_high_register_forms() {
+    for (instruction, expected) in [
+        (
+            BinaryZmm {
+                operation: ZmmBinary::AddSignedWordSaturating,
+                destination_zmm: 16,
+                left_zmm: 16,
+                right_zmm: 17,
+            },
+            &[0x62, 0xa1, 0x7d, 0x40, 0xed, 0xc1][..],
+        ),
+        (
+            BroadcastGprZmm {
+                lane: ZmmLane::Word,
+                destination_zmm: 16,
+                source_gpr: 10,
+            },
+            &[0x62, 0xc2, 0x7d, 0x48, 0x7b, 0xc2],
+        ),
+        (
+            LoadIntegerZmm {
+                lane: ZmmLane::Word,
+                destination_zmm: 16,
+                base: 6,
+                displacement: 0,
+            },
+            &[0x62, 0xe1, 0xff, 0x48, 0x6f, 0x06],
+        ),
+        (
+            ShiftZmm {
+                operation: ZmmShift::RightArithmeticDword,
+                destination_zmm: 16,
+                source_zmm: 16,
+                count: 16,
+            },
+            &[0x62, 0xb1, 0x7d, 0x40, 0x72, 0xe0, 0x10],
+        ),
+    ] {
+        assert_eq!(encode_check(instruction), expected);
+    }
+}
+
+#[test]
 fn evex_zmm_forms_match_gnu_objdump() {
     for (instruction, expected) in [
         (

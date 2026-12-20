@@ -120,6 +120,9 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedSha256Message1
         | SelectedInstructionKind::PackedSha256Message2
         | SelectedInstructionKind::PackedAddF32x4
+        | SelectedInstructionKind::PackedIntegerBinary512 { .. }
+        | SelectedInstructionKind::PackedIntegerUnary512 { .. }
+        | SelectedInstructionKind::PackedBroadcastGpr512 { .. }
         | SelectedInstructionKind::PackedAddF32x16
         | SelectedInstructionKind::PackedSubF32x4
         | SelectedInstructionKind::PackedMulF32x4
@@ -395,9 +398,9 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
         | SelectedInstructionKind::PackedCopy128Reg
         | SelectedInstructionKind::VZeroUpper
-        | SelectedInstructionKind::PackedLoad512 { .. }
+        | SelectedInstructionKind::PackedLoad512 { .. } | SelectedInstructionKind::PackedLoadInteger512 { .. }
         | SelectedInstructionKind::PackedLoad256 { .. }
-        | SelectedInstructionKind::PackedStore512 { .. }
+        | SelectedInstructionKind::PackedStore512 { .. } | SelectedInstructionKind::PackedStoreInteger512 { .. }
         | SelectedInstructionKind::PackedStore256 { .. }
         | SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
         | SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }

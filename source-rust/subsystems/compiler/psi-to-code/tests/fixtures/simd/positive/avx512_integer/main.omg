@@ -1,0 +1,136 @@
+use {hardware}/simd/i16x32.omg;
+use {hardware}/simd/i32x16.omg;
+use {hardware}/simd/mask.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u8x64.omg;
+
+public trait WideChecks {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine main()
+    satisfies WideChecks::compare
+    crashes? Trap {
+    let first: |simd|::Lanes<i16, 32> = |i16x32|::splat(30000i16);
+    let second: |simd|::Lanes<i16, 32> = |i16x32|::splat(3i16);
+    let product: |simd|::Lanes<i16, 32> = |i16x32|::wrapping_mul(@first, @second);
+    let sum: |simd|::Lanes<i16, 32> = |i16x32|::saturating_add(@product, @first);
+    let clipped: |simd|::Lanes<i16, 32> = |i16x32|::saturating_sub(@product, @first);
+    let large: |simd|::Lanes<i32, 16> = |i32x16|::splat(2147483647i32);
+    let one: |simd|::Lanes<i32, 16> = |i32x16|::splat(1i32);
+    let wrapped: |simd|::Lanes<i32, 16> = |i32x16|::wrapping_add(@large, @one);
+    let greater: |mask|::Mask<u32, 16> = |i32x16|::cmp_gt(@large, @wrapped);
+    let equal: |mask|::Mask<u32, 16> = |i32x16|::cmp_eq(@large, @one);
+    let selected: |simd|::Lanes<i32, 16> = |i32x16|::select(@greater, @one, @large);
+    let rejected: |simd|::Lanes<i32, 16> = |i32x16|::select(@equal, @large, @wrapped);
+    let pixels: |simd|::Lanes<u8, 64> = |u8x64|::splat(201u8);
+    mutable white_bytes: [u8; 64];
+    |u8x64|::saturating_add_into(@mutable white_bytes, @pixels, @pixels);
+    let white: |simd|::Lanes<u8, 64> = |u8x64|::load(@white_bytes);
+    mutable black_bytes: [u8; 64];
+    |u8x64|::saturating_sub_into(@mutable black_bytes, @pixels, @white);
+    let black: |simd|::Lanes<u8, 64> = |u8x64|::load(@black_bytes);
+    mutable inverted_bytes: [u8; 64];
+    |u8x64|::bit_xor_into(@mutable inverted_bytes, @pixels, @white);
+    let inverted: |simd|::Lanes<u8, 64> = |u8x64|::load(@inverted_bytes);
+    let magnitude: |simd|::Lanes<u8, 64> = |u8x64|::abs_i8(@pixels);
+    let minimum: |simd|::Lanes<i16, 32> = |i16x32|::splat(-32768i16);
+    let absolute: |simd|::Lanes<i16, 32> = |i16x32|::wrapping_abs(@minimum);
+    let negative: |simd|::Lanes<i16, 32> = |i16x32|::saturating_sub(@minimum, @second);
+    let scaled: |simd|::Lanes<i16, 32> = |i16x32|::mul_high_round_scale(@minimum, @minimum);
+    let gt: |simd|::Lanes<i16, 32> = |i16x32|::gt_mask(@negative, @second);
+    let chosen: |simd|::Lanes<i16, 32> = |i16x32|::select(@gt, @second, @first);
+    let logical: |simd|::Lanes<i16, 32> = |i16x32|::shift_right_logical::<15>(@minimum);
+    let arithmetic: |simd|::Lanes<i16, 32> = |i16x32|::shift_right_arithmetic::<15>(@minimum);
+    let doubled: |simd|::Lanes<i16, 32> = |i16x32|::shift_left::<1>(@second);
+    let pairs: |simd|::Lanes<i32, 16> = |i32x16|::mul_add_words_to_i32x16(@minimum, @minimum);
+    let signs: |simd|::Lanes<i32, 16> = |i32x16|::shift_right_arithmetic::<31>(@pairs);
+    let coefficients: |simd|::Lanes<i8, 64> = |simd|::Lanes {
+        values: [
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            127i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8,
+            -128i8
+        ]
+    };
+    let dots: |simd|::Lanes<i16, 32> = |i16x32|::mul_add_u8_i8_saturating(@white, @coefficients);
+    let lower: |simd|::Lanes<u8, 32> = |u8x64|::low(@pixels);
+    let extended: |simd|::Lanes<i16, 32> = |i16x32|::widen_u8x32(@lower);
+    let packed: |simd|::Lanes<u8, 64> = |i16x32|::narrow_pair_u8x64_saturating(@extended, @second);
+    let interleaved: |simd|::Lanes<u8, 64> = |i16x32|::narrow_pair_in_lanes_u8x64_saturating(@extended, @second);
+    let words: |simd|::Lanes<i16, 32> = |i32x16|::pack_pair_i16x32_saturating(@large, @pairs);
+    let mixed: |simd|::Lanes<i16, 32> = |i32x16|::pack_pair_in_lanes_i16x32_saturating(@large, @pairs);
+    transition selected.values[12] == 1i32 && rejected.values[4] == -2147483648i32 && product.values[0] == 24464i16 && sum.values[31] == 32767i16
+            && clipped.values[16] == -5536i16 && wrapped.values[15] == -2147483648i32 && magnitude.values[40] == 55u8 && white.values[63] == 255u8
+            && black.values[32] == 0u8 && inverted.values[17] == 54u8 && negative.values[0] == -32768i16 && absolute.values[31] == -32768i16 && scaled.values[9] == 32767i16
+            && chosen.values[16] == 30000i16 && logical.values[31] == 1i16 && arithmetic.values[0] == -1i16 && doubled.values[7] == 6i16 && pairs.values[8] == -2147483648i32
+            && signs.values[15] == -1i32 && dots.values[15] == 32767i16 && dots.values[16] == -32768i16 && packed.values[31] == 201u8 && packed.values[32] == 3u8
+            && interleaved.values[8] == 3u8 && interleaved.values[48] == 201u8 && words.values[15] == 32767i16 && words.values[16] == -32768i16
+            && mixed.values[4] == -32768i16 && mixed.values[24] == 32767i16 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

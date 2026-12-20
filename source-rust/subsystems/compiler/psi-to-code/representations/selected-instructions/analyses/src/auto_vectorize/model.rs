@@ -33,6 +33,10 @@ impl ElementDomain {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum VectorBinaryOp {
+    SaturatingAddU8,
+    SaturatingSubU8,
+    SaturatingAddI16,
+    SaturatingSubI16,
     Difference {
         operation: absolute_difference::Operation,
         signed_term: bool,
@@ -59,7 +63,32 @@ pub(super) enum VectorBinaryOp {
 impl VectorBinaryOp {
     pub(super) fn integer(kind: SelectedInstructionKind, lane_bytes: u8) -> Option<Self> {
         use SelectedInstructionKind as Kind;
+        use selected_instructions::SaturatingCarrier;
         match (kind, lane_bytes) {
+            (
+                Kind::SaturatingAdd {
+                    carrier: SaturatingCarrier::U8,
+                },
+                1,
+            ) => Some(Self::SaturatingAddU8),
+            (
+                Kind::SaturatingSubtract {
+                    carrier: SaturatingCarrier::U8,
+                },
+                1,
+            ) => Some(Self::SaturatingSubU8),
+            (
+                Kind::SaturatingAdd {
+                    carrier: SaturatingCarrier::I16,
+                },
+                2,
+            ) => Some(Self::SaturatingAddI16),
+            (
+                Kind::SaturatingSubtract {
+                    carrier: SaturatingCarrier::I16,
+                },
+                2,
+            ) => Some(Self::SaturatingSubI16),
             (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, 1) => Some(Self::AddU8x16),
             (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, 2) => Some(Self::AddI16x8),
             (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, 4) => Some(Self::AddU32x4),
@@ -84,6 +113,22 @@ impl VectorBinaryOp {
     ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
         let keys = &constraints.keys;
         match self {
+            Self::SaturatingAddU8 => Some((
+                SelectedInstructionKind::PackedSaturatingAddU8x16Reg,
+                keys.packed_saturating_add_u8x16_reg?,
+            )),
+            Self::SaturatingSubU8 => Some((
+                SelectedInstructionKind::PackedSaturatingSubU8x16Reg,
+                keys.packed_saturating_sub_u8x16_reg?,
+            )),
+            Self::SaturatingAddI16 => Some((
+                SelectedInstructionKind::PackedSaturatingAddI16x8Reg,
+                keys.packed_saturating_add_i16x8_reg?,
+            )),
+            Self::SaturatingSubI16 => Some((
+                SelectedInstructionKind::PackedSaturatingSubI16x8Reg,
+                keys.packed_saturating_sub_i16x8_reg?,
+            )),
             Self::Difference { operation, .. } => operation.binary(constraints),
             Self::AddU8x16 => Some((
                 SelectedInstructionKind::PackedAddU8x16Reg,

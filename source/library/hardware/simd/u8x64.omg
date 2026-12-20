@@ -1,4 +1,5 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/math/nat.omg;
 use simd/mask.omg;
 use simd/simd.omg;
 use simd/u8x32.omg;
@@ -205,6 +206,47 @@ public machine store_slice(
     |u8x32|::store_slice(destination, offset + 32u64, @hi);
 }
 
+// Destination-taking maps expose one disjoint 64-byte write to AutoVectorize.
+// Keep the value-returning operations on their existing two-half path.
+public machine wrapping_add_into(
+    destination: @mutable [u8; 64],
+    left: @|simd|::Lanes<u8, 64>,
+    right: @|simd|::Lanes<u8, 64>
+) {
+    wrapping_add_lanes(@left.values, @right.values, destination, 0u64);
+}
+
+machine wrapping_add_lanes(
+    left: @[u8; 64],
+    right: @[u8; 64],
+    destination: @mutable [u8; 64],
+    lane: u64
+)
+    requires lane <= 64u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    transition lane < 64u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[u8; 64],
+        right: @[u8; 64],
+        destination: @mutable [u8; 64],
+        lane: u64
+    )
+        requires lane < 64u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        destination[lane] = left[lane] +% right[lane];
+        transition {
+            _ -> wrapping_add_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
 public machine wrapping_add(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
@@ -217,6 +259,45 @@ public machine wrapping_add(
     let o0: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@l0, @r0);
     let o1: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@l1, @r1);
     from_halves(@o0, @o1)
+}
+
+public machine wrapping_sub_into(
+    destination: @mutable [u8; 64],
+    left: @|simd|::Lanes<u8, 64>,
+    right: @|simd|::Lanes<u8, 64>
+) {
+    wrapping_sub_lanes(@left.values, @right.values, destination, 0u64);
+}
+
+machine wrapping_sub_lanes(
+    left: @[u8; 64],
+    right: @[u8; 64],
+    destination: @mutable [u8; 64],
+    lane: u64
+)
+    requires lane <= 64u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    transition lane < 64u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[u8; 64],
+        right: @[u8; 64],
+        destination: @mutable [u8; 64],
+        lane: u64
+    )
+        requires lane < 64u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        destination[lane] = left[lane] -% right[lane];
+        transition {
+            _ -> wrapping_sub_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
 }
 
 public machine wrapping_sub(
@@ -233,6 +314,45 @@ public machine wrapping_sub(
     from_halves(@o0, @o1)
 }
 
+public machine saturating_add_into(
+    destination: @mutable [u8; 64],
+    left: @|simd|::Lanes<u8, 64>,
+    right: @|simd|::Lanes<u8, 64>
+) {
+    saturating_add_lanes(@left.values, @right.values, destination, 0u64);
+}
+
+machine saturating_add_lanes(
+    left: @[u8; 64],
+    right: @[u8; 64],
+    destination: @mutable [u8; 64],
+    lane: u64
+)
+    requires lane <= 64u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    transition lane < 64u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[u8; 64],
+        right: @[u8; 64],
+        destination: @mutable [u8; 64],
+        lane: u64
+    )
+        requires lane < 64u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        destination[lane] = left[lane] +| right[lane];
+        transition {
+            _ -> saturating_add_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
 public machine saturating_add(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
@@ -245,6 +365,45 @@ public machine saturating_add(
     let o0: |simd|::Lanes<u8, 32> = |u8x32|::saturating_add(@l0, @r0);
     let o1: |simd|::Lanes<u8, 32> = |u8x32|::saturating_add(@l1, @r1);
     from_halves(@o0, @o1)
+}
+
+public machine saturating_sub_into(
+    destination: @mutable [u8; 64],
+    left: @|simd|::Lanes<u8, 64>,
+    right: @|simd|::Lanes<u8, 64>
+) {
+    saturating_sub_lanes(@left.values, @right.values, destination, 0u64);
+}
+
+machine saturating_sub_lanes(
+    left: @[u8; 64],
+    right: @[u8; 64],
+    destination: @mutable [u8; 64],
+    lane: u64
+)
+    requires lane <= 64u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    transition lane < 64u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[u8; 64],
+        right: @[u8; 64],
+        destination: @mutable [u8; 64],
+        lane: u64
+    )
+        requires lane < 64u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        destination[lane] = left[lane] -| right[lane];
+        transition {
+            _ -> saturating_sub_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
 }
 
 public machine saturating_sub(
@@ -275,6 +434,45 @@ public machine avg(
     from_halves(@o0, @o1)
 }
 
+public machine bit_and_into(
+    destination: @mutable [u8; 64],
+    left: @|simd|::Lanes<u8, 64>,
+    right: @|simd|::Lanes<u8, 64>
+) {
+    bit_and_lanes(@left.values, @right.values, destination, 0u64);
+}
+
+machine bit_and_lanes(
+    left: @[u8; 64],
+    right: @[u8; 64],
+    destination: @mutable [u8; 64],
+    lane: u64
+)
+    requires lane <= 64u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    transition lane < 64u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[u8; 64],
+        right: @[u8; 64],
+        destination: @mutable [u8; 64],
+        lane: u64
+    )
+        requires lane < 64u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        destination[lane] = left[lane] & right[lane];
+        transition {
+            _ -> bit_and_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
 public machine bit_and(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
@@ -289,6 +487,45 @@ public machine bit_and(
     from_halves(@o0, @o1)
 }
 
+public machine bit_or_into(
+    destination: @mutable [u8; 64],
+    left: @|simd|::Lanes<u8, 64>,
+    right: @|simd|::Lanes<u8, 64>
+) {
+    bit_or_lanes(@left.values, @right.values, destination, 0u64);
+}
+
+machine bit_or_lanes(
+    left: @[u8; 64],
+    right: @[u8; 64],
+    destination: @mutable [u8; 64],
+    lane: u64
+)
+    requires lane <= 64u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    transition lane < 64u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[u8; 64],
+        right: @[u8; 64],
+        destination: @mutable [u8; 64],
+        lane: u64
+    )
+        requires lane < 64u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        destination[lane] = left[lane] | right[lane];
+        transition {
+            _ -> bit_or_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
 public machine bit_or(
     left: @|simd|::Lanes<u8, 64>,
     right: @|simd|::Lanes<u8, 64>
@@ -301,6 +538,45 @@ public machine bit_or(
     let o0: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(@l0, @r0);
     let o1: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(@l1, @r1);
     from_halves(@o0, @o1)
+}
+
+public machine bit_xor_into(
+    destination: @mutable [u8; 64],
+    left: @|simd|::Lanes<u8, 64>,
+    right: @|simd|::Lanes<u8, 64>
+) {
+    bit_xor_lanes(@left.values, @right.values, destination, 0u64);
+}
+
+machine bit_xor_lanes(
+    left: @[u8; 64],
+    right: @[u8; 64],
+    destination: @mutable [u8; 64],
+    lane: u64
+)
+    requires lane <= 64u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+    transition lane < 64u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[u8; 64],
+        right: @[u8; 64],
+        destination: @mutable [u8; 64],
+        lane: u64
+    )
+        requires lane < 64u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(64) {
+        destination[lane] = left[lane] ^ right[lane];
+        transition {
+            _ -> bit_xor_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
 }
 
 public machine bit_xor(
@@ -435,4 +711,14 @@ public machine select(
     when_false: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64> {
     |mask|::select_u8x64(m, when_true, when_false)
+}
+
+// Treat each input byte as a two's-complement i8. The magnitude of -128 is 128.
+public machine abs_i8(
+    input: @|simd|::Lanes<u8, 64>
+) -> |simd|::Lanes<u8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let zero: |simd|::Lanes<u8, 64> = splat(0u8);
+    let negative: |simd|::Lanes<u8, 64> = wrapping_sub(@zero, input);
+    min(input, @negative)
 }

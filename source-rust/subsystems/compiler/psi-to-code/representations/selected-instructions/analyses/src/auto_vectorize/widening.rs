@@ -202,7 +202,11 @@ fn fused(dag: &[VecDagNode], op: VectorBinaryOp, lhs: usize, rhs: usize) -> Opti
             }
             None
         }
-        Binary::Difference { .. }
+        Binary::SaturatingAddU8
+        | Binary::SaturatingSubU8
+        | Binary::SaturatingAddI16
+        | Binary::SaturatingSubI16
+        | Binary::Difference { .. }
         | Binary::AddU8x16
         | Binary::SubU8x16
         | Binary::BitAndU8x16

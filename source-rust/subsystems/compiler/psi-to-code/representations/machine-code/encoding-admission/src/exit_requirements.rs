@@ -1244,7 +1244,7 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes == [2]
         }
         (
-            SelectedInstructionKind::PackedLoad512 { .. },
+            SelectedInstructionKind::PackedLoad512 { .. } | SelectedInstructionKind::PackedLoadInteger512 { .. },
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
                 byte_count: 64,
@@ -1354,7 +1354,7 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes == [1, 2]
         }
         (
-            SelectedInstructionKind::PackedStore512 { .. },
+            SelectedInstructionKind::PackedStore512 { .. } | SelectedInstructionKind::PackedStoreInteger512 { .. },
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
                 byte_count: 64,
@@ -2120,7 +2120,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedStore128Frame { .. }
                 | SelectedInstructionKind::PackedStore128FramePair { .. }
                 | SelectedInstructionKind::StoreFloat64Frame { .. }
-                | SelectedInstructionKind::PackedLoad512 { .. }
+                | SelectedInstructionKind::PackedLoad512 { .. } | SelectedInstructionKind::PackedLoadInteger512 { .. }
                 | SelectedInstructionKind::PackedLoad256 { .. }
                 | SelectedInstructionKind::PackedLoad128 { .. }
                 | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
@@ -2134,7 +2134,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedLoad128Indexed { .. }
                 | SelectedInstructionKind::PackedLoad128Pair { .. }
                 | SelectedInstructionKind::Load64Pair { .. }
-                | SelectedInstructionKind::PackedStore512 { .. }
+                | SelectedInstructionKind::PackedStore512 { .. } | SelectedInstructionKind::PackedStoreInteger512 { .. }
                 | SelectedInstructionKind::PackedStore256 { .. }
                 | SelectedInstructionKind::PackedStore128 { .. }
                 | SelectedInstructionKind::PackedStore64 { .. }

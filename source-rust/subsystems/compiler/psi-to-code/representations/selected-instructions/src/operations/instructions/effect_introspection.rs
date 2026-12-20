@@ -293,6 +293,7 @@ impl SelectedInstructionKind {
             | Self::PackedStore64Indexed { .. }
             | Self::PackedStore128Pair { .. }
             | Self::PackedStore512 { .. }
+            | Self::PackedStoreInteger512 { .. }
             | Self::PackedStore256 { .. }
             | Self::PackedInterleave3U8x16RegsToMem
             | Self::PackedInterleave4U8x16RegsToMem
@@ -471,6 +472,9 @@ impl SelectedInstructionKind {
             | Self::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
             | Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCopy128Reg
+            | Self::PackedIntegerBinary512 { .. }
+            | Self::PackedIntegerUnary512 { .. }
+            | Self::PackedBroadcastGpr512 { .. }
             | Self::PackedAddF32x16
             | Self::PackedMulF32x16
             | Self::PackedFmaF32x16
@@ -688,6 +692,7 @@ impl SelectedInstructionKind {
             | Self::PackedLoad256Indexed { .. }
             | Self::PackedLoad128Pair { .. }
             | Self::PackedLoad512 { .. }
+            | Self::PackedLoadInteger512 { .. }
             | Self::PackedBroadcastLoad64To256 { .. }
             | Self::PackedBroadcastLoad128To256 { .. }
             | Self::PackedDeinterleave3U8x16MemToRegs
@@ -1254,6 +1259,8 @@ impl SelectedInstructionKind {
             Self::Load32 { byte_offset } => Some((false, byte_offset, 4)),
             Self::Load64 { byte_offset } => Some((false, byte_offset, 8)),
             Self::Load64Pair { byte_offset } => Some((false, byte_offset, 16)),
+            Self::PackedLoadInteger512 { .. } => Some((false, 0, 64)),
+            Self::PackedStoreInteger512 { .. } => Some((true, 0, 64)),
             Self::PackedLoad512 { byte_offset } => Some((false, byte_offset, 64)),
             Self::PackedLoad256 { byte_offset } => Some((false, byte_offset, 32)),
             Self::PackedBroadcastLoad64To256 { byte_offset } => Some((false, byte_offset, 8)),
@@ -1584,6 +1591,9 @@ impl SelectedInstructionKind {
             | Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCopy128Reg
             | Self::VZeroUpper
+            | Self::PackedIntegerBinary512 { .. }
+            | Self::PackedIntegerUnary512 { .. }
+            | Self::PackedBroadcastGpr512 { .. }
             | Self::PackedAddF32x16
             | Self::PackedMulF32x16
             | Self::PackedFmaF32x16
