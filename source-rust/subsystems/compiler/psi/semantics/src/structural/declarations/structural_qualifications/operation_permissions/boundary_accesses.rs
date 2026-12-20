@@ -66,7 +66,7 @@ pub(super) fn inline_view_elements(
 
 /// Every runtime field belongs to this storage. A descriptor, address,
 /// callable, or alternate layout would need a separate backing account.
-fn inline_data(
+pub(super) fn inline_data(
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: StructuralTypeId,
 ) -> bool {

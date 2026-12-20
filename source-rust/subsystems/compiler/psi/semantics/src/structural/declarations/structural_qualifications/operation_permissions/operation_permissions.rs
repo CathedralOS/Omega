@@ -1857,13 +1857,25 @@ impl<'a> Permissions<'_, 'a> {
             return false;
         };
         let types = self.analysis.type_index();
+        // A result stored entirely inline cannot return a loan of an
+        // operand. The caller still checks result domains and scalar policy
+        // in ungoverned_boundary_call.
+        let requires_installation = match &header.result {
+            terminal_psi::BoundaryMachineResult::Structural(result)
+                if result.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
+                    && boundary_accesses::inline_data(types, result.structural_type) =>
+            {
+                true
+            }
+            terminal_psi::BoundaryMachineResult::Structural(_) => return false,
+            terminal_psi::BoundaryMachineResult::Unit
+            | terminal_psi::BoundaryMachineResult::Scalar(_) => {
+                declaration.source.published_may_block
+            }
+        };
         if header.service_reach_is_installation_bound
             || !header.published_synchronous_entries.is_empty()
             || declaration.source.published_may_suspend
-            || matches!(
-                header.result,
-                terminal_psi::BoundaryMachineResult::Structural(_)
-            )
             || !header.structural_parameters.iter().all(|formal| {
                 if formal.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted {
                     return false;
@@ -1883,11 +1895,10 @@ impl<'a> Permissions<'_, 'a> {
         {
             return false;
         }
-        // Blocking holds the worker and its loans for the duration of the
-        // call. Require checked bodies for this case and still trace each
-        // mutable argument to the caller's storage.
+        // Only a nonblocking provider with a scalar or unit result can
+        // use the public operand contract without an installation.
         crate::descriptor_results::boundary_calls::checked_provider_bodies(self.module, header)
-            .is_some_and(|bodies| !declaration.source.published_may_block || !bodies.is_empty())
+            .is_some_and(|bodies| !requires_installation || !bodies.is_empty())
     }
 
     fn accesses_through_public_calls(
