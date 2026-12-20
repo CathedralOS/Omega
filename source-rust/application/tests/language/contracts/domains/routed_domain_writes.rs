@@ -1080,7 +1080,7 @@ machine make_page() -> Page in Page::Guarded {
 machine copy8_chunk(src: @[u8], dst: @mutable [u8], off: u64, _page: @Page in Page::Guarded)
 requires src.length >= 8u64 && off <= src.length - 8u64
     && dst.length >= 8u64 && off <= dst.length - 8u64
-terminates? reaches none {
+reaches none {
     let s: @[u8; 8] = @src[off..(off + 8u64)] as @[u8; 8];
     let d: @mutable [u8; 8] = @mutable dst[off..(off + 8u64)] as @mutable [u8; 8];
     $d = $s;
@@ -1597,20 +1597,20 @@ data Job<'m, 'p, 'o, 'g> {{
     out: @'o mutable [u8];
     items: @'g mutable [OutItem in OutItem::Guarded];
 }}
-machine read_u8(src: @[u8]) -> u8 requires src.length > 0u64 terminates? {{
+machine read_u8(src: @[u8]) -> u8 requires src.length > 0u64 {{
     src[0u64]
 }}
-machine read_u32(src: @[u32]) -> u32 requires src.length > 0u64 terminates? {{
+machine read_u32(src: @[u32]) -> u32 requires src.length > 0u64 {{
     src[0u64]
 }}
-machine write_u8(dst: @mutable [u8], v: u8) requires dst.length > 0u64 terminates? {{
+machine write_u8(dst: @mutable [u8], v: u8) requires dst.length > 0u64 {{
     dst[0u64] = v;
 }}
 machine write_item(dst: @mutable [OutItem in OutItem::Guarded], v: u8)
-requires dst.length > 0u64 terminates? {{
+requires dst.length > 0u64 {{
     dst[0u64].v = v;
 }}
-machine draw_glyph<'m, 'p, 'o, 'g>(j: @mutable Job<'m, 'p, 'o, 'g>) terminates? {{
+machine draw_glyph<'m, 'p, 'o, 'g>(j: @mutable Job<'m, 'p, 'o, 'g>) {{
     let m: u8 = match j.masks.length > 0u64 {{
         true -> read_u8(@j.masks[..]),
         false -> 0u8
