@@ -5127,3 +5127,39 @@ public machine classify_pointwise_byte_element_write(
         _ -> BYTE_WRITE_REFUSED
     }
 }
+
+// --- #24338 Inactive sum cases on reconvergence and fully vacated sums ---
+
+public const SUM_VACANCY_DISPOSE: u8 = 0u8;
+public const SUM_VACANCY_SKIP_INACTIVE: u8 = 1u8;
+public const SUM_VACANCY_MISSING_ACTIVE_CASE: u8 = 2u8;
+
+// Mirrors `#24338` `plain_affine::Analysis::equalize`:
+// skips joined vacancies on sum cases proved inactive relative to the arriving
+// arm's active case, failing closed when no active case is established.
+public machine classify_sum_case_vacancy_equalization(
+    has_active_case: bool,
+    vacancy_matches_active_case: bool
+) -> u8
+    reaches none {
+    match {
+        !has_active_case -> SUM_VACANCY_MISSING_ACTIVE_CASE,
+        !vacancy_matches_active_case -> SUM_VACANCY_SKIP_INACTIVE,
+        _ -> SUM_VACANCY_DISPOSE
+    }
+}
+
+// Mirrors `#24338` `partial_affine::visit`:
+// proves multi-case sum vacancy only when `regions.is_none() && max_residuals == 0
+// && !emit`, every declared case has non-empty payload fields, and zero
+// structural residuals remain.
+public machine multi_case_sum_is_fully_vacated(
+    has_regions: bool,
+    max_residuals: u64,
+    emit_cleanup: bool,
+    all_declared_cases_have_payloads: bool,
+    remaining_residual_count: u64
+) -> bool
+    reaches none {
+    !has_regions && max_residuals == 0u64 && !emit_cleanup && all_declared_cases_have_payloads && remaining_residual_count == 0u64
+}

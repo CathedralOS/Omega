@@ -2024,3 +2024,19 @@ public machine test_pointwise_byte_element_write_discharge()
     assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(|byte_views_and_predicates|::BYTE_PRED_NON_EMPTY, 0u64, false, false) == |byte_views_and_predicates|::BYTE_WRITE_PRESERVED);
     assert_true(|byte_views_and_predicates|::classify_pointwise_byte_element_write(99u64, 65u64, true, false) == |byte_views_and_predicates|::BYTE_WRITE_REFUSED);
 }
+
+// #24338: skip inactive sum cases on reconvergence and recognize fully vacated sums.
+public machine test_sum_case_vacancy_equalization_and_multi_case_vacated()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap {
+    assert_true(|byte_views_and_predicates|::classify_sum_case_vacancy_equalization(true, true) == |byte_views_and_predicates|::SUM_VACANCY_DISPOSE);
+    assert_true(|byte_views_and_predicates|::classify_sum_case_vacancy_equalization(true, false) == |byte_views_and_predicates|::SUM_VACANCY_SKIP_INACTIVE);
+    assert_true(|byte_views_and_predicates|::classify_sum_case_vacancy_equalization(false, true) == |byte_views_and_predicates|::SUM_VACANCY_MISSING_ACTIVE_CASE);
+
+    assert_true(|byte_views_and_predicates|::multi_case_sum_is_fully_vacated(false, 0u64, false, true, 0u64));
+    assert_true(!|byte_views_and_predicates|::multi_case_sum_is_fully_vacated(true, 0u64, false, true, 0u64));
+    assert_true(!|byte_views_and_predicates|::multi_case_sum_is_fully_vacated(false, 1u64, false, true, 0u64));
+    assert_true(!|byte_views_and_predicates|::multi_case_sum_is_fully_vacated(false, 0u64, true, true, 0u64));
+    assert_true(!|byte_views_and_predicates|::multi_case_sum_is_fully_vacated(false, 0u64, false, false, 0u64));
+    assert_true(!|byte_views_and_predicates|::multi_case_sum_is_fully_vacated(false, 0u64, false, true, 1u64));
+}

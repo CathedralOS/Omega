@@ -414,3 +414,29 @@ public machine should_preserve_reference_descriptor_in_coercion(
     reaches none {
     expr_is_cast_or_borrow && result_is_reference_descriptor
 }
+
+// --- #24349 Arithmetic policies on scalar element records in arrays and slices ---
+
+public data SplitElementQualification [copy] {
+    keep_policy_on_primitive_scalar: bool;
+    move_domains_to_collection_view: bool;
+    merged_has_policy: bool;
+    merged_has_domains: bool;
+}
+
+// Mirrors `#24349`:
+// keeps scalar arithmetic policies (`Wrapping`, etc.) on the `PrimitiveScalar`
+// element record while placing only nominal/predicated domains on `ElementView`
+// / `FixedArray`, and merges both back when reconstructing the element `ValueType`.
+public machine split_and_merge_scalar_element_qualification(
+    has_arithmetic_policy: bool,
+    has_nominal_or_predicated_domains: bool
+) -> SplitElementQualification
+    reaches none {
+    SplitElementQualification {
+        keep_policy_on_primitive_scalar: has_arithmetic_policy,
+        move_domains_to_collection_view: has_nominal_or_predicated_domains,
+        merged_has_policy: has_arithmetic_policy,
+        merged_has_domains: has_nominal_or_predicated_domains
+    }
+}

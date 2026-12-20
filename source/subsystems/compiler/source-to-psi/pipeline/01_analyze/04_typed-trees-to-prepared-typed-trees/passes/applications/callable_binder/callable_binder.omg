@@ -966,3 +966,60 @@ public machine resolve_nested_generic_reflection_arg(
         _ -> REFLECTION_ARG_UNRESOLVED
     }
 }
+
+// --- #24396 Callable boundary scalars, pure indirect callbacks, and termination premises ---
+
+public data PureCallbackContractInput [copy] {
+    guarantees_termination: bool;
+    has_termination_premises: bool;
+    blocks: bool;
+    suspends: bool;
+    reaches_any_service: bool;
+    invokes_any_service: bool;
+    declares_recoverable_trap: bool;
+    touches_linear_sync_token: bool;
+}
+
+// Mirrors `#24396` `terminal-semantics/src/storage/synchronization/linear/flow.rs`:
+// admits indirect callback invocations in the Token-Wait DAG iff guaranteed
+// terminating (no unmet premises), non-blocking, non-suspending, reaching and
+// invoking no services, declaring no recoverable `Trap`, and touching no
+// linear synchronization tokens.
+public machine is_pure_indirect_callback_contract(
+    input: PureCallbackContractInput
+) -> bool
+    reaches none {
+    input.guarantees_termination && !input.has_termination_premises && !input.blocks && !input.suspends && !input.reaches_any_service && !input.invokes_any_service
+        && !input.declares_recoverable_trap && !input.touches_linear_sync_token
+}
+
+// Mirrors `#24396` `native_services.rs::ensure_boundary_scalar_storage`:
+// resolves `ScalarType::Callable` boundary ABI storage via `module.execution.callables`
+// and fails closed when absent.
+public machine boundary_scalar_storage_admitted(
+    is_callable_scalar: bool,
+    present_in_owned_activation: bool,
+    present_in_published_callables: bool
+) -> bool
+    reaches none {
+    match is_callable_scalar {
+        true -> present_in_published_callables,
+        false -> present_in_owned_activation
+    }
+}
+
+// Mirrors `#24396` `callback_dependencies.rs` & `signatures.rs`:
+// promotes `terminates?` generic wrappers to `TERMINATION_UNCONDITIONAL` when
+// their callback termination premise is discharged, keeping unranked cycles or
+// non-terminating selections silent.
+public machine promote_wrapper_termination_from_premise(
+    has_terminates_guarantee: bool,
+    has_ranking_subjects: bool,
+    has_discharged_terminates_premise: bool
+) -> u8
+    reaches none {
+    match has_terminates_guarantee || has_ranking_subjects || has_discharged_terminates_premise {
+        true -> TERMINATION_UNCONDITIONAL,
+        false -> TERMINATION_NONE
+    }
+}

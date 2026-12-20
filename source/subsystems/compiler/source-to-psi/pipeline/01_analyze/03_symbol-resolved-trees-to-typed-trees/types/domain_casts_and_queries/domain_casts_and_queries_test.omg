@@ -557,4 +557,12 @@ public machine test_nominal_slice_and_borrowed_domain_cast_rules()
     require_true(|dcqe|::dcq_should_preserve_reference_descriptor_in_coercion(true, true));
     require_true(!|dcqe|::dcq_should_preserve_reference_descriptor_in_coercion(true, false));
     require_true(!|dcqe|::dcq_should_preserve_reference_descriptor_in_coercion(false, true));
+
+    // #24349: arithmetic policies stay on PrimitiveScalar; domains move to ElementView/FixedArray.
+    let both: |osa|::SplitElementQualification = |dcqe|::dcq_split_and_merge_scalar_element_qualification(true, true);
+    require_true(both.keep_policy_on_primitive_scalar && both.move_domains_to_collection_view && both.merged_has_policy && both.merged_has_domains);
+    let policy_only: |osa|::SplitElementQualification = |dcqe|::dcq_split_and_merge_scalar_element_qualification(true, false);
+    require_true(policy_only.keep_policy_on_primitive_scalar && !policy_only.move_domains_to_collection_view && policy_only.merged_has_policy);
+    let domain_only: |osa|::SplitElementQualification = |dcqe|::dcq_split_and_merge_scalar_element_qualification(false, true);
+    require_true(!domain_only.keep_policy_on_primitive_scalar && domain_only.move_domains_to_collection_view && domain_only.merged_has_domains);
 }

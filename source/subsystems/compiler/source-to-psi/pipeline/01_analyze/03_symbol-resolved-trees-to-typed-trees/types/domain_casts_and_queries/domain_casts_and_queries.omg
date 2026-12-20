@@ -105,6 +105,14 @@ public machine dcq_should_preserve_reference_descriptor_in_coercion(
     |osa|::should_preserve_reference_descriptor_in_coercion(expr_is_cast_or_borrow, result_is_reference_descriptor)
 }
 
+public machine dcq_split_and_merge_scalar_element_qualification(
+    has_arithmetic_policy: bool,
+    has_nominal_or_predicated_domains: bool
+) -> |osa|::SplitElementQualification
+    reaches none {
+    |osa|::split_and_merge_scalar_element_qualification(has_arithmetic_policy, has_nominal_or_predicated_domains)
+}
+
 // 4. typing_queries.omg
 public machine dcq_join_match_arm_types(
     arms: @[|tq|::MatchArmType]
