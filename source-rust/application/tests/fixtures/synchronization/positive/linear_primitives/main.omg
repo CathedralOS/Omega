@@ -1,0 +1,144 @@
+use {system}/wait_wake/wait_wake.omg as system_wait;
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+
+trait Checks {
+    machine exercise()
+        reaches |wait_wake|::WaitWake
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check<'storage>(
+    lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
+    pool: @'storage |synchronization|::PermitPool<u64> in |synchronization|::PermitPool::Bounded<u64>
+)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    mutable guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(lock);
+    let protected: u64 = |synchronization|::protected_value::<u64>(@guard);
+    require_true(protected == 7u64);
+    |synchronization|::set_protected_value::<u64>(@mutable guard, 8u64);
+    require_true(|synchronization|::protected_value::<u64>(@guard) == 8u64);
+    |synchronization|::release::<u64>(move guard);
+    let permit: |synchronization|::Permit<'storage, u64> in |synchronization|::Permit::Reserved<u64> = blocks? |synchronization|::acquire_permit::<u64>(pool);
+    |synchronization|::release_permit::<u64>(move permit);
+}
+
+machine round_trip()
+    satisfies Checks::exercise
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let lock: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(7u64);
+    let pool: |synchronization|::PermitPool<u64> in |synchronization|::PermitPool::Bounded<u64> = |synchronization|::permit_pool::<u64>(1u64);
+    blocks? check(@lock, @pool);
+}
+
+machine communication()
+    satisfies Checks::exercise
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    mutable completion_slot: |synchronization|::Slot<u64>;
+    mutable channel_slot: |synchronization|::Slot<u64>;
+    let completion: |synchronization|::Completion<u64> = |synchronization|::oneshot::<u64>(@mutable completion_slot);
+    |synchronization|::fulfill::<u64>(move completion.obligation, 42u64);
+    let result: u64 = blocks? |synchronization|::wait::<u64>(move completion.awaiter);
+    require_true(result == 42u64);
+    mutable stream: |synchronization|::Channel<u64> = |synchronization|::channel::<u64>(@mutable channel_slot);
+    blocks? |synchronization|::send::<u64>(@mutable stream.sender, 23u64);
+    |synchronization|::close::<u64>(move stream.sender);
+    let first: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable stream.receiver);
+    require_true(
+        match move first {
+            |synchronization|::Delivery::Item { value } -> value == 23u64,
+            |synchronization|::Delivery::Closed -> false
+        }
+    );
+    let last: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable stream.receiver);
+    require_true(
+        match move last {
+            |synchronization|::Delivery::Item { value } -> false,
+            |synchronization|::Delivery::Closed -> true
+        }
+    );
+}
+
+public machine main()
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let lock: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(7u64);
+    let guard: |synchronization|::Guard<u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(@lock);
+    |synchronization|::release::<u64>(move guard);
+}
+
+// Psi has no Linux futex adapter. These single-participant tests must
+// never park. The native entry above selects the real hosted provider.
+public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
+    machine wait(
+        word: @AtomicU64,
+        expected: u64
+    ) -> |wait_wake|::WaitOutcome
+        reaches |wait_wake|::WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort {
+        crash Trap;
+    }
+
+    machine wake_one(
+        word: @AtomicU64
+    ) -> u64
+        reaches |wait_wake|::WaitWake
+        crashes? Trap
+        crashes? Abort {
+        0u64
+    }
+}
+public HostedWaitWake satisfies |synchronization|::AtomicParking {
+    machine wait(
+        word: @AtomicU64,
+        expected: u64
+    ) -> |wait_wake|::WaitOutcome
+        reaches |wait_wake|::WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort {
+        blocks? |system_wait|::AtomicWaitWake::wait(word, expected)
+    }
+
+    machine wake_one(
+        word: @AtomicU64
+    ) -> u64
+        reaches |wait_wake|::WaitWake
+        crashes? Trap
+        crashes? Abort {
+        |system_wait|::AtomicWaitWake::wake_one(word)
+    }
+}

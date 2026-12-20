@@ -1,0 +1,474 @@
+use concurrency/wait_wake.omg;
+use concurrency/task.omg;
+use memory/layout.omg;
+use types/reflect.omg;
+
+// Build selects an adapter to system's AtomicWaitWake. Core cannot import
+// system, which itself depends on core. The adapter must compare and park
+// atomically and wake a waiter on the same word.
+public boundary trait AtomicParking {
+    machine wait(
+        word: @AtomicU64,
+        expected: u64
+    ) -> |wait_wake|::WaitOutcome
+        reaches |wait_wake|::WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort;
+
+    machine wake_one(
+        word: @AtomicU64
+    ) -> u64
+        reaches |wait_wake|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+}
+
+// All waiters recheck the predicate after wake or mismatch. Only sleep on
+// the exact value observed before deciding that progress was impossible.
+machine park(
+    word: @AtomicU64,
+    observed: u64
+)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    let _outcome: |wait_wake|::WaitOutcome = blocks? AtomicParking::wait(word, observed);
+}
+
+machine notify(
+    word: @AtomicU64
+)
+    reaches |wait_wake|::WaitWake
+    crashes? Trap
+    crashes? Abort {
+    let _count: u64 = AtomicParking::wake_one(word);
+}
+
+// The protected resident and mailbox payload use Omega's atomic load/store
+// carriers. The lock orders operations on the resident across critical sections.
+public data Lock<T> {
+    held: AtomicU64;
+    value: Atomic<T>;
+}
+
+public domain<T> Lock<T>::Initialized<T> access |layout|::IssuedBy<|reflect|::callable(new_lock)>;
+
+public machine new_lock<T>(
+    value: T
+) -> Lock<T> in Initialized<T>
+    reaches none {
+    mutable lock: Lock<T>;
+    lock.value.store(move value, NoOrdering);
+    move lock as + Initialized<T>
+}
+
+// Only core can match these private cases. Opening a public wrapper or
+// removing its issuance domain still leaves a linear debt. Each protocol
+// has a distinct seal so a claim cannot be settled by a different consumer.
+data Debt [linear] {}
+
+data ReleaseSeal {
+    case Active(debt: Debt);
+}
+
+public data Guard<'storage, T> {
+    seal: ReleaseSeal;
+    lock: @'storage Lock<T> in Initialized<T>;
+}
+
+public domain<T> Guard<T>::Held<T> access |layout|::IssuedBy<|reflect|::callable(acquire)>;
+
+machine reserve(
+    word: @AtomicU64
+)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let previous: u64 = word.swap(1u64, Receive);
+    transition previous == 0u64 {
+        true -> {},
+        false -> {
+            blocks? park(word, previous);
+            blocks? reserve(word)
+        }
+    }
+}
+
+public machine acquire<'storage, T>(
+    lock: @'storage Lock<T> in Initialized<T>
+) -> Guard<'storage, T> in Held<T>
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    blocks? reserve(@lock.held);
+    let guard: Guard<'storage, T> = Guard { lock: lock, seal: ReleaseSeal::Active { debt: Debt { } } };
+    guard as + Held<T>
+}
+
+public machine protected_value<'storage, T [copy]>(
+    guard: @Guard<'storage, T> in Held<T>
+) -> T
+    reaches none {
+    guard.lock.value.load(NoOrdering)
+}
+
+public machine set_protected_value<'storage, T>(
+    guard: @mutable Guard<'storage, T> in Held<T>,
+    value: T
+)
+    reaches none {
+    guard.lock.value.store(move value, NoOrdering);
+}
+
+public machine release<'storage, T>(
+    guard: Guard<'storage, T> in Held<T>
+)
+    reaches |wait_wake|::WaitWake
+    crashes? Trap
+    crashes? Abort {
+    let token: Guard<'storage, T> = move guard as - Held<T>;
+    let Guard { lock, seal } = move token;
+    settle_release(move seal);
+    lock.held.store(0u64, Publish);
+    notify(@lock.held);
+}
+
+public data PermitPool<Pool> {
+    available: AtomicU64;
+}
+
+public domain<Pool> PermitPool<Pool>::Bounded<Pool> access |layout|::IssuedBy<|reflect|::callable(permit_pool)>;
+
+data CapacitySeal {
+    case Active(debt: Debt);
+}
+
+public data Permit<'storage, Pool> {
+    seal: CapacitySeal;
+    pool: @'storage PermitPool<Pool> in Bounded<Pool>;
+}
+
+public domain<Pool> Permit<Pool>::Reserved<Pool> access |layout|::IssuedBy<|reflect|::callable(acquire_permit)>;
+
+public machine permit_pool<Pool>(
+    capacity: u64
+) -> PermitPool<Pool> in Bounded<Pool>
+    reaches none
+    requires capacity > 0u64 {
+    mutable pool: PermitPool<Pool>;
+    pool.available.store(capacity, Publish);
+    move pool as + Bounded<Pool>
+}
+
+machine take_capacity(
+    available: @AtomicU64
+)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let observed: u64 = available.load(Receive);
+    transition observed == 0u64 {
+        true -> {
+            blocks? park(available, observed);
+            blocks? take_capacity(available)
+        },
+        false -> {
+            let attempt: |layout|::AtomicCompareExchangeOutcome<u64> = available
+                .compare_exchange(observed, observed - 1u64, Receive, NoOrdering);
+            transition attempt {
+                |layout|::AtomicCompareExchangeOutcome::Exchanged -> {},
+                |layout|::AtomicCompareExchangeOutcome::Mismatched { .. } -> blocks? take_capacity(available)
+            }
+        }
+    }
+}
+
+public machine acquire_permit<'storage, Pool>(
+    pool: @'storage PermitPool<Pool> in Bounded<Pool>
+) -> Permit<'storage, Pool> in Reserved<Pool>
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    blocks? take_capacity(@pool.available);
+    let permit: Permit<'storage, Pool> = Permit { pool: pool, seal: CapacitySeal::Active { debt: Debt { } } };
+    permit as + Reserved<Pool>
+}
+
+public machine release_permit<'storage, Pool>(
+    permit: Permit<'storage, Pool> in Reserved<Pool>
+)
+    reaches |wait_wake|::WaitWake
+    crashes? Trap
+    crashes? Abort {
+    let token: Permit<'storage, Pool> = move permit as - Reserved<Pool>;
+    let Permit { pool, seal } = move token;
+    settle_capacity(move seal);
+    let _previous: u64 = pool.available.fetch_add(1u64, Publish);
+    notify(@pool.available);
+}
+
+// A caller owns the slot for the lifetime of both endpoints. The exclusive
+// borrow at issuance prevents reopening it while either endpoint survives.
+public data Slot<T> {
+    state: AtomicU64;
+    payload: Atomic<T>;
+}
+
+const EMPTY: u64 = 0u64;
+const FULL: u64 = 1u64;
+const CLOSED: u64 = 2u64;
+
+machine wait_for_change(
+    state: @AtomicU64,
+    pending: u64
+) -> u64
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let observed: u64 = state.load(Receive);
+    transition observed == pending {
+        true -> {
+            blocks? park(state, observed);
+            blocks? wait_for_change(state, pending)
+        },
+        false -> observed
+    }
+}
+
+data FulfillmentSeal {
+    case Active(debt: Debt);
+}
+
+public data Obligation<'storage, T> {
+    seal: FulfillmentSeal;
+    slot: @'storage Slot<T>;
+}
+
+data WaitSeal {
+    case Active(debt: Debt);
+}
+
+public data Await<'storage, T> {
+    seal: WaitSeal;
+    slot: @'storage Slot<T>;
+}
+
+public domain<T> Obligation<T>::Pending<T> access |layout|::IssuedBy<|reflect|::callable(oneshot)>;
+public domain<T> Await<T>::Waiting<T> access |layout|::IssuedBy<|reflect|::callable(oneshot)>;
+
+public data Completion<'storage, T> {
+    obligation: Obligation<'storage, T> in Pending<T>;
+    awaiter: Await<'storage, T> in Waiting<T>;
+}
+
+public machine oneshot<'storage, T>(
+    slot: @'storage mutable Slot<T>
+) -> Completion<'storage, T>
+    reaches none {
+    slot.state.store(EMPTY, Publish);
+    let obligation: Obligation<'storage, T> = Obligation { slot: slot, seal: FulfillmentSeal::Active { debt: Debt { } } };
+    let awaiter: Await<'storage, T> = Await { slot: slot, seal: WaitSeal::Active { debt: Debt { } } };
+    Completion {
+        obligation: obligation as + Pending<T>,
+        awaiter: awaiter as + Waiting<T>
+    }
+}
+
+public machine fulfill<'storage, T>(
+    obligation: Obligation<'storage, T> in Pending<T>,
+    value: T
+)
+    reaches |wait_wake|::WaitWake
+    crashes? Trap
+    crashes? Abort {
+    let token: Obligation<'storage, T> = move obligation as - Pending<T>;
+    let Obligation { slot, seal } = move token;
+    settle_fulfillment(move seal);
+    slot.payload.store(move value, NoOrdering);
+    slot.state.store(FULL, Publish);
+    notify(@slot.state);
+}
+
+public machine wait<'storage, T>(
+    awaiter: Await<'storage, T> in Waiting<T>
+) -> T
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let token: Await<'storage, T> = move awaiter as - Waiting<T>;
+    let Await { slot, seal } = move token;
+    settle_wait(move seal);
+    let _ready: u64 = blocks? wait_for_change(@slot.state, EMPTY);
+    slot.payload.load(NoOrdering)
+}
+
+data CloseSeal {
+    case Active(debt: Debt);
+}
+
+public data ChannelSender<'storage, T> {
+    seal: CloseSeal;
+    slot: @'storage Slot<T>;
+}
+
+public data ChannelReceiver<'storage, T> {
+    slot: @'storage Slot<T>;
+}
+
+public domain<T> ChannelSender<T>::Open<T> access |layout|::IssuedBy<|reflect|::callable(channel)>;
+public domain<T> ChannelReceiver<T>::Listening<T> access |layout|::IssuedBy<|reflect|::callable(channel)>;
+
+public data Channel<'storage, T> {
+    sender: ChannelSender<'storage, T> in Open<T>;
+    receiver: ChannelReceiver<'storage, T> in Listening<T>;
+}
+
+public data Delivery<T> {
+    case Item(value: T);
+    case Closed;
+}
+
+public machine channel<'storage, T>(
+    slot: @'storage mutable Slot<T>
+) -> Channel<'storage, T>
+    reaches none {
+    slot.state.store(EMPTY, Publish);
+    let sender: ChannelSender<'storage, T> = ChannelSender { slot: slot, seal: CloseSeal::Active { debt: Debt { } } };
+    let receiver: ChannelReceiver<'storage, T> = ChannelReceiver { slot: slot };
+    Channel {
+        sender: sender as + Open<T>,
+        receiver: receiver as + Listening<T>
+    }
+}
+
+// Exclusive endpoint borrows serialize producers and consumers separately.
+public machine send<'storage, T>(
+    sender: @mutable ChannelSender<'storage, T> in Open<T>,
+    value: T
+)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let _empty: u64 = blocks? wait_for_change(@sender.slot.state, FULL);
+    sender.slot.payload.store(move value, NoOrdering);
+    sender.slot.state.store(FULL, Publish);
+    notify(@sender.slot.state);
+}
+
+public machine close<'storage, T>(
+    sender: ChannelSender<'storage, T> in Open<T>
+)
+    reaches |wait_wake|::WaitWake
+    crashes? Trap
+    crashes? Abort {
+    let token: ChannelSender<'storage, T> = move sender as - Open<T>;
+    let ChannelSender { slot, seal } = move token;
+    settle_close(move seal);
+    let _previous: u64 = slot.state.fetch_or(CLOSED, ReceivePublish);
+    notify(@slot.state);
+}
+
+public machine receive<'storage, T>(
+    receiver: @mutable ChannelReceiver<'storage, T> in Listening<T>
+) -> Delivery<T>
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let observed: u64 = blocks? wait_for_change(@receiver.slot.state, EMPTY);
+    transition observed == CLOSED {
+        true -> Delivery::<T>::Closed,
+        false -> {
+            let value: T = receiver.slot.payload.load(NoOrdering);
+            // Preserve a concurrent close while returning capacity.
+            let _previous: u64 = receiver.slot.state.fetch_and(CLOSED, ReceivePublish);
+            notify(@receiver.slot.state);
+            Delivery::<T>::Item { value: move value }
+        }
+    }
+}
+
+// Transfer an owned job (including its linear endpoints) to the selected
+// runtime. The caller retains the ordinary live task until finish.
+public machine spawn<Result, Arguments, const Target: |task|::TaskWorker<Arguments, Result>, const Plan: |task|::ActivationStorage>(
+    authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
+    arguments: Arguments
+) -> |task|::Task<Result> in |task|::Task::Live<Result>
+    reaches none
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    blocks? |task|::TaskRuntime::start::<Result, Arguments, Target, Plan>(authority, move arguments)
+}
+
+machine settle_release(
+    seal: ReleaseSeal
+)
+    reaches none {
+    transition move seal {
+        ReleaseSeal::Active { debt } -> {
+            let Debt {} = move debt;
+        }
+    }
+}
+
+machine settle_capacity(
+    seal: CapacitySeal
+)
+    reaches none {
+    transition move seal {
+        CapacitySeal::Active { debt } -> {
+            let Debt {} = move debt;
+        }
+    }
+}
+
+machine settle_fulfillment(
+    seal: FulfillmentSeal
+)
+    reaches none {
+    transition move seal {
+        FulfillmentSeal::Active { debt } -> {
+            let Debt {} = move debt;
+        }
+    }
+}
+
+machine settle_wait(
+    seal: WaitSeal
+)
+    reaches none {
+    transition move seal {
+        WaitSeal::Active { debt } -> {
+            let Debt {} = move debt;
+        }
+    }
+}
+
+machine settle_close(
+    seal: CloseSeal
+)
+    reaches none {
+    transition move seal {
+        CloseSeal::Active { debt } -> {
+            let Debt {} = move debt;
+        }
+    }
+}
