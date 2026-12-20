@@ -9,18 +9,11 @@ use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as se
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
 use {backend_target}/target_profile.omg as targets;
 
-// The CLI owns this storage with the rest of its page-backed project.
-// Selection and supplier state are fresh for each target.
-public data Workspace {
-    projection: |installed|::InstalledProjection;
-    sources: |seed|::EntryContractSeeds;
-    bytes: [u8; 204800];
-}
-
 public machine publish(
     slot: |targets|::EntrySlotInfo,
     application: |frontend|::ApplicationPublication,
-    policy_space: @mutable Workspace,
+    sources: @mutable |installed|::InstalledSources,
+    projection: @mutable |installed|::InstalledProjection,
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
@@ -36,23 +29,22 @@ public machine publish(
         application.entry_machine_id == 0 || application.entry_machine_id > base -> failed,
         |selection|::select_entry_slot(@mutable selected, slot, false) != |selection|::SEED_OK -> failed,
         // This projection has its own source and symbol tables, starting at one.
-        |seed|::seed_entry_contracts(@selected, @suppliers[..], 1, 1, @mutable policy_space.bytes[..], 0, @mutable policy_space.sources) != |selection|::SEED_OK ->
+        |seed|::seed_entry_contracts(@selected, @suppliers[..], 1, 1, @mutable sources.bytes[..], 0, @mutable sources.contracts) != |selection|::SEED_OK ->
             failed,
-        !|installed|::append_installed_target(slot, @policy_space.sources, @policy_space.bytes[..], 1, @mutable policy_space.projection, @mutable workspace.input) ->
-            failed,
+        !|installed|::append_installed_target(slot, sources, 1, projection, @mutable workspace.input) -> failed,
         _ -> {
             mutable custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
             custody.requested_target_id = slot.owner as u32;
             custody.selection_target_id = slot.owner as u32;
-            let policy: u32 = policy_space.projection.helpers.policy.entry_id;
+            let policy: u32 = projection.helpers.policy.entry_id;
             transition |stage|::append_checked_callable(
-                    @policy_space.projection.candidates.symbols,
-                    @policy_space.projection.surface.types,
-                    @policy_space.projection.helpers.policy.lowered.program,
-                    @policy_space.projection.helpers.policy.verdict,
+                    @projection.candidates.symbols,
+                    @projection.surface.types,
+                    @projection.helpers.policy.lowered.program,
+                    @projection.helpers.policy.verdict,
                     @custody,
                     policy,
-                    policy_space.projection.names.realization.machine,
+                    projection.names.realization.machine,
                     workspace
                 ) {
                 |stage|::RetainedCallable::Refused { .. } -> failed,
