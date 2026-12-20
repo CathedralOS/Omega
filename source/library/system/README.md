@@ -142,6 +142,14 @@ offset and full length before calling the OS. A failed read may change a
 prefix of the destination. The mapping isn't a snapshot or a stable slice.
 Consume it with `unmap` and check the result.
 
+Use `map_range(file, offset, length)` for a nonempty subrange, or
+`map_writable` on a read/write file to share changes. Neither extends the
+file. View offsets are relative to the requested range, not the alignment
+padding. `write` and `flush` need `FilesystemContentWrite` and reject
+read-only views. A failed write can be partial. `flush` requests writeback
+of the view, including any aligned prefix; it is not a file metadata or
+power-loss guarantee.
+
 The [example](../../../source-rust/application/tests/fixtures/filesystem/run/mapped_file/main.omg)
 uses `OsPageMemory`, `FilesystemMetadataQuery` and `FilesystemContentRead` for
 the mapping, plus the permissions needed to create and remove its test file.

@@ -19,7 +19,7 @@ boundary trait X86Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
         descriptor: i64,
         offset: u64
     ) -> i64
-        requires hint == 0 && protection == 1 && flags == 2 && offset == 0
+        requires hint == 0 && protection == 1 && flags == 2
         blocks?
         reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
 
@@ -46,19 +46,94 @@ boundary trait X86Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
         blocks?
         reaches |authority|::FilesystemContentRead;
 }
+
+boundary trait WritableX86Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
+    machine map_shared(
+        hint: u64,
+        length: u64,
+        protection: u64,
+        flags: u64,
+        descriptor: i64,
+        offset: u64
+    ) -> i64
+        requires hint == 0 && protection == 3 && flags == 1
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+
+    machine store(
+        process: i32,
+        source: @Range,
+        sources: u64,
+        output: @Range,
+        outputs: u64,
+        flags: u64
+    ) -> i64
+        requires outputs == 1 && sources == 1 && flags == 0
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+
+    machine flush(
+        base: u64,
+        length: u64,
+        flags: i32
+    ) -> i64
+        requires flags == 4
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+}
 X86Provider satisfies |mapping|::NativeMapping {
     machine install(
         file: |fs|::File,
+        offset: u64,
         length: u64
     ) -> u64
         blocks?
         reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
-        let base: i64 = blocks? X86Io::map(0, length, 1, 2, descriptor as i64, 0);
+        let base: i64 = blocks? X86Io::map(0, length, 1, 2, descriptor as i64, offset);
         match base > 0 {
             true -> base as u64,
             false -> 0
         }
+    }
+
+    machine install_shared(
+        file: |fs|::File,
+        offset: u64,
+        length: u64
+    ) -> u64
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+        let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
+        let base: i64 = blocks? WritableX86Io::map_shared(0, length, 3, 1, descriptor as i64, offset);
+        match base > 0 {
+            true -> base as u64,
+            false -> 0
+        }
+    }
+
+    machine store_bytes(
+        base: u64,
+        source: @[u8]
+    ) -> bool
+        requires source.length > 0
+        blocks?
+        reaches |authority|::FilesystemContentWrite {
+        let input: u64 = address_of(@source[0]) as u64;
+        let local: Range = Range { base: input, length: source.length };
+        let mapped: Range = Range { base: base, length: source.length };
+        let count: i64 = blocks? WritableX86Io::store(X86Io::pid(), @local, 1, @mapped, 1, 0);
+        count >= 0 && (count as u64) == source.length
+    }
+
+    machine flush(
+        base: u64,
+        length: u64
+    ) -> bool
+        blocks?
+        reaches |authority|::FilesystemContentWrite {
+        let status: i64 = blocks? WritableX86Io::flush(base, length, 4);
+        status == 0
     }
 
     machine copy_bytes(
@@ -97,7 +172,7 @@ boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
         descriptor: i64,
         offset: u64
     ) -> i64
-        requires hint == 0 && protection == 1 && flags == 2 && offset == 0
+        requires hint == 0 && protection == 1 && flags == 2
         blocks?
         reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
 
@@ -124,19 +199,94 @@ boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
         blocks?
         reaches |authority|::FilesystemContentRead;
 }
+
+boundary trait WritableArm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
+    machine map_shared(
+        hint: u64,
+        length: u64,
+        protection: u64,
+        flags: u64,
+        descriptor: i64,
+        offset: u64
+    ) -> i64
+        requires hint == 0 && protection == 3 && flags == 1
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+
+    machine store(
+        process: i32,
+        source: @Range,
+        sources: u64,
+        output: @Range,
+        outputs: u64,
+        flags: u64
+    ) -> i64
+        requires outputs == 1 && sources == 1 && flags == 0
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+
+    machine flush(
+        base: u64,
+        length: u64,
+        flags: i32
+    ) -> i64
+        requires flags == 4
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+}
 Arm64Provider satisfies |mapping|::NativeMapping {
     machine install(
         file: |fs|::File,
+        offset: u64,
         length: u64
     ) -> u64
         blocks?
         reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
-        let base: i64 = blocks? Arm64Io::map(0, length, 1, 2, descriptor as i64, 0);
+        let base: i64 = blocks? Arm64Io::map(0, length, 1, 2, descriptor as i64, offset);
         match base > 0 {
             true -> base as u64,
             false -> 0
         }
+    }
+
+    machine install_shared(
+        file: |fs|::File,
+        offset: u64,
+        length: u64
+    ) -> u64
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+        let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
+        let base: i64 = blocks? WritableArm64Io::map_shared(0, length, 3, 1, descriptor as i64, offset);
+        match base > 0 {
+            true -> base as u64,
+            false -> 0
+        }
+    }
+
+    machine store_bytes(
+        base: u64,
+        source: @[u8]
+    ) -> bool
+        requires source.length > 0
+        blocks?
+        reaches |authority|::FilesystemContentWrite {
+        let input: u64 = address_of(@source[0]) as u64;
+        let local: Range = Range { base: input, length: source.length };
+        let mapped: Range = Range { base: base, length: source.length };
+        let count: i64 = blocks? WritableArm64Io::store(Arm64Io::pid(), @local, 1, @mapped, 1, 0);
+        count >= 0 && (count as u64) == source.length
+    }
+
+    machine flush(
+        base: u64,
+        length: u64
+    ) -> bool
+        blocks?
+        reaches |authority|::FilesystemContentWrite {
+        let status: i64 = blocks? WritableArm64Io::flush(base, length, 4);
+        status == 0
     }
 
     machine copy_bytes(

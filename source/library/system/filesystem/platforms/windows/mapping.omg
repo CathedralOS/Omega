@@ -25,7 +25,7 @@ boundary trait Views {
         low: u32,
         length: u64
     ) -> u64
-        requires flags == 4 && high == 0 && low == 0
+        requires flags == 4
         blocks?
         reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
 
@@ -53,9 +53,53 @@ boundary trait Views {
         reaches |authority|::FilesystemContentRead;
 }
 
+boundary trait WritableViews {
+    machine create_shared(
+        file: u64,
+        security: u64,
+        protection: u32,
+        high: u32,
+        low: u32,
+        name: u64
+    ) -> u64
+        requires security == 0 && protection == 4 && high == 0 && low == 0 && name == 0
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+
+    machine view_shared(
+        section: u64,
+        flags: u32,
+        high: u32,
+        low: u32,
+        length: u64
+    ) -> u64
+        requires flags == 2
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+
+    machine store(
+        process: i64,
+        base: u64,
+        input: u64,
+        count: u64,
+        transferred: @mutable u64
+    ) -> i32
+        requires process == -1
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+
+    machine flush(
+        base: u64,
+        length: u64
+    ) -> i32
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+}
+
 Provider satisfies |mapping|::NativeMapping {
     machine install(
         file: |fs|::File,
+        offset: u64,
         length: u64
     ) -> u64
         blocks?
@@ -63,12 +107,53 @@ Provider satisfies |mapping|::NativeMapping {
         let section: u64 = blocks? Views::create(file.handle, 0, 2, 0, 0, 0);
         transition section != 0 {
             true -> {
-                let base: u64 = blocks? Views::view(section, 4, 0, 0, length);
+                let base: u64 = blocks? Views::view(section, 4, (offset >> 32) as u32, (offset & 4294967295) as u32, length);
                 _ = blocks? Views::close(section);
                 base
             },
             false -> 0
         }
+    }
+
+    machine install_shared(
+        file: |fs|::File,
+        offset: u64,
+        length: u64
+    ) -> u64
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+        let section: u64 = blocks? WritableViews::create_shared(file.handle, 0, 4, 0, 0, 0);
+        transition section != 0 {
+            true -> {
+                let base: u64 = blocks? WritableViews::view_shared(section, 2, (offset >> 32) as u32, (offset & 4294967295) as u32, length);
+                _ = blocks? Views::close(section);
+                base
+            },
+            false -> 0
+        }
+    }
+
+    machine store_bytes(
+        base: u64,
+        source: @[u8]
+    ) -> bool
+        requires source.length > 0
+        blocks?
+        reaches |authority|::FilesystemContentWrite {
+        let input: u64 = address_of(@source[0]) as u64;
+        mutable transferred: u64;
+        let status: i32 = blocks? WritableViews::store(-1, base, input, source.length, @mutable transferred);
+        status != 0 && transferred == source.length
+    }
+
+    machine flush(
+        base: u64,
+        length: u64
+    ) -> bool
+        blocks?
+        reaches |authority|::FilesystemContentWrite {
+        let status: i32 = blocks? WritableViews::flush(base, length);
+        status != 0
     }
 
     machine copy_bytes(
