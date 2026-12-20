@@ -561,11 +561,15 @@ machine validate_initial_files_loop(
     sorted_files: @[PrivateFileSlice],
     file_byte_lengths: @[u64],
     idx: u64,
-    running_total: u64
+    running_total: u64,
+    has_previous: bool,
+    previous_start: u64,
+    previous_len: u64
 ) -> u8
     requires sorted_files.length == file_byte_lengths.length
     requires idx <= sorted_files.length
     requires running_total <= PRIVATE_FS_MAX_INITIAL_BYTES
+    requires !has_previous || (previous_start <= pool.length && previous_len <= pool.length - previous_start)
     terminates by sorted_files.length - idx
 {
     match idx >= sorted_files.length {
@@ -577,18 +581,37 @@ machine validate_initial_files_loop(
             match entry_start > pool.length || entry_len > pool.length - entry_start {
                 true -> OBSERVATION_SETUP_ERR_INVALID_PATH,
                 false -> {
-                    let path_ok: bool = is_valid_private_relative_path(@pool[entry_start..entry_start + entry_len]);
-                    match !path_ok {
+                    let order_ok: bool = match has_previous {
+                        false -> true,
+                        true -> compare_pool_spans(pool, previous_start, previous_len, entry_start, entry_len) == 0u8
+                    };
+                    match !order_ok {
                         true -> OBSERVATION_SETUP_ERR_INVALID_PATH,
                         false -> {
-                            let byte_len: u64 = file_byte_lengths[idx];
-                            match byte_len > PRIVATE_FS_MAX_INITIAL_BYTES - running_total {
-                                true -> OBSERVATION_SETUP_ERR_CAPACITY_EXCEEDED,
-                                false ->
-                                    match check_parent_collisions_loop(pool, sorted_files, idx, entry_start, entry_len, 0u64) {
-                                        true -> OBSERVATION_SETUP_ERR_FILE_IS_PARENT_DIR,
-                                        false -> validate_initial_files_loop(pool, sorted_files, file_byte_lengths, idx + 1u64, running_total + byte_len)
+                            let path_ok: bool = is_valid_private_relative_path(@pool[entry_start..entry_start + entry_len]);
+                            match !path_ok {
+                                true -> OBSERVATION_SETUP_ERR_INVALID_PATH,
+                                false -> {
+                                    let byte_len: u64 = file_byte_lengths[idx];
+                                    match byte_len > PRIVATE_FS_MAX_INITIAL_BYTES - running_total {
+                                        true -> OBSERVATION_SETUP_ERR_CAPACITY_EXCEEDED,
+                                        false ->
+                                            match check_parent_collisions_loop(pool, sorted_files, idx, entry_start, entry_len, 0u64) {
+                                                true -> OBSERVATION_SETUP_ERR_FILE_IS_PARENT_DIR,
+                                                false ->
+                                                    validate_initial_files_loop(
+                                                        pool,
+                                                        sorted_files,
+                                                        file_byte_lengths,
+                                                        idx + 1u64,
+                                                        running_total + byte_len,
+                                                        true,
+                                                        entry_start,
+                                                        entry_len
+                                                    )
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -599,7 +622,8 @@ machine validate_initial_files_loop(
 }
 
 // Mirrors `observations.rs::linux::Contents::new` path, 64 MiB capacity, and
-// seed-file-as-parent-directory collision validation over sorted initial files.
+// seed-file-as-parent-directory collision validation over strictly ascending
+// sorted initial files.
 public machine validate_sorted_initial_files_contents(
     pool: @[u8],
     sorted_files: @[PrivateFileSlice],
@@ -607,7 +631,49 @@ public machine validate_sorted_initial_files_contents(
 ) -> u8 {
     match sorted_files.length != file_byte_lengths.length {
         true -> OBSERVATION_SETUP_ERR_INVALID_PATH,
-        false -> validate_initial_files_loop(pool, sorted_files, file_byte_lengths, 0u64, 0u64)
+        false -> validate_initial_files_loop(pool, sorted_files, file_byte_lengths, 0u64, 0u64, false, 0u64, 0u64)
+    }
+}
+
+machine pool_slices_are_bounded_and_non_decreasing(
+    pool: @[u8],
+    slices: @[PrivateFileSlice]
+) -> bool {
+    check_loop(pool, slices, 0u64, false, 0u64, 0u64)
+
+    machine check_loop(
+        p: @[u8],
+        items: @[PrivateFileSlice],
+        current_index: u64,
+        has_previous: bool,
+        previous_start: u64,
+        previous_len: u64
+    ) -> bool
+        requires current_index <= items.length
+        requires !has_previous || (previous_start <= p.length && previous_len <= p.length - previous_start)
+        terminates by items.length - current_index
+    {
+        match current_index >= items.length {
+            true -> true,
+            false -> {
+                let entry: PrivateFileSlice = items[current_index];
+                let entry_start: u64 = entry.start;
+                let entry_len: u64 = entry.len;
+                match entry_start > p.length || entry_len > p.length - entry_start {
+                    true -> false,
+                    false -> {
+                        let order_ok: bool = match has_previous {
+                            false -> true,
+                            true -> compare_pool_spans(p, previous_start, previous_len, entry_start, entry_len) <= 1u8
+                        };
+                        match order_ok {
+                            false -> false,
+                            true -> check_loop(p, items, current_index + 1u64, true, entry_start, entry_len)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -709,7 +775,15 @@ public machine mark_protected_input_read_only(
 ) -> bool {
     match sorted_files.length > out_read_only.length {
         true -> false,
-        false -> mark_read_only_merge_loop(pool, sorted_files, sorted_outputs, protect_inputs, 0u64, 0u64, out_read_only)
+        false ->
+            match !pool_slices_are_bounded_and_non_decreasing(pool, sorted_files) {
+                true -> false,
+                false ->
+                    match protect_inputs && !pool_slices_are_bounded_and_non_decreasing(pool, sorted_outputs) {
+                        true -> false,
+                        false -> mark_read_only_merge_loop(pool, sorted_files, sorted_outputs, protect_inputs, 0u64, 0u64, out_read_only)
+                    }
+            }
     }
 }
 
@@ -941,6 +1015,55 @@ public machine flat_output_paths_get_slice(
     }
 }
 
+machine flat_output_paths_are_valid_and_non_decreasing(
+    output_bytes: @[u8],
+    output_ends: @[u64],
+    output_count: u64
+) -> bool
+    requires output_count <= output_ends.length
+{
+    check_loop(output_bytes, output_ends, output_count, 0u64, false, 0u64, 0u64)
+
+    machine check_loop(
+        bytes: @[u8],
+        ends: @[u64],
+        count: u64,
+        current_index: u64,
+        has_previous: bool,
+        previous_start: u64,
+        previous_len: u64
+    ) -> bool
+        requires count <= ends.length
+        requires current_index <= count
+        requires !has_previous || (previous_start <= bytes.length && previous_len <= bytes.length - previous_start)
+        terminates by count - current_index
+    {
+        transition current_index < count {
+            false -> true,
+            true -> {
+                let entry: FlatOutputPathSliceResult = flat_output_paths_get_slice(ends, count, bytes.length, current_index);
+                transition entry.ok && entry.slice.start <= bytes.length && entry.slice.len <= bytes.length - entry.slice.start {
+                    false -> false,
+                    true -> {
+                        let order_ok: bool = match has_previous {
+                            false -> true,
+                            true ->
+                                compare_two_byte_slices(
+                                    @bytes[previous_start..previous_start + previous_len],
+                                    @bytes[entry.slice.start..entry.slice.start + entry.slice.len]
+                                ) <= 1u8
+                        };
+                        match order_ok {
+                            false -> false,
+                            true -> check_loop(bytes, ends, count, current_index + 1u64, true, entry.slice.start, entry.slice.len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `observations.rs::linux::Contents::new` O(F + O) sorted merge directly
 // against a compacted `FlatOutputPaths` CSR buffer.
 public machine mark_protected_input_read_only_flat(
@@ -954,7 +1077,15 @@ public machine mark_protected_input_read_only_flat(
 ) -> bool {
     transition sorted_files.length <= out_read_only.length && output_count <= output_ends.length {
         false -> false,
-        true -> merge_loop(file_pool, sorted_files, output_bytes, output_ends, output_count, protect_inputs, 0u64, 0u64, out_read_only)
+        true ->
+            match !pool_slices_are_bounded_and_non_decreasing(file_pool, sorted_files) {
+                true -> false,
+                false ->
+                    match protect_inputs && !flat_output_paths_are_valid_and_non_decreasing(output_bytes, output_ends, output_count) {
+                        true -> false,
+                        false -> merge_loop(file_pool, sorted_files, output_bytes, output_ends, output_count, protect_inputs, 0u64, 0u64, out_read_only)
+                    }
+            }
     }
 
     machine advance_flat_cursor(

@@ -252,6 +252,105 @@ public machine test_private_root_observations_validation_and_merge()
     let bad_slice: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@bad_ends[..], 2u64, 28u64, 1u64);
     require_true(!bad_slice.ok);
 
+    // 6. Ordering and bounds fail-closed regression checks.
+    // Unsorted ["a/b", "a"] and duplicate ["a", "a"] must not bypass validation.
+    let unsorted_collide_files: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 1u64, len: 3u64 },
+        |cas|::PrivateFileSlice { start: 0u64, len: 1u64 }
+    ];
+    require_true(|cas|::validate_sorted_initial_files_contents(collide_pool, @unsorted_collide_files[..], @collide_lens[..]) == |cas|::OBSERVATION_SETUP_ERR_INVALID_PATH);
+    let duplicate_files: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 0u64, len: 1u64 },
+        |cas|::PrivateFileSlice { start: 0u64, len: 1u64 }
+    ];
+    require_true(|cas|::validate_sorted_initial_files_contents(collide_pool, @duplicate_files[..], @collide_lens[..]) == |cas|::OBSERVATION_SETUP_ERR_INVALID_PATH);
+
+    // mark_protected_input_read_only rejects unsorted files, unsorted outputs, and out-of-bounds outputs without mutating `out_read_only`.
+    let unsorted_files: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
+        |cas|::PrivateFileSlice { start: 0u64, len: 10u64 }
+    ];
+    let unsorted_outputs: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 21u64, len: 17u64 },
+        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 }
+    ];
+    let oob_outputs: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
+        |cas|::PrivateFileSlice { start: 30u64, len: 20u64 }
+    ];
+    mutable sentinel_ro: [bool; 2] = [false, true];
+    require_true(!|cas|::mark_protected_input_read_only(ok_pool, @unsorted_files[..], @ok_outputs[..], true, @mutable sentinel_ro[..]));
+    require_true(!sentinel_ro[0u64] && sentinel_ro[1u64]);
+    require_true(!|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @unsorted_outputs[..], true, @mutable sentinel_ro[..]));
+    require_true(!sentinel_ro[0u64] && sentinel_ro[1u64]);
+    require_true(!|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @oob_outputs[..], true, @mutable sentinel_ro[..]));
+    require_true(!sentinel_ro[0u64] && sentinel_ro[1u64]);
+
+    // Positive twin: non-decreasing duplicate outputs still merge cleanly.
+    let dup_outputs: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
+        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 }
+    ];
+    mutable dup_ro: [bool; 2] = [false, true];
+    require_true(|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @dup_outputs[..], true, @mutable dup_ro[..]));
+    require_true(dup_ro[0u64] && !dup_ro[1u64]);
+
+    // mark_protected_input_read_only_flat rejects non-monotonic ends, out-of-bounds ends, unsorted flat outputs, and unsorted files without mutating `out_read_only`.
+    mutable flat_sentinel_ro: [bool; 2] = [false, true];
+    require_true(!|cas|::mark_protected_input_read_only_flat(
+        ok_pool,
+        @ok_files[..],
+        @flat_out_bytes[0u64..28u64],
+        @bad_ends[..],
+        2u64,
+        true,
+        @mutable flat_sentinel_ro[..]
+    ));
+    require_true(!flat_sentinel_ro[0u64] && flat_sentinel_ro[1u64]);
+
+    let oob_ends: [u64; 2] = [11u64, 99u64];
+    require_true(!|cas|::mark_protected_input_read_only_flat(
+        ok_pool,
+        @ok_files[..],
+        @flat_out_bytes[0u64..28u64],
+        @oob_ends[..],
+        2u64,
+        true,
+        @mutable flat_sentinel_ro[..]
+    ));
+    require_true(!flat_sentinel_ro[0u64] && flat_sentinel_ro[1u64]);
+
+    mutable unsorted_flat_bytes: [u8; 64];
+    mutable unsorted_flat_ends: [u64; 4];
+    let unsorted_flat_sum: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(
+        ok_pool,
+        @unsorted_outputs[..],
+        @mutable unsorted_flat_bytes[..],
+        @mutable unsorted_flat_ends[..]
+    );
+    require_true(unsorted_flat_sum.ok && unsorted_flat_sum.byte_len == 28u64);
+    require_true(!|cas|::mark_protected_input_read_only_flat(
+        ok_pool,
+        @ok_files[..],
+        @unsorted_flat_bytes[0u64..28u64],
+        @unsorted_flat_ends[..],
+        unsorted_flat_sum.path_count,
+        true,
+        @mutable flat_sentinel_ro[..]
+    ));
+    require_true(!flat_sentinel_ro[0u64] && flat_sentinel_ro[1u64]);
+
+    require_true(!|cas|::mark_protected_input_read_only_flat(
+        ok_pool,
+        @unsorted_files[..],
+        @flat_out_bytes[0u64..28u64],
+        @flat_out_ends[..],
+        flat_sum.path_count,
+        true,
+        @mutable flat_sentinel_ro[..]
+    ));
+    require_true(!flat_sentinel_ro[0u64] && flat_sentinel_ro[1u64]);
+
     machine fill_a(
         buf: @mutable [u8],
         idx: u64
