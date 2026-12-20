@@ -1,0 +1,234 @@
+use wasm_memory.omg as memory;
+
+public trait WasmMemoryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        false -> {
+            crash Trap;
+        },
+        true -> {}
+    }
+}
+
+public machine test_wasm_shared_memory_in_core_modules_and_components()
+    satisfies WasmMemoryTests::run
+    crashes? Trap
+{
+    let unshared_wasm: [u8; 13] = [
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        5u8,
+        3u8,
+        1u8,
+        0u8,
+        1u8
+    ];
+    require_true(!|memory|::uses_shared_memory(@unshared_wasm[..]));
+
+    let shared_wasm: [u8; 14] = [
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        5u8,
+        4u8,
+        1u8,
+        3u8,
+        1u8,
+        16u8
+    ];
+    require_true(|memory|::uses_shared_memory(@shared_wasm[..]));
+
+    let shared_import_component: [u8; 29] = [
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        13u8,
+        0u8,
+        1u8,
+        0u8,
+        1u8,
+        19u8,
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        9u8,
+        1u8,
+        1u8,
+        101u8,
+        1u8,
+        109u8,
+        2u8,
+        3u8,
+        1u8,
+        4u8
+    ];
+    let shared_import_core: [u8; 19] = [
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        9u8,
+        1u8,
+        1u8,
+        101u8,
+        1u8,
+        109u8,
+        2u8,
+        3u8,
+        1u8,
+        4u8
+    ];
+    require_true(|memory|::uses_shared_memory(@shared_import_component[..]));
+    require_true(|memory|::uses_shared_memory(@shared_import_core[..]));
+}
+
+public machine test_wasm_unsigned_leb_payload_and_overflow()
+    satisfies WasmMemoryTests::run
+    crashes? Trap
+{
+    let max_leb: [u8; 10] = [
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        1u8
+    ];
+    mutable overflow_leb: [u8; 10] = [
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        2u8
+    ];
+    let full: |memory|::LebDecodeResult = |memory|::read_leb_u64(@max_leb[..], 0, 10);
+    require_true(full.valid && full.decoded_value == 18446744073709551615u64 && full.next_offset == 10);
+    let sample: [u8; 5] = [0, 229, 142, 38, 0];
+    let decoded: |memory|::LebDecodeResult = |memory|::read_leb_u64(@sample[..], 1, 5);
+    require_true(decoded.valid && decoded.decoded_value == 624485 && decoded.next_offset == 4);
+    require_true(!|memory|::read_leb_u64(@sample[..], 1, 3).valid);
+    require_true(!|memory|::read_leb_u64(@overflow_leb[..], 0u64, 10u64).valid);
+    overflow_leb[9] = 128;
+    let continued: |memory|::LebDecodeResult = |memory|::read_leb_u64(@overflow_leb[..], 0, 10);
+    require_true(!continued.valid && continued.next_offset == 10);
+}
+
+public machine test_component_depth_is_bounded_per_branch()
+    satisfies WasmMemoryTests::run
+    crashes? Trap
+{
+    // 33 component envelopes (11 bytes each) around one 14-byte module.
+    mutable bytes: [u8; 377];
+    wrap(@mutable bytes[..]);
+    require_true(!|memory|::uses_shared_memory(@bytes[..]));
+    require_true(|memory|::uses_shared_memory(@bytes[11..]));
+    require_true(!|memory|::uses_shared_memory(@bytes[11..376]));
+
+    // The first child is an incomplete binary. Resume at the next section.
+    let siblings: [u8; 27] = [
+        0,
+        97,
+        115,
+        109,
+        13,
+        0,
+        1,
+        0,
+        1,
+        1,
+        0,
+        1,
+        14,
+        0,
+        97,
+        115,
+        109,
+        1,
+        0,
+        0,
+        0,
+        5,
+        4,
+        1,
+        3,
+        1,
+        16
+    ];
+    require_true(|memory|::uses_shared_memory(@siblings[..]));
+}
+
+machine wrap(
+    bytes: @mutable [u8]
+)
+    requires bytes.length >= 14 && bytes.length <= 377
+    terminates by bytes.length
+{
+    bytes[0] = 0;
+    bytes[1] = 97;
+    bytes[2] = 115;
+    bytes[3] = 109;
+    bytes[5] = 0;
+    bytes[7] = 0;
+    transition bytes.length >= 25 {
+        false -> {
+            bytes[4] = 1;
+            bytes[6] = 0;
+            bytes[8] = 5;
+            bytes[9] = 4;
+            bytes[10] = 1;
+            bytes[11] = 3;
+            bytes[12] = 1;
+            bytes[13] = 16;
+        },
+        true -> {
+            let payload: u64 = bytes.length - 11;
+            bytes[4] = 13;
+            bytes[6] = 1;
+            bytes[8] = 1;
+            // Use a two-byte unsigned LEB length in every envelope.
+            bytes[9] = ((payload & 127u64) | 128u64) as u8;
+            bytes[10] = (payload >> 7u64) as u8;
+            wrap(@mutable bytes[11..])
+        }
+    }
+}
