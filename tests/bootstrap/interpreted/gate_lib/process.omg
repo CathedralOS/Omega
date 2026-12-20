@@ -69,6 +69,46 @@ public machine write_stderr_slice(
     _ = |stderr_svc|::ErrorConsole::write_stderr_bytes(message);
 }
 
+machine write_refusal_field(
+    label: @[u8],
+    value: u64
+)
+    reaches |proc_auth|::StandardError {
+    mutable digits: [u8; 24];
+    let count: u64 = |byte_buffer|::encode_decimal(value, @mutable digits);
+    write_stderr_slice(label);
+    write_stderr_slice(@digits[0..count]);
+}
+
+public machine report_refusal(
+    detail: |wire_frames|::CompilerRefusal
+)
+    reaches |proc_auth|::StandardError {
+    transition detail.ok {
+        false -> {},
+        true -> {
+            write_refusal_field("OCOUT code=", detail.code as u64);
+            write_refusal_field(" space=", detail.space as u64);
+            write_refusal_field(" coordinate=", detail.coordinate);
+            match detail.space == 4u8 {
+                false -> {},
+                true -> {
+                    write_refusal_field(" package=", detail.package_ordinal as u64);
+                    write_refusal_field(" unit=", detail.unit_ordinal as u64);
+                }
+            };
+            match detail.tag == 2u8 {
+                false -> {},
+                true -> {
+                    write_refusal_field(" limit=", detail.limit);
+                    write_refusal_field(" requested=", detail.requested);
+                }
+            };
+            write_stderr_slice("\n");
+        }
+    }
+}
+
 machine write_stdout_u64(
     value: u64
 )

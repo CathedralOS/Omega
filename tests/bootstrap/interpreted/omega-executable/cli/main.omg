@@ -4391,6 +4391,10 @@ machine run_gate(
                 match observation.length >= 5u64 && |byte_buffer|::bytes_equal(@observation[0..5], @expected_prefix[..]) {
                     false -> {
                         write_stderr_line(|wire_frames|::unexpected_compiler_outcome(observation));
+                        match request_route {
+                            true -> |proc_lib|::report_refusal(|wire_frames|::compiler_refusal(observation)),
+                            false -> {}
+                        };
                         blocks? fail_exit_blocking()
                     },
                     true -> {

@@ -276,24 +276,24 @@ public machine buffer_push_u64_decimal(
     mutable digits: [u8; 24];
     let digit_count: u64 = encode_decimal(value, @mutable digits);
     buffer_push_slice(move buffer, @digits[0..digit_count])
+}
 
-    machine encode_decimal(
-        value: u64,
-        digits: @mutable [u8; 24]
-    ) -> u64
-        ensures result >= 1u64 && result <= 24u64
-        reaches none {
-        transition value == 0u64 {
-            true -> {
-                digits[0] = 48u8;
-                1u64
-            },
-            false -> {
-                mutable reversed: [u8; 24];
-                let count: u64 = collect_digits(value, @mutable reversed, 0u64);
-                reverse_digits(@reversed, digits, 0u64, count);
-                count
-            }
+public machine encode_decimal(
+    value: u64,
+    digits: @mutable [u8; 24]
+) -> u64
+    ensures result >= 1u64 && result <= 24u64
+    reaches none {
+    transition value == 0u64 {
+        true -> {
+            digits[0] = 48u8;
+            1u64
+        },
+        false -> {
+            mutable reversed: [u8; 24];
+            let count: u64 = collect_digits(value, @mutable reversed, 0u64);
+            reverse_digits(@reversed, digits, 0u64, count);
+            count
         }
     }
 

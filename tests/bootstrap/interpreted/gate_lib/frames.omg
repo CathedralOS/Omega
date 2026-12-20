@@ -240,6 +240,52 @@ machine assigned_coordinate(
     }
 }
 
+public data CompilerRefusal [copy] {
+    ok: bool;
+    tag: u8;
+    space: u8;
+    code: u32;
+    coordinate: u64;
+    limit: u64;
+    requested: u64;
+    package_ordinal: u32;
+    unit_ordinal: u32;
+}
+
+// Decode details only for a successful evaluator and an exact guest frame.
+// A bare halt, an unrelated evaluator failure or a partial tape has none.
+public machine compiler_refusal(
+    observation: @[u8]
+) -> CompilerRefusal {
+    transition {
+        observation.length < 45u64 || observation[0] != 0u8 -> CompilerRefusal { .. },
+        _ -> {
+            let status: u32 = |byte_buffer|::read_u32_le(observation, 1u64);
+            let frame: @[u8] = @observation[5..observation.length];
+            transition status >= 1u32 && status <= 3u32 && ocout_refusal(status as u8, frame) {
+                false -> CompilerRefusal { .. },
+                true -> CompilerRefusal {
+                        ok: true,
+                        tag: status as u8,
+                        space: frame[9],
+                        code: |byte_buffer|::read_u32_le(frame, 12u64),
+                        coordinate: |byte_buffer|::read_u64_le(frame, 16u64),
+                        limit: |byte_buffer|::read_u64_le(frame, 24u64),
+                        requested: |byte_buffer|::read_u64_le(frame, 32u64),
+                        package_ordinal: match frame.length == 48u64 {
+                            true -> |byte_buffer|::read_u32_le(frame, 40u64),
+                            false -> 0u32
+                        },
+                        unit_ordinal: match frame.length == 48u64 {
+                            true -> |byte_buffer|::read_u32_le(frame, 44u64),
+                            false -> 0u32
+                        }
+                    }
+            }
+        }
+    }
+}
+
 // The process that ran the compiler can succeed while the guest refuses.
 // Never attribute a truncated status or an evaluator failure to the guest.
 public machine unexpected_compiler_outcome(
