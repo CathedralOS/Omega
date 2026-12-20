@@ -262,7 +262,7 @@ public machine text_index_insert(
     word: u64
 ) -> bool {
     transition {
-        word == 0u64 -> false,
+        (word & 0xFFFF_FFFFu64) == 0u64 -> false,
         words.length == 0u64 || (words.length & (words.length - 1u64)) != 0u64 -> false,
         _ -> {
             let mask: u64 = words.length - 1u64;

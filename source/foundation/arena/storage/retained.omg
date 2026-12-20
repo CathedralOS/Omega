@@ -176,7 +176,7 @@ public machine lookup_handle_page(
     handle: |h|::Handle
 ) -> PageLookupResult {
     let raw_idx: u64 = handle.arena_index as u64;
-    match raw_idx > 0u64 {
+    match raw_idx > 0u64 && handle.generation > 0u32 {
         false -> PageLookupResult {
                 found: false,
                 in_appended: false,
@@ -508,7 +508,7 @@ machine validate_pages_scan(
             },
         true -> {
             let p: RetainedPageMeta = pages[page_index];
-            match p.start == expected_start && p.len > 0u64 && p.live_count <= p.len {
+            match p.start == expected_start && p.len > 0u64 && p.live_count <= p.len && p.fresh_generation > 0u32 && p.max_generation >= p.fresh_generation {
                 false -> ValidatePagesResult {
                         status: RET_ERR_INVALID_PAGE,
                         expected_start: expected_start,

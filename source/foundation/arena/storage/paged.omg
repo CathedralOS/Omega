@@ -405,7 +405,7 @@ public machine insert_page_sorted(
     entry: PageEntry
 ) -> bool {
     let count: u64 = $additional_count;
-    match first_generation > 0u32 && entry.generation > first_generation && $positions_len <= page_positions.length {
+    match first_generation > 0u32 && entry.generation > first_generation && entry.live_count <= entry.storage_len && $positions_len <= page_positions.length {
         false -> false,
         true ->
             match count < additional_pages.length {
@@ -721,7 +721,7 @@ machine validate_pages_loop(
         false -> live_accumulator == expected_live,
         true -> {
             let entry: PageEntry = pages[page_index];
-            match entry.generation > previous_generation {
+            match entry.generation > previous_generation && entry.live_count <= entry.storage_len {
                 false -> false,
                 true ->
                     match entry.live_count <= expected_live - live_accumulator {

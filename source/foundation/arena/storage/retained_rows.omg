@@ -429,7 +429,18 @@ public machine roster_nth_back(
     match len <= order.length && skip_count < len {
         true -> {
             let idx: u64 = len - 1u64 - skip_count;
-            OptRowValue { found: true, value: resolve_row_value(records, order[idx]) }
+            let row_handle: |h|::Handle = order[idx];
+            let raw_idx: u64 = row_handle.arena_index as u64;
+            match raw_idx > 0u64 {
+                false -> OptRowValue { found: false, value: 0u64 },
+                true -> {
+                    let slot: u64 = raw_idx - 1u64;
+                    match slot < records.length && records[slot].live && records[slot].handle.generation == row_handle.generation {
+                        true -> OptRowValue { found: true, value: records[slot].value },
+                        false -> OptRowValue { found: false, value: 0u64 }
+                    }
+                }
+            }
         },
         false -> OptRowValue { found: false, value: 0u64 }
     }
