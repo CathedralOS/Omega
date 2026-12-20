@@ -1,0 +1,50 @@
+machine bump(counter: @mutable u64) -> u64 {
+    match $counter < 100u64 {
+        true -> { $counter = $counter + 1u64; $counter },
+        _ -> $counter
+    }
+}
+machine write_if_room(out: @mutable [u64], count: @mutable u64) -> u64
+    requires $count <= out.length
+{
+    match $count < out.length {
+        true -> {
+            out[$count] = 42u64;
+            $count = $count + 1u64;
+            $count
+        },
+        _ -> $count
+    }
+}
+machine check_small_ref(count: @mutable u64) -> u64
+    requires $count <= 4u64
+{
+    $count
+}
+machine run_borrowed(out: @mutable [u64]) -> u64 {
+    mutable small: u64 = 0u64;
+    let capped: u64 = match small <= 4u64 {
+        true -> check_small_ref(@mutable small),
+        _ -> 0u64
+    };
+    mutable out_count: u64 = 0u64;
+    out_count = 1u64;
+    let first: u64 = write_if_room(out, @mutable out_count);
+    let bumped: u64 = bump(@mutable out_count);
+    let second: u64 = match out_count <= out.length {
+        true -> write_if_room(out, @mutable out_count),
+        _ -> 0u64
+    };
+    match capped == 0u64 && first == 1u64 && bumped == 2u64 && second == 3u64 && out.length > 0u64 {
+        true -> out[0u64],
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u64; 4];
+    let got: u64 = run_borrowed(@mutable buf[..]);
+    match got == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

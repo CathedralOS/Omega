@@ -1,0 +1,29 @@
+data SpanSpec {
+    path_start: u64;
+    path_length: u64;
+}
+machine consume_limit(
+    left: SpanSpec,
+    right: SpanSpec,
+    limit: u64
+) -> u64
+    requires limit <= left.path_length
+    requires limit <= right.path_length
+{
+    42u64
+}
+machine run_min_limit(left: SpanSpec, right: SpanSpec) -> u64 {
+    let shared_length: u64 = match left.path_length <= right.path_length {
+        true -> left.path_length,
+        _ -> right.path_length
+    };
+    consume_limit(left, right, shared_length)
+}
+public machine main() -> u8 {
+    let a: SpanSpec = SpanSpec { path_start: 0u64, path_length: 5u64 };
+    let b: SpanSpec = SpanSpec { path_start: 1u64, path_length: 3u64 };
+    match run_min_limit(a, b) == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
