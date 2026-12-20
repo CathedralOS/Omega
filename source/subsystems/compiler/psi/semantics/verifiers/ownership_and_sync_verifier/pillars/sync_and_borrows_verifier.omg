@@ -186,7 +186,7 @@ public machine verify_suspension_loans_and_frontier_slices(
                 config.loan_query_pos,
                 config.loan_query_loc
             );
-            let loan_count: u64 = |suspension_loans|::materialize_all_births_with_scratch(
+            let written: |suspension_loans|::LoanWrite = |suspension_loans|::materialize_all_births(
                 loan_births,
                 @loan_surviving[0u64..surviving_len],
                 materialized_loans_scratch,
@@ -194,12 +194,16 @@ public machine verify_suspension_loans_and_frontier_slices(
                 birth_emitted_scratch,
                 parent_handles_scratch
             );
-            let all_emitted: bool = all_surviving_births_emitted(@loan_surviving[0u64..surviving_len], @birth_emitted_scratch[..], loan_births.length, 0u64);
-            let loans_backed: bool = all_emitted && loan_count <= materialized_loans_scratch.length && all_materialized_loans_backed(
-                @materialized_loans_scratch[..],
-                loan_count,
-                0u64
-            );
+            let loans_backed: bool = match written {
+                |suspension_loans|::LoanWrite::Refused -> false,
+                |suspension_loans|::LoanWrite::Written { count } ->
+                    count <= materialized_loans_scratch.length && all_surviving_births_emitted(
+                        @loan_surviving[0u64..surviving_len],
+                        @birth_emitted_scratch[..],
+                        loan_births.length,
+                        0u64
+                    ) && all_materialized_loans_backed(@materialized_loans_scratch[..], count, 0u64)
+            };
             let loans_ok: bool = arg_origin.kind != |suspension_loans|::ORIGIN_INVALID && (!config.require_surviving_birth || has_surviving) && loans_backed;
             transition !loans_ok {
                 true ->

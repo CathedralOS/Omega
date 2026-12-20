@@ -4,7 +4,7 @@
 // - `retain_backing_roots`: dense-visited DFS over inverted surviving-birth index
 //   collecting transitive backing `PlaceId`s across Incoming, Formation, EdgeBorrow, CallOutput
 // - `compute_common_backing`: consensus backing across joined supplier loans
-// - `emit_birth_lineage`: cycle-guarded loan materialization (`DirectRoot`, `IncomingReference`,
+// - `materialize_all_births`: cycle-guarded loan materialization (`DirectRoot`, `IncomingReference`,
 //   `Reborrow`, `DescriptorTransfer`)
 
 public const SEG_FIELD: u8 = 0u8;
@@ -39,9 +39,12 @@ public const RES_INCOMING_REF: u8 = 1u8;
 public const RES_REBORROW: u8 = 2u8;
 public const RES_DESCRIPTOR_TRANSFER: u8 = 3u8;
 
-public const MAX_BIRTHS: u64 = 16u64;
-public const MAX_LOANS: u64 = 32u64;
-public const ROOT_CAPACITY_OVERFLOW: u64 = 18446744073709551615u64;
+// Only Written licenses reading the output prefix and the associated handles.
+// An empty result is valid for an empty graph or a query without survivors.
+public data LoanWrite [copy] {
+    case Written(count: u64);
+    case Refused;
+}
 
 public data ArgPathSeg [copy] {
     kind: u8;
@@ -81,12 +84,6 @@ public data LoanRecord [copy] {
     parent_loan: u64;
     supplier_count: u64;
     access: u8;
-}
-
-public data EmitBirthOut [copy] {
-    emitted: bool;
-    handle: u64;
-    loan_count: u64;
 }
 
 machine path_kinds_valid(
@@ -229,12 +226,8 @@ public machine classify_argument_origin(
     }
 }
 
-/// 1:1 port of `LoanGraph::retain_backing_roots` over caller-owned unbounded
-/// `visited` and `stack` scratch slices: traverses the inverted `surviving`
-/// birth index starting from `(at_pos, query_loc)` and writes all unique
-/// backing root `PlaceId`s into `out_roots`. Returns `ROOT_CAPACITY_OVERFLOW`
-/// on undersized scratch/output buffers or invalid inputs.
-public machine retain_backing_roots_with_scratch(
+/// Walk surviving births once per reachable node and collect unique backing roots.
+public machine retain_backing_roots(
     births: @[BirthNode],
     surviving: @[SurvivingEntry],
     at_pos: u64,
@@ -242,54 +235,16 @@ public machine retain_backing_roots_with_scratch(
     out_roots: @mutable [u64],
     visited: @mutable [bool],
     stack: @mutable [u64]
-) -> u64 {
-    match births.length == 0u64 {
-        true -> 0u64,
-        _ ->
-            match visited.length < births.length || stack.length < births.length || !births_valid(births, 0u64) || !surviving_valid(
-                    surviving,
-                    births.length,
-                    0u64
-                ) {
-                true -> ROOT_CAPACITY_OVERFLOW,
-                _ -> {
-                    _ = init_bools(visited, births.length, 0u64);
-                    let p0: PushSurvivingOutcome = push_surviving(
-                        births.length,
-                        surviving,
-                        at_pos,
-                        query_loc,
-                        false,
-                        0u64,
-                        visited,
-                        stack,
-                        0u64,
-                        births.length,
-                        0u64
-                    );
-                    match p0.overflow {
-                        true -> ROOT_CAPACITY_OVERFLOW,
-                        _ -> backing_dfs(births, surviving, visited, stack, p0.sp, births.length, out_roots, 0u64)
-                    }
-                }
+) -> LoanWrite {
+    match visited.length < births.length || stack.length < births.length || !births_valid(births, 0) || !surviving_valid(surviving, births.length, 0) {
+        true -> LoanWrite::Refused,
+        false -> {
+            _ = init_bools(visited, births.length, 0);
+            let start: PushSurvivingOutcome = push_surviving(births.length, surviving, at_pos, query_loc, false, 0, visited, stack, 0, births.length, 0);
+            match start.overflow || start.sp > stack.length {
+                true -> LoanWrite::Refused,
+                false -> backing_dfs(births, surviving, visited, stack, start.sp, births.length, out_roots, 0)
             }
-    }
-}
-
-/// Fixed-capacity compatibility wrapper over `retain_backing_roots_with_scratch`.
-public machine retain_backing_roots(
-    births: @[BirthNode],
-    surviving: @[SurvivingEntry],
-    at_pos: u64,
-    query_loc: u64,
-    out_roots: @mutable [u64]
-) -> u64 {
-    match births.length > MAX_BIRTHS {
-        true -> ROOT_CAPACITY_OVERFLOW,
-        _ -> {
-            mutable visited: [bool; 16];
-            mutable stack: [u64; 16];
-            retain_backing_roots_with_scratch(births, surviving, at_pos, query_loc, out_roots, @mutable visited[..], @mutable stack[..])
         }
     }
 }
@@ -324,69 +279,45 @@ public machine compute_common_backing(
     }
 }
 
-data PassOutcome [copy] {
-    loan_count: u64;
-    failed: bool;
-}
-
 data ParentScan [copy] {
     emitted_count: u64;
     unemitted_count: u64;
     overflow: bool;
 }
 
-/// 1:1 port of `LoanEmitter::emit_birth` over caller-owned unbounded slices
-/// (`parent_handles_scratch` must have length >= `births.length`).
-public machine materialize_all_births_with_scratch(
-    births: @[BirthNode],
-    surviving: @[SurvivingEntry],
-    loans_out: @mutable [LoanRecord],
-    birth_handle_out: @mutable [u64],
-    birth_emitted_out: @mutable [bool],
-    parent_handles_scratch: @mutable [u64]
-) -> u64 {
-    let n: u64 = births.length;
-    match n == 0u64 || n > 1073741824u64 || birth_handle_out.length < n || birth_emitted_out.length < n || parent_handles_scratch.length < n || !births_valid(
-            births,
-            0u64
-        ) || !surviving_valid(surviving, n, 0u64) {
-        true -> 0u64,
-        _ -> {
-            _ = init_bools(birth_emitted_out, n, 0u64);
-            // Multi-pass topological materialization (up to `2 * n` passes):
-            // strict passes emit a derived birth only once ALL surviving parents
-            // are emitted so multi-supplier joins never drop later suppliers; if
-            // a strict pass stalls on a mutual cycle, a single-node cycle-break
-            // step emits one cyclic birth and resumes strict topological passes.
-            let res: PassOutcome = materialize_passes(births, surviving, loans_out, birth_handle_out, birth_emitted_out, parent_handles_scratch, 0u64, n * 2u64);
-            match res.failed {
-                true -> {
-                    _ = init_bools(birth_emitted_out, n, 0u64);
-                    0u64
-                },
-                _ -> res.loan_count
-            }
-        }
-    }
-}
-
-/// Fixed-capacity compatibility wrapper over `materialize_all_births_with_scratch`.
+/// Resolve each birth once. Surviving births must have a handle before
+/// their loans can be used to justify suspension.
 public machine materialize_all_births(
     births: @[BirthNode],
     surviving: @[SurvivingEntry],
     loans_out: @mutable [LoanRecord],
     birth_handle_out: @mutable [u64],
-    birth_emitted_out: @mutable [bool]
-) -> u64 {
-    match births.length > MAX_BIRTHS {
-        true -> 0u64,
-        _ -> {
-            mutable parent_handles: [u64; 16];
-            materialize_all_births_with_scratch(births, surviving, loans_out, birth_handle_out, birth_emitted_out, @mutable parent_handles[..])
+    birth_emitted_out: @mutable [bool],
+    parent_handles: @mutable [u64]
+) -> LoanWrite {
+    let n: u64 = births.length;
+    match birth_handle_out.length < n || birth_emitted_out.length < n || parent_handles.length < n || !births_valid(births, 0) || !surviving_valid(
+            surviving,
+            n,
+            0
+        ) {
+        true -> LoanWrite::Refused,
+        false -> {
+            _ = init_bools(birth_emitted_out, n, 0);
+            let written: LoanWrite = materialize_passes(births, surviving, loans_out, birth_handle_out, birth_emitted_out, parent_handles, 0);
+            match written in LoanWrite::Refused {
+                true -> {
+                    _ = init_bools(birth_emitted_out, n, 0);
+                },
+                false -> {}
+            };
+            written
         }
     }
 }
 
+// Each recursive step emits at least one previously unresolved birth.
+// A stalled pass may break one cycle through an already emitted parent.
 machine materialize_passes(
     births: @[BirthNode],
     surviving: @[SurvivingEntry],
@@ -394,75 +325,46 @@ machine materialize_passes(
     birth_handle_out: @mutable [u64],
     birth_emitted_out: @mutable [bool],
     parent_handles: @mutable [u64],
-    loan_count: u64,
-    rem_passes: u64
-) -> PassOutcome
+    loan_count: u64
+) -> LoanWrite
     requires birth_handle_out.length >= births.length
         && birth_emitted_out.length >= births.length
         && parent_handles.length >= births.length
         && loan_count <= loans_out.length
-    terminates by rem_passes {
-    match rem_passes == 0u64 {
-        true -> PassOutcome { loan_count: loan_count, failed: false },
-        _ -> {
-            let strict: PassOutcome = materialize_one_pass(
+        && loan_count <= births.length
+    terminates by births.length - loan_count {
+    match loan_count == births.length {
+        true -> LoanWrite::Written { count: loan_count },
+        false -> {
+            let strict: LoanWrite = materialize_one_pass(
                 births,
                 surviving,
                 loans_out,
                 birth_handle_out,
                 birth_emitted_out,
                 parent_handles,
-                0u64,
+                0,
                 loan_count,
                 false
             );
-            match strict.failed || strict.loan_count > loans_out.length {
-                true -> PassOutcome { loan_count: 0u64, failed: true },
-                _ ->
-                    match strict.loan_count > loan_count {
-                        true ->
-                            materialize_passes(
-                                births,
-                                surviving,
-                                loans_out,
-                                birth_handle_out,
-                                birth_emitted_out,
-                                parent_handles,
-                                strict.loan_count,
-                                rem_passes - 1u64
-                            ),
-                        _ -> {
-                            // Strict pass stalled: break one mutual cycle edge if any birth has >= 1 emitted parent.
-                            let broken: PassOutcome = materialize_one_pass(
-                                births,
-                                surviving,
-                                loans_out,
-                                birth_handle_out,
-                                birth_emitted_out,
-                                parent_handles,
-                                0u64,
-                                loan_count,
-                                true
-                            );
-                            match broken.failed || broken.loan_count > loans_out.length {
-                                true -> PassOutcome { loan_count: 0u64, failed: true },
-                                _ ->
-                                    match broken.loan_count > loan_count {
-                                        true ->
-                                            materialize_passes(
-                                                births,
-                                                surviving,
-                                                loans_out,
-                                                birth_handle_out,
-                                                birth_emitted_out,
-                                                parent_handles,
-                                                broken.loan_count,
-                                                rem_passes - 1u64
-                                            ),
-                                        _ -> PassOutcome { loan_count: loan_count, failed: false }
-                                    }
+            let next: LoanWrite = match strict {
+                LoanWrite::Written { count } ->
+                    match count == loan_count {
+                        true -> materialize_one_pass(births, surviving, loans_out, birth_handle_out, birth_emitted_out, parent_handles, 0, loan_count, true),
+                        false -> strict
+                    },
+                LoanWrite::Refused -> LoanWrite::Refused
+            };
+            match next {
+                LoanWrite::Refused -> LoanWrite::Refused,
+                LoanWrite::Written { count } ->
+                    match count > births.length || count > loans_out.length || count < loan_count {
+                        true -> LoanWrite::Refused,
+                        false ->
+                            match count > loan_count {
+                                true -> materialize_passes(births, surviving, loans_out, birth_handle_out, birth_emitted_out, parent_handles, count),
+                                false -> next
                             }
-                        }
                     }
             }
         }
@@ -479,7 +381,7 @@ machine materialize_one_pass(
     idx: u64,
     loan_count: u64,
     break_one_cycle: bool
-) -> PassOutcome
+) -> LoanWrite
     requires idx <= births.length
         && birth_handle_out.length >= births.length
         && birth_emitted_out.length >= births.length
@@ -487,7 +389,7 @@ machine materialize_one_pass(
         && loan_count <= loans_out.length
     terminates by births.length - idx {
     match idx >= births.length {
-        true -> PassOutcome { loan_count: loan_count, failed: false },
+        true -> LoanWrite::Written { count: loan_count },
         _ ->
             match birth_emitted_out[idx] {
                 true ->
@@ -507,7 +409,7 @@ machine materialize_one_pass(
                     match b.kind == BIRTH_INCOMING {
                         true ->
                             match loan_count >= loans_out.length {
-                                true -> PassOutcome { loan_count: 0u64, failed: true },
+                                true -> LoanWrite::Refused,
                                 _ -> {
                                     loans_out[loan_count] = LoanRecord {
                                         resource: RES_INCOMING_REF,
@@ -535,7 +437,7 @@ machine materialize_one_pass(
                             match b.origin_kind == ORIGIN_DIRECT_OWNER {
                                 true ->
                                     match loan_count >= loans_out.length {
-                                        true -> PassOutcome { loan_count: 0u64, failed: true },
+                                        true -> LoanWrite::Refused,
                                         _ -> {
                                             loans_out[loan_count] = LoanRecord {
                                                 resource: RES_DIRECT_ROOT,
@@ -574,7 +476,7 @@ machine materialize_one_pass(
                                         0u64
                                     );
                                     match scan.overflow {
-                                        true -> PassOutcome { loan_count: 0u64, failed: true },
+                                        true -> LoanWrite::Refused,
                                         _ ->
                                             match scan.emitted_count == 0u64 || (!break_one_cycle && scan.unemitted_count > 0u64) {
                                                 true ->
@@ -591,7 +493,7 @@ machine materialize_one_pass(
                                                     ),
                                                 _ ->
                                                     match loan_count >= loans_out.length {
-                                                        true -> PassOutcome { loan_count: 0u64, failed: true },
+                                                        true -> LoanWrite::Refused,
                                                         _ -> {
                                                             let pcount: u64 = scan.emitted_count;
                                                             match pcount == 1u64 && parent_handles.length >= 1u64 {
@@ -627,7 +529,7 @@ machine materialize_one_pass(
                                                             birth_handle_out[idx] = loan_count;
                                                             birth_emitted_out[idx] = true;
                                                             match break_one_cycle {
-                                                                true -> PassOutcome { loan_count: loan_count + 1u64, failed: false },
+                                                                true -> LoanWrite::Written { count: loan_count + 1u64 },
                                                                 _ ->
                                                                     materialize_one_pass(
                                                                         births,
@@ -784,19 +686,19 @@ machine backing_dfs(
     rem_pops: u64,
     out_roots: @mutable [u64],
     rcount: u64
-) -> u64
+) -> LoanWrite
     requires births.length <= visited.length && births.length <= stack.length && sp <= stack.length && rcount <= out_roots.length
     terminates by rem_pops {
     match sp == 0u64 {
-        true -> rcount,
+        true -> LoanWrite::Written { count: rcount },
         _ ->
             match rem_pops == 0u64 {
-                true -> ROOT_CAPACITY_OVERFLOW,
+                true -> LoanWrite::Refused,
                 _ -> {
                     let next_sp: u64 = sp - 1u64;
                     let bidx: u64 = stack[next_sp];
                     match bidx >= births.length {
-                        true -> ROOT_CAPACITY_OVERFLOW,
+                        true -> LoanWrite::Refused,
                         _ -> {
                             let b: BirthNode = births[bidx];
                             match b.kind == BIRTH_INCOMING || b.origin_kind == ORIGIN_DIRECT_OWNER || b.origin_kind == ORIGIN_INCOMING_PARAM {
@@ -809,7 +711,7 @@ machine backing_dfs(
                                                     out_roots[rcount] = b.owner_or_param;
                                                     backing_dfs(births, surviving, visited, stack, next_sp, rem_pops - 1u64, out_roots, rcount + 1u64)
                                                 },
-                                                _ -> ROOT_CAPACITY_OVERFLOW
+                                                _ -> LoanWrite::Refused
                                             }
                                     },
                                 _ -> {
@@ -827,7 +729,7 @@ machine backing_dfs(
                                         0u64
                                     );
                                     match p2.overflow {
-                                        true -> ROOT_CAPACITY_OVERFLOW,
+                                        true -> LoanWrite::Refused,
                                         _ -> backing_dfs(births, surviving, visited, stack, p2.sp, rem_pops - 1u64, out_roots, rcount)
                                     }
                                 }
