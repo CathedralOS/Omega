@@ -9,9 +9,11 @@ use terminal_psi::{TerminalIdentityIndex, TerminalModule};
 
 // Opaque-identity bands owned by this module (disjoint from other host adapters;
 // see `evaluation/host.rs`):
+// - `[HOST_MARKER_BAND_START, ..)`: all host-minted marker bands (guest records sit strictly below)
 // - `[SERVICE_BASE, DEFERRED_SERVICE_BASE)`: reflected services resolved in this Build
 // - `[DEFERRED_SERVICE_BASE, SET_BASE)`: deferred Product service paths
 // - `[SET_BASE, 1 << 62)`: chained `IssuedSet` dependency option markers
+const HOST_MARKER_BAND_START: u64 = 1 << 59;
 const SERVICE_BASE: u64 = 1 << 60;
 const DEFERRED_SERVICE_BASE: u64 = SERVICE_BASE + (1 << 40);
 const SET_BASE: u64 = 1 << 61;
@@ -345,7 +347,10 @@ impl IssuedDependencyOptions {
             .sets
             .lock()
             .map_err(|_| refuse("Build dependency options lock poisoned"))?;
-        let previous = prior.and_then(|prior| Self::issued(&sets, prior));
+        let previous = prior
+            .map(|prior| Self::resolve_issued(&sets, prior))
+            .transpose()?
+            .flatten();
         let identity = u64::try_from(sets.len())
             .ok()
             .filter(|&index| index < SET_BASE)
@@ -368,13 +373,29 @@ impl IssuedDependencyOptions {
         Ok(marker)
     }
 
-    /// The authored empty record denotes the empty set. Only a row this activation
-    /// issued can contribute authority, and each row points strictly backwards.
+    /// The authored empty record (below `HOST_MARKER_BAND_START`) denotes the
+    /// empty set. Only a row this activation issued can contribute authority,
+    /// and any unrecognized marker in the host marker bands is rejected.
     fn issued(sets: &[IssuedSet], marker: &TerminalStructuralValue) -> Option<usize> {
         let index = usize::try_from(marker.opaque_identity.checked_sub(SET_BASE)?).ok()?;
         sets.get(index)
             .filter(|node| &node.marker == marker)
             .map(|_| index)
+    }
+
+    fn resolve_issued(
+        sets: &[IssuedSet],
+        marker: &TerminalStructuralValue,
+    ) -> Result<Option<usize>, TerminalEffectRejection> {
+        if let Some(index) = Self::issued(sets, marker) {
+            return Ok(Some(index));
+        }
+        if marker.opaque_identity < HOST_MARKER_BAND_START {
+            return Ok(None);
+        }
+        Err(TerminalEffectRejection::new(
+            "Build dependency options were not issued by this activation",
+        ))
     }
 
     pub fn get(
@@ -386,7 +407,7 @@ impl IssuedDependencyOptions {
             .sets
             .lock()
             .map_err(|_| refuse("Build dependency options lock poisoned"))?;
-        let mut node = Self::issued(&sets, marker);
+        let mut node = Self::resolve_issued(&sets, marker)?;
         let mut visited = Vec::new();
         let mut work = Vec::new();
         let mut reach_services = Vec::new();
@@ -534,12 +555,28 @@ mod tests {
 
         assert!(options.get(&inherited).unwrap().inherit_network);
         assert!(!options.get(&empty).unwrap().inherit_network);
-        assert!(
-            !IssuedDependencyOptions::default()
-                .get(&inherited)
-                .unwrap()
-                .inherit_network
-        );
+        assert!(IssuedDependencyOptions::default().get(&inherited).is_err());
+
+        for foreign_identity in [
+            HOST_MARKER_BAND_START,
+            SERVICE_BASE,
+            SET_BASE + 99,
+            1 << 62,
+            u64::MAX - 1,
+        ] {
+            let foreign = TerminalStructuralValue::minted(foreign_identity, ty, Vec::new());
+            assert!(options.get(&foreign).is_err());
+            assert!(
+                options
+                    .delegate_program(&foreign, "/tool", ty, None)
+                    .is_err()
+            );
+            assert!(
+                options
+                    .remap_directory(&foreign, "/from", "/to", ty, None)
+                    .is_err()
+            );
+        }
     }
 
     #[test]
