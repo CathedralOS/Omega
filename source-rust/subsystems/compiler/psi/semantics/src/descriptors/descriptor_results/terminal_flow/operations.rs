@@ -960,7 +960,11 @@ impl FlowAdapter<'_> {
                     field,
                     self.graph.contents_transfers.get(&position)?,
                 )?);
-            step.may_escape = true;
+            // A runtime index hides the exact destination slot. Storing an
+            // owned value without descriptors cannot export the view used to
+            // address that slot. Keep its write and any prior escape evidence.
+            step.may_escape |= value.access != StructuralAccess::Owned
+                || !plain_owned_shape_indexed(types, value_type);
         }
         Some(())
     }
