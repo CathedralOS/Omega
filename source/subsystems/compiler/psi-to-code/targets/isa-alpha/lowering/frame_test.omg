@@ -30,6 +30,63 @@ machine require_true(
     }
 }
 
+machine test_frame_memory_bounds()
+    crashes? Trap {
+    mutable program: |bound|::BoundFramedMachineProgram;
+    mutable t: |tape|::Tape;
+    mutable code: [u8; 256];
+    t.writing = true;
+    let stdin: [u8; 1] = [0u8];
+    program.functions[0].frame_size_bytes = |tape|::HEAP_ORIGIN - |tape|::FRAME_STACK_ORIGIN;
+    |tape|::immediate(@mutable t, @mutable code[..], 1u8, |tape|::FRAME_STACK_ORIGIN);
+    require_true(|frame|::enter(@mutable t, @mutable code[..], @program, 0));
+    // HALT observes only 32 bits. Check the full frame address on the tape.
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, |tape|::HEAP_ORIGIN);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 1u8, 4u8);
+    let equal: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], equal);
+    let end: u64 = t.length;
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+    match t.length <= code.length {
+        true -> {
+            let fit: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], t.length, @stdin[..0]);
+            require_true(fit.halted && fit.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // Even a valid small callee cannot advance a full stack.
+    t.length = end;
+    program.functions[0].frame_size_bytes = 16u64;
+    require_true(|frame|::enter(@mutable t, @mutable code[..], @program, 0));
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+    match t.length <= code.length {
+        true -> {
+            require_true(eval_alpha_full_tape(@code[..], t.length, @stdin[..0]).trapped);
+        },
+        false -> require_true(false)
+    };
+
+    // Outgoing stores happen before the call and must also respect the boundary.
+    t.length = end;
+    let words: [|bound|::CallArgument; 1] = [|bound|::CallArgument { target: |bound|::ScalarInput { register: |bound|::PHYS_REG_NONE, bytes: 8u8,.. }, preg: 16u8,.. }];
+    require_true(|frame|::marshal(@mutable t, @mutable code[..], @program.functions[0], @words[..], 16u16));
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+    match t.length <= code.length {
+        true -> {
+            require_true(eval_alpha_full_tape(@code[..], t.length, @stdin[..0]).trapped);
+        },
+        false -> require_true(false)
+    };
+
+    program.functions[0].frame_size_bytes = 18446744073709551600u64;
+    require_true(!|frame|::enter(@mutable t, @mutable code[..], @program, 0));
+}
+
 public machine test_spills_do_not_overlap_saved_homes()
     crashes? Trap {
     mutable program: |bound|::BoundFramedMachineProgram;
@@ -52,21 +109,21 @@ public machine test_spills_do_not_overlap_saved_homes()
     mutable out: [u8; 128];
     require_true(|frame|::enter(@mutable t, @mutable out[..], @program, 0));
     // Save R31 in the second word (-16) before spilling argument eight to the first (-8).
-    require_true(t.length == 45 && out[2] == 16 && out[10] == |tape|::ADD && out[11] == 1);
-    require_true(out[15] == 240 && out[26] == |tape|::STORE && out[27] == 4 && out[28] == 31);
-    require_true(out[31] == 248 && out[42] == |tape|::STORE && out[43] == 4 && out[44] == 23);
+    require_true(t.length == 67 && out[2] == 16 && out[10] == |tape|::ADD && out[11] == 1);
+    require_true(out[37] == 240 && out[48] == |tape|::STORE && out[49] == 4 && out[50] == 31);
+    require_true(out[53] == 248 && out[64] == |tape|::STORE && out[65] == 4 && out[66] == 23);
     require_true(|frame|::read_home(@mutable t, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 1, 0));
-    require_true(out[47] == 248 && out[58] == |tape|::LOAD && out[59] == 0 && out[60] == 4);
+    require_true(out[69] == 248 && out[80] == |tape|::LOAD && out[81] == 0 && out[82] == 4);
     require_true(!|frame|::read_home(@mutable t, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 2, 0));
     |frame|::leave(@mutable t, @mutable out[..], @func);
-    require_true(out[63] == 240 && out[74] == |tape|::LOAD && out[75] == 31 && out[76] == 4);
-    require_true(t.length == 90 && out[79] == 16 && out[87] == |tape|::SUB && out[88] == 1);
+    require_true(out[85] == 240 && out[96] == |tape|::LOAD && out[97] == 31 && out[98] == 4);
+    require_true(t.length == 112 && out[101] == 16 && out[109] == |tape|::SUB && out[110] == 1);
     // The final function uses the same parameter stride as every other target.
     program.functions[|bound|::MAX_BOUND_FUNCTIONS - 1] = func;
     program.parameter_moves[(|bound|::MAX_BOUND_FUNCTIONS - 1) * |bound|::MAX_PARAMETERS + 7] = program.parameter_moves[7];
     t.length = 0;
     require_true(|frame|::enter(@mutable t, @mutable out[..], @program, |bound|::MAX_BOUND_FUNCTIONS - 1));
-    require_true(t.length == 45 && out[42] == |tape|::STORE && out[44] == 23);
+    require_true(t.length == 67 && out[64] == |tape|::STORE && out[66] == 23);
     program.functions[0].frame_size_bytes = 24;
     require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
     program.functions[0].frame_size_bytes = 16;
@@ -6720,9 +6777,20 @@ machine eval_alpha_full_tape(
     stdin_bytes: @[u8]
 ) -> AlphaFullRunOutcome
     requires len <= code.length {
+    eval_alpha_with_heap(code, len, stdin_bytes, 0u64)
+}
+
+machine eval_alpha_with_heap(
+    code: @[u8],
+    len: u64,
+    stdin_bytes: @[u8],
+    cursor: u64
+) -> AlphaFullRunOutcome
+    requires len <= code.length {
     mutable regs: [u64; 256];
     mutable frame_mem: [u8; 768];
     mutable heap_mem: [u8; 256];
+    write_word_le(@mutable heap_mem[..], 0u64, cursor);
     mutable out_bytes: [u8; 32];
     step_full(
         code,
@@ -7723,6 +7791,21 @@ public machine test_alpha_runtime_services_and_rejections()
         }
     };
     prog.instructions[3u64].immediate_value = 5u64;
+
+    // Stop after the two five-byte requests. Both round to eight bytes.
+    // The last pair can reach the end exactly, but cannot straddle it.
+    prog.blocks[0u64].instructions_len = 6u64;
+    let pair_len: u64 = match |encoding|::encode(@prog, @mutable code[..]) {
+        |encoding|::Outcome::Ready { length } -> length,
+        _ -> 0u64
+    };
+    match pair_len > 0u64 && pair_len <= code.length {
+        true -> {
+            require_true(eval_alpha_with_heap(@code[..], pair_len, @stdin_data[..], |tape|::MEMORY_BYTES - 16u64).halted);
+            require_true(eval_alpha_with_heap(@code[..], pair_len, @stdin_data[..], |tape|::MEMORY_BYTES - 8u64).trapped);
+        },
+        false -> require_true(false)
+    };
 
     // Explicit ABORT service traps cleanly.
     prog.blocks[0u64].instructions_len = 1u64;
@@ -9472,6 +9555,7 @@ public machine test_alpha_frame_cases()
     satisfies AlphaFrameTests::run
     crashes? Trap {
     test_spills_do_not_overlap_saved_homes();
+    test_frame_memory_bounds();
     test_ninth_function_and_late_block_have_distinct_targets();
     test_call_captures_all_arguments_before_permuting();
     test_saturating_branches_target_the_final_store();

@@ -26,7 +26,10 @@ public const RET: u8 = 20;
 public const TRAP: u8 = 255;
 public const MAX_BYTES: u64 = 16777212;
 public const FRAME_STACK_ORIGIN: u64 = 268435456u64;
-public const HEAP_ORIGIN: u64 = 536870912u64;
+// AlphaBootstrapV5 has 128 GiB. Keep upward-growing frames below
+// the heap cursor word. Both cursors can reach their one-past-end address.
+public const MEMORY_BYTES: u64 = 137438953472u64;
+public const HEAP_ORIGIN: u64 = MEMORY_BYTES / 2u64;
 public const ENTRY_STUB_BYTES: u64 = 31u64;
 
 // The first traversal validates the entire program and assigns every
@@ -231,4 +234,20 @@ public machine resolve(
         true -> reset_const_cache(t),
         false -> {}
     };
+}
+
+// Frame and heap growth start at nonnegative offsets and have bounded
+// increments. The computed end and limit + 1 fit signed JLT. R3 is scratch.
+public machine guard_cursor(
+    t: @mutable Tape,
+    out: @mutable [u8],
+    cursor: u8,
+    limit: u64
+)
+    requires limit <= MEMORY_BYTES && cursor != 3u8 {
+    immediate(t, out, 3u8, limit + 1u64);
+    pair(t, out, JLT, cursor, 3u8);
+    let valid: u64 = forward(t, out);
+    byte(t, out, TRAP);
+    resolve(t, out, valid);
 }
