@@ -73,6 +73,12 @@ fn next_section_rva(start: u32, size: usize, section: &str) -> Result<u32, Diagn
 }
 
 pub(crate) fn rdata_rva_after_text(image: &FinalImage) -> Result<u32, Diagnostic> {
+    if image.memory.text.is_empty() {
+        return Err(
+            Diagnostic::error("PE image cannot emit an empty .text section")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
+        );
+    }
     next_section_rva(TEXT_RVA, image.memory.text.len(), ".text")
 }
 
@@ -103,6 +109,19 @@ pub(crate) fn plan_pe_sections(
     image: &FinalImage,
     rdata_virtual_size: usize,
 ) -> Result<PeSections, Diagnostic> {
+    if !image.memory.bss_alignment.is_power_of_two() {
+        return Err(
+            Diagnostic::error("PE BSS alignment must be a nonzero power of two")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
+        );
+    }
+    if image.memory.bss_size > 0 && image.memory.bss_alignment > SECTION_ALIGNMENT {
+        return Err(Diagnostic::error(format!(
+            "PE BSS alignment {} exceeds PE section alignment {SECTION_ALIGNMENT}",
+            image.memory.bss_alignment
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+    }
     let text_virtual_size = image.memory.text.len();
     let rdata_rva = rdata_rva_after_text(image)?;
     let data_rva = next_section_rva(rdata_rva, rdata_virtual_size, ".rdata")?;

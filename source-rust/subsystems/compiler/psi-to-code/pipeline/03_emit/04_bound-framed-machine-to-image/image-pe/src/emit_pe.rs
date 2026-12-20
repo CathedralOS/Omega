@@ -246,7 +246,32 @@ pub(crate) fn emit_pe(
 
     let entry_rva = match &kind {
         PeImageKind::Executable { .. } => {
-            u32::try_from(image::final_image_entry_symbol(&image, "PE")?.offset)
+            let entry_symbol = image::final_image_entry_symbol(&image, "PE")?;
+            let min_width = match isa {
+                PeIsa::Aarch64 => 4usize,
+                PeIsa::X86_64 => 1usize,
+            };
+            if isa == PeIsa::Aarch64 && !entry_symbol.offset.is_multiple_of(4) {
+                return Err(Diagnostic::error(format!(
+                    "PE ARM64 entry symbol `{}` offset {} is not 4-byte aligned",
+                    entry_symbol.name, entry_symbol.offset
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            }
+            if entry_symbol
+                .offset
+                .checked_add(min_width)
+                .is_none_or(|end| end > image.memory.text.len())
+            {
+                return Err(Diagnostic::error(format!(
+                    "PE entry symbol `{}` offset {} lies outside .text length {}",
+                    entry_symbol.name,
+                    entry_symbol.offset,
+                    image.memory.text.len()
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            }
+            u32::try_from(entry_symbol.offset)
                 .ok()
                 .and_then(|value| TEXT_RVA.checked_add(value))
                 .ok_or_else(|| {
