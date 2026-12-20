@@ -213,6 +213,45 @@ fn dispatch_in_a_value_and_a_transition_evaluates_the_same_subjects_once() {
 }
 
 #[test]
+fn scalar_transition_preserves_guard_facts_after_a_mutable_call() {
+    program::assert_silent_return(
+        r#"
+data Counter {
+    count: u64;
+}
+machine reset(counter: @mutable Counter) {
+    counter.count = 90;
+}
+machine increment(counter: @mutable Counter)
+    requires counter.count < 32u64 {
+    counter.count = counter.count + 1;
+}
+machine advance(counter: @mutable Counter, flag: bool) {
+    match flag {
+        true -> reset(counter),
+        false -> {}
+    };
+    transition !flag && counter.count < 32u64 {
+        true -> increment(counter),
+        _ -> {}
+    }
+}
+public machine main()
+    crashes? Trap {
+    mutable counter: Counter;
+    advance(@mutable counter, false);
+    let first: u64 = counter.count;
+    advance(@mutable counter, true);
+    transition first == 1 && counter.count == 90 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#,
+    );
+}
+
+#[test]
 fn scalar_transition_evaluates_its_subject_once_before_testing_arms() {
     program::assert_silent_return(
         r#"
