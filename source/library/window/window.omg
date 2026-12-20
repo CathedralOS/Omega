@@ -60,6 +60,7 @@ public data Window {
     text_string: u64;
     text_index: u64;
     text_length: u64;
+    text_repeated: bool;
     mac: |cocoa|::Window;
     protocols: u64;
     delete_window: u64;
@@ -145,6 +146,7 @@ public machine pending_text(
     transition |input|::printable(scalar) {
         true -> {
             event.input.scalar = scalar;
+            event.input.repeated = false;
             event.kind = |input|::TEXT;
             true
         },

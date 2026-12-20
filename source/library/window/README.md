@@ -59,7 +59,7 @@ owns both records. Only the fields listed for the current event are meaningful.
 | Kind | Payload |
 | --- | --- |
 | `KEY` | `physical` is a USB keyboard usage (e.g. 4 for the US A position), or 0 if unmapped. `native_code` preserves the platform code. `logical` is the layout's unmodified Unicode scalar (ASCII letters folded to lowercase), `SPECIAL + physical` for non-text keys, or 0 if unknown. `pressed` distinguishes down/up. `repeated` is set only when the native event explicitly identifies a repeat. |
-| `TEXT` | `scalar` is one Unicode scalar, separate from the key action. Append text here, never by interpreting the physical key. |
+| `TEXT` | `scalar` is one Unicode scalar, separate from the key action. `repeated` follows the character message on Windows and the originating key event on macOS. It is false on X11 and Wayland. Append text here, never by interpreting the physical key. |
 | `MOTION`, `BUTTON` | `horizontal` and `vertical` are client coordinates from the top left in native window units. Button events add `button` (1 left, 2 right, 3 middle, 4/5 side) and `pressed`. |
 | `SCROLL` | Signed `horizontal` (right positive) and `vertical` (up positive) deltas. `unit` distinguishes wheel `STEPS`, precise `PIXELS` and Wayland `SURFACE` distances. |
 | `FOCUS` | `focused` reports keyboard focus. Clear application-held keys and buttons on focus loss. |
