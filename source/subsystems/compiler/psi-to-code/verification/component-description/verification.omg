@@ -709,17 +709,46 @@ public machine verify_obligations_slices(
 ) -> u8 {
     match import_count > imports.length || custody_count > custody.length || obligation_count > obligations.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ ->
-            match import_count == 0u64 && custody_count == 0u64 {
-                true -> VER_OK,
-                _ -> {
-                    let import_result: u8 = check_import_obls(imports, import_count, obligations, obligation_count, text_pool, 0u64);
-                    match import_result != VER_OK {
-                        true -> import_result,
-                        _ -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, 0u64)
+        _ -> {
+            let obligations_valid: u8 = check_obligations_well_formed(obligations, obligation_count, text_pool, 0u64);
+            match obligations_valid != VER_OK {
+                true -> obligations_valid,
+                _ ->
+                    match import_count == 0u64 && custody_count == 0u64 {
+                        true -> VER_OK,
+                        _ -> {
+                            let import_result: u8 = check_import_obls(imports, import_count, obligations, obligation_count, text_pool, 0u64);
+                            match import_result != VER_OK {
+                                true -> import_result,
+                                _ -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, 0u64)
+                            }
+                        }
                     }
+            }
+        }
+    }
+
+    machine check_obligations_well_formed(
+        obligations: @[|r|::InstallationObligation],
+        obligation_count: u64,
+        text_pool: @[u8],
+        obligation_index: u64
+    ) -> u8
+        requires obligation_index <= obligation_count && obligation_count <= obligations.length
+        terminates by obligation_count - obligation_index {
+        transition obligation_index < obligation_count {
+            false -> VER_OK,
+            _ -> {
+                let obligation: |r|::InstallationObligation = obligations[obligation_index];
+                match !|r|::obligation_kind_tag_valid(obligation.kind) || !|r|::span_in_bounds_slice(text_pool.length, obligation.identity) || !|r|::span_in_bounds_slice(
+                        text_pool.length,
+                        obligation.detail
+                    ) {
+                    true -> VER_MALFORMED_DESCRIPTION,
+                    _ -> check_obligations_well_formed(obligations, obligation_count, text_pool, obligation_index + 1u64)
                 }
             }
+        }
     }
 
     machine has_obligation(
@@ -756,11 +785,17 @@ public machine verify_obligations_slices(
         terminates by import_count - import_index {
         transition import_index < import_count {
             false -> VER_OK,
-            _ ->
-                match has_obligation(obligations, text_pool, |r|::OBL_IMPORT_BINDING, imports[import_index].requirement_identity, obligation_count, 0u64) {
-                    false -> VER_MISSING_OBLIGATION,
-                    _ -> check_import_obls(imports, import_count, obligations, obligation_count, text_pool, import_index + 1u64)
+            _ -> {
+                let requirement_span: |r|::ByteSpan = imports[import_index].requirement_identity;
+                match !|r|::span_in_bounds_slice(text_pool.length, requirement_span) {
+                    true -> VER_MALFORMED_DESCRIPTION,
+                    _ ->
+                        match has_obligation(obligations, text_pool, |r|::OBL_IMPORT_BINDING, requirement_span, obligation_count, 0u64) {
+                            false -> VER_MISSING_OBLIGATION,
+                            _ -> check_import_obls(imports, import_count, obligations, obligation_count, text_pool, import_index + 1u64)
+                        }
                 }
+            }
         }
     }
 
@@ -778,16 +813,20 @@ public machine verify_obligations_slices(
             false -> VER_OK,
             _ -> {
                 let constraint: |r|::CustodyConstraint = custody[custody_index];
-                match constraint.kind == |r|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO && !has_obligation(
-                        obligations,
-                        text_pool,
-                        |r|::OBL_RESOURCE_ADMISSION,
-                        constraint.identity,
-                        obligation_count,
-                        0u64
-                    ) {
-                    true -> VER_MISSING_OBLIGATION,
-                    _ -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, custody_index + 1u64)
+                match !|r|::custody_kind_tag_valid(constraint.kind) || !|r|::span_in_bounds_slice(text_pool.length, constraint.identity) {
+                    true -> VER_MALFORMED_DESCRIPTION,
+                    _ ->
+                        match constraint.kind == |r|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO && !has_obligation(
+                                obligations,
+                                text_pool,
+                                |r|::OBL_RESOURCE_ADMISSION,
+                                constraint.identity,
+                                obligation_count,
+                                0u64
+                            ) {
+                            true -> VER_MISSING_OBLIGATION,
+                            _ -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, custody_index + 1u64)
+                        }
                 }
             }
         }
@@ -1168,7 +1207,7 @@ public machine verify_outgoing_boundary_evidence_slices(
                             _ ->
                                 match row.evidence_kind == |r|::OUT_EV_PROVIDER_SEALED {
                                     true ->
-                                        match find_sealing_provider(
+                                        match !digest32_is_zero(@row.evidence_digest[..]) && find_sealing_provider(
                                                 providers,
                                                 req_spans,
                                                 text_pool,
@@ -1328,22 +1367,28 @@ machine find_called_sealed_status(
     called_sealed: @[SealedRequirementRow],
     requirement_id: u64,
     expected_digest: @[u8],
-    entry_index: u64
+    entry_index: u64,
+    seen_match: bool
 ) -> u8
     requires expected_digest.length == 32u64 && entry_index <= called_sealed.length
     terminates by called_sealed.length - entry_index {
-    // Returns: 0 = not called, 1 = called and sealed to expected_digest, 2 = called with mismatched digest.
+    // Returns: 0 = not called, 1 = called and sealed consistently to expected_digest,
+    // 2 = called with any mismatched digest (including conflicting duplicate rows).
     transition entry_index < called_sealed.length {
-        false -> 0u8,
+        false ->
+            match seen_match {
+                true -> 1u8,
+                false -> 0u8
+            },
         true -> {
             let row: SealedRequirementRow = called_sealed[entry_index];
             match row.requirement_id == requirement_id {
                 true ->
                     match digest32_eq(@row.plan_digest[..], expected_digest) {
-                        true -> 1u8,
+                        true -> find_called_sealed_status(called_sealed, requirement_id, expected_digest, entry_index + 1u64, true),
                         false -> 2u8
                     },
-                false -> find_called_sealed_status(called_sealed, requirement_id, expected_digest, entry_index + 1u64)
+                false -> find_called_sealed_status(called_sealed, requirement_id, expected_digest, entry_index + 1u64, seen_match)
             }
         }
     }
@@ -1430,7 +1475,7 @@ public machine verify_retained_provider_plan_closure(
                 match !binary_search_u64_sorted(claimed_requirements, row.requirement_id, 0u64, claimed_requirements.length) {
                     true -> verify_claimed_rows(plan, row_count, provider_plan_digest, claimed_requirements, called_sealed, checked_exports, row_index + 1u64),
                     false -> {
-                        let called_status: u8 = find_called_sealed_status(called_sealed, row.requirement_id, provider_plan_digest, 0u64);
+                        let called_status: u8 = find_called_sealed_status(called_sealed, row.requirement_id, provider_plan_digest, 0u64, false);
                         match called_status {
                             1u8 ->
                                 verify_claimed_rows(
@@ -1831,7 +1876,7 @@ machine ver_verify_claimed_rows_unbounded(
                 false -> {
                     let called_status: u8 = match sealed_direct {
                         true -> ver_bsearch_called_sealed_status(called_sealed, row.requirement_id, provider_plan_digest, 0u64, called_sealed.length),
-                        false -> find_called_sealed_status(called_sealed, row.requirement_id, provider_plan_digest, 0u64)
+                        false -> find_called_sealed_status(called_sealed, row.requirement_id, provider_plan_digest, 0u64, false)
                     };
                     match called_status {
                         1u8 ->
