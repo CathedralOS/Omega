@@ -254,8 +254,8 @@ pub fn stream_program_via_side_tables(
         let lexed = lex_unit_reusing(&scratch.unit_source_buffer, &mut scratch.token_scratch)
             .map_err(|error| {
                 vec![Diagnostic::error(format!(
-                    "streaming lex failed for `{}` ({}): {error:?}",
-                    machine_entry.name, request.source_name
+                    "cannot tokenize `{}` ({}): {}",
+                    machine_entry.name, request.source_name, error.message
                 ))]
             })?;
         let unit_tokens = lexed.len();
@@ -263,8 +263,8 @@ pub fn stream_program_via_side_tables(
         let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
         source_parser::parse_into(&mut syntax, source_id, &lexed).map_err(|error| {
             vec![Diagnostic::error(format!(
-                "streaming parse failed for `{}` ({}): {error:?}",
-                machine_entry.name, request.source_name
+                "cannot parse `{}` ({}): {}",
+                machine_entry.name, request.source_name, error.message
             ))]
         })?;
         drop(lexed);
@@ -281,29 +281,13 @@ pub fn stream_program_via_side_tables(
         };
         let resolved_program = resolve_to_side_table(resolution);
         if !resolved_program.is_ok() {
-            return Err(resolved_program
-                .side_table
-                .refusals()
-                .iter()
-                .map(|refusal| {
-                    Diagnostic::error(format!("streaming resolve refused ({:?})", refusal.kind))
-                        .with_source_span(refusal.span)
-                })
-                .collect());
+            return Err(resolved_program.resolution_diagnostics());
         }
 
         let typed_program =
             symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);
         if !typed_program.typed.is_ok() {
-            return Err(typed_program
-                .typed
-                .refusals()
-                .iter()
-                .map(|refusal| {
-                    Diagnostic::error(format!("streaming typecheck refused ({:?})", refusal.kind))
-                        .with_source_span(refusal.span)
-                })
-                .collect());
+            return Err(typed_program.typing_diagnostics());
         }
 
         let prepared = prepare_syntax_side_table(
@@ -313,13 +297,7 @@ pub fn stream_program_via_side_tables(
             &typed_program.typed,
         );
         if !prepared.is_ok() {
-            return Err(prepared
-                .refusals()
-                .iter()
-                .map(|refusal| {
-                    Diagnostic::error(format!("streaming prepare refused ({:?})", refusal.kind))
-                })
-                .collect());
+            return Err(crate::driver::prepare_typed_source::preparation_diagnostics(&prepared));
         }
 
         let (elaboration, _calls, stage05_scratch) =
@@ -331,12 +309,7 @@ pub fn stream_program_via_side_tables(
                 prepared: &prepared,
                 entry_specialization: None,
             })
-            .map_err(|refusal| {
-                vec![Diagnostic::error(format!(
-                    "streaming Stage 05 lowering refused ({:?}: {})",
-                    refusal.reason, refusal.detail
-                ))]
-            })?;
+            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)?;
 
         stage05_scratch_resets += stage05_scratch.scratch_resets;
         stage05_peak_slot_capacity =

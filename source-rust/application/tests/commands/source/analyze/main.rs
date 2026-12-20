@@ -78,10 +78,12 @@ fn summary_and_drill_down_share_the_complete_advisory_report() {
         detail.contains("#1 layout.padding") && detail.contains(&finding.subject),
         "{detail}"
     );
+    let refused = invoke(&["source", "analyze", RECORD, "--wire", wire]);
+    assert!(!refused.status.success());
+    let message = String::from_utf8(refused.stderr).unwrap();
     assert!(
-        !invoke(&["source", "analyze", RECORD, "--wire", wire])
-            .status
-            .success()
+        message.contains(wire) && message.contains("already exists"),
+        "{message}"
     );
     assert_eq!(fs::read(path).unwrap(), saved);
 }
@@ -142,6 +144,10 @@ fn rejected_source_preserves_the_compiler_diagnostic() {
     assert!(!ordinary.status.success());
     assert_eq!(ordinary.status, analysis.status);
     assert!(!ordinary.stderr.is_empty());
+    let diagnostic = String::from_utf8_lossy(&ordinary.stderr);
+    for internal in ["IntegerType {", "Some(", "TypeId(", "Terminal Psi"] {
+        assert!(!diagnostic.contains(internal), "{diagnostic}");
+    }
     assert_eq!(
         String::from_utf8_lossy(&ordinary.stderr),
         String::from_utf8_lossy(&analysis.stderr)

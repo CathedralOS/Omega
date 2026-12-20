@@ -431,7 +431,7 @@ impl SideTableCompiledProduct {
         let identity = terminal_codec::terminal_psi_identity(module).map_err(|error| {
             vec![
                 Diagnostic::error(format!(
-                    "provider closure lost its canonical identity: {error:?}"
+                    "provider closure lost its canonical identity: {error}"
                 ))
                 .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
             ]
@@ -3446,12 +3446,7 @@ fn compile_product_for_extent_target(
             target,
             &declaration_user_sources,
         )
-        .map_err(|refusal| {
-            vec![diagnostics::Diagnostic::error(format!(
-                "side-table declaration-form lowering refused ({:?}) at {:?}: {}",
-                refusal.reason, refusal.site, refusal.detail
-            ))]
-        })?;
+        .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)?;
     // Join the retained declaration to this publication's service ID. A valid
     // description with no calls contributes no authority to this deployment.
     // A toolchain core marker trait (such as `ProgramLaunch`) may be imported
@@ -3720,7 +3715,7 @@ fn compile_product_for_extent_target(
         }
         let sealed = produced.into_portable_publication().map_err(|error| {
             vec![Diagnostic::error(format!(
-                "side-table portable publication seal failed: {error:?}"
+                "cannot seal portable Psi: {error}"
             ))]
         })?;
         Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
@@ -5530,7 +5525,7 @@ impl CompletedProductSource {
         let identity = terminal_codec::terminal_psi_identity(module).map_err(|error| {
             vec![
                 Diagnostic::error(format!(
-                    "provider closure lost its canonical identity: {error:?}"
+                    "provider closure lost its canonical identity: {error}"
                 ))
                 .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
             ]

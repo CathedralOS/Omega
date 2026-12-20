@@ -24,3 +24,22 @@ mod package_root_isolation;
 mod package_service_audits;
 mod package_signature_retention;
 mod package_torture_lock_audit;
+
+#[test]
+fn source_audit_explains_invalid_file_urls() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "packages",
+            "audit",
+            "--kind",
+            "local",
+            "file://host/package",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(64));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "invalid package source request: expected an absolute file URL such as file:///path"
+    );
+}

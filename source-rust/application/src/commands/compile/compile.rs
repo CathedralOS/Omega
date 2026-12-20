@@ -757,6 +757,8 @@ fn print_process_stats(started: Instant, source_bytes: u64) {
     }
 }
 
+use crate::inspection::format_entry;
+
 fn format_checked_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) -> String {
     let module = artifact.semantic_module();
     let blocks: usize = module
@@ -768,7 +770,7 @@ fn format_checked_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) 
         .published_evidence()
         .map_or(0, |evidence| evidence.seals.len());
     format!(
-        "checked verdict=ok machines={} blocks={} ops={} evidence_seals={} contained_admitted={} requires_host_trust={} provider_candidates={} boundaries={} entry={:?}",
+        "checked verdict=ok machines={} blocks={} ops={} evidence_seals={} contained_admitted={} requires_host_trust={} provider_candidates={} boundaries={} entry={}",
         module.machines.len(),
         blocks,
         module.operation_count(),
@@ -777,7 +779,7 @@ fn format_checked_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) 
         artifact.requires_host_trust(),
         module.interfaces.provider_candidates.len(),
         module.interfaces.boundary_machines.len(),
-        module.entry,
+        format_entry(module.entry),
     )
 }
 
@@ -820,7 +822,7 @@ fn format_published_summary(artifact: &terminal_codec::CanonicalTerminalArtifact
         .map(|machine| machine.blocks.len())
         .sum();
     format!(
-        "published identity={} semantic_bytes={} optimization_bytes={} machines={} blocks={} ops={} types={} domains={} services={} boundaries={} entry={:?}",
+        "published identity={} semantic_bytes={} optimization_bytes={} machines={} blocks={} ops={} types={} domains={} services={} boundaries={} entry={}",
         artifact.manifest().identity(),
         artifact.semantic_bytes().len(),
         artifact.optimization_bytes().len(),
@@ -831,7 +833,7 @@ fn format_published_summary(artifact: &terminal_codec::CanonicalTerminalArtifact
         module.types.structural_domains.len(),
         module.interfaces.services.len(),
         module.interfaces.boundary_machines.len(),
-        module.entry,
+        format_entry(module.entry),
     )
 }
 

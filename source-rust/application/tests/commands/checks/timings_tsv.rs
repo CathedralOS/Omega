@@ -331,6 +331,8 @@ fn spill_trials_have_separate_timings_and_one_published_image() {
         assert_eq!(candidate.measurements, 1);
         assert!(stderr.contains("recovery selected=ordinary"), "{stderr}");
     }
+    assert!(!stderr.contains("Cost {"), "{stderr}");
+    assert!(!stderr.contains("score=Some("), "{stderr}");
     assert!(stderr.contains("recovery selected="), "{stderr}");
     assert_eq!(
         find_row(&rows, scope, "Native 15: Objects -> ExecutableImage").measurements,

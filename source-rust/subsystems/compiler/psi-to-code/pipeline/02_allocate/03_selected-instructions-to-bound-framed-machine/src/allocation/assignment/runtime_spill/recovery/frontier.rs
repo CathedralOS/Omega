@@ -497,8 +497,13 @@ pub(super) fn compare(
             };
         }
         report(format_args!(
-            "recovery {_name} completed={} score={cost:?}",
-            trial.0.is_ok()
+            "recovery {_name} completed={} score={}",
+            trial.0.is_ok(),
+            std::fmt::from_fn(|output| match cost {
+                Some((bytes, instructions)) =>
+                    write!(output, "bytes:{bytes},instructions:{instructions}"),
+                None => output.write_str("unavailable"),
+            })
         ));
         #[cfg(feature = "allocation-research")]
         if crate::measurements::enabled() {
