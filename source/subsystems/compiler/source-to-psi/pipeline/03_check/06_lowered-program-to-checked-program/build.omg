@@ -50,4 +50,5 @@ machine build(
     _ = builder.tests.group::<|capacity_tests|::ProgramCapacityTests::run>();
     _ = builder.tests.group::<|observation_tests|::EntryObservationTests::run>();
     _ = builder.tests.group::<|wiring_tests|::Stage06WiringTests::run>();
+    _ = builder.tests.group::<|check_tests|::DisjointParamFieldTests::run>();
 }
