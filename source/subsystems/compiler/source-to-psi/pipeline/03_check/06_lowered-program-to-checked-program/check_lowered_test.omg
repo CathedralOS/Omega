@@ -9504,3 +9504,91 @@ public machine test_policy_integer_field_projection_twins()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
+
+public machine test_midpoint_index_requires_strict_bounds_and_divisor_at_least_two()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U64, 0u32, 0u32);
+    let view_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let records_param: u32 = |lpir|::append_local(@mutable program, 1u32, view_ty, true, false);
+    let lower_param: u32 = |lpir|::append_local(@mutable program, 2u32, |tside|::TYPE_U64, true, false);
+    let upper_param: u32 = |lpir|::append_local(@mutable program, 3u32, |tside|::TYPE_U64, true, false);
+    let middle_local: u32 = |lpir|::append_local(@mutable program, 4u32, |tside|::TYPE_U64, false, false);
+
+    let entry_block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, entry_block);
+    let load_upper: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, upper_param, 0u32, 0u64);
+    let load_lower_for_sub: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, lower_param, 0u32, 0u64);
+    let diff_val: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_SUB, |tside|::TYPE_U64, load_upper, load_lower_for_sub, 0u64);
+    let divisor_val: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 2u64);
+    let half_val: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_DIV, |tside|::TYPE_U64, diff_val, divisor_val, 0u64);
+    let load_lower_for_add: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, lower_param, 0u32, 0u64);
+    let sum_val: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_ADD, |tside|::TYPE_U64, load_lower_for_add, half_val, 0u64);
+    let _store_mid: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, middle_local, sum_val, 0u64);
+    let load_records: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_LOAD_LOCAL, view_ty, records_param, 0u32, 0u64);
+    let load_middle: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, middle_local, 0u32, 0u64);
+    let elem_val: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_INDEX_READ, |tside|::TYPE_U64, load_records, load_middle, 0u64);
+    require_ok(divisor_val == 4u32 && sum_val == 7u32 && elem_val == 11u32);
+    |lpir|::set_block_terminator(@mutable program, entry_block, |lpir|::TERM_RETURN, elem_val, 0u32, 0u32, 0u32);
+
+    program.comparisons[0] = |lpir|::ParameterComparison {
+        owner: 0u64,
+        carrier: |tside|::TYPE_U64,
+        left: lower_param,
+        right: upper_param,
+        left_length: false,
+        right_length: false,
+        relation: |lpir|::ParameterRelation::Less
+    };
+    program.comparisons[1] = |lpir|::ParameterComparison {
+        owner: 0u64,
+        carrier: |tside|::TYPE_U64,
+        left: upper_param,
+        right: records_param,
+        left_length: false,
+        right_length: true,
+        relation: |lpir|::ParameterRelation::LessOrEqual
+    };
+    program.comparison_count = 2u64;
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 3u32,
+        local_start: 0u32,
+        local_count: 4u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: entry_block,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    // Positive twin: lower < upper && upper <= records.length proves lower + (upper - lower) / 2 < records.length.
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: divisor == 1 permits index == upper == records.length and must fail closed.
+    program.insts[3].imm_u64 = 1u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    program.insts[3].imm_u64 = 2u64;
+
+    // Negative twin 2: non-strict lower <= upper permits lower == upper == records.length and must fail closed.
+    program.comparisons[0].relation = |lpir|::ParameterRelation::LessOrEqual;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    program.comparisons[0].relation = |lpir|::ParameterRelation::Less;
+
+    // Negative twin 3: missing upper <= records.length must fail closed.
+    program.comparison_count = 1u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
