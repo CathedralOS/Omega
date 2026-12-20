@@ -89,22 +89,86 @@ machine source_id_slice_contains(
     }
 }
 
+data SourceIdInsertState [copy] {
+    count: u64;
+    overflowed: bool;
+    ascending: bool;
+}
+
+machine source_id_binary_search_contains(
+    source_ids: @[u64],
+    low_index: u64,
+    remaining_span: u64,
+    target_id: u64
+) -> bool
+    reaches none
+    requires low_index <= source_ids.length
+    requires remaining_span <= source_ids.length - low_index
+    terminates by remaining_span {
+    match remaining_span == 0u64 {
+        true -> false,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= source_ids.length - low_index {
+                false -> false,
+                true -> {
+                    let midpoint: u64 = low_index + half_span;
+                    let candidate: u64 = source_ids[midpoint];
+                    match candidate == target_id {
+                        true -> true,
+                        false ->
+                            match candidate < target_id {
+                                true -> source_id_binary_search_contains(source_ids, midpoint + 1u64, (remaining_span - half_span) - 1u64, target_id),
+                                false -> source_id_binary_search_contains(source_ids, low_index, half_span, target_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine push_unique_source_id_into(
     out_source_ids: @mutable [u64],
-    count: u64,
-    overflowed: bool,
+    state: SourceIdInsertState,
     source_id: u64
-) -> SourceIdSetOutcome
+) -> SourceIdInsertState
     reaches none
-    requires count <= out_source_ids.length
+    requires state.count <= out_source_ids.length
     ensures result.count <= out_source_ids.length {
     transition {
-        overflowed -> SourceIdSetOutcome { count: 0u64, overflowed: true },
-        source_id_slice_contains(@out_source_ids[..], count, source_id) -> SourceIdSetOutcome { count: count, overflowed: false },
-        count >= out_source_ids.length -> SourceIdSetOutcome { count: 0u64, overflowed: true },
+        state.overflowed -> SourceIdInsertState { count: 0u64, overflowed: true, ascending: false },
+        state.count == 0u64 ->
+            match out_source_ids.length == 0u64 {
+                true -> SourceIdInsertState { count: 0u64, overflowed: true, ascending: false },
+                false -> {
+                    out_source_ids[0u64] = source_id;
+                    SourceIdInsertState { count: 1u64, overflowed: false, ascending: true }
+                }
+            },
+        state.ascending && out_source_ids[state.count - 1u64] < source_id ->
+            match state.count >= out_source_ids.length {
+                true -> SourceIdInsertState { count: 0u64, overflowed: true, ascending: false },
+                false -> {
+                    out_source_ids[state.count] = source_id;
+                    SourceIdInsertState {
+                        count: state.count + 1u64,
+                        overflowed: false,
+                        ascending: true
+                    }
+                }
+            },
+        state.ascending && out_source_ids[state.count - 1u64] == source_id -> state,
+        state.ascending && source_id_binary_search_contains(@out_source_ids[..state.count], 0u64, state.count, source_id) -> state,
+        !state.ascending && source_id_slice_contains(@out_source_ids[..], state.count, source_id) -> state,
+        state.count >= out_source_ids.length -> SourceIdInsertState { count: 0u64, overflowed: true, ascending: false },
         _ -> {
-            out_source_ids[count] = source_id;
-            SourceIdSetOutcome { count: count + 1u64, overflowed: false }
+            out_source_ids[state.count] = source_id;
+            SourceIdInsertState {
+                count: state.count + 1u64,
+                overflowed: false,
+                ascending: false
+            }
         }
     }
 }
@@ -119,29 +183,32 @@ public machine collect_product_subject_files_into(
 ) -> SourceIdSetOutcome
     reaches none
     ensures result.count <= out_source_ids.length {
-    let after_roots: SourceIdSetOutcome = seed_roots(initial_roots, 0u64, out_source_ids, 0u64, false);
+    let initial_state: SourceIdInsertState = SourceIdInsertState { count: 0u64, overflowed: false, ascending: true };
+    let after_roots: SourceIdInsertState = seed_roots(initial_roots, 0u64, out_source_ids, initial_state);
     match after_roots.overflowed {
-        true -> after_roots,
-        false -> scan_selected(selected_files, 0u64, has_product_subject, product_subject_id, out_source_ids, after_roots.count, false)
+        true -> SourceIdSetOutcome { count: after_roots.count, overflowed: true },
+        false -> {
+            let final_state: SourceIdInsertState = scan_selected(selected_files, 0u64, has_product_subject, product_subject_id, out_source_ids, after_roots);
+            SourceIdSetOutcome { count: final_state.count, overflowed: final_state.overflowed }
+        }
     }
 
     machine seed_roots(
         initial_roots: @[u64],
         root_index: u64,
         out_source_ids: @mutable [u64],
-        count: u64,
-        overflowed: bool
-    ) -> SourceIdSetOutcome
+        state: SourceIdInsertState
+    ) -> SourceIdInsertState
         reaches none
         requires root_index <= initial_roots.length
-        requires count <= out_source_ids.length
+        requires state.count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
         terminates by initial_roots.length - root_index {
-        match overflowed || root_index == initial_roots.length {
-            true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
+        match state.overflowed || root_index == initial_roots.length {
+            true -> state,
             false -> {
-                let next: SourceIdSetOutcome = push_unique_source_id_into(out_source_ids, count, overflowed, initial_roots[root_index]);
-                seed_roots(initial_roots, root_index + 1u64, out_source_ids, next.count, next.overflowed)
+                let next: SourceIdInsertState = push_unique_source_id_into(out_source_ids, state, initial_roots[root_index]);
+                seed_roots(initial_roots, root_index + 1u64, out_source_ids, next)
             }
         }
     }
@@ -152,16 +219,15 @@ public machine collect_product_subject_files_into(
         has_product_subject: bool,
         product_subject_id: u64,
         out_source_ids: @mutable [u64],
-        count: u64,
-        overflowed: bool
-    ) -> SourceIdSetOutcome
+        state: SourceIdInsertState
+    ) -> SourceIdInsertState
         reaches none
         requires file_index <= selected_files.length
-        requires count <= out_source_ids.length
+        requires state.count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
         terminates by selected_files.length - file_index {
-        match overflowed || file_index == selected_files.length {
-            true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
+        match state.overflowed || file_index == selected_files.length {
+            true -> state,
             false -> {
                 let file: SelectedSourceFileDescriptor = selected_files[file_index];
                 let package_matches: bool = match has_product_subject {
@@ -170,10 +236,10 @@ public machine collect_product_subject_files_into(
                 };
                 match file.dependency_scope == SCOPE_PRODUCT && file.origin == ORIGIN_USER && package_matches {
                     true -> {
-                        let next: SourceIdSetOutcome = push_unique_source_id_into(out_source_ids, count, overflowed, file.source_id);
-                        scan_selected(selected_files, file_index + 1u64, has_product_subject, product_subject_id, out_source_ids, next.count, next.overflowed)
+                        let next: SourceIdInsertState = push_unique_source_id_into(out_source_ids, state, file.source_id);
+                        scan_selected(selected_files, file_index + 1u64, has_product_subject, product_subject_id, out_source_ids, next)
                     },
-                    false -> scan_selected(selected_files, file_index + 1u64, has_product_subject, product_subject_id, out_source_ids, count, overflowed)
+                    false -> scan_selected(selected_files, file_index + 1u64, has_product_subject, product_subject_id, out_source_ids, state)
                 }
             }
         }
@@ -210,23 +276,27 @@ public machine collect_product_extra_files_into(
 ) -> SourceIdSetOutcome
     reaches none
     ensures result.count <= out_source_ids.length {
-    let after_policy: SourceIdSetOutcome = match has_policy_activity {
-        false -> SourceIdSetOutcome { count: 0u64, overflowed: false },
+    let initial_state: SourceIdInsertState = SourceIdInsertState { count: 0u64, overflowed: false, ascending: true };
+    let after_policy: SourceIdInsertState = match has_policy_activity {
+        false -> initial_state,
         true -> {
-            let after_ids: SourceIdSetOutcome = add_ids(policy_source_ids, 0u64, out_source_ids, 0u64, false);
+            let after_ids: SourceIdInsertState = add_ids(policy_source_ids, 0u64, out_source_ids, initial_state);
             match after_ids.overflowed {
                 true -> after_ids,
-                false -> add_build_prelude(selected_files, 0u64, out_source_ids, after_ids.count, false)
+                false -> add_build_prelude(selected_files, 0u64, out_source_ids, after_ids)
             }
         }
     };
     match after_policy.overflowed {
-        true -> after_policy,
+        true -> SourceIdSetOutcome { count: after_policy.count, overflowed: true },
         false -> {
-            let after_entry: SourceIdSetOutcome = add_entry_contract_files(selected_files, 0u64, out_source_ids, after_policy.count, false);
+            let after_entry: SourceIdInsertState = add_entry_contract_files(selected_files, 0u64, out_source_ids, after_policy);
             match after_entry.overflowed {
-                true -> after_entry,
-                false -> add_ids(described_binding_source_ids, 0u64, out_source_ids, after_entry.count, false)
+                true -> SourceIdSetOutcome { count: after_entry.count, overflowed: true },
+                false -> {
+                    let final_state: SourceIdInsertState = add_ids(described_binding_source_ids, 0u64, out_source_ids, after_entry);
+                    SourceIdSetOutcome { count: final_state.count, overflowed: final_state.overflowed }
+                }
             }
         }
     }
@@ -235,19 +305,18 @@ public machine collect_product_extra_files_into(
         ids: @[u64],
         id_index: u64,
         out_source_ids: @mutable [u64],
-        count: u64,
-        overflowed: bool
-    ) -> SourceIdSetOutcome
+        state: SourceIdInsertState
+    ) -> SourceIdInsertState
         reaches none
         requires id_index <= ids.length
-        requires count <= out_source_ids.length
+        requires state.count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
         terminates by ids.length - id_index {
-        match overflowed || id_index == ids.length {
-            true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
+        match state.overflowed || id_index == ids.length {
+            true -> state,
             false -> {
-                let next: SourceIdSetOutcome = push_unique_source_id_into(out_source_ids, count, overflowed, ids[id_index]);
-                add_ids(ids, id_index + 1u64, out_source_ids, next.count, next.overflowed)
+                let next: SourceIdInsertState = push_unique_source_id_into(out_source_ids, state, ids[id_index]);
+                add_ids(ids, id_index + 1u64, out_source_ids, next)
             }
         }
     }
@@ -256,24 +325,23 @@ public machine collect_product_extra_files_into(
         selected_files: @[SelectedSourceFileDescriptor],
         file_index: u64,
         out_source_ids: @mutable [u64],
-        count: u64,
-        overflowed: bool
-    ) -> SourceIdSetOutcome
+        state: SourceIdInsertState
+    ) -> SourceIdInsertState
         reaches none
         requires file_index <= selected_files.length
-        requires count <= out_source_ids.length
+        requires state.count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
         terminates by selected_files.length - file_index {
-        match overflowed || file_index == selected_files.length {
-            true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
+        match state.overflowed || file_index == selected_files.length {
+            true -> state,
             false -> {
                 let file: SelectedSourceFileDescriptor = selected_files[file_index];
                 match file.dependency_scope == SCOPE_BUILD && file.origin == ORIGIN_TOOLCHAIN && file.is_build_prelude {
                     true -> {
-                        let next: SourceIdSetOutcome = push_unique_source_id_into(out_source_ids, count, overflowed, file.source_id);
-                        add_build_prelude(selected_files, file_index + 1u64, out_source_ids, next.count, next.overflowed)
+                        let next: SourceIdInsertState = push_unique_source_id_into(out_source_ids, state, file.source_id);
+                        add_build_prelude(selected_files, file_index + 1u64, out_source_ids, next)
                     },
-                    false -> add_build_prelude(selected_files, file_index + 1u64, out_source_ids, count, overflowed)
+                    false -> add_build_prelude(selected_files, file_index + 1u64, out_source_ids, state)
                 }
             }
         }
@@ -283,24 +351,23 @@ public machine collect_product_extra_files_into(
         selected_files: @[SelectedSourceFileDescriptor],
         file_index: u64,
         out_source_ids: @mutable [u64],
-        count: u64,
-        overflowed: bool
-    ) -> SourceIdSetOutcome
+        state: SourceIdInsertState
+    ) -> SourceIdInsertState
         reaches none
         requires file_index <= selected_files.length
-        requires count <= out_source_ids.length
+        requires state.count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
         terminates by selected_files.length - file_index {
-        match overflowed || file_index == selected_files.length {
-            true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
+        match state.overflowed || file_index == selected_files.length {
+            true -> state,
             false -> {
                 let file: SelectedSourceFileDescriptor = selected_files[file_index];
                 match file.owned_by_entry_contract {
                     true -> {
-                        let next: SourceIdSetOutcome = push_unique_source_id_into(out_source_ids, count, overflowed, file.source_id);
-                        add_entry_contract_files(selected_files, file_index + 1u64, out_source_ids, next.count, next.overflowed)
+                        let next: SourceIdInsertState = push_unique_source_id_into(out_source_ids, state, file.source_id);
+                        add_entry_contract_files(selected_files, file_index + 1u64, out_source_ids, next)
                     },
-                    false -> add_entry_contract_files(selected_files, file_index + 1u64, out_source_ids, count, overflowed)
+                    false -> add_entry_contract_files(selected_files, file_index + 1u64, out_source_ids, state)
                 }
             }
         }
