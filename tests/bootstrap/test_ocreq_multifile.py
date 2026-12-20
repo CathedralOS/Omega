@@ -38,6 +38,7 @@ class OcreqMultifileTests(unittest.TestCase):
                 "supplier-provider",
                 "supplier-provider-indexed",
                 "supplier-provider-private",
+                "build-demand-providers",
                 "local-build-scope-split",
                 "service-grant",
                 "service-grant-child",

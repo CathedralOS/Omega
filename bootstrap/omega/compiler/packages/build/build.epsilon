@@ -749,6 +749,13 @@ machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], con
     return result;
 }
 
+// A pending lookup invalidates this whole attempt. Only the file queue
+// survives into the next pass through the Build statements.
+machine OmegaScalarCompiler::build_files_pending(@mutable self) -> i32 {
+    return (self.parser.build_file_count > 0) &&
+        (self.construction.demand_head < self.construction.demand_tail);
+}
+
 // Resolve a growing set of Product declarations before issuing any
 // registrations. Every further pass has at least one new file to parse.
 machine OmegaScalarCompiler::resolve_build_scope(@mutable self, source: @[u8], config: i32,
@@ -769,8 +776,7 @@ machine OmegaScalarCompiler::resolve_build_scope(@mutable self, source: @[u8], c
     machine attempt(resume: i32) {
         self.parser.build_file_count = 0;
         let ok: i32 = self.check_ground_application_demanded(source, config, application, target, resume);
-        transition (self.parser.build_file_count > 0) &&
-            (self.construction.demand_head < self.construction.demand_tail) {
+        transition self.build_files_pending() == 1 {
             true -> expand(self.build.checkpoint)
             _ -> ok
         }
@@ -1141,7 +1147,16 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
     machine ordinary_call(offset: i32, site: OmegaCallStatementSyntax) {
         transition site.name_member_count {
             1 -> local(offset, site, self.parser.members[site.target_member])
-            _ -> after(offset, self.run_build_operation(source, machine_id, offset, handle, site, execute))
+            _ -> operation(offset, self.run_build_operation(source, machine_id, offset, handle, site, execute))
+        }
+    }
+    // Build operations do not define locals. After a lookup queues another
+    // file, visit independent operations to collect their demands in the same
+    // pass. resolve_build_scope discards the entire attempt before retrying.
+    machine operation(offset: i32, result: i32) {
+        transition (result == 1) || (self.build_files_pending() == 1) {
+            true -> next(offset + 1)
+            _ -> finish(0)
         }
     }
     machine local(offset: i32, site: OmegaCallStatementSyntax, name: OmegaRelativeSpan) {

@@ -1263,6 +1263,31 @@ def ocreq_multifile_cases():
                 payload, _ = ocreq_multi_package_request(owners, edges, root)
                 yield case, payload, expected
 
+            # The helper's imports are outside the Build's initial demand.
+            # One attempt can request all of them. On replay every choice,
+            # including a failure between two missing declarations, must hold.
+            services = [b"service%d" % i for i in range(12)]
+            imports = b"".join(b"use " + name + b".omg;" for name in services)
+            operations = b"".join(choose.replace(b"|env|", b"|" + name + b"|") for name in services)
+            duplicate = other.replace(b"|env|", b"|service0|")
+            config = b"use config.omg;" + supplier_build[:-1] + b"|config|::configure(builder);}"
+            app_build = dict(app, snapshots=[(2, b"build.omg", (0, first)),
+                                             (2, b"product.omg", (0, import_pkg + build)),
+                                             (2, b"run.omg", (0, caller))])
+            for case, calls, expected in (
+                ("build-demand-providers", operations, 42),
+                ("refuse-local-build-demand-duplicate", operations + duplicate, None),
+                ("refuse-local-build-demand-missing", operations.replace(b"|service5|::First", b"|service5|::Missing"), None),
+            ):
+                helper = imports + b"machine configure(builder:@mutable BuildPlan){" + calls + b"}"
+                sources = [(2, b"build.omg", (0, config)), (2, b"config.omg", (0, helper)),
+                           (2, b"mod.omg", (0, caller_source.replace(b"env", services[-1])))]
+                sources.extend((2, name + b".omg", (0, providers)) for name in services)
+                dep = dict(supplier, snapshots=sorted(sources))
+                owners = [app_build, dep] if root == 0 else [dep, app_build]
+                payload, _ = ocreq_multi_package_request(owners, both, root)
+                yield case, payload, expected
+
             # The same alias can name different owners in different scopes.
             # Only the Build supplier contains settings.omg. Only the Product
             # supplier contains mod.omg.
