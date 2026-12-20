@@ -15,7 +15,7 @@ pub fn callable_display_path(identity: &str) -> Cow<'_, str> {
         .and_then(|(_, body)| {
             top_level_parts(body)
                 .find_map(|part| parse_call(part).filter(|(tag, _)| *tag == "path"))
-                .map(|(_, authored)| unwrap_nested_machine(&unescape_atom(authored)))
+                .map(|(_, authored)| unwrap_nested_machine(unescape_atom(authored)))
         });
     authored.map_or(path, Cow::Owned)
 }
@@ -52,7 +52,7 @@ pub fn display_type(identity: &str) -> String {
         "nominal" => {
             for arg in top_level_parts(body) {
                 if let Some(("path", authored)) = parse_call(arg) {
-                    return unwrap_nested_machine(&unescape_atom(authored));
+                    return unwrap_nested_machine(unescape_atom(authored));
                 }
             }
             text.to_owned()
@@ -170,14 +170,14 @@ pub fn callable_display_signature(identity: &str) -> String {
     format!("{path}({})", formatted_params.join(", "))
 }
 
-fn unwrap_nested_machine(path: &str) -> String {
+fn unwrap_nested_machine(path: Cow<'_, str>) -> String {
     let Some(nested_marker) = path.find("::nested-machine(") else {
-        return path.to_owned();
+        return path.into_owned();
     };
     let file = &path[..nested_marker];
     let nested = &path[nested_marker + 2..];
     let Some(("nested-machine", body)) = parse_call(nested) else {
-        return path.to_owned();
+        return path.into_owned();
     };
     let mut owner = None;
     let mut leaf = None;
@@ -191,9 +191,20 @@ fn unwrap_nested_machine(path: &str) -> String {
     if let (Some(owner), Some(leaf)) = (owner, leaf) {
         let owner_name = owner.rsplit("::").next().unwrap_or(&owner);
         let owner_name = owner_name.split('#').next().unwrap_or(owner_name);
-        format!("{file}::{owner_name}::{leaf}")
+        match path {
+            Cow::Borrowed(_) => format!("{file}::{owner_name}::{leaf}"),
+            Cow::Owned(mut decoded) => {
+                // The authored components fit in the decoded identity's storage.
+                decoded.truncate(nested_marker);
+                decoded.push_str("::");
+                decoded.push_str(owner_name);
+                decoded.push_str("::");
+                decoded.push_str(&leaf);
+                decoded
+            }
+        }
     } else {
-        path.to_owned()
+        path.into_owned()
     }
 }
 
