@@ -4227,11 +4227,46 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
 
 machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8], state_index: i32, before: i32,
     index: i32, slot: i32, guard: i32, truth: i32, strict: i32) -> i32 {
-    let raw_lit: i32 = self.slice_range_bound(source, 1, index, 0);
-    let literal: i32 = ((raw_lit >= 0) * raw_lit) + ((raw_lit < 0) * self.interval_literal(index));
-    transition (literal >= 0) && (literal <= 2147483647 - strict) {
-        true -> literal_check(literal)
-        _ -> same_length()
+    transition self.value_kinds[index] {
+        OmegaCheckedValueKind::Borrow -> borrow_place(self.value_payloads[index])
+        _ -> check_literal()
+    }
+    machine borrow_place(place: i32) {
+        let pkind: i32 = self.place_types[place];
+        transition (place >= 0) && (self.place_roots[place] >= 0) &&
+            (self.place_offsets[place] >= 0) && (omega_unsigned_width(pkind) > 0) {
+            true -> borrow_order(place, pkind)
+            _ -> 0
+        }
+    }
+    machine borrow_order(place: i32, pkind: i32) {
+        transition self.parameter_order(source, state_index, before,
+            self.place_roots[place], self.place_offsets[place], slot, 8, guard, truth, strict) {
+            1 -> 1
+            _ -> borrow_zero(place, pkind)
+        }
+    }
+    machine borrow_zero(place: i32, pkind: i32) {
+        transition self.prove_place_bound(source, state_index, before,
+            self.place_roots[place], self.place_offsets[place], self.place_fields[place], pkind,
+            0, 0, guard, truth) {
+            1 -> borrow_zero_ok()
+            _ -> 0
+        }
+    }
+    machine borrow_zero_ok() {
+        transition strict == 0 {
+            true -> 1
+            _ -> literal_check(0)
+        }
+    }
+    machine check_literal() {
+        let raw_lit: i32 = self.slice_range_bound(source, 1, index, 0);
+        let literal: i32 = ((raw_lit >= 0) * raw_lit) + ((raw_lit < 0) * self.interval_literal(index));
+        transition (literal >= 0) && (literal <= 2147483647 - strict) {
+            true -> literal_check(literal)
+            _ -> same_length()
+        }
     }
     machine literal_check(lit: i32) {
         transition self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, lit + strict, -1, guard, truth) {

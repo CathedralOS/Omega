@@ -1,0 +1,22 @@
+data Ctrl [copy] {
+    tag: u8;
+}
+data Enc {
+    a: [u16; 4];
+    control: Ctrl;
+}
+data Alt {
+    encoded: Enc;
+}
+data Decl {
+    alternative_count: u64;
+    alternatives: [Alt; 4];
+}
+machine bad_copy_elem(declaration: @Decl) -> u8 {
+    let a: Alt = declaration.alternatives[0u64];
+    a.encoded.control.tag
+}
+public machine main() -> u8 {
+    mutable d: Decl;
+    bad_copy_elem(@d)
+}

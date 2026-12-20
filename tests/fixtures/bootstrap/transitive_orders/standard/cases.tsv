@@ -1616,3 +1616,15 @@ pr209_correlated_bool_match_reversed_true_arm_bad	refuse	2	0	span_width(next_sta
 pr209_correlated_bool_match_missing_entry_order_bad	refuse	2	0	span_width(next_start, next_end)
 pr209_guarded_place_rank_eq_no_progress_bad	refuse	2	0	dfs_step(visited, ins.len, calls, clen)
 pr209_guarded_place_rank_exceeds_weight_bad	refuse	2	0	dfs_step(visited, ins.len, calls, calls.length)
+pr210_borrow_zero_local_at_slice_len_ok	exit	42
+pr210_mutable_record_field_transitive_guard_ok	exit	42
+pr210_noncopy_array_nested_copy_field_proj_ok	exit	42
+pr210_borrow_mutated_local_at_slice_len_bad	refuse	2	0	push_one(entries, @mutable out_count, 42u64)
+pr210_borrow_nonzero_local_at_slice_len_bad	refuse	2	0	push_one(entries, @mutable out_count, 42u64)
+pr210_borrow_zero_local_strict_empty_bad	refuse	2	0	read_first(entries, @mutable out_count)
+pr210_mutable_record_field_mutated_between_guards_bad	refuse	2	0	entries[existing]
+pr210_mutable_record_field_reversed_mutation_bad	refuse	2	0	entries[existing]
+pr210_mutable_record_field_weak_guard_bad	refuse	2	0	entries[existing]
+pr210_noncopy_array_oob_index_bad	refuse	2	0	machine bad_oob
+pr210_noncopy_array_whole_element_read_bad	refuse	2	0	machine bad_copy_elem
+pr210_noncopy_array_noncopy_field_read_bad	refuse	2	0	encoded;
