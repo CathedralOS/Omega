@@ -7,8 +7,8 @@ use terminal_interpreter::{
 
 use super::fs::{self, WasiStat};
 use super::{
-    WasmHostState, i32_result, read_guest_utf8, scalar_i32, scalar_u32, scalar_u64, wasi_clock_now,
-    wasi_sleep_ns,
+    MAXIMUM_WASI_READLINK_BYTES, MAXIMUM_WASI_TRANSFER_BYTES, WasmHostState, i32_result,
+    read_guest_utf8, scalar_i32, scalar_u32, scalar_u64, wasi_clock_now, wasi_sleep_ns,
 };
 
 pub(super) const WASI_ESUCCESS: i32 = 0;
@@ -17,10 +17,15 @@ pub(super) const WASI_EAGAIN: i32 = 6;
 pub(super) const WASI_EBADF: i32 = 8;
 pub(super) const WASI_EEXIST: i32 = 20;
 pub(super) const WASI_EFAULT: i32 = 21;
+pub(super) const WASI_EFBIG: i32 = 22;
 pub(super) const WASI_EINVAL: i32 = 28;
 pub(super) const WASI_EIO: i32 = 29;
 pub(super) const WASI_EISDIR: i32 = 31;
+pub(super) const WASI_ELOOP: i32 = 32;
+pub(super) const WASI_EMFILE: i32 = 34;
+pub(super) const WASI_ENAMETOOLONG: i32 = 37;
 pub(super) const WASI_ENOENT: i32 = 44;
+pub(super) const WASI_ENOSPC: i32 = 51;
 pub(super) const WASI_ENOTDIR: i32 = 54;
 pub(super) const WASI_ENOTEMPTY: i32 = 55;
 pub(super) const WASI_ENOTSUP: i32 = 58;
@@ -145,7 +150,13 @@ impl WasiP1Op {
                 let fd = scalar_i32(args, 0)?;
                 let atim = scalar_u64(args, 1)?;
                 let mtim = scalar_u64(args, 2)?;
-                let fst_flags = scalar_i32(args, 3)? as u16;
+                let raw_flags = scalar_i32(args, 3)?;
+                let Ok(fst_flags) = u16::try_from(raw_flags) else {
+                    return i32_result(WASI_EINVAL);
+                };
+                if fst_flags & !0x0F != 0 || (fst_flags & 3) == 3 || (fst_flags & 12) == 12 {
+                    return i32_result(WASI_EINVAL);
+                }
                 match u32::try_from(fd) {
                     Ok(u) => fs::fd_set_times(state, u, atim, mtim, fst_flags)
                         .err()
@@ -271,7 +282,8 @@ impl WasiP1Op {
                     read_guest_utf8(state, guest_memory, path_ptr, path_len),
                 ) {
                     (Ok(dfd), Ok(path)) => {
-                        let mut tmp = vec![0u8; buf_len as usize];
+                        let bounded_len = (buf_len as usize).min(MAXIMUM_WASI_READLINK_BYTES);
+                        let mut tmp = vec![0u8; bounded_len];
                         match fs::path_readlink(state, dfd, &path, &mut tmp) {
                             Ok(n) => {
                                 state.write_guest(guest_memory, u64::from(buf), &tmp[..n])?;
@@ -287,7 +299,7 @@ impl WasiP1Op {
             }
             Self::PathLink => {
                 let old_fd = scalar_i32(args, 0)?;
-                let _old_flags = scalar_i32(args, 1)?;
+                let old_flags = scalar_i32(args, 1)?;
                 let old_ptr = scalar_u32(args, 2)?;
                 let old_len = scalar_u32(args, 3)?;
                 let new_fd = scalar_i32(args, 4)?;
@@ -299,9 +311,11 @@ impl WasiP1Op {
                     read_guest_utf8(state, guest_memory, old_ptr, old_len),
                     read_guest_utf8(state, guest_memory, new_ptr, new_len),
                 ) {
-                    (Ok(ofd), Ok(nfd), Ok(op), Ok(np)) => fs::path_link(state, ofd, &op, nfd, &np)
-                        .err()
-                        .unwrap_or(WASI_ESUCCESS),
+                    (Ok(ofd), Ok(nfd), Ok(op), Ok(np)) => {
+                        fs::path_link(state, ofd, &op, nfd, &np, (old_flags & 1) != 0)
+                            .err()
+                            .unwrap_or(WASI_ESUCCESS)
+                    }
                     (Err(_), _, _, _) | (_, Err(_), _, _) => WASI_EBADF,
                     (_, _, Err(e), _) | (_, _, _, Err(e)) => e,
                 }
@@ -429,13 +443,19 @@ fn exec_fd_write(
     };
     let nwritten_ptr = scalar_u32(args, if positional { 4 } else { 3 })?;
 
-    let mut chunks = Vec::with_capacity(iovs_len as usize);
+    let mut chunks = Vec::with_capacity((iovs_len as usize).min(64));
+    let mut collected_bytes = 0usize;
     for i in 0..iovs_len {
+        let remaining = MAXIMUM_WASI_TRANSFER_BYTES.saturating_sub(collected_bytes);
+        if remaining == 0 {
+            break;
+        }
         let entry = state.read_guest(guest_memory, u64::from(iovs) + u64::from(i) * 8, 8)?;
         let ptr = u32::from_le_bytes(entry[0..4].try_into().unwrap());
-        let len = u32::from_le_bytes(entry[4..8].try_into().unwrap());
+        let len = (u32::from_le_bytes(entry[4..8].try_into().unwrap()) as usize).min(remaining);
         if len > 0 {
-            chunks.push(state.read_guest(guest_memory, u64::from(ptr), len as usize)?);
+            chunks.push(state.read_guest(guest_memory, u64::from(ptr), len)?);
+            collected_bytes += len;
         }
     }
 
@@ -491,9 +511,13 @@ fn exec_fd_read(
     let mut cur_off = offset;
     let mut read_scratch = Vec::new();
     for i in 0..iovs_len {
+        let remaining = MAXIMUM_WASI_TRANSFER_BYTES.saturating_sub(total);
+        if remaining == 0 {
+            break;
+        }
         let entry = state.read_guest(guest_memory, u64::from(iovs) + u64::from(i) * 8, 8)?;
         let ptr = u32::from_le_bytes(entry[0..4].try_into().unwrap());
-        let len = u32::from_le_bytes(entry[4..8].try_into().unwrap()) as usize;
+        let len = (u32::from_le_bytes(entry[4..8].try_into().unwrap()) as usize).min(remaining);
         if len == 0 {
             continue;
         }
@@ -542,7 +566,7 @@ fn exec_path_open(
     args: &[TerminalScalarValue],
 ) -> Result<i32, TerminalEffectRejection> {
     let dir_fd = scalar_i32(args, 0)?;
-    let _dirflags = scalar_i32(args, 1)?;
+    let dirflags = scalar_i32(args, 1)?;
     let path_ptr = scalar_u32(args, 2)?;
     let path_len = scalar_u32(args, 3)?;
     let oflags = scalar_i32(args, 4)? as u16;
@@ -561,7 +585,17 @@ fn exec_path_open(
     let read = (rights_base & (1 << 1)) != 0; // RIGHT_FD_READ
     let write = (rights_base & (1 << 6)) != 0; // RIGHT_FD_WRITE
     let append = (fdflags & 1) != 0;
-    match fs::path_open(state, dfd, &path, oflags, read, write, append) {
+    let follow_symlinks = (dirflags & 1) != 0;
+    match fs::path_open(
+        state,
+        dfd,
+        &path,
+        oflags,
+        read,
+        write,
+        append,
+        follow_symlinks,
+    ) {
         Ok(fd) => {
             state.write_u32(guest_memory, u64::from(opened_fd_ptr), fd)?;
             Ok(WASI_ESUCCESS)
