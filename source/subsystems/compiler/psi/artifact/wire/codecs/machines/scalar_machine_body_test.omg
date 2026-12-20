@@ -9037,7 +9037,7 @@ public machine test_record_view_declarations_read_write_subslice_and_borrow()
     require_true(|body|::write_element_view(@write_wire[..], @mutable write_pos, @mutable write_op, @locals));
     require_true(write_pos.offset == write_wire.length && write_op.left == 1u64 && write_op.right == 7u64);
     require_true(write_op.constant == 12u64 && write_op.constant_high == 8u64);
-    require_true(write_op.runtime_index.field == 3u64 && write_op.runtime_index.extent == 1u64);
+    require_true(write_op.runtime_index.field == 3u64 && write_op.runtime_index.extent == 0u64 && write_op.runtime_index.projected_bytes == 1u64);
 
     // Negative twin 4: empty element_path on a record view write fails closed.
     mutable empty_write_wire: [u8; 49];

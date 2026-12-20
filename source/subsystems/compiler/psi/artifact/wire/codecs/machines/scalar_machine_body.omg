@@ -306,6 +306,8 @@ public data RuntimeIndex [copy] {
     value: u64;
     obligation: u64;
     extent: u64;
+    // Byte width of a projected scalar field on OP_ELEMENT_VIEW_WRITE; zero otherwise.
+    projected_bytes: u64;
     carrier: ScalarType;
 }
 
@@ -2082,7 +2084,7 @@ public machine write_element_view(
                                                 measurement: length.value,
                                                 obligation: obligation.value,
                                                 field: field_slot +| 1,
-                                                extent: field.byte_size,
+                                                projected_bytes: field.byte_size,
                                                 ..
                                             };
                                             true

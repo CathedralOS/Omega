@@ -4600,7 +4600,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
             measurement: 6,
             obligation: 7,
             field: 3,
-            extent: 1,
+            projected_bytes: 1,
             carrier: u64_type,
             ..
         },
@@ -4620,6 +4620,21 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     require_ok(s4.ok && s4.next_dest == 23);
     let write_store_op: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[22];
     require_ok(write_store_op.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && write_store_op.storage_byte_offset == 8 && write_store_op.storage_access_bytes == 1);
+
+    // Negative twin: projected OP_ELEMENT_VIEW_WRITE with nonzero fixed-array extent fails closed.
+    mutable bad_extent_write: |scalar_body|::ScalarOperation = write_op;
+    bad_extent_write.runtime_index.extent = 1;
+    let s4_bad: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        bad_extent_write,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        23,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(!s4_bad.ok);
 
     // 5. Subslice Place 2 -> Place 3 with element stride 12.
     let sub_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
