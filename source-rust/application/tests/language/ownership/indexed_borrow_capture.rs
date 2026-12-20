@@ -92,3 +92,38 @@ machine main() crashes? Trap {
         );
     }
 }
+
+#[test]
+fn an_indexed_record_store_zeroes_omitted_fields_only_at_the_checked_selector() {
+    let source = r#"data Frame [copy] { original: u32; collection: u32; }
+
+machine descend(stack: @mutable [Frame], depth: u64, current: u32)
+    requires depth < stack.length
+{
+    stack[depth] = Frame { original: current, .. };
+}
+
+machine main() crashes? Trap {
+    mutable stack: [Frame; 2] = [
+        Frame { original: 1u32, collection: 2u32 },
+        Frame { original: 3u32, collection: 4u32 }
+    ];
+    descend(@mutable stack[..], 1u64, 7u32);
+    match stack[0].original == 1u32 && stack[0].collection == 2u32
+            && stack[1].original == 7u32 && stack[1].collection == 0u32 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    program::assert_silent_return(source);
+
+    let unchecked = source.replace("stack[depth] =", "stack[depth +% 1u64] =");
+    let (output, report) = program::invoke(&unchecked, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        (report.contains("bound") || report.contains("extent"))
+            && !report.contains("internal compiler error"),
+        "{report}"
+    );
+}
