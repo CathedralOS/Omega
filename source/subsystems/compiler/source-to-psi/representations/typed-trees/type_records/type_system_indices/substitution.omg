@@ -2,6 +2,7 @@
 // entries are interned after their children. Mark only reachable entries in
 // descending order, then rebuild them bottom up, sharing unchanged types.
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use typed_syntax_side_table.omg as types;
 
 public machine instantiate(
@@ -72,15 +73,23 @@ machine parameter(
     transition {
         owner == 0 || owner > |symbols|::MAX_SYMBOLS || param == 0 || param > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
         (resolved.symbol_parent[param - 1] as u64) != owner -> original,
+        // Receiver arguments can never bind the hidden storage type.
+        resolved.parameter_role[param - 1] == |symbols|::PARAMETER_WITNESS -> original,
         _ -> {
-            let first: u64 = resolved.type_parameters[owner - 1].start.arena_index as u64;
+            let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let first: u64 = parameters.start.arena_index as u64;
             let slot: u64 = resolved.symbol_decl_index[param - 1] as u64;
             let base: u64 = |types|::type_data_b(pool, receiver) as u64;
             let count: u64 = |types|::type_data_c(pool, receiver) as u64;
-            transition first > 0 && slot >= first - 1 && slot - (first - 1) < count {
+            transition first > 0 && slot >= first - 1 && slot - (first - 1) < (parameters.count as u64) {
                 true -> {
-                    let index: u64 = base + (slot - (first - 1));
-                    transition index < (pool.args_count as u64) && index < pool.args.length {
+                    let offset: u64 = slot - (first - 1);
+                    let position: u64 = match count < (parameters.count as u64) {
+                        true -> |symbols|::public_parameter_count(resolved, owner as u32, parameters, offset as u32) as u64,
+                        false -> offset
+                    };
+                    let index: u64 = base + position;
+                    transition position < count && index < (pool.args_count as u64) && index < pool.args.length {
                         true -> pool.args[index],
                         false -> |types|::TYPE_NONE
                     }

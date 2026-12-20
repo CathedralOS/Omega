@@ -112,7 +112,7 @@ impl<'input> SideTableTyper<'input> {
                                 param_symbol: Some(param_symbol),
                                 is_const: false,
                                 is_value_param: false,
-                                is_existential: false,
+                                public_index: Some(param_index),
                                 const_type: None,
                             });
                             pool.intern(TypeKind::GenericParam, param_symbol.raw(), param_index, 0)
@@ -930,7 +930,7 @@ impl<'input> SideTableTyper<'input> {
         match row.kind {
             TypeKind::GenericParam | TypeKind::Data => {
                 let is_existential_witness = self.generic_params.iter().any(|entry| {
-                    entry.is_existential
+                    entry.public_index.is_none()
                         && (entry
                             .param_symbol
                             .is_some_and(|sym| sym.raw() == row.data_first)
@@ -1278,7 +1278,7 @@ impl<'input> SideTableTyper<'input> {
                                 param_name: field_name.to_owned(),
                                 is_const: false,
                                 is_value_param: false,
-                                is_existential: false,
+                                public_index: Some(witness_index),
                                 const_type: None,
                             });
                             self.active_generic_params.push(ActiveGenericParam {

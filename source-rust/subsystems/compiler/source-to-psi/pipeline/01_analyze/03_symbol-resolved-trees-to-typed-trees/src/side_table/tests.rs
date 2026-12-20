@@ -2475,6 +2475,53 @@ fn enforces_blocks_false_trait_refinement_and_types_atomics_and_const_trait_para
 }
 
 #[test]
+fn field_substitution_skips_the_package_witness_before_a_public_parameter() {
+    let source = r#"
+        data Tagged<'source, some Storage, Tag> { state: @'source Storage; tag: Tag; }
+        machine inspect(named: @Tagged<some Payload, u32>) -> u32 { named.tag }
+        machine inspect_plain(plain: @Tagged<u32>) -> u32 { plain.tag }
+    "#;
+    let program = parse_resolve_and_type(source);
+    assert!(program.is_ok(), "{:?}", program.refusals());
+    let mut accesses =
+        program
+            .ast
+            .expressions
+            .iter_expressions()
+            .filter_map(|(handle, expression)| {
+                matches!(expression, ExpressionNode::Member(_))
+                    .then(|| program.expression_type(handle))
+            });
+    assert_eq!(accesses.next(), Some(Some(TypeId::U32)));
+    assert_eq!(accesses.next(), Some(Some(TypeId::U32)));
+    assert_eq!(accesses.next(), None);
+    // Const binders are registered after type binders, even when written first.
+    let mixed = parse_resolve_and_type(
+        r#"
+        data SizedTag<'source, const Count: u64, some Storage, Tag> {
+            state: @'source Storage;
+            bytes: [u8; Count];
+            tag: Tag;
+        }
+        machine inspect(named: @SizedTag<4, some Payload, u32>) -> u32 { named.tag }
+        "#,
+    );
+    assert!(
+        mixed.is_ok(),
+        "{:?} {:?}",
+        mixed.resolved.refusals(),
+        mixed.refusals()
+    );
+    let wrong_return = parse_resolve_and_type(&source.replace("-> u32", "-> bool"));
+    assert!(
+        wrong_return
+            .refusals()
+            .iter()
+            .any(|failure| failure.kind == TypeRefusalKind::TypeMismatch)
+    );
+}
+
+#[test]
 fn named_openings_keep_the_package_type_and_bind_the_witness_separately() {
     use syntax_trees::types::TypeReferenceNode;
 

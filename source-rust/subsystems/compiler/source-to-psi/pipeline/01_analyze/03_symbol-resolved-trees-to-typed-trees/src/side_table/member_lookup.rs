@@ -682,10 +682,31 @@ impl<'input> SideTableTyper<'input> {
     ) -> usize {
         let saved_depth = self.active_generic_params.len();
         let params = self.ast.items.type_parameters(type_parameters);
+        // Both registration passes must see the same public positions,
+        // including when a witness separates a type from a const parameter.
+        let positions = params
+            .iter()
+            .enumerate()
+            .scan(0u32, |next, (index, parameter)| {
+                let public_index = match parameter.kind {
+                    TypeParameterKind::Implementation | TypeParameterKind::SomeType => None,
+                    TypeParameterKind::Type
+                    | TypeParameterKind::Const { .. }
+                    | TypeParameterKind::Value { .. }
+                    | TypeParameterKind::Proof { .. }
+                    | TypeParameterKind::Machine { .. }
+                    | TypeParameterKind::Proposition { .. } => {
+                        let position = *next;
+                        *next += 1;
+                        Some(position)
+                    }
+                };
+                Some((index, public_index, parameter))
+            });
         // Pass 1: register non-const type parameters first so const generic parameters declared
         // earlier in the same list (e.g. `<const Measure: CompactFieldMeasure<Payload>, Payload>`)
         // resolve `Payload` to this owner's type parameter rather than an unrelated outer symbol.
-        for (index, parameter) in params.iter().enumerate() {
+        for (index, public_index, parameter) in positions.clone() {
             if matches!(
                 parameter.kind,
                 TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
@@ -704,10 +725,7 @@ impl<'input> SideTableTyper<'input> {
                     param_symbol: self.resolved.parameter_symbol(parameter.name.source_span()),
                     is_const: false,
                     is_value_param: false,
-                    is_existential: matches!(
-                        parameter.kind,
-                        TypeParameterKind::Implementation | TypeParameterKind::SomeType
-                    ),
+                    public_index,
                     const_type: None,
                 });
             }
@@ -721,7 +739,7 @@ impl<'input> SideTableTyper<'input> {
             });
         }
         // Pass 2: lower const/value parameter types now that all sibling type parameters are active.
-        for (index, parameter) in params.iter().enumerate() {
+        for (index, public_index, parameter) in positions {
             let (TypeParameterKind::Const { type_reference }
             | TypeParameterKind::Value { type_reference }) = parameter.kind
             else {
@@ -754,7 +772,7 @@ impl<'input> SideTableTyper<'input> {
                     param_symbol: self.resolved.parameter_symbol(parameter.name.source_span()),
                     is_const: true,
                     is_value_param: matches!(parameter.kind, TypeParameterKind::Value { .. }),
-                    is_existential: false,
+                    public_index,
                     const_type,
                 });
             }
