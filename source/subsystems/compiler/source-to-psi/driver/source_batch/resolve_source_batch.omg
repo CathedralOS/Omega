@@ -5,7 +5,6 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 // Stage 02 root dispatch shared by a single parsed file and the independent
 // pages of one module. See resolve.rs index_declarations and finish_resolution.
 use {compiler_foundation}/language-core/build_ops.omg as ops;
-use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
@@ -849,12 +848,11 @@ machine index_vocabulary(
             match id > 0 && id <= resolved.core_vocabulary.length && name.source_span.source_id == source_id && start < end && end <= source.length {
                 true -> {
                     resolved.core_vocabulary[id - 1] = |primitives|::index(@mutable resolved.primitives, file, @source[start..end], symbol);
-                    match file == |core_files|::BF_CORE_LAYOUT && id <= resolved.is_layout_storage.length {
+                    match file == |core_files|::BF_CORE_LAYOUT && id <= resolved.layout_types.length {
                         true -> {
-                            let intrinsic: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, @source[start..end]);
-                            resolved.is_layout_storage[id - 1] = intrinsic.found && intrinsic.intrinsic.tag == |sealed|::SI_LAYOUT_STORAGE_DATA;
                             match id <= resolved.symbol_kind.length && id <= resolved.symbol_name.length && resolved.symbol_kind[id - 1] == |rside|::KIND_DATA {
                                 true -> {
+                                    resolved.layout_types[id - 1] = |rside|::bundled_layout_type(file, @source[start..end]);
                                     let name_id: u32 = resolved.symbol_name[id - 1];
                                     index_outcome(resolved, symbol, name_id, start, end, 0);
                                 },

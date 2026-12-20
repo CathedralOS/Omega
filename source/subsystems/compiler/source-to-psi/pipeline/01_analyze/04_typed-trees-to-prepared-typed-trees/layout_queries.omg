@@ -54,7 +54,7 @@ machine record_query(
     let id: u64 = owner as u64;
     transition {
         id == 0 || id > resolved.symbol_count as u64 || id > resolved.symbol_kind.length -> |pside|::const_none(),
-        resolved.symbol_kind[id - 1] != |rside|::KIND_DATA || resolved.type_parameters[id - 1].count != 0 || resolved.data_lifetime_count[id - 1] != 0 || resolved.is_layout_storage[id - 1] ->
+        resolved.symbol_kind[id - 1] != |rside|::KIND_DATA || resolved.type_parameters[id - 1].count != 0 || resolved.data_lifetime_count[id - 1] != 0 || |rside|::layout_type(resolved, owner) == |rside|::LAYOUT_STORAGE ->
             |pside|::const_none(),
         _ -> {
             mutable fields: [|geom|::StorageGeometry; |trees|::DATA_MEMBER_CAPACITY];

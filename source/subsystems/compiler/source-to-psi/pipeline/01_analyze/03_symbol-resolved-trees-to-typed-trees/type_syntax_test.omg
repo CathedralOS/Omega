@@ -1,6 +1,8 @@
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use declarations/record_casts.omg as rec_casts;
 use expressions/finish_expression.omg as finish;
+use expressions/member_resolution.omg as members;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use expressions/call_resolution.omg as calls;
 use expressions/pattern_checks.omg as patterns;
 use types/type_declarations.omg;
@@ -3670,6 +3672,21 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
     let shared_u8_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U8, |tside|::REF_ACCESS_SHARED, 0u32);
     let mut_u8_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U8, |tside|::REF_ACCESS_MUTABLE, 0u32);
     let shared_u64_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    // Local declarations with the same spelling do not acquire core conversions.
+    require_ok(|members|::layout_storage_carrier_type(@resolved, @typed.pool, layout_storage_ty) == |tside|::TYPE_NONE);
+    require_ok(!|members|::accessor_reference_compatible(@resolved, @typed.pool, shared_accessor_u8_ty, shared_u8_ty));
+    require_ok(!|members|::accessor_reference_compatible(@resolved, @typed.pool, mut_accessor_u8_ty, mut_u8_ty));
+
+    require_ok(|rside|::bundled_layout_type(|core_files|::BF_CORE_NUMERIC_POLICY, "LayoutStorage") == |rside|::LAYOUT_TYPE_NONE);
+    require_ok(layout_storage_sym > 0 && (layout_storage_sym as u64) <= resolved.layout_types.length);
+    require_ok(accessor_sym > 0 && (accessor_sym as u64) <= resolved.layout_types.length);
+    resolved.layout_types[(layout_storage_sym - 1) as u64] = |rside|::bundled_layout_type(|core_files|::BF_CORE_LAYOUT, "LayoutStorage");
+    resolved.layout_types[(accessor_sym - 1) as u64] = |rside|::bundled_layout_type(|core_files|::BF_CORE_LAYOUT, "Accessor");
+    require_ok(|members|::layout_storage_carrier_type(@resolved, @typed.pool, layout_storage_ty) == envelope_ty);
+    require_ok(|members|::layout_storage_carrier_type(@resolved, @typed.pool, accessor_u8_ty) == |tside|::TYPE_NONE);
+    let truncated: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, layout_storage_sym, accessor_args_start, 2);
+    require_ok(|members|::layout_storage_carrier_type(@resolved, @typed.pool, truncated) == |tside|::TYPE_NONE);
 
     let rs_params_start: u32 = typed.pool.args_count;
     _ = |tside|::append_type_arg(@mutable typed.pool, shared_accessor_u8_ty);

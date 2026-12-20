@@ -578,9 +578,9 @@ machine membership_carrier(
                         false -> 0
                     };
                     transition {
-                        next == 0 || (next as u64) > resolved.is_layout_storage.length -> 0,
+                        next == 0 || next > resolved.symbol_count -> 0,
                         // Only the installed LayoutStorage declaration exposes its semantic type.
-                        row.arity == 2 && resolved.is_layout_storage[(next - 1) as u64] -> membership_carrier(resolved, subject, 0, fuel - 1),
+                        row.arity == 2 && |rside|::layout_type(resolved, next) == |rside|::LAYOUT_STORAGE -> membership_carrier(resolved, subject, 0, fuel - 1),
                         row.arity == 1 -> membership_carrier(resolved, next, subject, fuel - 1),
                         _ -> membership_carrier(resolved, next, 0, fuel - 1)
                     }
