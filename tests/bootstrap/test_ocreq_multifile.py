@@ -24,6 +24,7 @@ class OcreqMultifileTests(unittest.TestCase):
                 "multifile-same-pkg",
                 "multifile-cross-pkg-anon-root",
                 "cross-pkg-named-subdir",
+                "local-build-in-dep",
             ],
         )
         self.assertGreaterEqual(len(refusals), 9)

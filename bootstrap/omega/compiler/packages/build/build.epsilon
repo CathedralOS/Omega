@@ -689,7 +689,7 @@ data OmegaBuildScope {
     case Standalone(unit: i32, name: OmegaRelativeSpan);
     case CheckedProduct(unit: i32, name: OmegaRelativeSpan);
     // OCREQ selects the package. Only the executed Build selects its entry.
-    case RequestApplication(package: i32);
+    case RequestOwner(package: i32);
 }
 
 // The caller has appended one temporary scope row at config. Parse
@@ -751,7 +751,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
             OmegaBuildScope::Standalone{unit, name} -> pinned(unit, self.parser.sources.valid(source))
             OmegaBuildScope::CheckedProduct{unit, name} -> pinned(unit, self.parser.sources.valid_unit(source,
                 self.parser.sources.units[config - 1].end, self.parser.sources.units[config]))
-            OmegaBuildScope::RequestApplication{package} -> snapshot(package)
+            OmegaBuildScope::RequestOwner{package} -> snapshot(package)
         }
     }
     machine pinned(unit: i32, valid: i32) {
@@ -761,7 +761,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         }
     }
     machine snapshot(package: i32) {
-        transition (application == 1) && (package == self.parser.sources.units[config].package) &&
+        transition (package == self.parser.sources.units[config].package) &&
             (self.parser.sources.valid_snapshot_build(source, config) == 1) {
             true -> products(package)
             _ -> 0
@@ -871,7 +871,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     }
     machine application_root() {
         transition validation {
-            OmegaBuildScope::RequestApplication{package} -> selected(self.build.bound_entries[selected_target])
+            OmegaBuildScope::RequestOwner{package} -> selected(self.build.bound_entries[selected_target])
             OmegaBuildScope::Standalone{unit, name} -> compare_entry(unit, name)
             OmegaBuildScope::CheckedProduct{unit, name} -> compare_entry(unit, name)
         }
