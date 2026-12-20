@@ -713,6 +713,49 @@ machine parse_decision_line(
     }
 }
 
+machine verify_decisions_loop(
+    text: @[u8],
+    offset: u64,
+    row_index: u64,
+    decision_count: u64,
+    has_prev: bool,
+    prev_record: CanonicalDecisionRecord
+) -> DecisionLoopResult
+    requires offset <= text.length
+    requires row_index <= decision_count
+    ensures result.next_offset <= text.length
+    terminates by decision_count - row_index {
+    transition row_index < decision_count {
+        false -> DecisionLoopResult { status: |hd|::DEC_OK, next_offset: offset },
+        true -> {
+            let split: LineSplit = find_lf_loop(text, offset);
+            transition !split.found {
+                true -> DecisionLoopResult { status: |hd|::ERR_INVALID_FRAMING, next_offset: offset },
+                false -> {
+                    let line: @[u8] = slice_span(text, offset, split.line_end - offset);
+                    let parsed: DecisionLineParseResult = parse_decision_line(line);
+                    transition !parsed.ok {
+                        true -> DecisionLoopResult { status: |hd|::ERR_INVALID_FRAMING, next_offset: offset },
+                        false -> {
+                            let order_ok: bool = match has_prev {
+                                false -> true,
+                                true -> canonical_decision_subject_lt(@prev_record, @parsed.record)
+                            };
+                            transition !order_ok {
+                                true -> DecisionLoopResult {
+                                        status: |hd|::ERR_NON_CANONICAL_DECISIONS,
+                                        next_offset: offset
+                                    },
+                                false -> verify_decisions_loop(text, split.next_offset, row_index + 1u64, decision_count, true, parsed.record)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine recover_decisions_loop(
     text: @[u8],
     offset: u64,
@@ -921,33 +964,52 @@ public machine recover_decisions_text(
                                                                                                                         true ->
                                                                                                                             recovery_error(|hd|::ERR_DECISION_LIMIT_EXCEEDED),
                                                                                                                         false -> {
-                                                                                                                            let loop_res: DecisionLoopResult = recover_decisions_loop(
+                                                                                                                            let empty_prev: CanonicalDecisionRecord = CanonicalDecisionRecord {
+                                                                                                                                subject_kind: 0u64,
+                                                                                                                                digest: zero_value::<[u8; 32]>(),
+                                                                                                                                disposition: 0u64
+                                                                                                                            };
+                                                                                                                            let verify_res: DecisionLoopResult = verify_decisions_loop(
                                                                                                                                 text,
                                                                                                                                 body_offset,
                                                                                                                                 0u64,
                                                                                                                                 count,
-                                                                                                                                decisions_out
+                                                                                                                                false,
+                                                                                                                                empty_prev
                                                                                                                             );
-                                                                                                                            transition loop_res.status != |hd|::DEC_OK {
+                                                                                                                            transition verify_res.status != |hd|::DEC_OK {
                                                                                                                                 true ->
-                                                                                                                                    recovery_error(loop_res.status),
+                                                                                                                                    recovery_error(verify_res.status),
                                                                                                                                 false -> {
-                                                                                                                                    let trailer: @[u8] = @text[loop_res.next_offset..text.length];
+                                                                                                                                    let verify_trailer: @[u8] = @text[verify_res.next_offset..text.length];
                                                                                                                                     transition !bytes_equal(
-                                                                                                                                            trailer,
+                                                                                                                                            verify_trailer,
                                                                                                                                             "end\n"
                                                                                                                                         ) {
                                                                                                                                         true ->
                                                                                                                                             recovery_error(|hd|::ERR_INVALID_FRAMING),
-                                                                                                                                        false ->
-                                                                                                                                            DecisionsTextRecoveryResult {
-                                                                                                                                                status: |hd|::DEC_OK,
-                                                                                                                                                has_baseline: !base_is_none,
-                                                                                                                                                baseline: parsed_base.digest,
-                                                                                                                                                comparison: parsed_cmp.digest,
-                                                                                                                                                decision_count: count,
-                                                                                                                                                owned_bytes: usage.owned_bytes
+                                                                                                                                        false -> {
+                                                                                                                                            let loop_res: DecisionLoopResult = recover_decisions_loop(
+                                                                                                                                                text,
+                                                                                                                                                body_offset,
+                                                                                                                                                0u64,
+                                                                                                                                                count,
+                                                                                                                                                decisions_out
+                                                                                                                                            );
+                                                                                                                                            transition loop_res.status != |hd|::DEC_OK {
+                                                                                                                                                true ->
+                                                                                                                                                    recovery_error(loop_res.status),
+                                                                                                                                                false ->
+                                                                                                                                                    DecisionsTextRecoveryResult {
+                                                                                                                                                        status: |hd|::DEC_OK,
+                                                                                                                                                        has_baseline: !base_is_none,
+                                                                                                                                                        baseline: parsed_base.digest,
+                                                                                                                                                        comparison: parsed_cmp.digest,
+                                                                                                                                                        decision_count: count,
+                                                                                                                                                        owned_bytes: usage.owned_bytes
+                                                                                                                                                    }
                                                                                                                                             }
+                                                                                                                                        }
                                                                                                                                     }
                                                                                                                                 }
                                                                                                                             }
