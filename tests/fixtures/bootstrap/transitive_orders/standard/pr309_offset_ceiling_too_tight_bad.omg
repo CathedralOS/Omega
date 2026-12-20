@@ -1,0 +1,11 @@
+const CAP: u64 = 16u64;
+
+machine offset_ceiling(count: u64, src_idx: u64, dst_idx: u64) -> u64
+    requires count <= CAP && src_idx <= count && dst_idx <= src_idx + 1u64
+    ensures result <= 16u64 {
+    dst_idx
+}
+
+public machine main() -> u8 {
+    42u8
+}

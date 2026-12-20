@@ -759,7 +759,35 @@ machine OmegaScalarCompiler::prove_word_place(
             OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
                 check_cond_order(index, row, flag_slot, flag_want, bound_strict)
             OmegaEntryBoundKind::EqualOrder -> check_eq(index, row)
+            OmegaEntryBoundKind::OffsetOrder{shift} -> check_offset_order(index, row, shift)
             OmegaEntryBoundKind::Equation{term} -> check_equation(index, row, term)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_offset_order(index: i32, row: OmegaEntryBound, shift: i32) {
+        transition (row.root == root) && (row.offset == offset) && (row.field == field) &&
+            (row.right_field < 0) && (row.right >= 0) && (shift >= 1) && (self.derived_order_depth < 4) &&
+            (omega_word_at_most(shift, 0, maximum, cap_high) == 1) &&
+            (self.preserve_entry_place(state_index, before, row.right, row.right_offset) == 1) {
+            true -> check_offset_order_rem(index, row,
+                omega_u64_sub_wide(OmegaWordUpper::AtMost(maximum, cap_high), shift, 0))
+            _ -> next(index + 1)
+        }
+    }
+    machine check_offset_order_rem(index: i32, row: OmegaEntryBound, rem: OmegaWordUpper) {
+        transition rem {
+            OmegaWordUpper::AtMost{low, high} -> check_offset_order_call(index, row, low, high)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_offset_order_call(index: i32, row: OmegaEntryBound, rem_low: i32, rem_high: i32) {
+        let pkind: i32 = ((row.right_offset == 8) * 64) + ((row.right_offset != 8) * self.parameter_types[row.right]);
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_word_place(source, state_index, before, row.right, row.right_offset, -1, pkind,
+            rem_low, rem_high, guard, truth);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
             _ -> next(index + 1)
         }
     }

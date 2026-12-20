@@ -1939,3 +1939,7 @@ pr308_wide_signed_field_missing_req_bad	refuse	2	0	read_model(m)
 pr308_signed_field_wrong_field_bad	refuse	2	0	read_model(m)
 pr308_eq_sum_short_k_bad	refuse	2	0	write_four(buf, field, value);
 pr308_eq_sum_missing_end_bound_bad	refuse	2	0	write_four(buf, field, value);
+pr309_const_sum_offset_and_nonzero_ok	exit	42
+pr309_const_sum_too_large_bad	refuse	2	0	ensures result <= 15u64
+pr309_offset_ceiling_too_tight_bad	refuse	2	0	ensures result <= 16u64
+pr309_nonzero_may_be_zero_bad	refuse	2	0	ensures result != 0u32

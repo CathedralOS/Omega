@@ -1161,10 +1161,14 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
             OmegaBinaryOperatorKind::LessEqual -> tighten(0, value)
             OmegaBinaryOperatorKind::GreaterEqual -> tighten(value, -1)
             OmegaBinaryOperatorKind::Equal -> tighten(value, value)
+            OmegaBinaryOperatorKind::NotEqual -> not_zero(value)
             OmegaBinaryOperatorKind::Less -> below(value)
             OmegaBinaryOperatorKind::Greater -> above(value)
             _ -> {}
         }
+    }
+    machine not_zero(value: i32) {
+        transition value == 0 { true -> tighten(1, -1) _ -> {} }
     }
     machine below(value: i32) {
         transition value > 0 { true -> tighten(0, value - 1) _ -> {} }

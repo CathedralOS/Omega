@@ -1,0 +1,36 @@
+const CAP: u64 = 16u64;
+
+machine sum_eq_cap(len: u64, rem: u64) -> u64
+    requires len <= CAP && rem <= CAP && len + rem == CAP
+    ensures result <= CAP {
+    len + rem
+}
+
+machine offset_ceiling(count: u64, src_idx: u64, dst_idx: u64) -> u64
+    requires count <= CAP && src_idx <= count && dst_idx <= src_idx + 1u64
+    ensures result <= 17u64 {
+    dst_idx
+}
+
+machine next_gen(generation: u32) -> u32
+    ensures result != 0u32 {
+    match generation == 4294967295u32 {
+        true -> 1u32,
+        _ -> generation + 1u32
+    }
+}
+
+machine forward_gen(generation: u32) -> u32
+    ensures result != 0u32 {
+    next_gen(generation)
+}
+
+public machine main() -> u8 {
+    let s: u64 = sum_eq_cap(10u64, 6u64);
+    let o: u64 = offset_ceiling(16u64, 16u64, 17u64);
+    let g: u32 = forward_gen(8u32);
+    transition (s == 16u64) && (o == 17u64) && (g == 9u32) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
