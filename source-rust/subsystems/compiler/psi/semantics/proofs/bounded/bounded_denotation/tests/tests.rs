@@ -3335,6 +3335,30 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         ),
     );
 
+    // 5b. (sat, reflexive literal): s = m1 -_sat b1, MAX = MAX, m1 <= MAX && 0 <= b1 |- s <= MAX
+    let max_u32 =
+        ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(u128::from(u32::MAX))).unwrap();
+    let refl_max = eq(max_u32.clone(), max_u32.clone());
+    let zero_u32_lit = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(0)).unwrap();
+    let ord_refl_max = Proposition::Conjunction(vec![
+        le(m1.clone(), max_u32.clone()),
+        le(zero_u32_lit, b1.clone()),
+    ]);
+    verify_and_forge(
+        &ctx,
+        &le(s.clone(), max_u32.clone()),
+        &[sat_after.clone(), refl_max.clone(), ord_refl_max.clone()],
+        &[],
+        &node(
+            le(s.clone(), max_u32),
+            ProofRule::IntegerSubtractAntitone {
+                smaller: std::sync::Arc::new(assume(0, sat_after.clone())),
+                larger: std::sync::Arc::new(assume(1, refl_max)),
+                order: std::sync::Arc::new(assume(2, ord_refl_max)),
+            },
+        ),
+    );
+
     // 6. Negative twin: strict `<` without `b2 < m2` (zero plateau) is rejected.
     let ord_no_pos = Proposition::Conjunction(vec![lt(m1, m2), le(b2, b1)]);
     expect_err(

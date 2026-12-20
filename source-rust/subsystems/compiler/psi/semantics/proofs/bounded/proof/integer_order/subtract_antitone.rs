@@ -1,6 +1,6 @@
 // Local checker for `IntegerSubtractAntitone`, covering both unsigned saturating/exact difference monotonicity and exact subtraction antitonicity.
 
-use semantic_vocabulary::{IntegerSign, Proposition, ScalarTerm, ScalarType};
+use semantic_vocabulary::{IntegerSign, IntegerValue, Proposition, ScalarTerm, ScalarType};
 
 use super::ProofError;
 
@@ -168,16 +168,21 @@ pub(crate) fn check(
         // Increasing the minuend or decreasing the subtrahend cannot
         // shrink a clamped difference. When the smaller side is clamped
         // at zero while the larger side is an unclamped exact difference,
-        // `0 <= larger` holds only when `larger` is a carrier-bounded
-        // value or structural read. Strict operand order matters only
+        // `0 <= larger` holds only when `larger` is provably non-negative
+        // (declared value, structural read, integer field, view extent, or
+        // non-negative integer literal). Strict operand order matters only
         // when the larger difference is above the zero plateau.
+        let larger_nonnegative = matches!(
+            larger,
+            ScalarTerm::Value { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::Integer {
+                    value: IntegerValue::Unsigned(_) | IntegerValue::Signed(0..),
+                    ..
+                }
+        );
         match strict_premises {
-            [] if (!after.saturated
-                || before.saturated
-                || matches!(
-                    larger,
-                    ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
-                ))
+            [] if (!after.saturated || before.saturated || larger_nonnegative)
                 && matches!(conclusion, Proposition::LessOrEqual(a, b) if a == smaller && b == larger) =>
             {
                 return Ok(());

@@ -434,23 +434,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         first: MatchPattern,
         second: MatchPattern,
     ) -> bool {
-        let (MatchPattern::Value(first), MatchPattern::Value(second)) = (first, second) else {
-            return false;
-        };
         let expressions = &self.context.syntax.expressions;
-        matches!(
-            (
-                expressions.expression(first),
-                expressions.expression(second)
+        match (first, second) {
+            (MatchPattern::Value(first), MatchPattern::Value(second)) => matches!(
+                (
+                    expressions.expression(first),
+                    expressions.expression(second)
+                ),
+                (
+                    ExpressionNode::Boolean(true),
+                    ExpressionNode::Boolean(false)
+                ) | (
+                    ExpressionNode::Boolean(false),
+                    ExpressionNode::Boolean(true)
+                )
             ),
-            (
-                ExpressionNode::Boolean(true),
-                ExpressionNode::Boolean(false)
-            ) | (
-                ExpressionNode::Boolean(false),
-                ExpressionNode::Boolean(true)
-            )
-        )
+            (MatchPattern::Value(first), MatchPattern::Wildcard) => {
+                matches!(expressions.expression(first), ExpressionNode::Boolean(_))
+            }
+            _ => false,
+        }
     }
 
     // Formal loans already expose the sum. For a stored loan, use the same
