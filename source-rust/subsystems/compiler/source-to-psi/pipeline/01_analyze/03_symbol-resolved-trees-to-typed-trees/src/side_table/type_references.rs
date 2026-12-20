@@ -1416,17 +1416,34 @@ impl<'input> SideTableTyper<'input> {
                     .collect();
                 owner_params.sort_by_key(|param| param.param_index);
                 if matches!(base_spelling, "u" | "i")
-                    && arg_handles.len() == 1
-                    && !self.validate_const_generic_argument(
-                        arg_handles[0],
+                    && let [width] = arg_handles.as_slice()
+                {
+                    // Both kinds of value parameter can read as u64. Only the
+                    // const declaration can supply a static carrier width.
+                    if let Some(symbol) = self.resolved.type_symbol(self.dense_index, *width)
+                        && self.generic_params.iter().any(|parameter| {
+                            parameter.param_symbol == Some(symbol) && parameter.is_value_param
+                        })
+                    {
+                        self.record_diagnostic(
+                            TypeRefusalKind::TypeMismatch,
+                            base_name.source_span(),
+                            None,
+                            None,
+                            "a runtime value parameter cannot supply an integer width (TypeMismatch)".to_owned(),
+                        );
+                        return None;
+                    }
+                    if !self.validate_const_generic_argument(
+                        *width,
                         Some(TypeId::U64),
                         false,
                         Some(base_spelling),
                         Some("width"),
                         base_name.source_span(),
-                    )
-                {
-                    return None;
+                    ) {
+                        return None;
+                    }
                 }
                 let mut inferred_trailing_const_args: Vec<TypeId> = Vec::new();
                 if !owner_params.is_empty() {

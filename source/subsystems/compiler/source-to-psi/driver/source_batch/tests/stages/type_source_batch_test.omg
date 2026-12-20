@@ -910,6 +910,26 @@ public machine test_logical_results_choose_width_without_converting_operands()
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
+public machine test_machine_widths_require_static_parameters()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let ordinary: @[u8] = "machine size<N: u64>() -> u64 requires N > 0 { N }";
+    check(|envelope|::parse_resolve_and_type_text(ordinary, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let boolean_static: @[u8] = "machine flag<const N: u64>() -> bool<N> requires N > 0 { true }";
+    check(|envelope|::parse_resolve_and_type_text(boolean_static, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let boolean: @[u8] = "machine flag<N: u64>() -> bool<N> requires N > 0 { true }";
+    check(|envelope|::parse_resolve_and_type_text(boolean, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let unsigned_static: @[u8] = "machine keep<const N: u64>(value: u<N>) -> u<N> requires N > 0 { value }";
+    check(|envelope|::parse_resolve_and_type_text(unsigned_static, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let unsigned: @[u8] = "machine keep<N: u64>(value: u<N>) -> u<N> requires N > 0 { value }";
+    check(|envelope|::parse_resolve_and_type_text(unsigned, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let signed_static: @[u8] = "machine keep<const N: u64>(value: i<N>) -> i<N> requires 0 < N { value }";
+    check(|envelope|::parse_resolve_and_type_text(signed_static, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let signed: @[u8] = "machine keep<N: u64>(value: i<N>) -> i<N> requires 0 < N { value }";
+    check(|envelope|::parse_resolve_and_type_text(signed, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
 public machine test_boolean_width_requires_the_exact_positive_binder()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {

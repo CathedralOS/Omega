@@ -5323,6 +5323,34 @@ fn contextual_boolean_truth_does_not_convert_integers_or_stored_values() {
 }
 
 #[test]
+fn machine_widths_require_static_parameters() {
+    let value = parse_resolve_and_type("machine size<N: u64>() -> u64 requires N > 0 { N }");
+    assert!(value.is_ok(), "{:?}", value.typing_diagnostics());
+    for source in [
+        "machine flag<N: u64>() -> bool<N> requires N > 0 { true }",
+        "machine keep<N: u64>(value: u<N>) -> u<N> requires N > 0 { value }",
+        "machine keep<N: u64>(value: i<N>) -> i<N> requires 0 < N { value }",
+    ] {
+        let proven = parse_resolve_and_type(&source.replace("<N: u64>", "<const N: u64>"));
+        assert!(
+            proven.is_ok(),
+            "{source}: {:?}",
+            proven.typing_diagnostics()
+        );
+        let runtime = parse_resolve_and_type(source);
+        assert!(runtime.resolved.is_ok(), "{source}");
+        assert!(
+            runtime
+                .refusals()
+                .iter()
+                .any(|reason| reason.kind == TypeRefusalKind::TypeMismatch),
+            "{source}: {:?}",
+            runtime.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
 fn named_boolean_width_accepts_proven_operands_and_results() {
     for source in [
         "machine below<const Width: u64>(value: u32, limit: u32) -> bool<Width> requires Width > 0 { value < limit }",
