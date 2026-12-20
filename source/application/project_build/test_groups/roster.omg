@@ -1,0 +1,121 @@
+// One registration-order walk for both runners. Start with Cursor { .. }.
+// next skips filtered, disabled and empty groups. After running one Test,
+// feed record's cursor back to next. No engine or workspace lives here.
+use counts.omg;
+use comparison_diagnostic.omg as diagnostic;
+use {build_entry}/activation/returned_groups.omg as returned;
+use {compiler_driver_product_declarations}/product_declarations.omg as policy;
+use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as tests;
+
+public data Cursor [copy] {
+    registration: u64;
+    root: u64;
+    group: |counts|::Group;
+    totals: |counts|::Totals;
+    last_failure: |diagnostic|::Failure;
+}
+
+public data Step [copy] {
+    case Invalid;
+    case Done(totals: |counts|::Totals, last_failure: |diagnostic|::Failure);
+    case Test(requirement: u32, symbol: u32, after: Cursor);
+}
+
+// A zero symbol marks a root that did not produce a test. Preflight and
+// execution must agree about which groups have a runnable entry.
+public machine find(
+    entries: @[|tests|::Entry],
+    requirement: u64,
+    index: u64
+) -> u64
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition {
+        index == entries.length -> index,
+        entries[index].symbol != 0 && (entries[index].requirement as u64) == requirement -> index,
+        _ -> find(entries, requirement, index + 1)
+    }
+}
+
+public machine next(
+    registrations: @[|returned|::Registration],
+    admitted: @[|policy|::AdmittedTestGroupRow],
+    selected: @[bool],
+    entries: @[|tests|::Entry],
+    cursor: Cursor
+) -> Step {
+    transition {
+        admitted.length > registrations.length || admitted.length > selected.length || admitted.length > cursor.totals.unmatched.length -> Step::Invalid,
+        cursor.registration > admitted.length || cursor.root > entries.length -> Step::Invalid,
+        _ -> visit(registrations, admitted, selected, entries, cursor.registration, cursor.root, cursor.group, cursor.totals, cursor.last_failure)
+    }
+}
+
+machine visit(
+    registrations: @[|returned|::Registration],
+    admitted: @[|policy|::AdmittedTestGroupRow],
+    selected: @[bool],
+    entries: @[|tests|::Entry],
+    ordinal: u64,
+    root: u64,
+    group: |counts|::Group,
+    totals: |counts|::Totals,
+    last_failure: |diagnostic|::Failure
+) -> Step
+    requires admitted.length <= registrations.length && admitted.length <= selected.length && admitted.length <= totals.unmatched.length
+    requires ordinal <= admitted.length && root <= entries.length
+    terminates by admitted.length - ordinal {
+    transition {
+        ordinal == admitted.length -> Step::Done { totals: totals, last_failure: last_failure },
+        admitted[ordinal].event_ordinal != ordinal -> Step::Invalid,
+        !selected[ordinal] || registrations[ordinal].disabled ->
+            visit(registrations, admitted, selected, entries, ordinal + 1, 0, |counts|::Group { .. }, |counts|::skip(totals), last_failure),
+        admitted[ordinal].requirement_symbol_id > 4294967295 -> Step::Invalid,
+        _ -> {
+            let index: u64 = find(entries, admitted[ordinal].requirement_symbol_id, root);
+            transition {
+                index >= entries.length ->
+                    visit(
+                        registrations,
+                        admitted,
+                        selected,
+                        entries,
+                        ordinal + 1,
+                        0,
+                        |counts|::Group { .. },
+                        |counts|::completed(totals, ordinal, group),
+                        last_failure
+                    ),
+                _ ->
+                    Step::Test {
+                        requirement: entries[index].requirement,
+                        symbol: entries[index].symbol,
+                        after: Cursor {
+                            registration: ordinal,
+                            root: index + 1,
+                            group: group,
+                            totals: totals,
+                            last_failure: last_failure
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine record(
+    after: Cursor,
+    symbol: u32,
+    failure: |diagnostic|::Failure
+) -> Cursor {
+    mutable result: Cursor = after;
+    let passed: bool = failure in |diagnostic|::Failure::None;
+    result.group = |counts|::record(after.group, symbol, passed);
+    match passed {
+        true -> {},
+        false -> {
+            result.last_failure = failure;
+        }
+    };
+    result
+}

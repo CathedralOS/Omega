@@ -6,7 +6,7 @@ use project_build/host_target.omg as hosted;
 use project_build/native_test.omg;
 use {application_source_to_native}/application_image.omg as executable;
 use {application_test_groups}/comparison_diagnostic.omg as diagnostic;
-use {application_test_groups}/counts.omg;
+use {application_test_groups}/roster.omg;
 use {application_test_groups}/engine_plan.omg;
 use {application_test_groups}/engine_results.omg as results;
 use {application_test_groups}/entries.omg as test_entries;
@@ -38,11 +38,6 @@ use {system}/console/stderr.omg as err;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-
-data GroupStep [copy] {
-    group: |counts|::Group;
-    last_failure: |diagnostic|::Failure;
-}
 
 public machine run_page_groups(
     compare: bool,
@@ -103,7 +98,8 @@ public machine run_page_groups(
         |test_entries|::DiscoveryOutcome::Ready { admitted_count } -> {
             let start: u64 = file.source.start;
             let len: u64 = file.source.len;
-            transition admitted_count > rows.length || admitted_count > selected.length || start > product_pool.length || len > product_pool.length - start {
+            transition product.parsed.roots.count > discovered.length || admitted_count > rows.length || admitted_count > selected.length || start > product_pool.length
+                    || len > product_pool.length - start {
                 true -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 false ->
                     blocks? allocate_and_run(
@@ -114,7 +110,7 @@ public machine run_page_groups(
                         @product_pool[start..start + len],
                         product,
                         binding,
-                        @discovered[..],
+                        @discovered[..product.parsed.roots.count],
                         directory,
                         target,
                         emission,
@@ -174,7 +170,7 @@ machine allocate_and_run(
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<StreamBuffers in StreamBuffers::Storage, StreamBuffers> in |run|::Run::Live<StreamBuffers in StreamBuffers::Storage, StreamBuffers> = |run|::Run::initialize_zeroed::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move extent);
                     let slots: @mutable [StreamBuffers] = |run|::Run::as_mut_slice::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(@mutable storage);
-                    let result: |test_entries|::GroupRunResult = blocks? run_groups_loop(
+                    let result: |test_entries|::GroupRunResult = blocks? run_roster(
                         compare,
                         session,
                         selected,
@@ -193,9 +189,7 @@ machine allocate_and_run(
                         tables,
                         vm_state,
                         slots,
-                        0u64,
-                        |counts|::Totals { .. },
-                        |diagnostic|::Failure::None
+                        |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move storage);
                     |vm|::VirtualMemoryHost::deallocate(move retired);
@@ -206,7 +200,7 @@ machine allocate_and_run(
     }
 }
 
-machine run_groups_loop(
+machine run_roster(
     compare: bool,
     session: @|installed|::Session,
     selected: @[bool],
@@ -225,233 +219,82 @@ machine run_groups_loop(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm_state: @mutable |storage|::InterpreterState,
     slots: @mutable [StreamBuffers],
-    group_index: u64,
-    totals: |counts|::Totals,
-    last_failure: |diagnostic|::Failure
+    cursor: |roster|::Cursor
 ) -> |test_entries|::GroupRunResult
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
-    requires group_index <= rows.length && rows.length <= totals.unmatched.length
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition {
-        slots.length == 0u64 -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        group_index == rows.length -> |test_entries|::GroupRunResult::Completed {
+    transition |roster|::next(@session.groups.rows[..], rows, selected, discovered, cursor) {
+        |roster|::Step::Invalid -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        |roster|::Step::Done { totals, last_failure } ->
+            |test_entries|::GroupRunResult::Completed {
                 admitted_groups: rows.length,
                 totals: totals,
                 last_failure: last_failure
             },
-        group_index >= session.groups.rows.length || group_index >= selected.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        !selected[group_index] || session.groups.rows[group_index].disabled ->
-            blocks? run_groups_loop(
-                compare,
-                session,
-                selected,
-                rows,
-                source,
-                product,
-                binding,
-                discovered,
-                directory,
-                target,
-                emission,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                vm_state,
-                slots,
-                group_index + 1u64,
-                |counts|::skip(totals),
-                last_failure
-            ),
-        // Preflight rejects the whole run before execution. Keep the
-        // representability proof local to the exact cast as well.
-        rows[group_index].requirement_symbol_id > 4294967295 -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        _ -> {
-            let requirement: u32 = rows[group_index].requirement_symbol_id as u32;
-            let root_count: u64 = product.parsed.roots.count;
-            let plan: |engine_plan|::Plan = match compare {
-                true -> |engine_plan|::Plan {
-                        psi: true,
-                        native: true,
-                        native_required: true,
-                        native_disabled: false
-                    },
-                false -> |engine_plan|::available(@session.groups.rows[group_index], target, |hosted|::HostTarget::profile())
-            };
-            let step: GroupStep = blocks? run_group_entries(
-                compare,
-                plan,
-                @session.groups.streams,
-                group_index,
-                source,
-                product,
-                binding,
-                discovered,
-                requirement,
-                directory,
-                target,
-                emission,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                vm_state,
-                @mutable slots[0u64],
-                0u64,
-                root_count,
-                |counts|::Group { .. },
-                |diagnostic|::Failure::None
-            );
-            let next_failure: |diagnostic|::Failure = match step.group.failed > 0 {
-                true -> step.last_failure,
-                false -> last_failure
-            };
-            blocks? run_groups_loop(
-                compare,
-                session,
-                selected,
-                rows,
-                source,
-                product,
-                binding,
-                discovered,
-                directory,
-                target,
-                emission,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                vm_state,
-                slots,
-                group_index + 1u64,
-                |counts|::completed(totals, group_index, step.group),
-                next_failure
-            )
-        }
-    }
-}
-
-machine run_group_entries(
-    compare: bool,
-    plan: |engine_plan|::Plan,
-    expected: @|streams|::Expectations,
-    registration: u64,
-    source: @[u8],
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    discovered: @[|test_entry|::Entry],
-    requirement: u32,
-    directory: @|output|::Directory,
-    target: u8,
-    emission: @mutable |executable|::Workspace,
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    vm_state: @mutable |storage|::InterpreterState,
-    buffers: @mutable StreamBuffers,
-    root_index: u64,
-    root_count: u64,
-    group: |counts|::Group,
-    last_failure: |diagnostic|::Failure
-) -> GroupStep
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    transition {
-        root_index >= root_count || root_index >= discovered.length -> GroupStep { group: group, last_failure: last_failure },
-        discovered[root_index].symbol == 0 || discovered[root_index].requirement != requirement ->
-            blocks? run_group_entries(
-                compare,
-                plan,
-                expected,
-                registration,
-                source,
-                product,
-                binding,
-                discovered,
-                requirement,
-                directory,
-                target,
-                emission,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                vm_state,
-                buffers,
-                root_index + 1u64,
-                root_count,
-                group,
-                last_failure
-            ),
-        _ -> {
-            let symbol: u32 = discovered[root_index].symbol;
-            let failure: |diagnostic|::Failure = blocks? run_single_entry(
-                compare,
-                plan,
-                expected,
-                registration,
-                source,
-                product,
-                binding,
-                requirement,
-                symbol,
-                directory,
-                target,
-                emission,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                vm_state,
-                @mutable buffers.psi_stdout[..],
-                @mutable buffers.psi_stderr[..],
-                @mutable buffers.native_stdout[..],
-                @mutable buffers.native_stderr[..]
-            );
-            let passed: bool = failure in |diagnostic|::Failure::None;
-            let next_failure: |diagnostic|::Failure = match passed {
-                true -> last_failure,
-                false -> failure
-            };
-            blocks? run_group_entries(
-                compare,
-                plan,
-                expected,
-                registration,
-                source,
-                product,
-                binding,
-                discovered,
-                requirement,
-                directory,
-                target,
-                emission,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                vm_state,
-                buffers,
-                root_index + 1u64,
-                root_count,
-                |counts|::record(group, symbol, passed),
-                next_failure
-            )
+        |roster|::Step::Test { requirement, symbol, after } -> {
+            let group_index: u64 = after.registration;
+            transition {
+                slots.length == 0 || group_index >= session.groups.rows.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                _ -> {
+                    let plan: |engine_plan|::Plan = match compare {
+                        true -> |engine_plan|::Plan {
+                                psi: true,
+                                native: true,
+                                native_required: true,
+                                native_disabled: false
+                            },
+                        false -> |engine_plan|::available(@session.groups.rows[group_index], target, |hosted|::HostTarget::profile())
+                    };
+                    let failure: |diagnostic|::Failure = blocks? run_single_entry(
+                        compare,
+                        plan,
+                        @session.groups.streams,
+                        group_index,
+                        source,
+                        product,
+                        binding,
+                        requirement,
+                        symbol,
+                        directory,
+                        target,
+                        emission,
+                        work_budget,
+                        identities,
+                        declarations,
+                        metadata,
+                        tables,
+                        vm_state,
+                        @mutable slots[0].psi_stdout[..],
+                        @mutable slots[0].psi_stderr[..],
+                        @mutable slots[0].native_stdout[..],
+                        @mutable slots[0].native_stderr[..]
+                    );
+                    blocks? run_roster(
+                        compare,
+                        session,
+                        selected,
+                        rows,
+                        source,
+                        product,
+                        binding,
+                        discovered,
+                        directory,
+                        target,
+                        emission,
+                        work_budget,
+                        identities,
+                        declarations,
+                        metadata,
+                        tables,
+                        vm_state,
+                        slots,
+                        |roster|::record(after, symbol, failure)
+                    )
+                }
+            }
         }
     }
 }

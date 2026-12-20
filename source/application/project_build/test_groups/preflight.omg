@@ -2,6 +2,7 @@
 // runner starts a test. Only selected groups with concrete entries require
 // an engine. An empty group still belongs in the zero-match report.
 use engine_plan.omg;
+use roster.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/group_engines.omg as engines;
 use {build_evaluation_host_test_groups}/test_groups.omg as settings;
@@ -99,7 +100,7 @@ machine for_group(
             let decision: Result = evaluate(registration, target, route, index);
             transition {
                 !(input in Result::Ready) -> input,
-                decision in Result::Incomplete && has_entry(discovered, row.requirement_symbol_id, 0) -> decision,
+                decision in Result::Incomplete && |roster|::find(discovered, row.requirement_symbol_id, 0) < discovered.length -> decision,
                 _ -> Result::Ready
             }
         }
@@ -148,19 +149,5 @@ public machine evaluate(
                 _ -> Result::Ready
             }
         }
-    }
-}
-
-machine has_entry(
-    rows: @[|tests|::Entry],
-    requirement: u64,
-    index: u64
-) -> bool
-    requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
-        index == rows.length -> false,
-        rows[index].symbol != 0 && (rows[index].requirement as u64) == requirement -> true,
-        _ -> has_entry(rows, requirement, index + 1)
     }
 }

@@ -2,6 +2,7 @@ use {build_evaluation_host_results}/group_streams.omg as streams;
 use stream_expectations.omg;
 use comparison_diagnostic.omg as diagnostic;
 use counts.omg;
+use roster.omg;
 use preflight.omg;
 // Single-page Product tests. Use the same parse and symbol tables for
 // admission, specialization, checking and executable publication.
@@ -402,17 +403,18 @@ public machine execute_page_groups(
         DiscoveryOutcome::Ready { admitted_count } -> {
             let start: u64 = file.source.start;
             let len: u64 = file.source.len;
-            transition admitted_count > rows.length || admitted_count > selected.length || start > product_pool.length || len > product_pool.length - start {
+            transition product.parsed.roots.count > discovered.length || admitted_count > rows.length || admitted_count > selected.length || start > product_pool.length
+                    || len > product_pool.length - start {
                 true -> GroupRunResult::DiscoveryFailed,
                 false ->
-                    run_groups_loop(
+                    run_roster(
                         session,
                         selected,
                         @rows[..admitted_count],
                         @product_pool[start..start + len],
                         product,
                         binding,
-                        @discovered[..],
+                        @discovered[..product.parsed.roots.count],
                         target,
                         publication,
                         output,
@@ -424,16 +426,14 @@ public machine execute_page_groups(
                         stdout,
                         stderr,
                         vm,
-                        0,
-                        |counts|::Totals { .. },
-                        |diagnostic|::Failure::None
+                        |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
                     )
             }
         }
     }
 }
 
-machine run_groups_loop(
+machine run_roster(
     session: @|installed|::Session,
     selected: @[bool],
     rows: @[|policy|::AdmittedTestGroupRow],
@@ -452,165 +452,18 @@ machine run_groups_loop(
     stdout: @mutable [u8],
     stderr: @mutable [u8],
     vm: @mutable |storage|::InterpreterState,
-    group_index: u64,
-    totals: |counts|::Totals,
-    last_failure: |diagnostic|::Failure
+    cursor: |roster|::Cursor
 ) -> GroupRunResult
-    requires group_index <= rows.length && rows.length <= totals.unmatched.length
     terminates?
     crashes? Trap {
-    transition {
-        group_index == rows.length -> GroupRunResult::Completed {
+    transition |roster|::next(@session.groups.rows[..], rows, selected, discovered, cursor) {
+        |roster|::Step::Invalid -> GroupRunResult::DiscoveryFailed,
+        |roster|::Step::Done { totals, last_failure } -> GroupRunResult::Completed {
                 admitted_groups: rows.length,
                 totals: totals,
                 last_failure: last_failure
             },
-        group_index >= session.groups.rows.length || group_index >= selected.length -> GroupRunResult::DiscoveryFailed,
-        !selected[group_index] || session.groups.rows[group_index].disabled ->
-            run_groups_loop(
-                session,
-                selected,
-                rows,
-                source,
-                product,
-                binding,
-                discovered,
-                target,
-                publication,
-                output,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                stdout,
-                stderr,
-                vm,
-                group_index + 1,
-                |counts|::skip(totals),
-                last_failure
-            ),
-        // Preflight rejects the whole run before execution. Keep the
-        // representability proof local to the exact cast as well.
-        rows[group_index].requirement_symbol_id > 4294967295 -> GroupRunResult::DiscoveryFailed,
-        _ -> {
-            let requirement: u32 = rows[group_index].requirement_symbol_id as u32;
-            let root_count: u64 = product.parsed.roots.count;
-            let step: GroupStep = run_group_entries(
-                @session.groups.streams,
-                group_index,
-                source,
-                product,
-                binding,
-                discovered,
-                requirement,
-                target,
-                publication,
-                output,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                stdout,
-                stderr,
-                vm,
-                0,
-                root_count,
-                |counts|::Group { .. },
-                |diagnostic|::Failure::None
-            );
-            let next_failure: |diagnostic|::Failure = match step.group.failed > 0 {
-                true -> step.last_failure,
-                false -> last_failure
-            };
-            run_groups_loop(
-                session,
-                selected,
-                rows,
-                source,
-                product,
-                binding,
-                discovered,
-                target,
-                publication,
-                output,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                stdout,
-                stderr,
-                vm,
-                group_index + 1,
-                |counts|::completed(totals, group_index, step.group),
-                next_failure
-            )
-        }
-    }
-}
-
-data GroupStep [copy] {
-    group: |counts|::Group;
-    last_failure: |diagnostic|::Failure;
-}
-
-machine run_group_entries(
-    expected: @|streams|::Expectations,
-    registration: u64,
-    source: @[u8],
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    discovered: @[|test_entry|::Entry],
-    requirement: u32,
-    target: u8,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    output: @mutable [u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    stdout: @mutable [u8],
-    stderr: @mutable [u8],
-    vm: @mutable |storage|::InterpreterState,
-    root_index: u64,
-    root_count: u64,
-    group: |counts|::Group,
-    last_failure: |diagnostic|::Failure
-) -> GroupStep
-    terminates?
-    crashes? Trap {
-    transition {
-        root_index >= root_count || root_index >= discovered.length -> GroupStep { group: group, last_failure: last_failure },
-        discovered[root_index].symbol == 0 || discovered[root_index].requirement != requirement ->
-            run_group_entries(
-                expected,
-                registration,
-                source,
-                product,
-                binding,
-                discovered,
-                requirement,
-                target,
-                publication,
-                output,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                stdout,
-                stderr,
-                vm,
-                root_index + 1,
-                root_count,
-                group,
-                last_failure
-            ),
-        _ -> {
-            let symbol: u32 = discovered[root_index].symbol;
+        |roster|::Step::Test { requirement, symbol, after } -> {
             let artifact: |frontend|::ApplicationPublication = |frontend|::publish_checked_test(
                 source,
                 binding,
@@ -639,22 +492,17 @@ machine run_group_entries(
                         stdout,
                         stderr
                     );
-                    |stream_expectations|::psi(expected, registration, captured, stdout, stderr)
+                    |stream_expectations|::psi(@session.groups.streams, after.registration, captured, stdout, stderr)
                 }
             };
-            let passed: bool = failure in |diagnostic|::Failure::None;
-            let next_failure: |diagnostic|::Failure = match passed {
-                true -> last_failure,
-                false -> failure
-            };
-            run_group_entries(
-                expected,
-                registration,
+            run_roster(
+                session,
+                selected,
+                rows,
                 source,
                 product,
                 binding,
                 discovered,
-                requirement,
                 target,
                 publication,
                 output,
@@ -666,10 +514,7 @@ machine run_group_entries(
                 stdout,
                 stderr,
                 vm,
-                root_index + 1,
-                root_count,
-                |counts|::record(group, symbol, passed),
-                next_failure
+                |roster|::record(after, symbol, failure)
             )
         }
     }
