@@ -178,5 +178,6 @@ establishes only what the decoder checked and grants no authority
 ## Where next
 
 [Chapter 21](chapter_21_reflection.md) covers reflection, which layout policies
-build on. Complete rules live in [layout plans](../spec/layouts/plans.md) and
-[dense owned runs](../spec/resources/typed_runs.md).
+build on. Complete rules live in [layout plans](../spec/layouts/plans.md),
+[core memory](../spec/resources/memory.md), and
+[indexed linear custody](../spec/resources/indexed_custody.md).

@@ -91,8 +91,9 @@ features stay open.
 Finish full end-to-end use cases rather than toy demos. Allocation and
 collections must reserve backing, create and lend elements, end loans, handle
 failed growth, drop values, and return backing under the
-[allocation contract](../../spec/resources/allocation.md) and its existing task
-(no second collection API).
+[core memory](../../spec/resources/memory.md) and
+[collection design](../../development/collections.md#allocation-strategies-and-dense-collections)
+contracts and its existing task (no second collection API).
 
 Compile-time evaluation must use the checked evaluation path with its real
 dependencies — never a syntax-only evaluator or pass-order hack for missing

@@ -1,6 +1,6 @@
 # Device custody and ordering
 
-[Extents](extents.md) supply storage authority; [access policies](access.md)
+[Core memory](memory.md) supplies backing authority; [access policies](access.md)
 define primitive observation. Device protocols, DMA queues, and IPC ownership
 stay in consumer and provider code, not as new boundary clauses or additions to
 service reach.

@@ -83,7 +83,7 @@ Omitting `reaches` on a checked machine requests inference without granting or r
 
 Physical contracts commit to exact target-contract source bytes via domain-separated BLAKE3 and preserve the target role; compact fingerprints are never identity. Source custody, designated package and schema, contract identities, and calling plans are checked independently. The UEFI x64 profile designates the UEFI target package's application contract: the standalone route verifies the byte-exact bundled contract, the package-aware route verifies the designated package instance and its contract source, and both replay the calling plans.
 
-[Installed content](../resources/content_custody.md#installed-introduction-schemas) reuses these slots: only statically enumerable `EnvironmentToProgram` parameter occurrences may introduce domain-authorized fresh roots, while ordinary calls require existing lineage. Installation evidence never acts as a second source-authorization mechanism.
+[Installed content](../resources/measure.md#installed-introduction-schemas) reuses these slots: only statically enumerable `EnvironmentToProgram` parameter occurrences may introduce domain-authorized fresh roots, while ordinary calls require existing lineage. Installation evidence never acts as a second source-authorization mechanism.
 
 The compiler checks [WCSU](../resources/storage.md#stack-demand-and-backing) against target StackPlan supply. Ordinary build files do not set stack size—overriding target supply is deployment policy. Insufficient fixed supply reports the responsible call chain and requires changing the program, not flipping a build knob.
 

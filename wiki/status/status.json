@@ -241,7 +241,7 @@
       "name": "Allocators, typed runs & generic `Vec`",
       "rust_status": "implemented",
       "omega_status": "in_progress",
-      "spec": "wiki/spec/resources/allocation.md",
+      "spec": "wiki/spec/resources/memory.md",
       "task": null,
       "summary": "Checked `Allocator` backing, typed live/vacant runs, resident domain arguments, and generic `Vec` work across Psi and native."
     },

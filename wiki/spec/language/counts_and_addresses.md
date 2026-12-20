@@ -30,7 +30,7 @@ magnitudes need no address interpretation.
 Compiler-facing nonnegative schema sizes, lengths, counts, and indices likewise
 use `u64`, never signed integers or `address`; signed offsets and addends stay
 signed. A future admitted integer-width family cannot change `.length`,
-`Extent.length`, indexing, or conversion contracts through a package alias.
+`Region` length indices, indexing, or conversion contracts through a package alias.
 
 ## Address exposure
 
@@ -242,10 +242,10 @@ boundaries; see [native borrows](../resources/native_borrows.md).
 
 ### Describing an address window
 
-An ordinary `Extent` can describe bytes starting at an entry:
+An ordinary address/length record can describe bytes starting at an entry:
 
 ```omega
-let region: Extent = Extent {
+let region: AddressWindow = AddressWindow {
     base: address_of::<Obstacle::check>(),
     length: 2048
 };
@@ -255,7 +255,7 @@ This describes a 2 KiB window, not the machine's actual size or access
 authority. Valid geometry proves
 `embed(region.base) + embed(region.length) <= address::Bound` in unbounded proof
 integers rather than computing a wrapping one-past address. Backing, read/write
-rights, lifetime, and custody are separate [extent](../resources/extents.md)
+rights, lifetime, and custody are separate [core memory](../resources/memory.md)
 obligations. Interpreted address identities do not provide this byte geometry.
 
 ## Bounds and lowering

@@ -168,7 +168,7 @@ reference to a helper's local outlive that local.
 
 A field depending on a `some` witness can own its state
 when its type is uniform: the witness appears only in custody or evidence
-indices — such as `Extent in Granted & Resident<Provider, State>` — or behind admitted
+indices — such as `Backed & Resident<Provider, State>` — or behind admitted
 references and callable descriptors, never in a layout-determining position.
 The compiler checks uniformity structurally across every field type and across
 every parameter and result of every stored callable. `Owner<State>` is admitted
@@ -176,7 +176,7 @@ where `Owner<State>` is uniform, while bare `State` by value remains rejected. E
 sizes or authored uniformity assertions prove nothing.
 
 The carrier is ordinary library data, not a privileged compiler type. A
-qualified extent already owns one complete live `State` under
+qualified backing carrier already owns one complete live `State` under
 [resident custody](../resources/access.md#establishment-and-retirement) and
 returns to its provider; an allocator family wraps it with its return handle
 when needed, so two owners of the same payload from different providers keep

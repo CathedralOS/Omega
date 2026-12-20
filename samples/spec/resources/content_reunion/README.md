@@ -75,7 +75,7 @@ different roots alone neither authorize nor forbid a combination.
 
 ## Requirements and evidence
 
-- **Owning contract:** [content custody](../../../../../wiki/spec/resources/content_custody.md)
+- **Owning contract:** [content custody](../../../../../wiki/spec/resources/measure.md)
 - **Parent outcome:** **extent and library transforms** in [TASKS.md](../../../../../TASKS.md).
   This row establishes separately checked same-owner numeric reunion and its
   checked-wrapper composition. Admitted initial supply, exact cross-owner

@@ -631,7 +631,7 @@ known to exceed zero. Removal never increases authority: owned claims must be
 consumed or transferred rather than cast away, cleanup selections survive, and
 access policies survive whenever needed to prevent authority amplification (any
 view that cannot retain them rejects).
-[Content custody](../resources/content_custody.md) governs resource
+[Content custody](../resources/measure.md) governs resource
 decomposition; multiplicity alone implies neither divisibility nor content
 projection.
 

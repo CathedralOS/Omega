@@ -255,7 +255,7 @@ two meanings of `Vec`. The selected `Allocator` service and qualified
 the removed provisional `Arena` file); `EXTENT-LIBRARY-TRANSFORMS` in
 [TASKS.md](../../TASKS.md) owns container growth and generic `Vec` reconciliation.
 
-[Allocation](../../wiki/spec/resources/allocation.md) requires linear elements,
+[Collection design](../../wiki/development/collections.md#dense-and-sparse-collections-over-allocated-backing) requires linear elements,
 zero-sized elements with cleanup, contained loans, failed growth and rejected
 initialization. Complete borrowing, restoration and backing return as one
 lifecycle. A scalar push demonstration is not generic acceptance.

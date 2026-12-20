@@ -464,7 +464,7 @@ mapping to the actual device. Omega checks against those contracts; it does not 
 a field name.
 
 The same model extends to
-[memory authority without runtime domain tags](wiki/spec/resources/extents.md)
+[memory authority without runtime domain tags](wiki/spec/resources/memory.md)
 and [provider selection under build policy](wiki/language_guide/chapter_19_capabilities_effects_boundaries.md).
 [Device loans](wiki/spec/resources/device_access.md) ·
 [Concurrency](wiki/language_guide/chapter_18_concurrency.md)

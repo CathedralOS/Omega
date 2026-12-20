@@ -255,7 +255,7 @@ opt-level-1 producer at base `9ff26a870215`).
 
 - **Historical parent outcome:** `conservation contract / terminal content claims`
   (`TASKS.md`), under
-  [content conservation](../../../../../wiki/spec/resources/content_custody.md)
+  [content conservation](../../../../../wiki/spec/resources/measure.md)
   with canonical `source/library/core/memory/content.omg` identities. This row
   establishes the numeric adjacency prerequisite: a callable's postcondition
   conserves the separated interval content of two adjacent owned claims, and
@@ -322,7 +322,7 @@ opt-level-1 producer at base `9ff26a870215`).
 Cathedral's verified handoff retains its image/context and two vacant children.
 Stable access, resident initialization, readback, retirement and an allocator
 remain outside this row's evidence. A separately checked merge is implementation
-work under [library resources and language mechanisms](../../../../../wiki/spec/resources/content_custody.md#library-resources-and-language-mechanisms),
+work under [library resources and language mechanisms](../../../../../wiki/spec/resources/measure.md#library-resources-and-language-mechanisms),
 tracked by **extent and library transforms** in [TASKS.md](../../../../../TASKS.md).
 Build its explicit contracts using existing general mechanisms; a new lineage
 primitive is not an owner-decision prerequisite. Numeric adjacency alone does

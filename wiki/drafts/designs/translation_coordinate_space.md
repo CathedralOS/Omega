@@ -18,7 +18,7 @@ data Mapping<Virtual, Physical, Delta: Int> [linear] {
 }
 ```
 
-The specification lives in [related content](../../spec/resources/content_custody.md#independent-and-related-content),
+The specification lives in [related content](../../spec/resources/measure.md#independent-and-related-measures),
 and implementation belongs to the address-translation canary under
 `EXTENT-LIBRARY-TRANSFORMS` in [TASKS.md](../../../TASKS.md). Delete this note
 once the acceptance tests pass.

@@ -13,7 +13,7 @@ runtime witness implies one.
 An admitted claim operation takes a runtime-chosen committed extent and a bound,
 and returns a linear extent claim over the result. The bound is either a static
 byte extent or a sub-extent of provisioned storage the activation already holds
-under [extent conservation](extents.md#conservation-and-loans). The compiler
+under [backing conservation](memory.md#conservation-and-loans). The compiler
 rejects any claim whose bound cannot fit into the activation's closed [stack
 demand](storage.md#stack-demand-and-backing) before any storage exists; an
 activation without a closed demand cannot run.

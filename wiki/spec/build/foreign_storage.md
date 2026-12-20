@@ -2,7 +2,7 @@
 
 Safe parameter and result contracts govern foreign access and custody.
 [Calling plans](calling_plans.md) describe representation, not permission or
-lifetime. [Content conservation](../resources/content_custody.md#call-conservation)
+lifetime. [Content conservation](../resources/measure.md#call-conservation)
 and [structural access](../terminal-psi/structural_access.md) apply across
 native boundaries without exception. Native support is separate from these
 contracts; unsupported backing and lifetime routes reject.
@@ -45,7 +45,7 @@ Consuming `Buffer` into `PendingWrite` transfers its content;
 compiler infers unambiguous consumed-input-to-result mappings; ambiguous
 mappings need an ordinary postcondition naming the exact correspondence, and
 unsupported mappings reject. Qualified content uses its owner-unique
-`Content<Owner, Algebra>` projection rather than a foreign-only extent algebra or
+`Measure<Owner, Algebra>` projection rather than a foreign-only extent algebra or
 annotation.
 
 Every retained native pointer slot needs exact stable-root, range, access,
@@ -138,23 +138,23 @@ views (ratified 2026-12-03).
 Instead, projecting an embedded foreign data-pointer field into a checked `@Value`
 view routes through Omega's existing storage-view path:
 
-1. An explicitly admitted, domain-gated establishment route issues an
-   `Extent in Granted` backed by the validated pointer field under the owning
-   table's domain, live phase proof (such as `@EfiBootSession in Active`), and
-   field preconditions (such as nonzero and header checks). The owning domain
-   seals issuance with `Issuance::Only` in its `AccessPlan`, so ordinary code
-   cannot manufacture the extent from raw address bits.
-2. Checked code passes that qualified extent to `|access|::view_extent` with a
+1. An explicitly admitted, domain-gated establishment route issues
+   [`Backed`](../resources/memory.md) for the validated pointer field under the
+   owning table's domain, live phase proof (such as `@EfiBootSession in Active`),
+   and field preconditions (such as nonzero and header checks). The owning
+   domain seals issuance with `Issuance::Only` in its `AccessPlan`, so ordinary
+   code cannot manufacture backing authority from raw address bits.
+2. Checked code passes that qualified backing to `|access|::view_backing` with a
    Build-selected `ResourceProfileSupply<Role>` whose policy checks size,
    alignment, and representation compatibility for that exact range, producing
    the checked `@Value` view while retaining the storage loan and issuer provenance.
 
 When that `@Value` view supplies the table formal of a
 [function-table binding](foreign_bindings.md#function-table-bindings), native
-binding verification traces the view through `|access|::view_extent` back to the
-admitted `Extent in Granted` supplier and its phase or entry provenance. An
-unrelated extent, a raw address, or an ordinary record with matching address
-bits still rejects.
+binding verification traces the view through `|access|::view_backing` back to the
+admitted `Backed` supplier and its phase or entry provenance. An unrelated
+range, a raw address, or an ordinary record with matching address bits still
+rejects.
 
 ## Write-only foreign access
 

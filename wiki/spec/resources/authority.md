@@ -15,7 +15,8 @@ recreate routed provenance, and qualification adds no runtime tag.
 
 Multiplicity belongs to the carrier. Code must consume or transfer an owned
 linear resource; casting away its visible qualification never discharges the
-claim. A fabricated or dequalified `Extent` has no legal resource consumer.
+claim. A fabricated or dequalified backing descriptor has no legal resource
+consumer.
 Representation, minting, qualification, content, permissions, and root lineage
 are independent: a layout specifies how bits move, not who may create or
 discard authority. See [opaque representations](../build/opaque_representations.md).
@@ -163,19 +164,24 @@ for arbitrary predicates, and a result annotation alone is never enough.
 Forwarding existing evidence works instead; a public wrapper returning an
 issued value does not become a new issuer.
 
-A boundary-trait requirement may spell authorized issuance in three ways:
+A boundary-trait requirement may spell authorized issuance in four ways:
 
 - an `ensures` clause on the bare result;
 - the requirement's declared result type carrying `Value in Domain` (where the signature
-  constraint itself is the issuance witness); or
+  constraint itself is the issuance witness);
 - a selected case payload of the owned result carrier whose declared type
-  carries the domain on the domain's own target carrier.
+  carries the domain on the domain's own target carrier; or
+- an `[erased]` field of the owned result carrier (or of a selected case payload
+  or installed entry carrier) whose declared type is the domain's target
+  carrier carrying the domain (including value-indexed erased carriers such as
+  `Region<AddressSpace, ReadWrite, ZeroFilled, base, length> in Backed & Vacant`
+  indexed by sibling executable fields of the same carrier).
 
 In each form, the policy descriptor names the exact called requirement. A
-case-payload grant carries the same authority as a bare-result grant within
-that case, whereas putting the constraint on an unrelated carrier mints
-nothing. A call that consumes a live owned claim of the same family transfers
-it rather than minting fresh supply.
+case-payload or `[erased]`-field grant carries the same authority as a
+bare-result grant within that carrier or case, whereas putting the constraint
+on an unrelated carrier mints nothing. A call that consumes a live owned claim
+of the same family transfers it rather than minting fresh supply.
 
 An exact-machine route does not bypass a boundary declaration's supply,
 provider, or admission rules. A plain machine gains no requirement authority
@@ -226,13 +232,14 @@ authorized establishment site.
 For an admitted membership guarantee, the boundary-trait requirement supplies
 the contract and the domain authorizes that requirement; an assertion on an
 unrelated accepted boundary machine is not enough. The subject must be bare
-`result`, a selected case payload of the owned result carrier as above, or an
-ordinary parameter of the domain's carrier. A routed result binds the selected
-occurrence, whereas parameter introduction requires an installed external-root
-call (at an ordinary call, that parameter is a precondition). Only an
-authorized establishment route can issue the qualification. The receipt records
-the boundary trait, exact requirement and signature, subject position, selected
-provider, and installation/invocation evidence.
+`result`, a selected case payload or `[erased]` field of the owned result
+carrier as above, or an ordinary parameter (or `[erased]` field of an installed
+entry carrier parameter) of the domain's carrier. A routed result binds the
+selected occurrence, whereas parameter introduction requires an installed
+external-root call (at an ordinary call, that parameter is a precondition). Only
+an authorized establishment route can issue the qualification. The receipt
+records the boundary trait, exact requirement and signature, subject position,
+selected provider, and installation/invocation evidence.
 
 A checked adapter implementing a boundary-trait requirement does not gain the
 same admitted authority on direct calls. Semantic checking consumes the
@@ -280,10 +287,11 @@ Verification rechecks downstream consequences and retains the premise for
 receiving-policy acceptance. Checked splits of already-owned storage need no
 new admitted seam, and checked combinations of existing claims need no fresh
 issuance just because they take multiple inputs—they prove output authority
-under [general resource rules](content_custody.md#library-resources-and-language-mechanisms).
-[Content custody](content_custody.md) owns conservation, while
-[extents](extents.md) describe library range contracts over those mechanisms
-rather than compiler-owned split/merge policy.
+under [general resource rules](measure.md#library-resources-and-language-mechanisms).
+[Conserved measures](measure.md) own conservation, while
+[core memory](memory.md) defines backing geometry, residency, and mapping
+contracts over those mechanisms rather than compiler-owned container or
+allocator policy.
 
 ## Evidence identity and reports
 

@@ -47,7 +47,7 @@ custody tables or hidden occupancy updates. No part of that acceptance is closed
 by the presence of this first witness.
 
 The ratified
-[`typed-run-cell-transfer-surface`](../../../../../wiki/spec/resources/typed_runs.md#split-and-merge-contracts)
+[`typed-run-cell-transfer-surface`](../../../../wiki/spec/resources/indexed_custody.md#operations-and-contracts)
 uses total compiler-realized `|run|::split` and `|run|::merge`. Implement their exact
 catalog entries and retained custody through both engines under
 **extent and library transforms** in [TASKS.md](../../../../../TASKS.md).
