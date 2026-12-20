@@ -41,7 +41,7 @@ use {source_complexity}/paths.omg as complexity_paths;
 use {source_complexity}/report.omg as complexity_rep;
 use {source_complexity}/work_algebra.omg as complexity_work;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
-use commands/display_path.omg;
+use {cli_inspection}/machine_selection.omg as selection;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg as err;
@@ -116,12 +116,6 @@ data ExtractCursor [copy] {
     arg_count: u64;
     cycle_count: u64;
     name_used: u64;
-}
-
-data SelectedMachine [copy] {
-    case NotFound;
-    case Ambiguous;
-    case Found(machine_index: u64, machine_id: u32, symbol: u32);
 }
 
 machine write_stdout_chunks(
@@ -210,31 +204,6 @@ machine resolve_complexity_target(
     }
 }
 
-machine symbol_in_product(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    current: u32,
-    remaining: u64
-) -> bool
-    terminates by remaining {
-    transition {
-        remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> true,
-        current > resolved.symbol_count -> false,
-        _ -> {
-            let slot: u64 = (current - 1u32) as u64;
-            transition slot >= |resolved_table|::MAX_SYMBOLS {
-                true -> false,
-                false -> {
-                    let kind: u8 = resolved.symbol_kind[slot];
-                    transition kind == |resolved_table|::KIND_MODULE && (resolved.module_is_toolchain[slot] || resolved.module_is_foundation[slot]) {
-                        true -> false,
-                        false -> symbol_in_product(resolved, resolved.symbol_parent[slot], remaining - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine append_name_segment_bytes(
     pool: @|resolved_table|::NamePool,
     name_id: u32,
@@ -302,112 +271,11 @@ machine format_symbol_display_name(
 ) -> u64
     requires start_cursor <= output.length
     ensures result <= output.length {
-    mutable segments: [u32; 16];
-    let count: u64 = |display_path|::collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
+    mutable segments: [u32; |resolved_table|::MAX_WALK_DEPTH];
+    let count: u64 = |selection|::display_segments(resolved, symbol, @mutable segments[..]);
     transition count > 0u64 && count <= segments.length {
         true -> write_segments_forward(@resolved.names, @segments[..], count, output, start_cursor),
         false -> start_cursor
-    }
-}
-
-machine select_requested_machine(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    program: @|lowered_ir|::LoweredProgram,
-    requested: @[u8]
-) -> SelectedMachine {
-    let count: u64 = program.machine_count as u64;
-    transition count > 0u64 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
-        false -> SelectedMachine::NotFound,
-        true -> scan(resolved, program, requested, 0u64, count, 0u64, 0u32, 0u32)
-    }
-
-    machine scan(
-        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-        program: @|lowered_ir|::LoweredProgram,
-        requested: @[u8],
-        slot: u64,
-        count: u64,
-        found_index: u64,
-        found_machine_id: u32,
-        found_symbol: u32
-    ) -> SelectedMachine
-        requires slot <= count && count <= program.machines.length
-        terminates by count - slot {
-        transition slot == count {
-            true ->
-                match found_machine_id == 0u32 {
-                    true -> SelectedMachine::NotFound,
-                    false -> SelectedMachine::Found {
-                            machine_index: found_index,
-                            machine_id: found_machine_id,
-                            symbol: found_symbol
-                        }
-                },
-            false -> {
-                let row: |lowered_ir|::LoweredMachine = program.machines[slot];
-                let symbol: u32 = row.sym_id;
-                let symbol_slot: u64 = (symbol as u64) -| 1u64;
-                let candidate: bool = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS
-                    && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE && symbol_in_product(
-                    resolved,
-                    symbol,
-                    |resolved_table|::MAX_WALK_DEPTH
-                ) && |display_path|::display_path_matches(resolved, symbol, requested);
-                transition candidate {
-                    false -> scan(resolved, program, requested, slot + 1u64, count, found_index, found_machine_id, found_symbol),
-                    true -> {
-                        transition {
-                            found_machine_id == 0u32 -> scan(resolved, program, requested, slot + 1u64, count, slot, (slot + 1u64) as u32, symbol),
-                            found_symbol == symbol -> scan(resolved, program, requested, slot + 1u64, count, found_index, found_machine_id, found_symbol),
-                            _ -> SelectedMachine::Ambiguous
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine find_default_entry_machine(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    program: @|lowered_ir|::LoweredProgram
-) -> SelectedMachine {
-    let count: u64 = program.machine_count as u64;
-    transition count > 0u64 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
-        false -> SelectedMachine::NotFound,
-        true -> scan_default(resolved, program, 0u64, count)
-    }
-
-    machine scan_default(
-        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-        program: @|lowered_ir|::LoweredProgram,
-        slot: u64,
-        count: u64
-    ) -> SelectedMachine
-        requires slot <= count && count <= program.machines.length
-        terminates by count - slot {
-        transition slot == count {
-            true -> SelectedMachine::NotFound,
-            false -> {
-                let row: |lowered_ir|::LoweredMachine = program.machines[slot];
-                let symbol: u32 = row.sym_id;
-                let symbol_slot: u64 = (symbol as u64) -| 1u64;
-                let is_candidate: bool = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS
-                    && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE && symbol_in_product(
-                    resolved,
-                    symbol,
-                    |resolved_table|::MAX_WALK_DEPTH
-                );
-                transition is_candidate {
-                    true -> SelectedMachine::Found {
-                            machine_index: slot,
-                            machine_id: (slot + 1u64) as u32,
-                            symbol: symbol
-                        },
-                    false -> scan_default(resolved, program, slot + 1u64, count)
-                }
-            }
-        }
     }
 }
 
@@ -813,8 +681,6 @@ machine analyze_checked_workspace(
         false -> @ws.frontend_workspace
     };
     mutable machine_name_buf: [u8; 4096];
-    mutable has_machine_sel: bool = false;
-    mutable selected_index: u64 = 0u64;
     mutable selected_id: u32 = 0u32;
     mutable selected_symbol: u32 = 0u32;
     mutable selection_failed: bool = false;
@@ -830,19 +696,17 @@ machine analyze_checked_workspace(
                         },
                         true -> {
                             let req_name: @[u8] = @machine_name_buf[..length];
-                            match select_requested_machine(@checked_ref.resolved, @checked_ref.lowered, req_name) {
-                                SelectedMachine::Found { machine_index, machine_id, symbol } -> {
-                                    has_machine_sel = true;
-                                    selected_index = machine_index;
+                            match |selection|::named(@checked_ref.resolved, @checked_ref.lowered, req_name) {
+                                |selection|::Selection::Found { machine_id, symbol } -> {
                                     selected_id = machine_id;
                                     selected_symbol = symbol;
                                 },
-                                SelectedMachine::Ambiguous -> {
-                                    |diagnostics|::report_error("cannot inspect machine: the source name is ambiguous", request.verbose);
+                                |selection|::Selection::Ambiguous -> {
+                                    |diagnostics|::report_machine_selection(req_name, "the source name is ambiguous", request.verbose);
                                     selection_failed = true;
                                 },
-                                SelectedMachine::NotFound -> {
-                                    |diagnostics|::report_error("cannot inspect machine: no declaration has that source name", request.verbose);
+                                |selection|::Selection::NotFound -> {
+                                    |diagnostics|::report_machine_selection(req_name, "no declaration has that source name", request.verbose);
                                     selection_failed = true;
                                 }
                             };
@@ -856,10 +720,8 @@ machine analyze_checked_workspace(
             };
         },
         false -> {
-            match find_default_entry_machine(@checked_ref.resolved, @checked_ref.lowered) {
-                SelectedMachine::Found { machine_index, machine_id, symbol } -> {
-                    has_machine_sel = true;
-                    selected_index = machine_index;
+            match |selection|::first_product_machine(@checked_ref.resolved, @checked_ref.lowered) {
+                |selection|::Selection::Found { machine_id, symbol } -> {
                     selected_id = machine_id;
                     selected_symbol = symbol;
                 },
@@ -874,7 +736,7 @@ machine analyze_checked_workspace(
             mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
             custody.requested_target_id = target as u32;
             custody.selection_target_id = target as u32;
-            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match request.has_machine && has_machine_sel {
+            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match request.has_machine && selected_id != 0u32 {
                 true ->
                     |stage07_canonical|::publish_checked_callable(
                         @checked_ref.resolved,
@@ -924,8 +786,8 @@ machine analyze_checked_workspace(
                 }
             );
 
-            mutable has_entry: bool = has_machine_sel && selected_index < extracted.machine_count;
-            mutable entry_index: u64 = selected_index;
+            mutable entry_index: u64 = (selected_id as u64) -| 1u64;
+            mutable has_entry: bool = selected_id != 0u32 && entry_index < extracted.machine_count;
             mutable entry_id: u64 = selected_id as u64;
             mutable helper_failed: bool = false;
 

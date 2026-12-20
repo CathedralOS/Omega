@@ -44,6 +44,20 @@ public machine join_message(
     }
 }
 
+public machine report_machine_selection(
+    requested: @[u8],
+    reason: @[u8],
+    verbose: bool
+)
+    reaches |process|::StandardError {
+    mutable message: [u8; 4608];
+    let written: u64 = join_message(@mutable message[..], "cannot inspect machine `", requested, "`: ", reason, "");
+    match written > 0u64 && written <= message.length {
+        true -> report_error(@message[..written], verbose),
+        false -> report_error(reason, verbose)
+    }
+}
+
 public machine report_preparation(
     failure: |staged|::Preparation,
     entry: @[u8],

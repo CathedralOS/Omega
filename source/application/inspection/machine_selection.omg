@@ -1,0 +1,164 @@
+// Both source inspection and complexity select a published body by its
+// qualified source path. Multiple specializations of one declaration share
+// an identity. Equal paths on different declarations are ambiguous.
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public data Selection [copy] {
+    case NotFound;
+    case Ambiguous;
+    case Found(machine_id: u32, symbol: u32);
+}
+
+// Complexity also renders names of callees outside the inspected product.
+// Collect leaf first so both rendering and lookup use the same path order.
+public machine display_segments(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    segments: @mutable [u32]
+) -> u64 {
+    collect(resolved, symbol, false, |symbols|::MAX_WALK_DEPTH, segments, 0u64)
+}
+
+machine collect(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    current: u32,
+    product_only: bool,
+    remaining: u64,
+    segments: @mutable [u32],
+    count: u64
+) -> u64
+    requires count <= segments.length
+    ensures result <= segments.length
+    terminates by remaining {
+    transition {
+        current == 0u32 || current == |symbols|::ROOT_SYMBOL -> count,
+        remaining == 0u64 || current > resolved.symbol_count -> 0u64,
+        _ -> {
+            let slot: u64 = (current - 1u32) as u64;
+            transition slot >= |symbols|::MAX_SYMBOLS {
+                true -> 0u64,
+                false -> {
+                    let kind: u8 = resolved.symbol_kind[slot];
+                    let name: u32 = resolved.symbol_name[slot];
+                    let parent: u32 = resolved.symbol_parent[slot];
+                    transition {
+                        kind == |symbols|::KIND_ROOT -> count,
+                        product_only && kind == |symbols|::KIND_MODULE && (resolved.module_is_toolchain[slot] || resolved.module_is_foundation[slot]) -> 0u64,
+                        name == 0u32 -> collect(resolved, parent, product_only, remaining - 1u64, segments, count),
+                        count < segments.length -> {
+                            segments[count] = name;
+                            collect(resolved, parent, product_only, remaining - 1u64, segments, count + 1u64)
+                        },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine matches_path(
+    pool: @|symbols|::NamePool,
+    segments: @[u32],
+    count: u64,
+    requested: @[u8]
+) -> bool
+    requires count <= segments.length
+    terminates by count {
+    transition count == 0u64 {
+        true -> false,
+        false -> {
+            let name: u32 = segments[count - 1u64];
+            let slot: u64 = (name as u64) -| 1u64;
+            transition {
+                name == 0u32 || name > pool.count || slot >= |symbols|::MAX_NAMES -> false,
+                count == 1u64 -> |symbols|::name_equals(pool, name, requested),
+                _ -> {
+                    let length: u64 = pool.lengths[slot] as u64;
+                    let next: u64 = length + 2u64;
+                    transition {
+                        next > requested.length || length >= requested.length || length + 1u64 >= requested.length -> false,
+                        requested[length] != 58u8 || requested[length + 1u64] != 58u8 -> false,
+                        !|symbols|::name_equals(pool, name, @requested[..length]) -> false,
+                        _ -> matches_path(pool, segments, count - 1u64, @requested[next..])
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine named(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|lowered|::LoweredProgram,
+    requested: @[u8]
+) -> Selection {
+    match requested.length == 0u64 {
+        true -> Selection::NotFound,
+        false -> select(resolved, program, requested)
+    }
+}
+
+public machine first_product_machine(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|lowered|::LoweredProgram
+) -> Selection {
+    select(resolved, program, "")
+}
+
+machine select(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|lowered|::LoweredProgram,
+    requested: @[u8]
+) -> Selection {
+    let count: u64 = program.machine_count as u64;
+    transition count <= program.machines.length && |lowered|::is_ok(program) {
+        false -> Selection::NotFound,
+        true -> {
+            mutable segments: [u32; |symbols|::MAX_WALK_DEPTH];
+            scan(resolved, program, requested, @mutable segments[..], 0u64, count, 0u32, 0u32)
+        }
+    }
+}
+
+machine scan(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|lowered|::LoweredProgram,
+    requested: @[u8],
+    segments: @mutable [u32],
+    slot: u64,
+    count: u64,
+    found_id: u32,
+    found_symbol: u32
+) -> Selection
+    requires slot <= count && count <= program.machines.length
+    terminates by count - slot {
+    transition slot == count {
+        true ->
+            match found_id == 0u32 {
+                true -> Selection::NotFound,
+                false -> Selection::Found { machine_id: found_id, symbol: found_symbol }
+            },
+        false -> {
+            let row: |lowered|::LoweredMachine = program.machines[slot];
+            let symbol: u32 = row.sym_id;
+            let index: u64 = (symbol as u64) -| 1u64;
+            let candidate: bool = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && index < |symbols|::MAX_SYMBOLS
+                && resolved.symbol_kind[index] == |symbols|::KIND_MACHINE;
+            let depth: u64 = match candidate {
+                true -> collect(resolved, symbol, true, |symbols|::MAX_WALK_DEPTH, segments, 0u64),
+                false -> 0u64
+            };
+            transition {
+                depth == 0u64 || depth > segments.length || symbol == found_symbol ->
+                    scan(resolved, program, requested, segments, slot + 1u64, count, found_id, found_symbol),
+                requested.length == 0u64 -> Selection::Found { machine_id: (slot + 1u64) as u32, symbol: symbol },
+                !matches_path(@resolved.names, @segments[..], depth, requested) ->
+                    scan(resolved, program, requested, segments, slot + 1u64, count, found_id, found_symbol),
+                found_id != 0u32 -> Selection::Ambiguous,
+                _ -> scan(resolved, program, requested, segments, slot + 1u64, count, (slot + 1u64) as u32, symbol)
+            }
+        }
+    }
+}

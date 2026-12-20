@@ -1,6 +1,9 @@
 // Entry point and directory map for `cli_inspection` (CLI inspection and reporting):
 //
-// Root shared formatting:
+// Source inspection:
+//   - `machine_selection.omg` resolves a product machine for both CLI commands.
+//
+// Shared formatting:
 //   - `summary.omg` : terminal summary layout and formatting helpers
 //
 // Sub-rooms:
