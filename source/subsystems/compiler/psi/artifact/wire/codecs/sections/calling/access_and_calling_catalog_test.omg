@@ -2,6 +2,7 @@
 // sections following `root_service_reach` in `module_wire.rs` (lines 200-207)
 // both individually and sequentially via `decode_access_and_calling_catalogs`.
 
+use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/access_and_calling_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -833,8 +834,76 @@ public machine test_reborrow_restored_call_uses_catalog_positive_and_negative()
 // Test 6: Section 5 (`boundary_machines`) positive & negative checks
 // ---------------------------------------------------------------------------
 
+public machine test_execution_payloads()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap {
+    require_true(read_execution("\x0a\x01").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x0d\x01").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x0e\x02").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x0f\x02").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x10\x03").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x12\0").status == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(read_execution("\x12\0\0\0\0\0\0\0\0").status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    let activation: |execution|::ReadResult = read_execution("\x0d\x0d");
+    require_ok(activation.status);
+    require_true(activation.value.operation == 13u8);
+    let zeroed: |execution|::ReadResult = read_execution("\x12\x2a\0\0\0\0\0\0\0");
+    require_ok(zeroed.status);
+    require_true(zeroed.value.id == 42u64)
+}
+
+machine read_execution(
+    bytes: @[u8]
+) -> |execution|::ReadResult {
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    |execution|::read(@mutable reader, bytes)
+}
+
+public machine test_write_execution_payloads()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap {
+    check_encoding(|execution|::Execution { tag: |execution|::PROVIDER,.. }, 0u8, 1);
+    check_encoding(|execution|::Execution { tag: |execution|::ALPHA_CONSOLE_READ_BYTE,.. }, 19u8, 1);
+    check_encoding(|execution|::Execution { tag: |execution|::ALPHA_CONSOLE_WRITE_BYTE,.. }, 20u8, 1);
+    check_encoding(|execution|::Execution { tag: |execution|::HOSTED_PRIMITIVE, id: 42,.. }, 10u8, 10);
+    check_encoding(|execution|::Execution { tag: |execution|::BYTE_RUN, operation: 2,.. }, 16u8, 2);
+    check_encoding(|execution|::Execution { tag: |execution|::ZEROED_RUN, id: 17,.. }, 18u8, 9);
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    mutable buffer: [u8; 10];
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 19, id: 1,.. }) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 20, operation: 1,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 21,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 10,.. }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(writer.offset == 0)
+}
+
+machine check_encoding(
+    value: |execution|::Execution,
+    tag: u8,
+    width: u64
+)
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    mutable buffer: [u8; 10];
+    require_ok(|execution|::write(@mutable writer, @mutable buffer[..], value));
+    require_true(writer.offset == width && buffer[0] == tag && width <= 10);
+    let decoded: |execution|::ReadResult = read_execution(@buffer[..width]);
+    require_ok(decoded.status);
+    require_true(decoded.value.tag == tag && decoded.value.operation == value.operation && decoded.value.id == value.id)
+}
+
 public machine test_boundary_machines_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap {
+    check_boundary_machines(10u8, 99u64);
+    check_boundary_machines(19u8, 0u64);
+    check_boundary_machines(20u8, 0u64)
+}
+
+machine check_boundary_machines(
+    execution_tag: u8,
+    requirement: u64
+)
     crashes? Trap {
     mutable buffer: [u8; 1536];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -877,11 +946,16 @@ public machine test_boundary_machines_catalog_positive_and_negative()
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 4u8));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 13u32));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 14u32));
-    // execution: HostedPrimitive(ProcessExit=0, req=99)
+    // Only HostedPrimitive carries an operation and a requirement id.
     let execution_tag_offset: u64 = writer.offset;
-    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 10u8));
-    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
-    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 99u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], execution_tag));
+    match execution_tag == 10u8 {
+        true -> {
+            require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+            require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], requirement))
+        },
+        false -> {}
+    };
 
     // numeric_intrinsic: Some(Negation(F64)) -> [3, 1, 0, 0, 0*20]
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
@@ -1065,6 +1139,21 @@ public machine test_boundary_machines_catalog_positive_and_negative()
     let ok_result: |catalog|::SectionCatalogResult = |catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
     require_true(ok_result.status == |codec|::CODEC_OK && ok_result.row_count == 2u64 && ok_result.next == total_bytes);
     require_true(rows[0].boundary_id == 10u64 && rows[0].has_declaration && rows[0].has_numeric_intrinsic);
+    require_true(rows[0].execution.tag == execution_tag && rows[0].execution.id == requirement);
+    require_true(
+        rows[0].external_completion_requirement == match requirement != 0u64 {
+            true -> requirement,
+            false -> rows[0].boundary_id
+        }
+    );
+    require_true(rows[1].execution.tag == |execution|::PROVIDER && rows[1].execution.id == 0u64);
+    require_true(first_id_offset < second_id_offset && second_id_offset < total_bytes);
+    mutable decoded: |catalog|::BoundaryMachineRow;
+    require_ok(|catalog|::decode_boundary_machine(@buffer[first_id_offset..second_id_offset], @mutable decoded));
+    require_true(decoded.execution.tag == execution_tag);
+    require_true(decoded.clauses_start +| first_id_offset == rows[0].clauses_start);
+    require_true(decoded.ceiling_start +| first_id_offset == rows[0].ceiling_start);
+    require_true(|catalog|::decode_boundary_machine(@buffer[first_id_offset..total_bytes], @mutable decoded) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     require_true(rows[0].parameter_count == 2u64 && rows[0].scalar_parameter_count == 1u64 && rows[0].structural_parameter_count == 1u64);
     require_true(rows[0].result_tag == |tags|::CALL_RESULT_STRUCTURAL && rows[0].has_result_lifetimes && rows[0].owning_service == 5u64);
     require_true(rows[0].result_lifetime_count == 1 && rows[0].has_contract_clauses);
@@ -1123,9 +1212,9 @@ public machine test_boundary_machines_catalog_positive_and_negative()
     require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     write_byte_checked(@mutable buffer[..], intrinsic_reserved_offset, saved_reserved);
 
-    // Invalid execution tag 19
+    // Invalid execution tag 21
     let saved_exec: u8 = read_byte_checked(@buffer[..], execution_tag_offset);
-    write_byte_checked(@mutable buffer[..], execution_tag_offset, 19u8);
+    write_byte_checked(@mutable buffer[..], execution_tag_offset, 21u8);
     require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
     write_byte_checked(@mutable buffer[..], execution_tag_offset, saved_exec);
 

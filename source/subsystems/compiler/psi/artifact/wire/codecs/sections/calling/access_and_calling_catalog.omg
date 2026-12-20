@@ -10,6 +10,7 @@
 //   7. `calling_abi_signatures` (`module_wire/calls/calling_signature_wire.rs`)
 //   8. `calling_policy_requests` (`module_wire/calls/calling_signature_wire.rs`)
 
+use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use codecs/proofs/proposition_table.omg as propositions;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;
@@ -207,6 +208,8 @@ public data BoundaryMachineRow [copy] {
     service_reach_is_installation_bound: bool;
     has_owning_service: bool;
     owning_service: u64;
+    clauses_start: u64;
+    execution: |execution|::Execution;
     external_completion_requirement: u64;
     parameter_order_start: u64;
     scalar_parameters_start: u64;
@@ -1707,6 +1710,21 @@ machine read_boundary_machine_rows(
     }
 }
 
+// Revalidate one complete row when a consumer has retained its byte range.
+// Offsets in the returned catalog row are relative to that range.
+public machine decode_boundary_machine(
+    bytes: @[u8],
+    row: @mutable BoundaryMachineRow
+) -> u8 {
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    let status: u8 = read_boundary_machine_row(@mutable reader, bytes, row, false, 0u64);
+    transition {
+        status != |codec|::CODEC_OK -> status,
+        reader.offset != bytes.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> |codec|::CODEC_OK
+    }
+}
+
 machine read_boundary_machine_row(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -1721,10 +1739,10 @@ machine read_boundary_machine_row(
         has_previous_id && boundary_id.value <= previous_boundary_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
         _ -> {
             let has_declaration: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            let declaration_result: |wire|::ReadU64Result = match {
-                has_declaration.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: has_declaration.status, value: 0u64 },
-                has_declaration.value -> read_boundary_callable_requirement(reader, bytes, row),
-                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
+            let declaration_result: |execution|::ReadResult = match {
+                has_declaration.status != |codec|::CODEC_OK -> |execution|::ReadResult { status: has_declaration.status, .. },
+                has_declaration.value -> read_boundary_callable(reader, bytes, row),
+                _ -> |execution|::ReadResult { status: |codec|::CODEC_OK, .. }
             };
             match declaration_result.status != |codec|::CODEC_OK {
                 true -> declaration_result.status,
@@ -1781,8 +1799,9 @@ machine read_boundary_machine_row(
                                                     row.unconditional_termination = unconditional_termination.value;
                                                     row.has_attachment = attachment.present;
                                                     row.attachment = attachment.value;
-                                                    row.external_completion_requirement = match declaration_result.value != 0u64 {
-                                                        true -> declaration_result.value,
+                                                    row.execution = declaration_result.value;
+                                                    row.external_completion_requirement = match declaration_result.value.tag == |execution|::HOSTED_PRIMITIVE {
+                                                        true -> declaration_result.value.id,
                                                         false -> boundary_id.value
                                                     };
                                                     read_boundary_machine_signature_and_contracts(reader, bytes, row)
@@ -1890,6 +1909,7 @@ machine read_boundary_machine_tail(
     row: @mutable BoundaryMachineRow
 ) -> u8 {
     let clauses_start: u64 = reader.offset;
+    row.clauses_start = clauses_start;
     let requires_status: u8 = skip_domain_requirements(reader, bytes);
     let normal_quals_status: u8 = match requires_status == |codec|::CODEC_OK {
         true -> skip_domain_requirements(reader, bytes),
@@ -2076,11 +2096,11 @@ public machine closed_boundary_envelopes(
     }
 }
 
-machine read_boundary_callable_requirement(
+machine read_boundary_callable(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @mutable BoundaryMachineRow
-) -> |wire|::ReadU64Result {
+) -> |execution|::ReadResult {
     let digest_status: u8 = skip_fixed_bytes(reader, bytes, 32u64);
     let source_status: u8 = match digest_status == |codec|::CODEC_OK {
         true -> read_boundary_source(reader, bytes, row),
@@ -2091,8 +2111,8 @@ machine read_boundary_callable_requirement(
         false -> source_status
     };
     match arguments_status != |codec|::CODEC_OK {
-        true -> |wire|::ReadU64Result { status: arguments_status, value: 0u64 },
-        false -> read_boundary_execution_requirement(reader, bytes)
+        true -> |execution|::ReadResult { status: arguments_status, .. },
+        false -> |execution|::read(reader, bytes)
     }
 }
 
@@ -2247,56 +2267,6 @@ machine skip_reach_argument_entries(
                 false -> skip_reach_argument_entries(reader, bytes, remaining_arguments - 1u64)
             }
         }
-    }
-}
-
-machine read_boundary_execution_requirement(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> |wire|::ReadU64Result {
-    let execution_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        execution_tag.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: execution_tag.status, value: 0u64 },
-        execution_tag.value <= 9u8 || execution_tag.value == 11u8 || execution_tag.value == 12u8 || execution_tag.value == 17u8 ->
-            |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 },
-        execution_tag.value == 10u8 -> {
-            let hosted_op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                hosted_op.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: hosted_op.status, value: 0u64 },
-                hosted_op.value != 0u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 },
-                _ -> |wire|::read_id(reader, bytes)
-            }
-        },
-        execution_tag.value == 13u8 -> {
-            let activation_op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                activation_op.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: activation_op.status, value: 0u64 },
-                activation_op.value == 0u8 || (activation_op.value >= 2u8 && activation_op.value <= 13u8) ->
-                    |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 },
-                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
-            }
-        },
-        execution_tag.value == 14u8 || execution_tag.value == 15u8 -> {
-            let run_op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                run_op.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: run_op.status, value: 0u64 },
-                run_op.value <= 1u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 },
-                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
-            }
-        },
-        execution_tag.value == 16u8 -> {
-            let byte_run_op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                byte_run_op.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: byte_run_op.status, value: 0u64 },
-                byte_run_op.value <= 2u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 },
-                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
-            }
-        },
-        execution_tag.value == 18u8 -> {
-            let status: u8 = |wire|::read_id(reader, bytes).status;
-            |wire|::ReadU64Result { status: status, value: 0u64 }
-        },
-        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
     }
 }
 
@@ -4673,7 +4643,7 @@ machine encode_provider_declaration(
                             writer.offset = encoded.next_offset;
                             let arguments: u8 = |wire|::write_len(writer, buffer, 0);
                             transition arguments == |codec|::CODEC_OK {
-                                true -> |wire|::write_u8(writer, buffer, 0), // Provider
+                                true -> |execution|::write(writer, buffer, |execution|::Execution { tag: |execution|::PROVIDER,.. }),
                                 false -> arguments
                             }
                         }
