@@ -389,12 +389,15 @@ machine add_checks_case(
 }
 
 machine populate_all(
+    root: @[u8],
     catalog: @[u8],
     int_catalog: @[u8],
     store: |run|::CaseStore,
     encoder: |wire|::PacketEncoder
 ) -> |run|::StoreAndEncoderOutcome
-    reaches |vm|::OsPageMemory
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     let utf8_pool: [u8; 64] = [
@@ -824,7 +827,7 @@ machine populate_all(
         false,
         2i32
     );
-    encode_core_pair(
+    let s41: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s40,
         "integer-primitive-wrong-signature",
         "use {omega}/language/core/numeric/integer.omg as ints;machine main()->u8 { match |ints|::trailing_zeros_u32(1u8) == 0u8 { true -> 42, _ -> 7 } }",
@@ -835,7 +838,155 @@ machine populate_all(
         "",
         false,
         2i32
+    );
+    let s42: |run|::StoreAndEncoderOutcome = blocks? feature_case(
+        root,
+        move s41,
+        "feature-neon",
+        "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}}",
+        true,
+        1u32,
+        true,
+        42i32
+    );
+    let s43: |run|::StoreAndEncoderOutcome = blocks? feature_case(
+        root,
+        move s42,
+        "feature-sse2",
+        "use {omega}/language/core/hardware/x86_64.omg as chip;machine main()->u8{match |chip|::cpu_supports(|chip|::Feature::Sse2) {true->7, false->42}}",
+        false,
+        1u32,
+        true,
+        42i32
+    );
+    let s44: |run|::StoreAndEncoderOutcome = blocks? feature_case(
+        root,
+        move s43,
+        "feature-wrong-argument",
+        "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{match |chip|::cpu_supports(0u8) {true->7, false->42}}",
+        true,
+        1u32,
+        false,
+        1i32
+    );
+    let s45: |run|::StoreAndEncoderOutcome = blocks? feature_case(
+        root,
+        move s44,
+        "feature-other-owner",
+        "use {dep}/hardware/aarch64.omg as chip;machine main()->u8{match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}}",
+        true,
+        0u32,
+        false,
+        1i32
+    );
+    let s46: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s45,
+        "feature-altered",
+        "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}}",
+        "public data Feature [copy] { case Neon; } public machine cpu_supports(feature: Feature) -> bool reaches none;",
+        "hardware/aarch64.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    step_single_exit(
+        move s46,
+        "feature-authored",
+        "machine cpu_supports(f:u8)->bool{f==3u8} machine main()->u8{match cpu_supports(3u8){true->42,false->7}}"
     )
+
+    machine feature_case(
+        root: @[u8],
+        state: |run|::StoreAndEncoderOutcome,
+        case_name: @[u8],
+        driver: @[u8],
+        arm: bool,
+        role: u32,
+        is_exit: bool,
+        expected_code: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let file: @[u8] = match arm {
+            true -> "source/library/core/hardware/aarch64.omg",
+            false -> "source/library/core/hardware/x86_64.omg"
+        };
+        let path: @[u8] = match arm {
+            true -> "hardware/aarch64.omg",
+            false -> "hardware/x86_64.omg"
+        };
+        transition state {
+            |run|::StoreAndEncoderOutcome::Failed { store, encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+                match |buf|::buffer_open(4096u64) {
+                    |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                    |buf|::BufferOpenOutcome::Ok { buffer } ->
+                        match blocks? |src|::read_repo_file(root, file, move buffer) {
+                            |src|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                |buf|::buffer_close(move kept);
+                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                            },
+                            |src|::ReadFileOutcome::Ok { buffer as data_buf } -> {
+                                let added: |run|::StoreAndEncoderOutcome = finish_feature(
+                                    @data_buf,
+                                    move store,
+                                    move encoder,
+                                    case_name,
+                                    driver,
+                                    path,
+                                    role,
+                                    is_exit,
+                                    expected_code
+                                );
+                                |buf|::buffer_close(move data_buf);
+                                added
+                            }
+                        }
+                }
+        }
+    }
+
+    machine finish_feature(
+        data_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8],
+        driver: @[u8],
+        path: @[u8],
+        role: u32,
+        is_exit: bool,
+        expected_code: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@data_buf.run);
+        let edge: @[u8] = match role == 0u32 {
+            true -> "dep",
+            false -> ""
+        };
+        transition data_buf.length <= raw.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true ->
+                encode_core_pair(
+                    |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder },
+                    case_name,
+                    driver,
+                    @raw[..data_buf.length],
+                    path,
+                    role,
+                    role == 0u32,
+                    edge,
+                    is_exit,
+                    expected_code
+                )
+        }
+    }
 
     machine add_edited_catalog(
         state: |run|::StoreAndEncoderOutcome,
@@ -988,7 +1139,7 @@ public machine main()
                                 1i32
                             },
                             |wire|::EncoderOpenOutcome::Ok { encoder } ->
-                                match populate_all(@cat_raw[0..cat_buf.length], @int_raw[0..int_buf.length], move store, move encoder) {
+                                match blocks? populate_all(root, @cat_raw[0..cat_buf.length], @int_raw[0..int_buf.length], move store, move encoder) {
                                     |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } -> {
                                         |wire|::encoder_close(move kept_encoder);
                                         |run|::case_store_close(move kept_store);
