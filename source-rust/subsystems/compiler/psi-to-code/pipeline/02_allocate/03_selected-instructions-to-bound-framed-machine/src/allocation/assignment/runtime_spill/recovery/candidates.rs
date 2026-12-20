@@ -2,6 +2,7 @@
 // candidates, computes natural and Tarjan-SCC loop topologies, and builds
 // `BatchFunctionIndex` for per-function interference and on-demand loop-use queries.
 
+use crate::register_mask::RegisterMask;
 use register_homes::PostAllocationSelectedTransformation;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -93,7 +94,7 @@ pub(crate) struct BatchFunctionIndex {
     pub(super) zero_relief: Vec<bool>, // True for single-step, single-fragment temps whose spill cannot break interference.
     loop_use_index: LoopUseIndex, // Lazy depth-weighted loop-use scorer queried only on failing neighborhoods.
     pub(super) topology: std::sync::Arc<LoopTopology>, // Natural + SCC loop depths and exit edges shared with `next_use`.
-    component_unit_masks: Vec<u128>, // Per-component-leader physical register unit bitmask from common legality candidate views; empty when legality/model metadata was not supplied.
+    component_unit_masks: Vec<RegisterMask>, // Per-component-leader physical register unit bitmask from common legality candidate views; empty when legality/model metadata was not supplied.
 }
 
 /// On-demand per-register loop-use scorer. Spill recovery queries only the
@@ -1332,27 +1333,28 @@ impl BatchFunctionIndex {
     }
 
     #[inline]
-    pub(super) fn component_unit_mask(&self, register: VirtualRegisterId) -> u128 {
+    pub(super) fn component_unit_mask(&self, register: VirtualRegisterId) -> RegisterMask {
         if self.component_unit_masks.is_empty() {
-            return u128::MAX;
+            return RegisterMask::ALL;
         }
         let leader_index = self.components.leader(register).0 as usize;
         self.component_unit_masks
             .get(leader_index)
             .copied()
-            .unwrap_or(u128::MAX)
+            .unwrap_or(RegisterMask::ALL)
     }
 
     #[inline]
     pub(super) fn units_overlap_mask(
         &self,
         register: VirtualRegisterId,
-        target_unit_mask: u128,
+        target_unit_mask: RegisterMask,
     ) -> bool {
         if self.component_unit_masks.is_empty() {
             return true;
         }
-        (self.component_unit_mask(register) & target_unit_mask) != 0
+        self.component_unit_mask(register)
+            .intersects(target_unit_mask)
     }
 
     #[inline]
@@ -1423,7 +1425,7 @@ fn compute_component_unit_masks(
     physical: &register_model::ValidatedPhysicalRegisterModel,
     components: &crate::allocation::assignment::same_home::SameHomeComponents,
     max_reg_id: usize,
-) -> Vec<u128> {
+) -> Vec<RegisterMask> {
     let model = physical.model();
     let view_count = model.views.len();
     if view_count == 0
@@ -1433,20 +1435,20 @@ fn compute_component_unit_masks(
                     .units
                     .iter()
                     .chain(&view.write_units)
-                    .all(|unit| usize::from(unit.0) < 128)
+                    .all(|unit| usize::from(unit.0) < RegisterMask::CAPACITY)
         })
     {
         return Vec::new();
     }
-    let mut view_unit_masks = vec![0u128; view_count];
+    let mut view_unit_masks = vec![RegisterMask::EMPTY; view_count];
     for (index, view) in model.views.iter().enumerate() {
-        let mut unit_mask = 0u128;
+        let mut unit_mask = RegisterMask::EMPTY;
         for &unit in view.units.iter().chain(&view.write_units) {
-            unit_mask |= 1u128 << unit.0;
+            unit_mask.set(usize::from(unit.0));
         }
         view_unit_masks[index] = unit_mask;
     }
-    let mut register_unit_masks = vec![u128::MAX; max_reg_id + 1];
+    let mut register_unit_masks = vec![RegisterMask::ALL; max_reg_id + 1];
     let mut intersected_views: Vec<register_model::RegisterViewId> = Vec::new();
     let mut next_views: Vec<register_model::RegisterViewId> = Vec::new();
     for entry in &legality.virtual_registers {
@@ -1455,27 +1457,24 @@ fn compute_component_unit_masks(
             continue;
         }
         let mut unit_mask = if entry.spans.len() == 1 {
-            let mut mask = 0u128;
+            let mut mask = RegisterMask::EMPTY;
             for &view_id in entry.spans[0].candidates.iter() {
                 if let Some(&view_mask) = view_unit_masks.get(usize::from(view_id.0)) {
                     mask |= view_mask;
                 }
             }
             mask
-        } else if view_count <= 128 {
-            let mut common_view_mask = u128::MAX;
+        } else if view_count <= RegisterMask::CAPACITY {
+            let mut common_view_mask = RegisterMask::ALL;
             for span in &entry.spans {
-                let mut span_view_mask = 0u128;
+                let mut span_view_mask = RegisterMask::EMPTY;
                 for &view_id in span.candidates.iter() {
-                    span_view_mask |= 1u128 << view_id.0;
+                    span_view_mask.set(usize::from(view_id.0));
                 }
                 common_view_mask &= span_view_mask;
             }
-            let mut mask = 0u128;
-            let mut remaining = common_view_mask;
-            while remaining != 0 {
-                let view_index = remaining.trailing_zeros() as usize;
-                remaining &= remaining - 1;
+            let mut mask = RegisterMask::EMPTY;
+            for view_index in common_view_mask.iter_ones().map(usize::from) {
                 mask |= view_unit_masks[view_index];
             }
             mask
@@ -1503,7 +1502,7 @@ fn compute_component_unit_masks(
                     break;
                 }
             }
-            let mut mask = 0u128;
+            let mut mask = RegisterMask::EMPTY;
             for &view_id in &intersected_views {
                 if let Some(&view_mask) = view_unit_masks.get(usize::from(view_id.0)) {
                     mask |= view_mask;
@@ -1511,7 +1510,7 @@ fn compute_component_unit_masks(
             }
             mask
         };
-        if unit_mask == 0 {
+        if unit_mask == RegisterMask::EMPTY {
             for span in &entry.spans {
                 for &view_id in span.candidates.iter() {
                     if let Some(&view_mask) = view_unit_masks.get(usize::from(view_id.0)) {
@@ -1519,8 +1518,8 @@ fn compute_component_unit_masks(
                     }
                 }
             }
-            if unit_mask == 0 {
-                unit_mask = u128::MAX;
+            if unit_mask == RegisterMask::EMPTY {
+                unit_mask = RegisterMask::ALL;
             }
         }
         register_unit_masks[reg_index] = unit_mask;
@@ -1530,7 +1529,7 @@ fn compute_component_unit_masks(
         let leader_index = components.leader(VirtualRegisterId(reg_index as u32)).0 as usize;
         if leader_index != reg_index && leader_index <= max_reg_id {
             let narrowed = component_masks[leader_index] & member_mask;
-            if narrowed != 0 {
+            if narrowed != RegisterMask::EMPTY {
                 component_masks[leader_index] = narrowed;
             } else {
                 component_masks[leader_index] |= member_mask;

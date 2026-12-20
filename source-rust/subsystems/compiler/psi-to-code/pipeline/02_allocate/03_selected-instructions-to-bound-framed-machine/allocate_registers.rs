@@ -53,6 +53,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+#[path = "src/register_mask.rs"]
+mod register_mask;
+
 #[macro_use]
 extern crate selected_instruction_analyses;
 

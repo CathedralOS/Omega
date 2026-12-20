@@ -5,6 +5,7 @@
 // unmapped frame slots, or overlapping frame-layout byte ranges fail
 // immediately as compiler errors instead of emitting silent corruption.
 
+use crate::register_mask::RegisterMask;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_homes::{FunctionRegisterHomes, RegisterHomePlan};
 use register_model::{RegisterUnitId, RegisterViewId};
@@ -75,16 +76,16 @@ failed_display!(
     "post-allocation invariant violated"
 );
 
-const INLINE_VIEW_LIMIT: usize = 128;
+const INLINE_VIEW_LIMIT: usize = RegisterMask::CAPACITY;
 
 /// Stack-inline per-view unit-footprint bitmasks (`units ∪ write_units`) for
 /// O(1) interference-edge overlap checks without repeated `footprints_overlap`
 /// slice scans. Falls back to `PhysicalRegisterModel::view` when a target
-/// exposes more than 128 views or unit IDs >= 128.
+/// exposes more than 256 views or unit IDs >= 256.
 struct ViewUnitFootprints {
-    active: bool, // False when view count > 128, view IDs are non-dense, or any unit ID >= 128; falls back to `PhysicalRegisterModel::view`.
+    active: bool, // Non-dense or oversized models use PhysicalRegisterModel::view.
     view_count: usize,
-    masks: [u128; INLINE_VIEW_LIMIT],
+    masks: [RegisterMask; INLINE_VIEW_LIMIT],
 }
 
 impl ViewUnitFootprints {
@@ -92,7 +93,7 @@ impl ViewUnitFootprints {
         let mut table = Self {
             active: false,
             view_count: model.views.len(),
-            masks: [0u128; INLINE_VIEW_LIMIT],
+            masks: [RegisterMask::EMPTY; INLINE_VIEW_LIMIT],
         };
         if model.views.len() > INLINE_VIEW_LIMIT {
             return table;
@@ -101,12 +102,12 @@ impl ViewUnitFootprints {
             if usize::from(view.id.0) != idx {
                 return table;
             }
-            let mut mask = 0u128;
+            let mut mask = RegisterMask::EMPTY;
             for unit in view.units.iter().chain(&view.write_units) {
-                if unit.0 >= 128 {
+                if usize::from(unit.0) >= RegisterMask::CAPACITY {
                     return table;
                 }
-                mask |= 1u128 << unit.0;
+                mask.set(usize::from(unit.0));
             }
             table.masks[idx] = mask;
         }
@@ -135,7 +136,7 @@ impl ViewUnitFootprints {
         second: RegisterViewId,
     ) -> bool {
         if self.active {
-            (self.masks[usize::from(first.0)] & self.masks[usize::from(second.0)]) != 0
+            self.masks[usize::from(first.0)].intersects(self.masks[usize::from(second.0)])
         } else {
             let first_model = model.view(first).expect("validated above");
             let second_model = model.view(second).expect("validated above");

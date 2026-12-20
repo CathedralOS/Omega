@@ -1,6 +1,7 @@
 // Experimental probe that captures and replays exact register-home placement attempts (including ordered spill-pressure reports) without crossing pass boundaries.
 
 use crate::allocation::RegisterHomeError;
+use crate::register_mask::RegisterMask;
 use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes};
 use register_model::ValidatedPhysicalRegisterModel;
 use selected_instructions::{FunctionLiveRanges, SelectedFunction};
@@ -19,7 +20,7 @@ struct Attempt {
     ranges: FunctionLiveRanges,
     selected: Option<SelectedFunction>,
     physical: ValidatedPhysicalRegisterModel,
-    avoid_mask: u128,
+    avoid_mask: RegisterMask,
     avoid_views: Vec<bool>,
     pressure: Option<Vec<RegisterHomeError>>,
     outcome: Outcome,
@@ -66,7 +67,7 @@ pub(crate) fn place(
     ranges: &FunctionLiveRanges,
     selected: Option<&SelectedFunction>,
     physical: &ValidatedPhysicalRegisterModel,
-    avoid_mask: u128,
+    avoid_mask: RegisterMask,
     avoid_views: &[bool],
     mut pressure: Option<&mut Vec<RegisterHomeError>>,
     compute: impl FnOnce(Option<&mut Vec<RegisterHomeError>>) -> Outcome,

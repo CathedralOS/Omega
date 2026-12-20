@@ -3,6 +3,7 @@
 // and the sequential single-function fallback loop.
 
 use super::*;
+use crate::register_mask::RegisterMask;
 
 fn single_function_program(
     base_plan: &SelectedInstructionPlan,
@@ -249,7 +250,7 @@ fn recover_over_unsealed(
             let (avoid_mask, avoid_views) = if preserve_arg_regs && let Some(ctx) = &ipra_ctx {
                 ctx.argument_views(selected_plan, legality_functions[index].machine)
             } else {
-                (0, &[][..])
+                (RegisterMask::EMPTY, &[][..])
             };
             let legality = &legality_functions[index];
             let ranges = &range_functions[index];

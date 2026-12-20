@@ -2,6 +2,7 @@
 // AArch64 entry-argument forward-chain propagation hints.
 
 use super::{domain::AllocationDomain, prepared_conflicts::PreparedConflicts};
+use crate::register_mask::RegisterMask;
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{CopyAffinity, SelectedFunction, VirtualRegisterId};
 
@@ -29,8 +30,8 @@ impl DomainAffinity {
 pub(crate) struct PreparedAffinities {
     offsets: Vec<u32>, // CSR prefix sums indexed by domain (`len == domain_count + 1` when non-empty).
     entries: Vec<DomainAffinity>, // Flat directed affinity rows partitioned by `offsets`.
-    entry_masks: Vec<u128>, // Per-domain bitmask of reachable AArch64 entry X views; `entry_view()` fires only on single-bit masks.
-    pending: Vec<usize>,    // Reusable DFS worklist for `prefer_aarch64_arguments`.
+    entry_masks: Vec<RegisterMask>, // Per-domain bitmask of reachable AArch64 entry X views; `entry_view()` fires only on single-bit masks.
+    pending: Vec<usize>,            // Reusable DFS worklist for `prefer_aarch64_arguments`.
 }
 
 impl PreparedAffinities {
@@ -152,21 +153,21 @@ impl PreparedAffinities {
             };
             let source = source as usize;
             if source >= domains.len()
-                || view.0 >= 128
+                || usize::from(view.0) >= RegisterMask::CAPACITY
                 || target_aarch64::Aarch64RegisterBank::X
                     .encoding(physical, view)
                     .is_none()
             {
                 continue;
             }
-            let bit = 1u128 << view.0;
-            if domains[source].candidates_mask & bit == 0 {
+            let bit = RegisterMask::bit(usize::from(view.0));
+            if domains[source].candidates_mask & bit == RegisterMask::EMPTY {
                 continue;
             }
             if self.entry_masks.is_empty() {
-                self.entry_masks.resize(domains.len(), 0);
+                self.entry_masks.resize(domains.len(), RegisterMask::EMPTY);
             }
-            if self.entry_masks[source] & bit != 0 {
+            if self.entry_masks[source] & bit != RegisterMask::EMPTY {
                 continue;
             }
             self.entry_masks[source] |= bit;
@@ -180,8 +181,8 @@ impl PreparedAffinities {
                 for edge in &self.entries[start..end] {
                     if edge.forward
                         && let Some(next) = edge.partner_domain_index()
-                        && self.entry_masks[next] & bit == 0
-                        && domains[next].candidates_mask & bit != 0
+                        && self.entry_masks[next] & bit == RegisterMask::EMPTY
+                        && domains[next].candidates_mask & bit != RegisterMask::EMPTY
                         && !conflicts.constrained(current, next)
                     {
                         self.entry_masks[next] |= bit;
@@ -258,7 +259,11 @@ mod tests {
 
         // `entry_view` yields Some only for single-bit masks and None for 0 or multi-bit joins.
         assert_eq!(prepared.entry_view(0), None);
-        prepared.entry_masks = vec![1u128 << 3, (1u128 << 3) | (1u128 << 5), 0];
+        prepared.entry_masks = vec![
+            RegisterMask::bit(3),
+            RegisterMask::bit(3) | RegisterMask::bit(5),
+            RegisterMask::EMPTY,
+        ];
         assert_eq!(prepared.entry_view(0), Some(RegisterViewId(3)));
         assert_eq!(prepared.entry_view(1), None);
         assert_eq!(prepared.entry_view(2), None);

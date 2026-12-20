@@ -232,6 +232,7 @@ use super::{
     SpillWidth, StorageDefinition, StructuralArgumentUse, VictimLineage, next_instruction_id,
     next_register_id, require_defined_uses, require_dominated_uses, slot, unit_effects,
 };
+use crate::register_mask::RegisterMask;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterInstructionConstraint};
 use selected_instructions::{SelectedInstructionId, VirtualRegister, VirtualRegisterId};
@@ -437,7 +438,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     let has_established_store_retains = !scanned.retained_uses.is_empty();
     let store_writes_victim_class = {
         let physical = environment.physical().model();
-        let mut store_write_mask = 0u128;
+        let mut store_write_mask = RegisterMask::EMPTY;
         let mut has_high_unit = false;
         for &unit in checked
             .store_clobbers
@@ -446,13 +447,13 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
             .chain(&checked.store.implicit_defs)
             .chain(&checked.address.implicit_defs)
         {
-            if unit.0 < 128 {
-                store_write_mask |= 1u128 << unit.0;
+            if usize::from(unit.0) < RegisterMask::CAPACITY {
+                store_write_mask.set(usize::from(unit.0));
             } else {
                 has_high_unit = true;
             }
         }
-        if store_write_mask == 0 && !has_high_unit {
+        if store_write_mask == RegisterMask::EMPTY && !has_high_unit {
             physical
                 .classes
                 .iter()
@@ -471,8 +472,8 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
                                 view.id == *view_id
                                     && view.allocatable
                                     && view.units.iter().chain(&view.write_units).any(|unit| {
-                                        if unit.0 < 128 {
-                                            (store_write_mask & (1u128 << unit.0)) != 0
+                                        if usize::from(unit.0) < RegisterMask::CAPACITY {
+                                            store_write_mask.contains(usize::from(unit.0))
                                         } else {
                                             has_high_unit
                                                 && (checked.store_clobbers.contains(unit)

@@ -1205,6 +1205,104 @@ fn focused_batch_function_index_matches_full_index_for_indexed_and_fallback_regi
 }
 
 #[test]
+fn x86_evex_vector_pressure_excludes_gprs_and_keeps_overlapping_vector_views() {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
+    use register_homes::{
+        FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
+    };
+    use selected_instructions::{LiveRangeFragment, VirtualLiveRange};
+
+    let environment = register_environment::baseline_target_register_environment(
+        target::NativeTarget::linux_x64(),
+    )
+    .unwrap();
+    let physical = environment.physical();
+    let model = physical.model();
+    let views = ["xmm31", "rax", "ymm31", "xmm30"]
+        .map(|name| model.views.iter().find(|view| view.name == name).unwrap());
+    assert!(model.units.len() >= 162 && views[0].id.0 >= 128);
+    assert!(views[0].units.iter().any(|unit| unit.0 >= 128));
+    let machine = MachineId::new(1).unwrap();
+    let ranges = FunctionLiveRanges {
+        machine,
+        block_domains: Vec::new(),
+        virtual_registers: views
+            .iter()
+            .enumerate()
+            .map(|(index, view)| VirtualLiveRange {
+                virtual_register: VirtualRegisterId(index as u32),
+                class: view.class,
+                fragments: vec![LiveRangeFragment {
+                    block: SelectedBlockId(0),
+                    start: LiveRangePoint(0),
+                    end: LiveRangePoint(20),
+                }],
+                occurrences: Vec::new(),
+                fixed_constraints: Vec::new(),
+                edge_connectors: Vec::new(),
+            })
+            .collect(),
+        architectural_units: Vec::new(),
+        interference: (1..4)
+            .map(|other| VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(other),
+            })
+            .collect::<Vec<_>>()
+            .into(),
+        tied_pairs: Vec::new(),
+        edge_transfers: Vec::new(),
+        copy_affinities: Vec::new(),
+        consecutive_tuples: Vec::new(),
+        early_clobbers: Vec::new(),
+    };
+    let legality = FunctionAllocationLegality {
+        machine,
+        virtual_registers: views
+            .iter()
+            .enumerate()
+            .map(|(index, view)| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(index as u32),
+                class: view.class,
+                spans: [0, 10]
+                    .map(|start| VirtualLegalitySpan {
+                        block: SelectedBlockId(0),
+                        start: LiveRangePoint(start),
+                        end: LiveRangePoint(start + 10),
+                        candidates: vec![view.id].into(),
+                    })
+                    .into(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect(),
+    };
+    let index = BatchFunctionIndex::with_function_legality_depths_and_focus(
+        &ranges,
+        None,
+        Some(&legality),
+        Some(physical),
+        None,
+        None,
+    );
+    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(0));
+    assert_eq!(
+        domain.direct_pressure,
+        [(VirtualRegisterId(0), 1), (VirtualRegisterId(2), 1)]
+    );
+    let roster = FunctionRoster::new(
+        0,
+        (1..4)
+            .map(|register| (0, VirtualRegisterId(register)))
+            .collect(),
+    );
+    assert_eq!(
+        select_roster_candidate(&pressure(0, 0), &roster, Some(&domain)),
+        Some((0, VirtualRegisterId(2)))
+    );
+}
+
+#[test]
 fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class_pending() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_environment::baseline_target_register_environment;

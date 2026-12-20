@@ -4,10 +4,11 @@
 
 use super::super::{PreparedAffinities, PreservationPreference};
 use super::{AllocationDomain, PreparedConflicts, RegisterViewId, assign, candidates};
+use crate::register_mask::RegisterMask;
 
-#[cfg(all(test, feature = "allocation-research"))]
+#[cfg(test)]
 mod groups;
-#[cfg(all(test, feature = "allocation-research"))]
+#[cfg(test)]
 pub(in crate::allocation::home_assignment::compute) use groups::refine;
 
 // Bound scratch independently of the visit budget.
@@ -41,8 +42,7 @@ impl Trial<'_, '_> {
 
     fn accepts(&self, index: usize, view: RegisterViewId) -> bool {
         let domain = &self.domains[index];
-        (view.0 < 128 && domain.candidates_mask & (1u128 << view.0) != 0)
-            || domain.candidates.contains(&view)
+        domain.candidates_mask.contains(usize::from(view.0)) || domain.candidates.contains(&view)
     }
 
     fn change(&mut self, index: usize, view: RegisterViewId) {
@@ -87,7 +87,9 @@ impl Trial<'_, '_> {
     fn blocked(&self, pair: super::DomainPair, view: RegisterViewId, peer: usize) -> bool {
         let other = self.colors[peer];
         if self.conflicts.uses_bitmasks() {
-            self.conflicts.conflict_mask(pair, other) & (1u128 << view.0) != 0
+            self.conflicts
+                .conflict_mask(pair, other)
+                .contains(usize::from(view.0))
         } else {
             self.conflicts.conflicts_with_pair(pair, view, other)
         }
@@ -189,7 +191,7 @@ impl Trial<'_, '_> {
 
         // Retire a singly occupied preserved view into unused caller-clobbered
         // capacity. No existing match may be split and no new save is introduced.
-        let mut counts = [0u16; 128];
+        let mut counts = [0u16; RegisterMask::CAPACITY];
         for &view in &self.colors {
             if let Some(count) = counts.get_mut(usize::from(view.0)) {
                 *count += 1;

@@ -6,6 +6,7 @@ mod recolor;
 #[cfg(all(test, feature = "allocation-research"))]
 pub(super) use recolor::exchange::{improve, refine};
 
+use crate::register_mask::RegisterMask;
 use std::cmp::Reverse;
 
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
@@ -31,7 +32,7 @@ pub(crate) struct PlacementInputs<'a> {
     pub(crate) ranges: &'a FunctionLiveRanges,
     pub(crate) selected: Option<&'a SelectedFunction>,
     pub(crate) physical: &'a ValidatedPhysicalRegisterModel,
-    pub(crate) avoid_mask: u128,
+    pub(crate) avoid_mask: RegisterMask,
     pub(crate) avoid_views: &'a [bool],
 }
 
@@ -126,11 +127,11 @@ struct PreparedPlacementTables<'a> {
 }
 
 struct BitmaskPlacementState<'a> {
-    viable_masks: &'a mut [u128],
+    viable_masks: &'a mut [RegisterMask],
     degrees: &'a mut [usize],
     active: &'a mut Vec<bool>,
     homes: &'a mut Vec<Option<RegisterViewId>>,
-    assigned_partner_mask: &'a mut Vec<u128>,
+    assigned_partner_mask: &'a mut Vec<RegisterMask>,
     viable_counts: &'a mut Vec<u32>,
 }
 
@@ -154,14 +155,14 @@ pub(crate) struct PlacementScratch {
     conflicts_scratch: PreparedConflictsScratch,
     two_address: PreparedTwoAddressPreferences,
     viable_pool: ViableViewPool,
-    viable_masks: Vec<u128>,
+    viable_masks: Vec<RegisterMask>,
     degrees: Vec<usize>,
     static_keys_u64: RegAllocPlan<u64>,
     static_keys_u128: RegAllocPlan<u128>,
     selection_tree_slice: PackedSelectionTree<SelectionKey>,
     active: Vec<bool>,
     homes: Vec<Option<RegisterViewId>>,
-    assigned_partner_mask: Vec<u128>,
+    assigned_partner_mask: Vec<RegisterMask>,
     viable_counts: Vec<u32>,
     selection_tree_u64: PackedSelectionTree<u64>,
     selection_tree_u128: PackedSelectionTree<u128>,
@@ -184,7 +185,7 @@ pub(crate) fn compute_function(
             ranges,
             selected,
             physical,
-            avoid_mask: 0,
+            avoid_mask: RegisterMask::EMPTY,
             avoid_views: &[],
         },
         pressure,
@@ -205,9 +206,6 @@ pub(crate) fn compute_function_with_avoided_views_and_scratch(
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let mut compute = |pressure: Option<&mut Vec<RegisterHomeError>>| {
-        assign_with_scratch(inputs, pressure, scratch)
-    };
     #[cfg(feature = "home-probes")]
     return crate::home_probe::place(
         inputs.function,
@@ -218,10 +216,10 @@ pub(crate) fn compute_function_with_avoided_views_and_scratch(
         inputs.avoid_mask,
         inputs.avoid_views,
         pressure,
-        compute,
+        |requested_pressure| assign_with_scratch(inputs, requested_pressure, scratch),
     );
     #[cfg(not(feature = "home-probes"))]
-    compute(pressure)
+    assign_with_scratch(inputs, pressure, scratch)
 }
 
 fn assign_with_scratch(
@@ -359,7 +357,7 @@ fn assign_with_scratch(
             &prepared,
             ViewChoice {
                 preference: &preference,
-                used_mask: 0,
+                used_mask: RegisterMask::EMPTY,
                 used: &scratch.used_preserved,
             },
         );
@@ -480,7 +478,7 @@ pub(crate) fn reuse_caller_scratch(
         PreparedConflicts::new(function, &domains, &domain_of, ranges, physical, &copies)?;
     // A singly occupied view cannot be part of an inter-domain match.
     // Leave every other domain alone, including every existing matched pair.
-    let preference = PreservationPreference::with_avoided_views(physical, 0, &[]);
+    let preference = PreservationPreference::with_avoided_views(physical, RegisterMask::EMPTY, &[]);
     recolor::exchange::improve(&domains, &conflicts, &mut assigned, &copies, &preference);
     for home in &mut homes.assignments {
         home.view = assigned[home.virtual_register.0 as usize].unwrap();
@@ -954,7 +952,7 @@ impl SelectionOrder for u64 {
     }
 }
 
-// Bit-packed MRV key layout: `viable` count in the high bits (fewest viable
+// Bit-packed MRV key layout: `viable` count in the high nine bits (fewest viable
 // views wins), bitwise-inverted `degree` next (highest degree wins in the
 // min-tree), and deterministic `static_key` (`first_point`, `leader`,
 // `domain_index`) in the low bits.
@@ -962,7 +960,7 @@ impl PackedSelectionKey for u64 {
     #[inline]
     fn pack(viable: u32, degree: usize, static_key: Self) -> Self {
         let inv_degree = !(degree as u16);
-        ((viable as u64) << 56) | ((inv_degree as u64) << 40) | static_key
+        ((viable as u64) << 55) | ((inv_degree as u64) << 39) | static_key
     }
 }
 
@@ -978,8 +976,9 @@ impl SelectionOrder for u128 {
 impl PackedSelectionKey for u128 {
     #[inline]
     fn pack(viable: u32, degree: usize, static_key: Self) -> Self {
-        let inv_degree = !(degree.min(u32::MAX as usize) as u32);
-        ((viable as u128) << 120) | ((inv_degree as u128) << 88) | static_key
+        // Domain indices are bounded to 29 bits by PreparedNeighbor.
+        let inv_degree = !(degree as u32) & 0x7fff_ffff;
+        ((viable as u128) << 119) | ((inv_degree as u128) << 88) | static_key
     }
 }
 
@@ -1134,7 +1133,7 @@ fn compute_function_bitmask_with_scratch(
             .all(|pair| pair[0].leader() < pair[1].leader())
         && domains
             .iter()
-            .all(|domain| domain.first_point.0 < (1 << 24))
+            .all(|domain| domain.first_point.0 < (1 << 23))
         && state
             .degrees
             .iter()
@@ -1192,7 +1191,9 @@ fn place_packed_with_scratch<K: PackedSelectionKey>(
     state.homes.resize(context.max_reg_id + 1, None);
     state.assigned_partner_mask.clear();
     if !prepared.affinities.is_empty() {
-        state.assigned_partner_mask.resize(domains.len(), 0);
+        state
+            .assigned_partner_mask
+            .resize(domains.len(), RegisterMask::EMPTY);
     }
     state.viable_counts.clear();
     state
@@ -1210,7 +1211,7 @@ fn place_packed_with_scratch<K: PackedSelectionKey>(
             static_keys[domain_index],
         )
     });
-    let mut used_preserved_mask = 0u128;
+    let mut used_preserved_mask = RegisterMask::EMPTY;
     while let Some(domain_index) = unassigned.pop_first() {
         state.active[domain_index] = false;
         let read_state = PlacementReadState {
@@ -1260,7 +1261,7 @@ fn place_packed_with_scratch<K: PackedSelectionKey>(
             state.homes[member.virtual_register.0 as usize] = Some(view);
         }
         if !state.assigned_partner_mask.is_empty() {
-            let bit = 1u128 << view.0;
+            let bit = RegisterMask::bit(usize::from(view.0));
             for affinity in prepared.affinities.get_domain_affinities(domain_index) {
                 if let Some(partner_domain) = affinity.partner_domain_index() {
                     state.assigned_partner_mask[partner_domain] |= bit;
@@ -1315,14 +1316,14 @@ fn place_packed_with_scratch<K: PackedSelectionKey>(
 
 fn preferred_view_mask(
     domain_index: usize,
-    viable_masks: &[u128],
-    assigned_partner_mask: &[u128],
+    viable_masks: &[RegisterMask],
+    assigned_partner_mask: &[RegisterMask],
     state: &PlacementReadState<'_>,
     prepared: &PreparedPlacementTables<'_>,
     choice: ViewChoice<'_>,
 ) -> Option<RegisterViewId> {
     let candidates_mask = viable_masks[domain_index];
-    if candidates_mask == 0 {
+    if candidates_mask == RegisterMask::EMPTY {
         return None;
     }
     if candidates_mask.is_power_of_two() {
@@ -1333,41 +1334,38 @@ fn preferred_view_mask(
         if conflicts.uniform_physical_conflicts() || conflicts.max_any_physical_conflicts() <= 1 {
             conflicts.max_any_physical_conflicts()
         } else {
-            let mut mc = 0usize;
-            let mut cm = candidates_mask;
-            while cm != 0 {
-                let bit = cm.trailing_zeros() as u16;
-                cm &= cm - 1;
-                mc = mc.max(conflicts.max_physical_conflicts(RegisterViewId(bit)));
-            }
-            mc
+            candidates_mask
+                .iter_ones()
+                .map(|index| conflicts.max_physical_conflicts(RegisterViewId(index)))
+                .max()
+                .unwrap_or(0)
         };
-    let mut stranded_mask = 0u128;
+    let mut stranded_mask = RegisterMask::EMPTY;
     if max_conflicts > 0 && (candidates_mask.count_ones() as usize) <= max_conflicts {
         for (neighbor, pair) in conflicts.get_constrained_neighbors_with_pair(domain_index) {
             if !state.active[neighbor] {
                 continue;
             }
-            let n_mask = viable_masks[neighbor];
-            let n_len = n_mask.count_ones() as usize;
-            if n_len == 0 || n_len > max_conflicts {
+            let neighbor_mask = viable_masks[neighbor];
+            let neighbor_count = neighbor_mask.count_ones() as usize;
+            if neighbor_count == 0 || neighbor_count > max_conflicts {
                 continue;
             }
             let mut all_conflict = candidates_mask & !stranded_mask;
-            let mut nm = n_mask;
-            while nm != 0 && all_conflict != 0 {
-                let w_bit = nm.trailing_zeros() as u16;
-                nm &= nm - 1;
-                all_conflict &= conflicts.conflict_mask(pair, RegisterViewId(w_bit));
+            for neighbor_view in neighbor_mask.iter_ones() {
+                if all_conflict == RegisterMask::EMPTY {
+                    break;
+                }
+                all_conflict &= conflicts.conflict_mask(pair, RegisterViewId(neighbor_view));
             }
             stranded_mask |= all_conflict;
-            if (candidates_mask & !stranded_mask) == 0 {
+            if (candidates_mask & !stranded_mask) == RegisterMask::EMPTY {
                 break;
             }
         }
     }
     let keeping_mask = candidates_mask & !stranded_mask;
-    let pool_mask = if keeping_mask == 0 {
+    let pool_mask = if keeping_mask == RegisterMask::EMPTY {
         candidates_mask
     } else {
         keeping_mask
@@ -1382,10 +1380,9 @@ fn preferred_view_mask(
     let domain_affinities = prepared.affinities.get_domain_affinities(domain_index);
     let mut search_mask = pool_mask;
     if !domain_affinities.is_empty() {
-        let mut guaranteed_mask = 0u128;
-        let mut best_guaranteed_mask = 0u128;
+        let mut best_guaranteed_mask = RegisterMask::EMPTY;
         let mut max_guaranteed = 0usize;
-        let mut guaranteed_counts = [0u32; 128];
+        let mut guaranteed_counts = [0u32; RegisterMask::CAPACITY];
         let mut has_active_partner = false;
         for affinity in domain_affinities {
             if let Some(view) = state
@@ -1394,23 +1391,17 @@ fn preferred_view_mask(
                 .copied()
                 .flatten()
             {
-                let bit = 1u128 << view.0;
-                if (pool_mask & bit) != 0 {
-                    let idx = usize::from(view.0);
-                    let w = u32::from(affinity.weight);
-                    let count = if (guaranteed_mask & bit) == 0 {
-                        guaranteed_mask |= bit;
-                        w
-                    } else {
-                        guaranteed_counts[idx].saturating_add(w)
-                    };
-                    guaranteed_counts[idx] = count;
+                let view_index = usize::from(view.0);
+                if pool_mask.contains(view_index) {
+                    let weight = u32::from(affinity.weight);
+                    let count = guaranteed_counts[view_index].saturating_add(weight);
+                    guaranteed_counts[view_index] = count;
                     let count_usize = count as usize;
                     if count_usize > max_guaranteed {
                         max_guaranteed = count_usize;
-                        best_guaranteed_mask = bit;
+                        best_guaranteed_mask = RegisterMask::bit(view_index);
                     } else if count_usize == max_guaranteed {
-                        best_guaranteed_mask |= bit;
+                        best_guaranteed_mask.set(view_index);
                     }
                 }
             } else if let Some(partner_domain) = affinity.partner_domain_index()
@@ -1427,7 +1418,7 @@ fn preferred_view_mask(
             search_mask = best_guaranteed_mask;
         }
         if let Some(view) = prepared.affinities.entry_view(domain_index)
-            && search_mask & (1u128 << view.0) != 0
+            && search_mask.contains(usize::from(view.0))
         {
             return Some(view);
         }
@@ -1464,30 +1455,27 @@ fn preferred_view_mask(
             choice,
         ));
     }
-    let mut stolen_mask = 0u128;
-    let mut stolen_by_view = [0u32; 128];
+    let mut stolen_mask = RegisterMask::EMPTY;
+    let mut stolen_by_view = [0u32; RegisterMask::CAPACITY];
     for (neighbor, pair) in conflicts.get_affinity_neighbors_with_pair(domain_index) {
         if !state.active[neighbor] {
             continue;
         }
-        let n_mask = viable_masks[neighbor];
-        let common_mask = assigned_partner_mask[neighbor] & search_mask & n_mask;
+        let neighbor_mask = viable_masks[neighbor];
+        let common_mask = assigned_partner_mask[neighbor] & search_mask & neighbor_mask;
         if let Some(view) = prepared.affinities.entry_view(neighbor) {
-            let bit = 1u128 << view.0;
-            if common_mask & bit == 0
-                && search_mask & n_mask & bit != 0
-                && conflicts.conflict_mask(pair.reversed(), view) & bit != 0
+            let view_index = usize::from(view.0);
+            if !common_mask.contains(view_index)
+                && (search_mask & neighbor_mask).contains(view_index)
+                && conflicts
+                    .conflict_mask(pair.reversed(), view)
+                    .contains(view_index)
             {
-                let idx = usize::from(view.0);
-                if (stolen_mask & bit) == 0 {
-                    stolen_mask |= bit;
-                    stolen_by_view[idx] = 1;
-                } else {
-                    stolen_by_view[idx] = stolen_by_view[idx].saturating_add(1);
-                }
+                stolen_mask.set(view_index);
+                stolen_by_view[view_index] = stolen_by_view[view_index].saturating_add(1);
             }
         }
-        if common_mask == 0 {
+        if common_mask == RegisterMask::EMPTY {
             continue;
         }
         let neighbor_affinities = prepared.affinities.get_domain_affinities(neighbor);
@@ -1499,23 +1487,19 @@ fn preferred_view_mask(
                 .copied()
                 .flatten()
             {
-                let bit = 1u128 << view.0;
-                if (common_mask & bit) != 0 && (conflicts.conflict_mask(rev_pair, view) & bit) != 0
+                let view_index = usize::from(view.0);
+                if common_mask.contains(view_index)
+                    && conflicts.conflict_mask(rev_pair, view).contains(view_index)
                 {
-                    let idx = usize::from(view.0);
-                    let w = u32::from(affinity.weight);
-                    if (stolen_mask & bit) == 0 {
-                        stolen_mask |= bit;
-                        stolen_by_view[idx] = w;
-                    } else {
-                        stolen_by_view[idx] = stolen_by_view[idx].saturating_add(w);
-                    }
+                    stolen_mask.set(view_index);
+                    stolen_by_view[view_index] =
+                        stolen_by_view[view_index].saturating_add(u32::from(affinity.weight));
                 }
             }
         }
     }
     let unstolen = search_mask & !stolen_mask;
-    if unstolen != 0 {
+    if unstolen != RegisterMask::EMPTY {
         let narrowed = prepared.two_address.narrow_mask(
             domain_index,
             unstolen,
@@ -1535,17 +1519,14 @@ fn preferred_view_mask(
         ));
     }
     let mut best_stolen = u32::MAX;
-    let mut best_stolen_mask = 0u128;
-    let mut sm = search_mask;
-    while sm != 0 {
-        let bit = sm.trailing_zeros() as u16;
-        sm &= sm - 1;
+    let mut best_stolen_mask = RegisterMask::EMPTY;
+    for bit in search_mask.iter_ones() {
         let stolen = stolen_by_view[usize::from(bit)];
         if stolen < best_stolen {
             best_stolen = stolen;
-            best_stolen_mask = 1u128 << bit;
+            best_stolen_mask = RegisterMask::bit(usize::from(bit));
         } else if stolen == best_stolen {
-            best_stolen_mask |= 1u128 << bit;
+            best_stolen_mask.set(usize::from(bit));
         }
     }
     let narrowed = prepared.two_address.narrow_mask(
@@ -1693,8 +1674,8 @@ impl PreparedConsecutiveTuples {
     fn pick_best_from_mask(
         &self,
         domain_index: usize,
-        mask: u128,
-        viable_masks: &[u128],
+        mask: RegisterMask,
+        viable_masks: &[RegisterMask],
         homes: &[Option<RegisterViewId>],
         domains: &[AllocationDomain<'_>],
         physical: &ValidatedPhysicalRegisterModel,
@@ -1715,7 +1696,7 @@ impl PreparedConsecutiveTuples {
         let mut best_view = default_view;
         let mut best_score = (0usize, 0usize);
         for (pos, &view) in class_views.iter().enumerate() {
-            if usize::from(view.0) >= 128 || (mask & (1u128 << view.0)) == 0 {
+            if !mask.contains(usize::from(view.0)) {
                 continue;
             }
             let mut matched = 0usize;
@@ -1745,7 +1726,7 @@ impl PreparedConsecutiveTuples {
                             all_ok = false;
                         }
                     } else if let Some(other_dom) = tuple.domains[other_slot]
-                        && (viable_masks[other_dom] & (1u128 << target_view.0)) == 0
+                        && !viable_masks[other_dom].contains(usize::from(target_view.0))
                     {
                         all_ok = false;
                     }
@@ -1830,12 +1811,12 @@ impl PreparedConsecutiveTuples {
 
 fn narrow_by_partner_votes_mask(
     domain_index: usize,
-    search_mask: u128,
-    viable_masks: &[u128],
-    assigned_partner_mask: &[u128],
+    search_mask: RegisterMask,
+    viable_masks: &[RegisterMask],
+    assigned_partner_mask: &[RegisterMask],
     state: &PlacementReadState<'_>,
     prepared: &PreparedPlacementTables<'_>,
-) -> u128 {
+) -> RegisterMask {
     let domain_affinities = prepared.affinities.get_domain_affinities(domain_index);
     const INLINE_PARTNERS: usize = 16;
     let mut inline_partners = [(0usize, 0usize); INLINE_PARTNERS];
@@ -1883,21 +1864,20 @@ fn narrow_by_partner_votes_mask(
         return search_mask;
     }
     let single_partner = partners.len() == 1;
-    let mut voted_mask = 0u128;
     let mut best_votes_mask = search_mask;
     let mut max_votes = 0usize;
-    let mut vote_counts = [0u32; 128];
-    let mut assigned_counts = [0u32; 128];
+    let mut vote_counts = [0u32; RegisterMask::CAPACITY];
+    let mut assigned_counts = [0u32; RegisterMask::CAPACITY];
     for &(partner_domain, pending) in partners {
         let v_mask = viable_masks[partner_domain];
         let candidate_v_mask = v_mask & search_mask;
-        if candidate_v_mask == 0 {
+        if candidate_v_mask == RegisterMask::EMPTY {
             continue;
         }
         let assigned_in_v = assigned_partner_mask[partner_domain] & v_mask;
-        let mut assigned_mask = 0u128;
+        let mut assigned_mask = RegisterMask::EMPTY;
         let mut peak = 0usize;
-        if assigned_in_v != 0 {
+        if assigned_in_v != RegisterMask::EMPTY {
             for affinity in prepared.affinities.get_domain_affinities(partner_domain) {
                 if let Some(home) = state
                     .homes
@@ -1905,17 +1885,16 @@ fn narrow_by_partner_votes_mask(
                     .copied()
                     .flatten()
                 {
-                    let bit = 1u128 << home.0;
-                    if (assigned_in_v & bit) != 0 {
-                        let idx = usize::from(home.0);
-                        let w = u32::from(affinity.weight);
-                        let count = if (assigned_mask & bit) == 0 {
-                            assigned_mask |= bit;
-                            w
+                    let view_index = usize::from(home.0);
+                    if assigned_in_v.contains(view_index) {
+                        let weight = u32::from(affinity.weight);
+                        let count = if assigned_mask.contains(view_index) {
+                            assigned_counts[view_index].saturating_add(weight)
                         } else {
-                            assigned_counts[idx].saturating_add(w)
+                            assigned_mask.set(view_index);
+                            weight
                         };
-                        assigned_counts[idx] = count;
+                        assigned_counts[view_index] = count;
                         let count_usize = count as usize;
                         if count_usize > peak {
                             peak = count_usize;
@@ -1929,12 +1908,9 @@ fn narrow_by_partner_votes_mask(
                 return candidate_v_mask;
             }
             let mut best_gain = 0usize;
-            let mut best_mask = 0u128;
-            let mut am = assigned_mask & candidate_v_mask;
-            while am != 0 {
-                let bit = am.trailing_zeros() as u16;
-                am &= am - 1;
-                let bit_mask = 1u128 << bit;
+            let mut best_mask = RegisterMask::EMPTY;
+            for bit in (assigned_mask & candidate_v_mask).iter_ones() {
+                let bit_mask = RegisterMask::bit(usize::from(bit));
                 let count = assigned_counts[usize::from(bit)] as usize;
                 let gain = (count + pending).saturating_sub(peak);
                 if gain > best_gain {
@@ -1955,23 +1931,15 @@ fn narrow_by_partner_votes_mask(
         }
         let base_gain = pending.saturating_sub(peak);
         let assigned_in_candidates = assigned_mask & candidate_v_mask;
-        let mut am = assigned_in_candidates;
-        while am != 0 {
-            let bit = am.trailing_zeros() as u16;
-            am &= am - 1;
-            let bit_mask = 1u128 << bit;
+        for bit in assigned_in_candidates.iter_ones() {
+            let bit_mask = RegisterMask::bit(usize::from(bit));
             let count = assigned_counts[usize::from(bit)] as usize;
             let gain = (count + pending).saturating_sub(peak);
             if gain == 0 {
                 continue;
             }
             let idx = usize::from(bit);
-            let total = if (voted_mask & bit_mask) == 0 {
-                voted_mask |= bit_mask;
-                gain
-            } else {
-                vote_counts[idx] as usize + gain
-            };
+            let total = vote_counts[idx] as usize + gain;
             vote_counts[idx] = total.min(u32::MAX as usize) as u32;
             if total > max_votes {
                 max_votes = total;
@@ -1981,18 +1949,10 @@ fn narrow_by_partner_votes_mask(
             }
         }
         if base_gain > 0 {
-            let mut pvm = candidate_v_mask & !assigned_in_candidates;
-            while pvm != 0 {
-                let bit = pvm.trailing_zeros() as u16;
-                pvm &= pvm - 1;
-                let bit_mask = 1u128 << bit;
+            for bit in (candidate_v_mask & !assigned_in_candidates).iter_ones() {
+                let bit_mask = RegisterMask::bit(usize::from(bit));
                 let idx = usize::from(bit);
-                let total = if (voted_mask & bit_mask) == 0 {
-                    voted_mask |= bit_mask;
-                    base_gain
-                } else {
-                    vote_counts[idx] as usize + base_gain
-                };
+                let total = vote_counts[idx] as usize + base_gain;
                 vote_counts[idx] = total.min(u32::MAX as usize) as u32;
                 if total > max_votes {
                     max_votes = total;
@@ -2029,7 +1989,7 @@ mod tests {
 
     fn setup_domains<'a>(
         leg: &'a [VirtualRegisterAllocationLegality],
-        masks: &[u128],
+        masks: &[RegisterMask],
     ) -> Vec<AllocationDomain<'a>> {
         leg.iter()
             .zip(masks)
@@ -2041,6 +2001,65 @@ mod tests {
                 candidates: Vec::new(),
             })
             .collect()
+    }
+
+    #[test]
+    fn full_view_count_sorts_after_smaller_domains() {
+        for count in [0, 1, 127, 128, 255] {
+            assert!(u64::pack(count, 0, 0) < u64::pack(256, 1, 0));
+            assert!(u128::pack(count, 0, 0) < u128::pack(256, 1, 0));
+        }
+    }
+
+    #[test]
+    fn x86_high_evex_copy_group_coalesces_into_the_only_shared_view() {
+        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let physical = environment.physical();
+        let find_view = |name: &str| {
+            physical
+                .model()
+                .views
+                .iter()
+                .find(|view| view.name == name)
+                .unwrap()
+        };
+        let first = find_view("xmm31");
+        let second = find_view("xmm30");
+        assert!(first.id.0 >= 128 && second.id.0 >= 128);
+        let legality = [0, 1].map(|register| VirtualRegisterAllocationLegality {
+            virtual_register: VirtualRegisterId(register),
+            class: first.class,
+            spans: Vec::new(),
+            early_clobber_points: Vec::new(),
+            entry_transitions: Vec::new(),
+        });
+        let shared = RegisterMask::bit(usize::from(first.id.0));
+        let domains = setup_domains(
+            &legality,
+            &[shared, shared | RegisterMask::bit(usize::from(second.id.0))],
+        );
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: Vec::new().into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: vec![copy(0, 0, 1)],
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let domain_of = [0, 1];
+        let copies = PreparedAffinities::new(2, &domain_of, &ranges.copy_affinities);
+        let conflicts =
+            PreparedConflicts::new(0, &domains, &domain_of, &ranges, physical, &copies).unwrap();
+        assert!(conflicts.uses_bitmasks());
+        let preference =
+            PreservationPreference::with_avoided_views(physical, RegisterMask::EMPTY, &[]);
+        let mut colors = [first.id, second.id];
+        recolor::exchange::refine(&domains, &conflicts, &copies, &preference, &mut colors, 128);
+        assert_eq!(colors, [first.id, first.id]);
     }
 
     #[test]
@@ -2057,7 +2076,9 @@ mod tests {
             .collect();
         let low = gpr_views[0];
         let high = gpr_views[5];
-        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
         let class = env.physical().model().views[0].class;
 
         // v0 = assigned target (high), v1 = producer (being placed), v2 = active bridge
@@ -2071,7 +2092,7 @@ mod tests {
                 entry_transitions: Vec::new(),
             })
             .collect();
-        let masks = [1u128 << high.0, all_mask, all_mask];
+        let masks = [RegisterMask::bit(usize::from(high.0)), all_mask, all_mask];
         let domains = setup_domains(&leg, &masks);
         let domain_of = [0u32, 1, 2];
         let ranges = FunctionLiveRanges {
@@ -2102,7 +2123,11 @@ mod tests {
 
         let active = [false, false, true];
         let homes = [Some(high), None, None];
-        let assigned_partner_mask = [0u128, 0u128, 1u128 << high.0];
+        let assigned_partner_mask = [
+            RegisterMask::EMPTY,
+            RegisterMask::EMPTY,
+            RegisterMask::bit(usize::from(high.0)),
+        ];
         let viable = ViableViewPool::from_domains(&domains);
 
         let empty_two_addr = PreparedTwoAddressPreferences::empty();
@@ -2147,7 +2172,9 @@ mod tests {
             .map(|v| v.id)
             .collect();
         let high = gpr_views[5];
-        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
 
         // v0 = assigned (high), v1 = being placed, v2 = active partner linked to v0,
         // v3 = active partner with no assigned partners (peak == 0).
@@ -2160,7 +2187,12 @@ mod tests {
                 entry_transitions: Vec::new(),
             })
             .collect();
-        let masks = [1u128 << high.0, all_mask, all_mask, all_mask];
+        let masks = [
+            RegisterMask::bit(usize::from(high.0)),
+            all_mask,
+            all_mask,
+            all_mask,
+        ];
         let domains = setup_domains(&leg, &masks);
         let domain_of = [0u32, 1, 2, 3];
         let ranges = FunctionLiveRanges {
@@ -2191,7 +2223,12 @@ mod tests {
 
         let active = [false, false, true, true];
         let homes = [Some(high), None, None, None];
-        let assigned_partner_mask = [0u128, 0u128, 1u128 << high.0, 0u128];
+        let assigned_partner_mask = [
+            RegisterMask::EMPTY,
+            RegisterMask::EMPTY,
+            RegisterMask::bit(usize::from(high.0)),
+            RegisterMask::EMPTY,
+        ];
         let viable = ViableViewPool::from_domains(&domains);
 
         let empty_two_addr = PreparedTwoAddressPreferences::empty();
@@ -2237,8 +2274,10 @@ mod tests {
         let low = gpr_views[0];
         let next = gpr_views[1];
         let high = gpr_views[5];
-        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
-        let without_high = all_mask & !(1u128 << high.0);
+        let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
+        let without_high = all_mask & !RegisterMask::bit(usize::from(high.0));
 
         // v0 = assigned (high), v1 = being placed (cannot use high), v2 = active partner linked
         // to v0, v3 = active neighbor interfering with v1 and linked to v4 = assigned (low).
@@ -2254,11 +2293,11 @@ mod tests {
             })
             .collect();
         let masks = [
-            1u128 << high.0,
+            RegisterMask::bit(usize::from(high.0)),
             without_high,
             all_mask,
             all_mask,
-            1u128 << low.0,
+            RegisterMask::bit(usize::from(low.0)),
         ];
         let domains = setup_domains(&leg, &masks);
         let domain_of = [0u32, 1, 2, 3, 4];
@@ -2294,7 +2333,13 @@ mod tests {
 
         let active = [false, false, true, true, false];
         let homes = [Some(high), None, None, None, Some(low)];
-        let assigned_partner_mask = [0u128, 0u128, 1u128 << high.0, 1u128 << low.0, 0u128];
+        let assigned_partner_mask = [
+            RegisterMask::EMPTY,
+            RegisterMask::EMPTY,
+            RegisterMask::bit(usize::from(high.0)),
+            RegisterMask::bit(usize::from(low.0)),
+            RegisterMask::EMPTY,
+        ];
         let empty_two_addr = PreparedTwoAddressPreferences::empty();
         let read_state = PlacementReadState {
             domains: &domains,
@@ -2338,7 +2383,9 @@ mod tests {
             .take(8)
             .copied()
             .collect();
-        let all_mask = vec_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let all_mask = vec_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
         let leg: Vec<_> = (0..4)
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
@@ -2386,7 +2433,7 @@ mod tests {
         .unwrap();
         let active = [true, true, true, false];
         let mut homes = [None, None, None, None];
-        let assigned_partner_mask = [0u128; 4];
+        let assigned_partner_mask = [RegisterMask::EMPTY; 4];
 
         let empty_two_addr = PreparedTwoAddressPreferences::empty();
         let prepared = PreparedPlacementTables {
@@ -2544,7 +2591,9 @@ mod tests {
             .copied()
             .collect();
         let (xmm0, xmm1) = (fp_views[0], fp_views[1]);
-        let all_mask = fp_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let all_mask = fp_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
 
         // v0 = c (lhs of mul), v1 = v (rhs of mul), v2 = t1 = c * v,
         // v3 = x_old (lhs of add), v4 = t2 = x_old + t1, v5 = call_arg (fixed xmm0).
@@ -2564,7 +2613,7 @@ mod tests {
             all_mask,
             all_mask,
             all_mask,
-            1u128 << xmm0.0,
+            RegisterMask::bit(usize::from(xmm0.0)),
         ];
         let domains = setup_domains(&leg, &masks);
         let domain_of = [0u32, 1, 2, 3, 4, 5];
@@ -2644,7 +2693,14 @@ mod tests {
 
         // v5 (call_arg) is already assigned xmm0; v4 has CopyAffinity to v5.
         let mut homes = [None, None, None, None, None, Some(xmm0)];
-        let assigned_partner_mask = [0u128, 0, 0, 0, 1u128 << xmm0.0, 0];
+        let assigned_partner_mask = [
+            RegisterMask::EMPTY,
+            RegisterMask::EMPTY,
+            RegisterMask::EMPTY,
+            RegisterMask::EMPTY,
+            RegisterMask::bit(usize::from(xmm0.0)),
+            RegisterMask::EMPTY,
+        ];
 
         // Placing v0 (c) first: v2 avoids v4's target xmm0, so v0 steers to xmm1.
         let active_v0 = [false, true, true, true, true, false];
@@ -2726,7 +2782,9 @@ mod tests {
             .copied()
             .collect();
         let (r1, r2) = (gpr_views[1], gpr_views[2]);
-        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
 
         // v0 (when_true), v1 (when_false) -> SelectI64 -> v2 (dst): v1 = r2 -> v2 picks r2.
         // v3 (when_true), v4 (when_false) -> SelectI64 -> v5 (dst): v3 = r1 (v4 unassigned) -> v5 picks r1.
@@ -2794,7 +2852,7 @@ mod tests {
             Some(&selected),
             &conflicts,
         );
-        let assigned_partner_mask = [0u128; 6];
+        let assigned_partner_mask = [RegisterMask::EMPTY; 6];
         let homes = [None, Some(r2), None, Some(r1), None, None];
         let active = [true, false, false, false, true, false];
         let read_state = PlacementReadState {
@@ -2850,7 +2908,9 @@ mod tests {
             .copied()
             .collect();
         let (r0, r1, r2) = (gpr_views[0], gpr_views[1], gpr_views[2]);
-        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
 
         // v0, v1 -> BitwiseOrI64 -> v2 (commutative: v1 assigned r2 => v2 picks r2)
         // v3, v4 -> WrappingSubtractI64 -> v5 (non-commutative: v4 assigned r0 => v5 avoids r0, picks r1)
@@ -2927,7 +2987,7 @@ mod tests {
             &conflicts,
         );
         let viable = ViableViewPool::from_domains(&domains);
-        let assigned_partner_mask = [0u128; 9];
+        let assigned_partner_mask = [RegisterMask::EMPTY; 9];
 
         // Commutative BitwiseOrI64: v1 = r2 -> v2 picks r2.
         let homes = [
@@ -3009,7 +3069,9 @@ mod tests {
             .class;
         let views = &env.physical().model().class(vec_class).unwrap().views;
         let (v0, v1, v2) = (views[0], views[1], views[2]);
-        let all_mask = (1u128 << v0.0) | (1u128 << v1.0) | (1u128 << v2.0);
+        let all_mask = RegisterMask::bit(usize::from(v0.0))
+            | RegisterMask::bit(usize::from(v1.0))
+            | RegisterMask::bit(usize::from(v2.0));
         // Case 1 (v0..v3): PackedWidenMulAddU8x8ToU16x8Reg(a=r0, b=r1, acc=r2, dst=r3).
         // `r2` (acc) is already assigned `v2`, `r0` (a) is assigned `v0`, `r1` (b) is assigned `v1`.
         // `r3` (dst) must coalesce with `acc` (`v2`).
@@ -3081,7 +3143,7 @@ mod tests {
             &conflicts,
         );
         let viable = ViableViewPool::from_domains(&domains);
-        let assigned_partner_mask = [0u128; 8];
+        let assigned_partner_mask = [RegisterMask::EMPTY; 8];
         let homes = [
             Some(v0),
             Some(v1),
@@ -3147,7 +3209,9 @@ mod tests {
         let vec_class = env.physical().model().view_named("q0").unwrap().class;
         let views = &env.physical().model().class(vec_class).unwrap().views;
         let (v0, v1, v2) = (views[0], views[1], views[2]);
-        let all_mask = (1u128 << v0.0) | (1u128 << v1.0) | (1u128 << v2.0);
+        let all_mask = RegisterMask::bit(usize::from(v0.0))
+            | RegisterMask::bit(usize::from(v1.0))
+            | RegisterMask::bit(usize::from(v2.0));
         let leg: Vec<_> = (0..8)
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
@@ -3213,7 +3277,7 @@ mod tests {
             &conflicts,
         );
         let viable = ViableViewPool::from_domains(&domains);
-        let assigned_partner_mask = [0u128; 8];
+        let assigned_partner_mask = [RegisterMask::EMPTY; 8];
         let homes = [
             Some(v0),
             Some(v1),
@@ -3272,7 +3336,9 @@ mod tests {
             .collect();
         let target_a = gpr_views[4];
         let target_b = gpr_views[6];
-        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
 
         // 20 domains:
         // - d0: assigned target_a
@@ -3293,8 +3359,8 @@ mod tests {
             })
             .collect();
         let mut masks = vec![all_mask; count];
-        masks[0] = 1u128 << target_a.0;
-        masks[1] = 1u128 << target_b.0;
+        masks[0] = RegisterMask::bit(usize::from(target_a.0));
+        masks[1] = RegisterMask::bit(usize::from(target_b.0));
         let domains = setup_domains(&leg, &masks);
         let domain_of: Vec<u32> = (0..count as u32).collect();
         let mut copy_affinities = Vec::new();
@@ -3356,9 +3422,9 @@ mod tests {
         let mut homes = vec![None; count];
         homes[0] = Some(target_a);
         homes[1] = Some(target_b);
-        let mut assigned_partner_mask = vec![0u128; count];
-        assigned_partner_mask[11..15].fill(1u128 << target_a.0);
-        assigned_partner_mask[15..].fill(1u128 << target_b.0);
+        let mut assigned_partner_mask = vec![RegisterMask::EMPTY; count];
+        assigned_partner_mask[11..15].fill(RegisterMask::bit(usize::from(target_a.0)));
+        assigned_partner_mask[15..].fill(RegisterMask::bit(usize::from(target_b.0)));
         let viable = ViableViewPool::from_domains(&domains);
         let read_state = PlacementReadState {
             domains: &domains,
@@ -3424,7 +3490,9 @@ mod tests {
             .collect();
         let view_outer = gpr_views[0];
         let view_inner = gpr_views[1];
-        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let all_mask = gpr_views.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        });
         let count = 3usize;
         let leg: Vec<_> = (0..count as u32)
             .map(|id| VirtualRegisterAllocationLegality {
@@ -3436,8 +3504,8 @@ mod tests {
             })
             .collect();
         let mut masks = vec![all_mask; count];
-        masks[0] = 1u128 << view_outer.0;
-        masks[1] = 1u128 << view_inner.0;
+        masks[0] = RegisterMask::bit(usize::from(view_outer.0));
+        masks[1] = RegisterMask::bit(usize::from(view_inner.0));
         let domains = setup_domains(&leg, &masks);
         let domain_of: Vec<u32> = (0..count as u32).collect();
 
@@ -3497,7 +3565,7 @@ mod tests {
         let consecutive = PreparedConsecutiveTuples::new(domains.len(), &domain_of, &[]);
         let active = vec![false; count];
         let homes = vec![Some(view_outer), Some(view_inner), None];
-        let assigned_partner_mask = vec![0u128; count];
+        let assigned_partner_mask = vec![RegisterMask::EMPTY; count];
         let viable = ViableViewPool::from_domains(&domains);
         let read_state = PlacementReadState {
             domains: &domains,
@@ -3671,7 +3739,7 @@ mod tests {
                         ranges: &ranges,
                         selected: Some(&function),
                         physical,
-                        avoid_mask: 0,
+                        avoid_mask: RegisterMask::EMPTY,
                         avoid_views: &[],
                     },
                     None,
@@ -3713,7 +3781,7 @@ mod tests {
                     ranges,
                     selected: None,
                     physical: env.physical(),
-                    avoid_mask: 0,
+                    avoid_mask: RegisterMask::EMPTY,
                     avoid_views: &[],
                 },
                 None,
@@ -3762,7 +3830,7 @@ mod tests {
                             ranges,
                             selected: None,
                             physical: env.physical(),
-                            avoid_mask: 0,
+                            avoid_mask: RegisterMask::EMPTY,
                             avoid_views: &[],
                         },
                         None,

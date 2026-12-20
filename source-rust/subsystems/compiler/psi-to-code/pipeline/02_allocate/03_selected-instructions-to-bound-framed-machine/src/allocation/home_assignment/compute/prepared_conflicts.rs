@@ -1,7 +1,8 @@
 // CSR interference and early-clobber conflict graph per allocation domain,
-// paired with thread-locally cached 128-bit physical view conflict masks (or a
-// wide byte-matrix fallback when the register model has more than 128 views).
+// paired with thread-locally cached inline physical view conflict masks (or a
+// wide byte-matrix fallback when the register model has more than 256 views).
 
+use crate::register_mask::RegisterMask;
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -16,15 +17,15 @@ use super::prepared_affinities::PreparedAffinities;
 use crate::allocation::RegisterHomeError;
 
 struct CachedPhysicalConflicts {
-    class_masks: Vec<u128>,
-    conflict_masks: Vec<[u128; 8]>,
-    any_conflict_mask: Vec<u128>,
+    class_masks: Vec<RegisterMask>,
+    conflict_masks: Vec<[RegisterMask; 8]>,
+    any_conflict_mask: Vec<RegisterMask>,
 }
 
 impl CachedPhysicalConflicts {
     fn for_model(physical: &ValidatedPhysicalRegisterModel) -> Option<Arc<Self>> {
         let model = physical.model();
-        if model.views.len() > 128 {
+        if model.views.len() > RegisterMask::CAPACITY {
             return None;
         }
         let identity = physical.identity();
@@ -43,7 +44,7 @@ impl CachedPhysicalConflicts {
 
     fn try_build(model: &PhysicalRegisterModel) -> Option<Self> {
         let view_count = model.views.len();
-        if view_count > 128
+        if view_count > RegisterMask::CAPACITY
             || !model
                 .views
                 .iter()
@@ -55,43 +56,47 @@ impl CachedPhysicalConflicts {
         let max_class = model
             .views
             .iter()
-            .map(|v| usize::from(v.class.0))
+            .map(|view| usize::from(view.class.0))
             .max()
             .unwrap_or(0);
-        let mut class_masks = vec![0u128; max_class + 1];
+        let mut class_masks = vec![RegisterMask::EMPTY; max_class + 1];
         for (idx, view) in model.views.iter().enumerate() {
-            class_masks[usize::from(view.class.0)] |= 1u128 << idx;
+            class_masks[usize::from(view.class.0)].set(idx);
         }
-        let mut conflict_masks = vec![[0u128; 8]; view_count];
-        let mut any_conflict_mask = vec![0u128; view_count];
-        let can_use_unit_masks = model.views.iter().all(|v| {
-            v.units
+        let mut conflict_masks = vec![[RegisterMask::EMPTY; 8]; view_count];
+        let mut any_conflict_mask = vec![RegisterMask::EMPTY; view_count];
+        let can_use_unit_masks = model.views.iter().all(|view| {
+            view.units
                 .iter()
-                .chain(&v.write_units)
-                .all(|u| usize::from(u.0) < 128)
+                .chain(&view.write_units)
+                .all(|unit| usize::from(unit.0) < RegisterMask::CAPACITY)
         });
         if can_use_unit_masks {
-            let mut view_masks = [(0u128, 0u128, 0u128); 128];
+            let mut view_masks = [(
+                RegisterMask::EMPTY,
+                RegisterMask::EMPTY,
+                RegisterMask::EMPTY,
+            ); RegisterMask::CAPACITY];
             for (idx, view) in model.views.iter().enumerate() {
-                let mut u_mask = 0u128;
-                for &u in &view.units {
-                    u_mask |= 1u128 << u.0;
+                let mut read_units = RegisterMask::EMPTY;
+                for &unit in &view.units {
+                    read_units.set(usize::from(unit.0));
                 }
-                let mut w_mask = 0u128;
-                for &u in &view.write_units {
-                    w_mask |= 1u128 << u.0;
+                let mut write_units = RegisterMask::EMPTY;
+                for &unit in &view.write_units {
+                    write_units.set(usize::from(unit.0));
                 }
-                view_masks[idx] = (u_mask, w_mask, u_mask | w_mask);
+                view_masks[idx] = (read_units, write_units, read_units | write_units);
             }
             for left_idx in 0..view_count {
-                let (left_u, left_w, left_all) = view_masks[left_idx];
-                let left_bit = 1u128 << left_idx;
-                let mut any_mask = 0u128;
+                let (left_reads, left_writes, left_all) = view_masks[left_idx];
+                let left_bit = RegisterMask::bit(left_idx);
+                let mut any_mask = RegisterMask::EMPTY;
                 for right_idx in 0..view_count {
-                    let (right_u, right_w, right_all) = view_masks[right_idx];
-                    let interferes = (left_all & right_all) != 0;
-                    let left_defines = (left_w & right_u) != 0;
-                    let right_defines = (right_w & left_u) != 0;
+                    let (right_reads, right_writes, right_all) = view_masks[right_idx];
+                    let interferes = left_all.intersects(right_all);
+                    let left_defines = left_writes.intersects(right_reads);
+                    let right_defines = right_writes.intersects(left_reads);
                     if interferes || left_defines || right_defines {
                         let right_masks = &mut conflict_masks[right_idx];
                         if interferes {
@@ -103,15 +108,15 @@ impl CachedPhysicalConflicts {
                         if right_defines {
                             right_masks[4] |= left_bit;
                         }
-                        any_mask |= 1u128 << right_idx;
+                        any_mask.set(right_idx);
                     }
                 }
                 any_conflict_mask[left_idx] = any_mask;
             }
         } else {
             for (left_idx, left) in model.views.iter().enumerate() {
-                let left_bit = 1u128 << left_idx;
-                let mut any_mask = 0u128;
+                let left_bit = RegisterMask::bit(left_idx);
+                let mut any_mask = RegisterMask::EMPTY;
                 for (right_idx, right) in model.views.iter().enumerate() {
                     let interferes = left.footprints_overlap(right);
                     let left_defines = definition_overwrites_use(left, right);
@@ -127,7 +132,7 @@ impl CachedPhysicalConflicts {
                         if right_defines {
                             right_masks[4] |= left_bit;
                         }
-                        any_mask |= 1u128 << right_idx;
+                        any_mask.set(right_idx);
                     }
                 }
                 any_conflict_mask[left_idx] = any_mask;
@@ -156,13 +161,13 @@ thread_local! {
 
 enum ConflictMasks {
     Empty,
-    Owned(Vec<[u128; 8]>),
+    Owned(Vec<[RegisterMask; 8]>),
     Shared(Arc<CachedPhysicalConflicts>),
 }
 
 impl ConflictMasks {
     #[inline]
-    fn as_slice(&self) -> &[[u128; 8]] {
+    fn as_slice(&self) -> &[[RegisterMask; 8]] {
         match self {
             Self::Empty => &[],
             Self::Owned(masks) => masks,
@@ -172,7 +177,7 @@ impl ConflictMasks {
 }
 
 enum PhysicalCounts {
-    Compact([u16; 128]),
+    Compact([u16; RegisterMask::CAPACITY]),
     Wide(Vec<u16>),
 }
 
@@ -215,7 +220,7 @@ pub(crate) struct PreparedConflicts {
     max_any_physical_conflicts: usize,
     uniform_physical_conflicts: bool,
     physical_matrix: Vec<u8>, // Wide fallback `view_count * view_count` relation table when `conflict_masks` is `Empty`.
-    conflict_masks: ConflictMasks, // Indexed by `[other_view][relation_mask (0..8)]` on the <=128-view bitmask path.
+    conflict_masks: ConflictMasks, // Indexed by `[other_view][relation_mask (0..8)]` on the inline path.
 }
 
 impl Default for PreparedConflicts {
@@ -227,7 +232,7 @@ impl Default for PreparedConflicts {
             affinity_offsets: Vec::new(),
             affinity_entries: Vec::new(),
             view_count: 0,
-            physical_counts: PhysicalCounts::Compact([0; 128]),
+            physical_counts: PhysicalCounts::Compact([0; RegisterMask::CAPACITY]),
             max_any_physical_conflicts: 0,
             uniform_physical_conflicts: true,
             physical_matrix: Vec::new(),
@@ -602,13 +607,17 @@ impl PreparedConflicts {
             physical_matrix,
             conflict_masks,
         ) = if let Some(cached) = CachedPhysicalConflicts::for_model(physical) {
-            let mut used_views_mask = 0u128;
+            let mut used_views_mask = RegisterMask::EMPTY;
             for domain in domains {
                 let class_idx = usize::from(domain.leader_member.class.0);
-                let valid_mask = cached.class_masks.get(class_idx).copied().unwrap_or(0);
+                let valid_mask = cached
+                    .class_masks
+                    .get(class_idx)
+                    .copied()
+                    .unwrap_or_default();
                 if domain.candidates.is_empty() {
                     let invalid = domain.candidates_mask & !valid_mask;
-                    if invalid != 0 {
+                    if invalid != RegisterMask::EMPTY {
                         return Err(RegisterHomeError::UnknownOrIncompatibleView {
                             function,
                             register: domain.leader_member.virtual_register.0,
@@ -619,25 +628,22 @@ impl PreparedConflicts {
                 } else {
                     for candidate in &domain.candidates {
                         let bit = usize::from(candidate.0);
-                        if bit >= 128 || (valid_mask & (1u128 << bit)) == 0 {
+                        if !valid_mask.contains(bit) {
                             return Err(RegisterHomeError::UnknownOrIncompatibleView {
                                 function,
                                 register: domain.leader_member.virtual_register.0,
                                 view: candidate.0,
                             });
                         }
-                        used_views_mask |= 1u128 << bit;
+                        used_views_mask.set(bit);
                     }
                 }
             }
-            let mut counts = [0u16; 128];
+            let mut counts = [0u16; RegisterMask::CAPACITY];
             let mut max_any = 0usize;
             let mut first_used_count = None::<usize>;
             let mut uniform = true;
-            let mut rem = used_views_mask;
-            while rem != 0 {
-                let idx = rem.trailing_zeros() as usize;
-                rem &= rem - 1;
+            for idx in used_views_mask.iter_ones().map(usize::from) {
                 let c = (cached.any_conflict_mask[idx] & used_views_mask).count_ones() as u16;
                 counts[idx] = c;
                 let c_usize = c as usize;
@@ -659,9 +665,9 @@ impl PreparedConflicts {
             )
         } else {
             let mut used_views = vec![false; view_count];
-            let all_domains_under_128 =
-                view_count <= 128 || domains.iter().all(|d| d.candidates.is_empty());
-            let dense_view_ids = all_domains_under_128
+            let all_domains_inline = view_count <= RegisterMask::CAPACITY
+                || domains.iter().all(|domain| domain.candidates.is_empty());
+            let dense_view_ids = all_domains_inline
                 && model
                     .views
                     .iter()
@@ -671,20 +677,20 @@ impl PreparedConflicts {
                 let max_class = model
                     .views
                     .iter()
-                    .map(|v| usize::from(v.class.0))
+                    .map(|view| usize::from(view.class.0))
                     .max()
                     .unwrap_or(0);
-                let mut class_masks = vec![0u128; max_class + 1];
-                for (idx, view) in model.views.iter().enumerate().take(128) {
-                    class_masks[usize::from(view.class.0)] |= 1u128 << idx;
+                let mut class_masks = vec![RegisterMask::EMPTY; max_class + 1];
+                for (idx, view) in model.views.iter().enumerate().take(RegisterMask::CAPACITY) {
+                    class_masks[usize::from(view.class.0)].set(idx);
                 }
-                let mut used_views_mask = 0u128;
+                let mut used_views_mask = RegisterMask::EMPTY;
                 for domain in domains {
                     let class_idx = usize::from(domain.leader_member.class.0);
-                    let valid_mask = class_masks.get(class_idx).copied().unwrap_or(0);
+                    let valid_mask = class_masks.get(class_idx).copied().unwrap_or_default();
                     if domain.candidates.is_empty() {
                         let invalid = domain.candidates_mask & !valid_mask;
-                        if invalid != 0 {
+                        if invalid != RegisterMask::EMPTY {
                             return Err(RegisterHomeError::UnknownOrIncompatibleView {
                                 function,
                                 register: domain.leader_member.virtual_register.0,
@@ -695,27 +701,28 @@ impl PreparedConflicts {
                     } else {
                         for candidate in &domain.candidates {
                             let bit = usize::from(candidate.0);
-                            if bit >= 128 || (valid_mask & (1u128 << bit)) == 0 {
+                            if !valid_mask.contains(bit) {
                                 return Err(RegisterHomeError::UnknownOrIncompatibleView {
                                     function,
                                     register: domain.leader_member.virtual_register.0,
                                     view: candidate.0,
                                 });
                             }
-                            used_views_mask |= 1u128 << bit;
+                            used_views_mask.set(bit);
                         }
                     }
                 }
-                for (idx, slot) in used_views.iter_mut().enumerate().take(128) {
-                    *slot = (used_views_mask & (1u128 << idx)) != 0;
+                for (idx, slot) in used_views
+                    .iter_mut()
+                    .enumerate()
+                    .take(RegisterMask::CAPACITY)
+                {
+                    *slot = used_views_mask.contains(idx);
                 }
             } else {
                 for domain in domains {
                     if domain.candidates.is_empty() {
-                        let mut mask = domain.candidates_mask;
-                        while mask != 0 {
-                            let bit = mask.trailing_zeros() as u16;
-                            mask &= mask - 1;
+                        for bit in domain.candidates_mask.iter_ones() {
                             let view = model
                                 .views
                                 .get(usize::from(bit))
@@ -744,35 +751,36 @@ impl PreparedConflicts {
                 }
             }
             let mut physical_counts = vec![0u16; view_count];
-            let use_conflict_masks = all_domains_under_128
+            let use_conflict_masks = all_domains_inline
                 && used_views
                     .iter()
                     .enumerate()
-                    .all(|(idx, &used)| !used || idx < 128);
+                    .all(|(idx, &used)| !used || idx < RegisterMask::CAPACITY);
             let mut physical_matrix = if use_conflict_masks {
                 Vec::new()
             } else {
                 vec![0u8; view_count * view_count]
             };
             let mut conflict_masks = if use_conflict_masks {
-                vec![[0u128; 8]; view_count.min(128)]
+                vec![[RegisterMask::EMPTY; 8]; view_count.min(RegisterMask::CAPACITY)]
             } else {
                 Vec::new()
             };
-            let can_use_unit_masks = model.views.iter().all(|v| {
-                let idx = usize::from(v.id.0);
+            let can_use_unit_masks = model.views.iter().all(|view| {
+                let idx = usize::from(view.id.0);
                 !used_views.get(idx).copied().unwrap_or(false)
-                    || v.units
+                    || view
+                        .units
                         .iter()
-                        .chain(&v.write_units)
-                        .all(|u| usize::from(u.0) < 128)
+                        .chain(&view.write_units)
+                        .all(|unit| usize::from(unit.0) < RegisterMask::CAPACITY)
             });
             let mut record_pair = |left_idx: usize, right_idx: usize, mask: u8| -> bool {
                 if mask == 0 {
                     return false;
                 }
                 if use_conflict_masks {
-                    let bit = 1u128 << left_idx;
+                    let bit = RegisterMask::bit(left_idx);
                     let right_masks = &mut conflict_masks[right_idx];
                     for pm in 1..8u8 {
                         if (mask & pm) != 0 {
@@ -785,34 +793,41 @@ impl PreparedConflicts {
                 true
             };
             if can_use_unit_masks {
-                let mut view_masks = vec![(0u128, 0u128, 0u128); view_count];
+                let mut view_masks = vec![
+                    (
+                        RegisterMask::EMPTY,
+                        RegisterMask::EMPTY,
+                        RegisterMask::EMPTY
+                    );
+                    view_count
+                ];
                 let mut active_indices = Vec::with_capacity(view_count);
                 for view in &model.views {
                     let idx = usize::from(view.id.0);
                     if !used_views[idx] {
                         continue;
                     }
-                    let mut u_mask = 0u128;
-                    for &u in &view.units {
-                        u_mask |= 1u128 << u.0;
+                    let mut read_units = RegisterMask::EMPTY;
+                    for &unit in &view.units {
+                        read_units.set(usize::from(unit.0));
                     }
-                    let mut w_mask = 0u128;
-                    for &u in &view.write_units {
-                        w_mask |= 1u128 << u.0;
+                    let mut write_units = RegisterMask::EMPTY;
+                    for &unit in &view.write_units {
+                        write_units.set(usize::from(unit.0));
                     }
-                    view_masks[idx] = (u_mask, w_mask, u_mask | w_mask);
+                    view_masks[idx] = (read_units, write_units, read_units | write_units);
                     active_indices.push(idx);
                 }
                 if use_conflict_masks {
                     for &left_idx in &active_indices {
-                        let (left_u, left_w, left_all) = view_masks[left_idx];
-                        let left_bit = 1u128 << left_idx;
+                        let (left_reads, left_writes, left_all) = view_masks[left_idx];
+                        let left_bit = RegisterMask::bit(left_idx);
                         let mut count = 0u16;
                         for &right_idx in &active_indices {
-                            let (right_u, right_w, right_all) = view_masks[right_idx];
-                            let interferes = (left_all & right_all) != 0;
-                            let left_defines = (left_w & right_u) != 0;
-                            let right_defines = (right_w & left_u) != 0;
+                            let (right_reads, right_writes, right_all) = view_masks[right_idx];
+                            let interferes = left_all.intersects(right_all);
+                            let left_defines = left_writes.intersects(right_reads);
+                            let right_defines = right_writes.intersects(left_reads);
                             if interferes || left_defines || right_defines {
                                 let right_masks = &mut conflict_masks[right_idx];
                                 if interferes {
@@ -839,14 +854,14 @@ impl PreparedConflicts {
                     }
                 } else {
                     for &left_idx in &active_indices {
-                        let (left_u, left_w, left_all) = view_masks[left_idx];
+                        let (left_reads, left_writes, left_all) = view_masks[left_idx];
                         let mut count = 0u16;
                         for &right_idx in &active_indices {
-                            let (right_u, right_w, right_all) = view_masks[right_idx];
+                            let (right_reads, right_writes, right_all) = view_masks[right_idx];
                             let pair = DomainPair {
-                                interferes: (left_all & right_all) != 0,
-                                left_defines: (left_w & right_u) != 0,
-                                right_defines: (right_w & left_u) != 0,
+                                interferes: left_all.intersects(right_all),
+                                left_defines: left_writes.intersects(right_reads),
+                                right_defines: right_writes.intersects(left_reads),
                             };
                             if record_pair(left_idx, right_idx, pair.to_mask()) {
                                 count += 1;
@@ -1005,12 +1020,16 @@ impl PreparedConflicts {
     }
 
     #[inline]
-    pub(crate) fn conflict_mask(&self, pair: DomainPair, other_view: RegisterViewId) -> u128 {
+    pub(crate) fn conflict_mask(
+        &self,
+        pair: DomainPair,
+        other_view: RegisterViewId,
+    ) -> RegisterMask {
         self.conflict_masks.as_slice()[usize::from(other_view.0)][pair.to_mask() as usize]
     }
 
     #[inline]
-    pub(crate) fn conflict_masks_for_view(&self, other_view: RegisterViewId) -> &[u128; 8] {
+    pub(crate) fn conflict_masks_for_view(&self, other_view: RegisterViewId) -> &[RegisterMask; 8] {
         &self.conflict_masks.as_slice()[usize::from(other_view.0)]
     }
 
@@ -1089,6 +1108,43 @@ fn definition_overwrites_use(definition: &RegisterView, used: &RegisterView) -> 
 #[cfg(test)]
 mod tests {
     use super::{NeighborRelations, PreparedNeighbor};
+    use crate::register_mask::RegisterMask;
+
+    #[test]
+    fn x86_cached_masks_match_all_physical_aliases_and_directed_clobbers() {
+        let environment = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let physical = environment.physical();
+        let model = physical.model();
+        assert!(model.views.len() > 128 && model.units.len() > 128);
+        let cached = super::CachedPhysicalConflicts::for_model(physical).unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &cached,
+            &super::CachedPhysicalConflicts::for_model(physical).unwrap()
+        ));
+        for left in &model.views {
+            let index = usize::from(left.id.0);
+            assert!(cached.class_masks[usize::from(left.class.0)].contains(index));
+            for right in &model.views {
+                let conflicts = &cached.conflict_masks[usize::from(right.id.0)];
+                assert_eq!(conflicts[1].contains(index), left.footprints_overlap(right));
+                assert_eq!(
+                    conflicts[2].contains(index),
+                    super::definition_overwrites_use(left, right)
+                );
+                assert_eq!(
+                    conflicts[4].contains(index),
+                    super::definition_overwrites_use(right, left)
+                );
+                assert_eq!(
+                    conflicts[7].contains(index),
+                    cached.any_conflict_mask[index].contains(usize::from(right.id.0))
+                );
+            }
+        }
+    }
 
     #[test]
     fn large_rows_merge_relations_in_domain_order_and_clear_previous_rows() {
@@ -1153,21 +1209,21 @@ mod tests {
                 leader_member: &leg[0],
                 extra_members: vec![&leg[3]],
                 first_point: LiveRangePoint(0),
-                candidates_mask: 1u128 << view.id.0,
+                candidates_mask: RegisterMask::bit(usize::from(view.id.0)),
                 candidates: Vec::new(),
             },
             AllocationDomain {
                 leader_member: &leg[1],
                 extra_members: Vec::new(),
                 first_point: LiveRangePoint(0),
-                candidates_mask: 1u128 << view.id.0,
+                candidates_mask: RegisterMask::bit(usize::from(view.id.0)),
                 candidates: Vec::new(),
             },
             AllocationDomain {
                 leader_member: &leg[2],
                 extra_members: Vec::new(),
                 first_point: LiveRangePoint(0),
-                candidates_mask: 1u128 << view.id.0,
+                candidates_mask: RegisterMask::bit(usize::from(view.id.0)),
                 candidates: Vec::new(),
             },
         ];

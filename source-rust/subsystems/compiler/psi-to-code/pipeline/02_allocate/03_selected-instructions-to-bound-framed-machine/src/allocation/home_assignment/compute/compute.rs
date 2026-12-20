@@ -30,6 +30,7 @@ pub(crate) mod prepared_conflicts;
 pub(crate) mod preservation_preference;
 pub(crate) mod two_address;
 
+use crate::register_mask::RegisterMask;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
     TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
@@ -307,7 +308,7 @@ impl FunctionHomeReuse {
             ranges,
             selected,
             physical,
-            0,
+            RegisterMask::EMPTY,
             &[],
         )
     }
@@ -321,7 +322,7 @@ impl FunctionHomeReuse {
         ranges: &Arc<FunctionLiveRanges>,
         selected: Option<&SelectedFunction>,
         physical: &ValidatedPhysicalRegisterModel,
-        avoid_mask: u128,
+        avoid_mask: RegisterMask,
         avoid_views: &[bool],
     ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
         if self.register_environment != Some(register_environment) {
@@ -441,7 +442,7 @@ impl FunctionHomeReuse {
                 ranges,
                 selected,
                 physical,
-                0,
+                RegisterMask::EMPTY,
                 &[],
             )?;
         }
@@ -509,7 +510,7 @@ pub(crate) fn compute_terminal_register_homes(
             let (avoid_mask, avoid_views) = if entry.preserve_arg_regs {
                 ctx.argument_views(selected_plan, legality.plan().functions[index].machine)
             } else {
-                (0, &[][..])
+                (RegisterMask::EMPTY, &[][..])
             };
             let fn_legality = &legality.plan().functions[index];
             let fn_ranges = &ranges.plan().functions[index];
@@ -610,7 +611,7 @@ pub(crate) fn compute_terminal_register_homes(
                     fn_ranges,
                     selected,
                     environment.physical(),
-                    0,
+                    RegisterMask::EMPTY,
                     &[],
                 )?,
                 None => compute_function_with_avoided_views_and_scratch(
@@ -620,7 +621,7 @@ pub(crate) fn compute_terminal_register_homes(
                         ranges: fn_ranges,
                         selected,
                         physical: environment.physical(),
-                        avoid_mask: 0,
+                        avoid_mask: RegisterMask::EMPTY,
                         avoid_views: &[],
                     },
                     None,
@@ -643,6 +644,7 @@ pub(crate) fn compute_terminal_register_homes(
 mod tests {
     use super::FunctionHomeReuse;
     use crate::allocation::RegisterHomeError;
+    use crate::register_mask::RegisterMask;
     use register_environment::baseline_target_register_environment;
     use register_homes::{
         FunctionAllocationLegality, FunctionRegisterHomes, VirtualLegalitySpan,
@@ -868,7 +870,7 @@ mod tests {
                     &ranges,
                     None,
                     env.physical(),
-                    0,
+                    RegisterMask::EMPTY,
                     &[],
                 )
                 .is_err()
@@ -893,7 +895,7 @@ mod tests {
                 &ranges,
                 None,
                 env.physical(),
-                0,
+                RegisterMask::EMPTY,
                 &[],
             )
             .expect("permissive refined legality must bypass stale unrefined failure");
@@ -928,7 +930,7 @@ mod tests {
                 &ranges,
                 None,
                 env.physical(),
-                0,
+                RegisterMask::EMPTY,
                 &[],
             )
             .expect("re-allocation under stricter refined legality must succeed with valid views");
@@ -948,13 +950,13 @@ mod tests {
                 let scope = worker_budget::begin_experiment(capture.clone()).unwrap();
                 let mut original = Vec::new();
                 let outcome = super::placement::compute_function_with_avoided_views(
-                    PlacementInputs {
+                    super::PlacementInputs {
                         function: 1,
                         legality,
                         ranges,
                         selected: None,
                         physical,
-                        avoid_mask: 0,
+                        avoid_mask: RegisterMask::EMPTY,
                         avoid_views: &[],
                     },
                     Some(&mut original),
@@ -971,7 +973,7 @@ mod tests {
                     ranges,
                     None,
                     physical,
-                    0,
+                    RegisterMask::EMPTY,
                     &[],
                     Some(&mut report),
                     |_| panic!("unchanged pressure should reuse the complete failure"),
@@ -982,10 +984,10 @@ mod tests {
                 let mut changed = ranges.clone();
                 changed.interference = Vec::<VirtualInterference>::new().into();
                 for (input, mask, pressure) in [
-                    (&changed, 0, Some(&mut Vec::new())),
-                    (ranges, 1, Some(&mut Vec::new())),
-                    (ranges, 0, None),
-                    (ranges, 0, Some(&mut report)),
+                    (&changed, RegisterMask::EMPTY, Some(&mut Vec::new())),
+                    (ranges, RegisterMask::from_low(1), Some(&mut Vec::new())),
+                    (ranges, RegisterMask::EMPTY, None),
+                    (ranges, RegisterMask::EMPTY, Some(&mut report)),
                 ] {
                     assert_eq!(
                         crate::home_probe::place(

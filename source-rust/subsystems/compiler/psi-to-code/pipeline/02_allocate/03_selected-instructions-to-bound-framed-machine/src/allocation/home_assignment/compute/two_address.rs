@@ -2,6 +2,7 @@
 // avoidance hints for x86-64 two-address ops and AArch64 NEON destructive
 // accumulator instructions.
 
+use crate::register_mask::RegisterMask;
 use register_model::RegisterViewId;
 use selected_instructions::{SelectedFunction, SelectedInstructionKind, VirtualRegisterId};
 
@@ -376,26 +377,26 @@ impl PreparedTwoAddressPreferences {
     fn partner_target_mask(
         partner: VirtualRegisterId,
         partner_domain: u32,
-        viable_masks: &[u128],
+        viable_masks: &[RegisterMask],
         active: &[bool],
         homes: &[Option<RegisterViewId>],
-        assigned_partner_mask: &[u128],
-    ) -> u128 {
+        assigned_partner_mask: &[RegisterMask],
+    ) -> RegisterMask {
         if let Some(partner_view) = homes.get(partner.0 as usize).copied().flatten() {
-            return if usize::from(partner_view.0) < 128 {
-                1u128 << partner_view.0
+            return if usize::from(partner_view.0) < RegisterMask::CAPACITY {
+                RegisterMask::bit(usize::from(partner_view.0))
             } else {
-                0
+                RegisterMask::EMPTY
             };
         }
         if partner_domain == NO_DOMAIN {
-            return 0;
+            return RegisterMask::EMPTY;
         }
         let pd = partner_domain as usize;
         if active[pd] && !assigned_partner_mask.is_empty() {
             assigned_partner_mask[pd] & viable_masks[pd]
         } else {
-            0
+            RegisterMask::EMPTY
         }
     }
 
@@ -425,12 +426,12 @@ impl PreparedTwoAddressPreferences {
     fn domain_avoid_mask(
         &self,
         domain: usize,
-        viable_masks: &[u128],
+        viable_masks: &[RegisterMask],
         active: &[bool],
         homes: &[Option<RegisterViewId>],
-        assigned_partner_mask: &[u128],
-    ) -> u128 {
-        let mut avoided = 0u128;
+        assigned_partner_mask: &[RegisterMask],
+    ) -> RegisterMask {
+        let mut avoided = RegisterMask::EMPTY;
         for hint in self.hints(domain) {
             if hint.weight < 0 {
                 avoided |= Self::partner_target_mask(
@@ -502,12 +503,12 @@ impl PreparedTwoAddressPreferences {
     pub(crate) fn narrow_mask(
         &self,
         domain_index: usize,
-        search_mask: u128,
-        viable_masks: &[u128],
+        search_mask: RegisterMask,
+        viable_masks: &[RegisterMask],
         active: &[bool],
         homes: &[Option<RegisterViewId>],
-        assigned_partner_mask: &[u128],
-    ) -> u128 {
+        assigned_partner_mask: &[RegisterMask],
+    ) -> RegisterMask {
         if search_mask.is_power_of_two() {
             return search_mask;
         }
@@ -518,10 +519,10 @@ impl PreparedTwoAddressPreferences {
         // Precompute `(target_mask, compat_mask, weight)` once per hint instead
         // of recomputing `domain_avoid_mask` for every candidate view bit.
         const INLINE_HINTS: usize = 16;
-        let mut inline_buf = [(0u128, 0u128, 0i16); INLINE_HINTS];
+        let mut inline_buf = [(RegisterMask::EMPTY, RegisterMask::EMPTY, 0i16); INLINE_HINTS];
         let mut inline_len = 0usize;
-        let mut overflow_buf: Vec<(u128, u128, i16)> = Vec::new();
-        let mut affected = 0u128;
+        let mut overflow_buf: Vec<(RegisterMask, RegisterMask, i16)> = Vec::new();
+        let mut affected = RegisterMask::EMPTY;
 
         for hint in hints {
             let target_mask = Self::partner_target_mask(
@@ -543,7 +544,7 @@ impl PreparedTwoAddressPreferences {
             {
                 let partner_domain = hint.partner_domain as usize;
                 let candidate = viable_masks[partner_domain] & search_mask & !target_mask;
-                if candidate != 0 {
+                if candidate != RegisterMask::EMPTY {
                     candidate
                         & !self.domain_avoid_mask(
                             partner_domain,
@@ -553,12 +554,12 @@ impl PreparedTwoAddressPreferences {
                             assigned_partner_mask,
                         )
                 } else {
-                    0
+                    RegisterMask::EMPTY
                 }
             } else {
-                0
+                RegisterMask::EMPTY
             };
-            if target_mask != 0 || compat_mask != 0 {
+            if target_mask != RegisterMask::EMPTY || compat_mask != RegisterMask::EMPTY {
                 affected |= target_mask | compat_mask;
                 let entry = (target_mask, compat_mask, hint.weight);
                 if overflow_buf.is_empty() && inline_len < INLINE_HINTS {
@@ -574,10 +575,10 @@ impl PreparedTwoAddressPreferences {
             }
         }
 
-        if affected == 0 {
+        if affected == RegisterMask::EMPTY {
             return search_mask;
         }
-        let prepared: &[(u128, u128, i16)] = if overflow_buf.is_empty() {
+        let prepared: &[(RegisterMask, RegisterMask, i16)] = if overflow_buf.is_empty() {
             &inline_buf[..inline_len]
         } else {
             &overflow_buf
@@ -586,14 +587,14 @@ impl PreparedTwoAddressPreferences {
         if prepared.len() == 1 {
             let (target_mask, compat_mask, weight) = prepared[0];
             if weight > 0 {
-                return if target_mask != 0 {
+                return if target_mask != RegisterMask::EMPTY {
                     target_mask
                 } else {
                     compat_mask
                 };
             }
             if weight < 0 {
-                return if unaffected != 0 {
+                return if unaffected != RegisterMask::EMPTY {
                     unaffected
                 } else {
                     target_mask
@@ -601,22 +602,19 @@ impl PreparedTwoAddressPreferences {
             }
             return search_mask;
         }
-        let (mut best_score, mut best_mask) = if unaffected != 0 {
+        let (mut best_score, mut best_mask) = if unaffected != RegisterMask::EMPTY {
             ((0i32, 0u32), unaffected)
         } else {
-            ((i32::MIN, 0u32), 0u128)
+            ((i32::MIN, 0u32), RegisterMask::EMPTY)
         };
-        let mut sm = affected;
-        while sm != 0 {
-            let bit_idx = sm.trailing_zeros() as u16;
-            let bit = 1u128 << bit_idx;
-            sm &= sm - 1;
+        for index in affected.iter_ones() {
+            let bit = RegisterMask::bit(usize::from(index));
             let mut direct_score = 0i32;
             let mut active_compat = 0u32;
             for &(target_mask, compat_mask, weight) in prepared {
-                if (target_mask & bit) != 0 {
+                if target_mask.intersects(bit) {
                     direct_score += i32::from(weight);
-                } else if (compat_mask & bit) != 0 {
+                } else if compat_mask.intersects(bit) {
                     active_compat += 1;
                 }
             }
@@ -628,7 +626,7 @@ impl PreparedTwoAddressPreferences {
                 best_mask |= bit;
             }
         }
-        if best_mask == 0 {
+        if best_mask == RegisterMask::EMPTY {
             search_mask
         } else {
             best_mask
@@ -639,6 +637,7 @@ impl PreparedTwoAddressPreferences {
 #[cfg(test)]
 mod narrow_mask_tests {
     use super::{NO_DOMAIN, PreparedTwoAddressPreferences, TwoAddressHint};
+    use crate::register_mask::RegisterMask;
     use register_model::RegisterViewId;
     use selected_instructions::VirtualRegisterId;
 
@@ -670,7 +669,10 @@ mod narrow_mask_tests {
             ],
             raw_edges: Vec::new(),
         };
-        let viable_masks = [0b1111u128, 0b0111u128];
+        let viable_masks = [
+            RegisterMask::from_low(0b1111),
+            RegisterMask::from_low(0b0111),
+        ];
         let active = [true, true];
         let homes = [None, None, Some(RegisterViewId(0)), Some(RegisterViewId(1))];
         // Views 0..=3:
@@ -678,13 +680,26 @@ mod narrow_mask_tests {
         // - view 1: direct 0, compat 0 (domain 1 avoids view 1) => (0, 0)
         // - view 2: direct 0, compat +1 (domain 1 accepts view 2) => (0, 1)  <-- WINNER
         // - view 3: unaffected => (0, 0)
-        let chosen = prefs.narrow_mask(0, 0b1111, &viable_masks, &active, &homes, &[]);
-        assert_eq!(chosen, 1u128 << 2);
+        let chosen = prefs.narrow_mask(
+            0,
+            RegisterMask::from_low(0b1111),
+            &viable_masks,
+            &active,
+            &homes,
+            &[],
+        );
+        assert_eq!(chosen, RegisterMask::bit(2));
 
         // When domain 1 is inactive, view 0 is penalized (-2) while views 1,2,3 tie at (0,0).
-        let chosen_inactive =
-            prefs.narrow_mask(0, 0b1111, &viable_masks, &[true, false], &homes, &[]);
-        assert_eq!(chosen_inactive, 0b1110);
+        let chosen_inactive = prefs.narrow_mask(
+            0,
+            RegisterMask::from_low(0b1111),
+            &viable_masks,
+            &[true, false],
+            &homes,
+            &[],
+        );
+        assert_eq!(chosen_inactive, RegisterMask::from_low(0b1110));
     }
 
     #[test]
@@ -701,8 +716,15 @@ mod narrow_mask_tests {
         };
         let homes = [None, Some(RegisterViewId(1))];
         assert_eq!(
-            pos_target.narrow_mask(0, 0b1111, &[0b1111], &[true], &homes, &[]),
-            1u128 << 1
+            pos_target.narrow_mask(
+                0,
+                RegisterMask::from_low(0b1111),
+                &[RegisterMask::from_low(0b1111)],
+                &[true],
+                &homes,
+                &[]
+            ),
+            RegisterMask::bit(1)
         );
 
         // Positive hint to unassigned active domain 1 with viable views {1, 2} -> picks {1, 2}.
@@ -718,13 +740,16 @@ mod narrow_mask_tests {
         assert_eq!(
             pos_compat.narrow_mask(
                 0,
-                0b1111,
-                &[0b1111, 0b0110],
+                RegisterMask::from_low(0b1111),
+                &[
+                    RegisterMask::from_low(0b1111),
+                    RegisterMask::from_low(0b0110)
+                ],
                 &[true, true],
                 &[None, None],
                 &[]
             ),
-            0b0110
+            RegisterMask::from_low(0b0110)
         );
 
         // Negative hint where all candidate views are affected (no unaffected views) -> keeps target_mask.
@@ -740,13 +765,16 @@ mod narrow_mask_tests {
         assert_eq!(
             neg_all_affected.narrow_mask(
                 0,
-                0b0011,
-                &[0b0011, 0b0011],
+                RegisterMask::from_low(0b0011),
+                &[
+                    RegisterMask::from_low(0b0011),
+                    RegisterMask::from_low(0b0011)
+                ],
                 &[true, true],
                 &[None, None],
-                &[0, 0b0011]
+                &[RegisterMask::EMPTY, RegisterMask::from_low(0b0011)]
             ),
-            0b0011
+            RegisterMask::from_low(0b0011)
         );
     }
 }

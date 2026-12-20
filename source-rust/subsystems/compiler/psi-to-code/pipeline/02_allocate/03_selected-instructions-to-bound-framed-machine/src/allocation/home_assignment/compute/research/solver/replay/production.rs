@@ -7,6 +7,7 @@ use super::super::super::super::{
     prepared_conflicts::PreparedConflicts, preservation_preference::PreservationPreference,
 };
 use super::super::Problem;
+use crate::register_mask::RegisterMask;
 use register_environment::baseline_target_register_environment;
 use register_homes::VirtualRegisterAllocationLegality;
 use register_model::RegisterViewId;
@@ -53,12 +54,14 @@ fn run(
             first_point: LiveRangePoint(0),
             candidates_mask: choices
                 .iter()
-                .filter(|&&choice| choice < 128)
-                .fold(0u128, |mask, &choice| mask | (1u128 << choice)),
+                .filter(|&&choice| choice < RegisterMask::CAPACITY)
+                .fold(RegisterMask::EMPTY, |mask, &choice| {
+                    mask | RegisterMask::bit(choice)
+                }),
             candidates: choices
                 .iter()
                 .copied()
-                .filter(|&choice| choice >= 128)
+                .filter(|&choice| choice >= RegisterMask::CAPACITY)
                 .map(view)
                 .collect(),
         })
@@ -117,7 +120,7 @@ fn run(
         PreparedAffinities::new_weighted(domains.len(), &identity, &ranges.copy_affinities, depths);
     let conflicts =
         PreparedConflicts::new(0, &domains, &identity, &ranges, physical, &copies).unwrap();
-    let preference = PreservationPreference::with_avoided_views(physical, 0, &[]);
+    let preference = PreservationPreference::with_avoided_views(physical, RegisterMask::EMPTY, &[]);
     if let Some(budget) = group_budget {
         let mut colors = incumbent.iter().copied().map(view).collect::<Vec<_>>();
         placement::refine(

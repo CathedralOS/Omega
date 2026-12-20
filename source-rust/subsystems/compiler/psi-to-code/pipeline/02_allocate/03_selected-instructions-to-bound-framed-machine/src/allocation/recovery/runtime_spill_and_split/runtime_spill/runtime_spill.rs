@@ -28,6 +28,7 @@ pub(crate) mod slot;
 pub(crate) mod snapshot_copy;
 pub(crate) mod unit_effects;
 
+use crate::register_mask::RegisterMask;
 use std::sync::Arc;
 
 use optimization_core::OptimizationUnitIdentity;
@@ -296,43 +297,43 @@ pub(crate) fn surviving_home_exists(
     let Some(row) = physical.class(class) else {
         return false;
     };
-    let mut all_fit_u128 = true;
-    let mut reserved_mask = 0u128;
+    let mut all_fit_inline = true;
+    let mut reserved_mask = RegisterMask::EMPTY;
     for &unit in reserved {
-        if unit.0 < 128 {
-            reserved_mask |= 1u128 << unit.0;
+        if usize::from(unit.0) < RegisterMask::CAPACITY {
+            reserved_mask.set(usize::from(unit.0));
         } else {
-            all_fit_u128 = false;
+            all_fit_inline = false;
             break;
         }
     }
     let mut blocked_units_mask = reserved_mask;
-    if all_fit_u128 {
+    if all_fit_inline {
         for &unit in implicit_use_units
             .iter()
             .chain(pinned_units)
             .chain(written_units)
         {
-            if unit.0 < 128 {
-                blocked_units_mask |= 1u128 << unit.0;
+            if usize::from(unit.0) < RegisterMask::CAPACITY {
+                blocked_units_mask.set(usize::from(unit.0));
             } else {
-                all_fit_u128 = false;
+                all_fit_inline = false;
                 break;
             }
         }
     }
-    if all_fit_u128 {
+    if all_fit_inline {
         return row.views.iter().any(|&view_id| {
             physical.view(view_id).is_some_and(|view| {
                 view.allocatable
-                    && view
-                        .units
-                        .iter()
-                        .all(|&u| u.0 >= 128 || (blocked_units_mask & (1u128 << u.0)) == 0)
-                    && view
-                        .write_units
-                        .iter()
-                        .all(|&u| u.0 >= 128 || (reserved_mask & (1u128 << u.0)) == 0)
+                    && view.units.iter().all(|&unit| {
+                        usize::from(unit.0) >= RegisterMask::CAPACITY
+                            || !blocked_units_mask.contains(usize::from(unit.0))
+                    })
+                    && view.write_units.iter().all(|&unit| {
+                        usize::from(unit.0) >= RegisterMask::CAPACITY
+                            || !reserved_mask.contains(usize::from(unit.0))
+                    })
             })
         });
     }
