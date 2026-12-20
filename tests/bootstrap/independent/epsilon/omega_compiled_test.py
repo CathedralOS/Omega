@@ -65,13 +65,20 @@ def installed_controls(closure, evaluator):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((ROOT / "source/library" / name).read_bytes())
         (library / "packages.tsv").write_bytes(b"system\tsystem\n")
+        provider = library / "system/clock.omg"
+        provider.write_bytes(
+            b'public boundary trait Clock{machine now()->u8 reaches none;machine reset() reaches none;}'
+            b'public First satisfies Clock{machine reset() reaches none{}machine now()->u8 reaches none{43}}'
+            b'public machine read()->u8 reaches none{Clock::now()}')
         supplier = library / "system/build.omg"
         supplier.write_bytes(
+            b'use clock.omg;'
             b'use {omega}/language/core/process/process_exit.omg as slot;'
             b'use process_exit/process_exit.omg as native;'
             b'use {omega}/language/core/types/never.omg;'
             b'use {omega}/language/core/process/process_exit_native.omg as primitive;'
             b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"system"};'
+            b'Build::select_provider::<|clock|::Clock,|clock|::First>(builder,alpha_bootstrap);'
             b'Build::select_provider::<|slot|::ProcessExit,|native|::NativeProcessExit>(builder,alpha_bootstrap);}')
         driver, image = deploy(entry, root)
         packages = [("app", "app", 0), ("system", "source/library/system", 2), ("core", "source/library/core", 1)]
@@ -95,10 +102,17 @@ def installed_controls(closure, evaluator):
                   b'public machine entry_start() reaches |slot|::ProcessExit {'
                   b'|slot|::ProcessExit::exit_process(-257i32);}')
         yield "installed-selection", capture(pure), 42
+        caller = b'use {system}/clock.omg;public machine entry_start()->u8 reaches none{|clock|::read()}'
+        yield "installed-provider-call", capture(caller), 43
         yield "installed-selection-without-domain", capture(effect), None
         # Recapture a valid subject while leaving the embedding unchanged.
         supplier.write_bytes(supplier.read_bytes() + b" ")
         yield "unrecognized-system-row", capture(pure), None
+
+        # Even a catalog match obligates the uncalled members.
+        provider.write_bytes(provider.read_bytes().replace(b"none{}", b"none{unknown()}"))
+        driver, image = deploy(entry, root)
+        yield "installed-provider-invalid-member", capture(pure), None
 
 
 def run(work, vm, producer, realize, seconds):
