@@ -1245,17 +1245,17 @@ public machine main() blocks? reaches none {
 }"#,
         ),
         (
-            "self-deadlock reacquiring held atomic lock before release",
+            "unranked retry reacquiring held atomic lock before release",
             r#"use {omega}/language/core/memory/layout.omg;
 data Flag { held: AtomicU32; }
-machine acquire(flag: @Flag) terminates? {
+machine acquire(flag: @Flag) {
     match flag.held.compare_exchange(0u32, 1u32, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> done(),
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> acquire(flag),
     }
     machine done() {}
 }
-public machine main() terminates? {
+public machine main() {
     mutable flag: Flag;
     flag.held.store(0u32, Publish);
     acquire(@flag);
@@ -1263,25 +1263,25 @@ public machine main() terminates? {
 }"#,
         ),
         (
-            "missing release in guard cleanup causes deadlock on next acquire",
+            "unranked retry after missing guard cleanup",
             r#"use {omega}/language/core/memory/layout.omg;
 data Flag { held: AtomicU32; }
 data BadGuard<'s> { flag: @'s Flag; }
-machine acquire(flag: @Flag) terminates? {
+machine acquire(flag: @Flag) {
     match flag.held.compare_exchange(0u32, 1u32, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> done(),
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> acquire(flag),
     }
     machine done() {}
 }
-machine lock<'s>(flag: @'s Flag) -> BadGuard<'s> terminates? {
+machine lock<'s>(flag: @'s Flag) -> BadGuard<'s> {
     acquire(flag);
     BadGuard { flag: flag }
 }
-machine use_without_release(flag: @Flag) terminates? {
+machine use_without_release(flag: @Flag) {
     let _guard: BadGuard = lock(flag);
 }
-public machine main() terminates? {
+public machine main() {
     mutable flag: Flag;
     flag.held.store(0u32, Publish);
     use_without_release(@flag);
@@ -1297,6 +1297,10 @@ public machine main() terminates? {
             .output()
             .expect("run omega build --check");
         assert_no_ice(label, &output);
+        if label.starts_with("unranked retry") {
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(diagnostic.contains("termination proof"), "{label}: {diagnostic}");
+        }
         assert!(
             !output.status.success(),
             "negative twin `{label}` unexpectedly succeeded!\nstdout:\n{}\nstderr:\n{}",

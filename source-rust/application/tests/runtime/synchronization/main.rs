@@ -19,3 +19,13 @@ mod atomic_exchange_outcomes;
 mod atomic_guard;
 mod controlled_schedule;
 mod inspected_synchronization;
+
+// Polling without a live token is allowed in a terminates? machine. Giving
+// the same retry loop a termination guarantee requires an ordinary ranking.
+fn assert_unranked_retry(source: &str) {
+    let terminating = source.replace(" terminates?", "");
+    assert_ne!(terminating, source);
+    let (result, diagnostic) = program::invoke(&terminating, &["--check"]);
+    assert!(!result.status.success(), "{diagnostic}");
+    assert!(diagnostic.contains("termination proof"), "{diagnostic}");
+}

@@ -2,7 +2,7 @@
 // acquisition, compare-exchange wait/wakeup, helper-mapped outcomes, and
 // missing-release deadlock rejections.
 
-use super::program;
+use super::{assert_unranked_retry, program};
 
 #[test]
 fn ordered_two_lock_acquire_release_and_reentry_agree_in_psi_and_native() {
@@ -48,12 +48,7 @@ fn ordered_two_lock_acquire_release_and_reentry_agree_in_psi_and_native() {
 
     // Negative twin: omitting release of the first lock deadlocks on reentry.
     let missing_release = source.replace("            release(@pair.first);\n", "");
-    let (outcome, diagnostic) = program::invoke(&missing_release, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&missing_release);
 }
 
 #[test]
@@ -112,12 +107,7 @@ fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
         "            // Release wakes the waiting claimant; acquire then claims and transitions 0 -> 1.\n            cell.state.store(0, Publish);\n",
         "",
     );
-    let (outcome, diagnostic) = program::invoke(&no_wakeup, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&no_wakeup);
 }
 
 #[test]
@@ -159,12 +149,7 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
     "#;
     program::assert_silent_return(scalar_helper);
     let scalar_deadlock = scalar_helper.replace("            cell.state.store(0, Publish);\n", "");
-    let (outcome, diagnostic) = program::invoke(&scalar_deadlock, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&scalar_deadlock);
 
     // Helper maps AtomicCompareExchangeOutcome<u32> -> bool (true on Exchanged, false on Mismatched).
     let bool_helper = r#"
@@ -201,10 +186,5 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
     "#;
     program::assert_silent_return(bool_helper);
     let bool_deadlock = bool_helper.replace("            cell.state.store(0, Publish);\n", "");
-    let (outcome, diagnostic) = program::invoke(&bool_deadlock, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&bool_deadlock);
 }

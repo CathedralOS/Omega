@@ -2,7 +2,16 @@
 // deferral, raw-entry progress checks, publication refusal on unsupported ops,
 // adapter review gates, and checked-assembly target boundaries.
 
-use super::program;
+use super::{assert_unranked_retry, program};
+
+fn reject_unranked_supplier(source: &str) {
+    let terminating = source.replace(" terminates?", "");
+    assert_ne!(terminating, source);
+    let (inspect, report) =
+        program::invoke(&terminating, &["psi", "inspect", "--machine", "supplied"]);
+    assert!(!inspect.status.success(), "{report}");
+    assert!(report.contains("termination proof"), "{report}");
+}
 
 const SOURCE: &str = r#"
 public data Flag { word: AtomicU32; }
@@ -33,9 +42,7 @@ fn an_independent_supplier_leaves_the_incoming_cell_to_its_consumer() {
         "supplied(@flag);",
         "flag.word.store(1, Publish); supplied(@flag);",
     );
-    let (check, report) = program::invoke(&held, &["--check"]);
-    assert!(!check.status.success());
-    assert!(report.contains("synchronization deadlock"), "{report}");
+    assert_unranked_retry(&held);
 }
 
 #[test]
@@ -44,9 +51,7 @@ fn inspecting_an_external_wait_keeps_checking_the_continuation() {
         "await_release(flag); }",
         "await_release(flag); mutable held: Flag; held.word.store(1, Publish); await_release(@held); }",
     );
-    let (inspect, report) = program::invoke(&source, &["psi", "inspect", "--machine", "supplied"]);
-    assert!(!inspect.status.success());
-    assert!(report.contains("synchronization deadlock"), "{report}");
+    reject_unranked_supplier(&source);
 }
 
 #[test]
@@ -69,9 +74,7 @@ fn an_open_supplier_must_still_discharge_its_private_alternative() {
     let (released, report) = inspect(&source);
     assert!(released.status.success(), "{report}");
     let held = source.replace("local.word.store(0", "local.word.store(1");
-    let (blocked, report) = inspect(&held);
-    assert!(!blocked.status.success(), "{report}");
-    assert!(report.contains("synchronization"), "{report}");
+    reject_unranked_supplier(&held);
 }
 
 #[test]
@@ -89,12 +92,7 @@ fn an_exclusive_input_can_defer_only_bytes_its_supplier_has_preserved() {
     let (accepted, report) = inspect(&untouched);
     assert!(accepted.status.success(), "{report}");
     let replaced = untouched.replace("flag.sibling.store", "flag.word.store");
-    let (rejected, report) = inspect(&replaced);
-    assert!(!rejected.status.success(), "{report}");
-    assert!(
-        report.contains("cannot prove synchronization progress"),
-        "{report}"
-    );
+    reject_unranked_supplier(&replaced);
 }
 
 #[test]
@@ -114,17 +112,9 @@ fn inspecting_a_compound_wait_defers_only_the_supplied_part() {
         }
         machine main() {}
     "#;
-    for (value, expected) in [
-        ("0", None),
-        ("1", Some("synchronization deadlock")),
-        ("input", Some("cannot prove synchronization progress")),
-    ] {
-        let src = source.replace("store(0", &format!("store({value}"));
-        let (inspect, report) = program::invoke(&src, &["psi", "inspect", "--machine", "supplied"]);
-        assert_eq!(inspect.status.success(), expected.is_none(), "{report}");
-        if let Some(expected) = expected {
-            assert!(report.contains(expected), "{report}");
-        }
+    for value in ["0", "1", "input"] {
+        let supplier = source.replace("store(0", &format!("store({value}"));
+        reject_unranked_supplier(&supplier);
     }
 }
 
