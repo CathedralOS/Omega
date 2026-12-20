@@ -98,7 +98,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         domain_def: &'ctx syntax_trees::item::DomainDefinition,
     ) -> Checked<Option<Expression>> {
         if let Some(ValueType::Record(record_id, _, _)) = subject.result {
-            let mut carrier_record = match self.context.records.get(record_id).map(|row| &row.shape) {
+            let mut carrier_record = match self.context.records.get(record_id).map(|row| &row.shape)
+            {
                 Some(StorageShape::Reference { referent, .. }) => *referent,
                 _ => record_id,
             };
@@ -160,8 +161,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         domain_sym,
                         arena::HandleSpan::empty(),
                         self.spec_type_args,
-                    )?
-                {
+                    )? {
                     Some(qualification.domains.contains(nominal_domain))
                 } else {
                     None
@@ -1754,7 +1754,9 @@ fn eval_pure_constant_boolean(expr: &Expression) -> Option<bool> {
             right,
             ..
         } => {
-            if let (Some(l), Some(r)) = (eval_pure_constant_int(left), eval_pure_constant_int(right)) {
+            if let (Some(l), Some(r)) =
+                (eval_pure_constant_int(left), eval_pure_constant_int(right))
+            {
                 return match operation {
                     Strict::Equal => Some(l == r),
                     Strict::NotEqual => Some(l != r),

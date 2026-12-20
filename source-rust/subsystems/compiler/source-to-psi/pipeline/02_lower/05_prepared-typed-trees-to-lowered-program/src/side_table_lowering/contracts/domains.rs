@@ -1069,7 +1069,9 @@ pub(super) fn lower_membership_fact_into(
             {
                 return Err(crate::reject(
                     scope.machine_id,
-                    crate::SourceOrigin::of(context.syntax.expressions.source_span(membership.value)),
+                    crate::SourceOrigin::of(
+                        context.syntax.expressions.source_span(membership.value),
+                    ),
                     "domain declared on another carrier",
                 ));
             }

@@ -1170,9 +1170,7 @@ pub(super) fn try_inline_proposition_call(
         check_inlined_machine_argument_domains(context, scope, machine, args)?;
         return lower_inlined_machine_proposition(context, scope, machine, args, call);
     }
-    if !call.receiver.is_valid()
-        && call.target.as_str(context.syntax) == "no_wrap"
-    {
+    if !call.receiver.is_valid() && call.target.as_str(context.syntax) == "no_wrap" {
         let args = context
             .syntax
             .expressions
