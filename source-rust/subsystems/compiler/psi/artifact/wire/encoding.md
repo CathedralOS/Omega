@@ -79,7 +79,12 @@ Marker 324 retires external provider binding tags 4, 5, and 6 (legacy indirect
 table bindings). Only binding tags 2 (syscall) and 3 (compiler intrinsic) remain
 valid; retired tags fail closed with `InvalidTag`.
 
-Marker 323 adds CpuSupports operation 159 and proposition 30. Both encode the same architecture and feature tags.
+Marker 323 adds CpuSupports operation 159 and proposition 30. Both encode the
+same two-byte field. The first byte selects x86-64 (0) or AArch64 (1). The
+second is the selected ISA's [feature tag](../../../foundation/language-core/src/catalogs/cpu_features/cpu_features.rs),
+independent of source case order. For example, x86-64 Bmi2 is `00 14` and
+Bmi1 is `00 15` in hexadecimal. Unknown architectures, zero tags and tags
+absent from the selected catalog are invalid.
 
 Marker 322 adds operation tag 158 for a bounded native slice borrow. The
 ordinary reference form keeps tag 145 and its single address operand.

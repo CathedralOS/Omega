@@ -1,7 +1,7 @@
-// Canonical entrypoint facade for `psi_declaration_encoding`, wiring both
-// child subpackages (`terms/order_and_domains`, `terms/term_tables_and_access`)
-// and all 16 direct codec modules (`error`, `tags`, `wire`, `declarations/*`,
-// and `terms/*`).
+// Entry points for declaration records, access paths and term tables.
+// Shared fields are read directly by their consumers. In particular,
+// cpu_feature.omg validates the two bytes used by CpuSupports operations
+// and propositions before either reader advances to the next field.
 
 use {psi_declaration_encoding_order_and_domains}/domain_and_quotient_wire.omg as dom_wire;
 use {psi_declaration_encoding_term_tables_and_access}/access_views_and_structural_paths.omg as acc_wire;

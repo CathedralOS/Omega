@@ -21,7 +21,7 @@ use crate::terms::table::{
 };
 use crate::wire::{Reader, Writer, bounded_count};
 
-use crate::fields::{Field, List, u32_newtypes, wire_enum, wire_record};
+use crate::fields::{CpuFeatureField, Field, List, u32_newtypes, wire_enum, wire_record};
 use crate::terms::float_meaning as float_meaning_wire;
 use semantic_vocabulary::{
     FloatIntegerConversion, FloatMeaningClauseOperand, FloatMeaningClauseValue, FloatMeaningSlot,
@@ -353,9 +353,7 @@ fn write_proposition_row(writer: &mut Writer, proposition: &Proposition) -> Resu
         Proposition::Falsehood => writer.u8(2),
         Proposition::CpuSupports(feature) => {
             writer.u8(30);
-            let (architecture, tag) = feature.tags();
-            writer.u8(architecture);
-            writer.u8(tag);
+            CpuFeatureField::write(writer, feature)?;
         }
         Proposition::Atom(id) => {
             writer.u8(3);
@@ -579,14 +577,7 @@ fn read_proposition_row(
                 body,
             }
         }
-        30 => {
-            let architecture = reader.u8()?;
-            let tag = reader.u8()?;
-            Proposition::CpuSupports(
-                language_core::cpu_features::CpuFeature::from_tags(architecture, tag)
-                    .ok_or(CodecError::InvalidTag("CpuFeature", tag))?,
-            )
-        }
+        30 => Proposition::CpuSupports(CpuFeatureField::read(reader)?),
         28 => Proposition::PortWritten {
             port: decode_scalar_term(reader)?,
             byte: decode_scalar_term(reader)?,

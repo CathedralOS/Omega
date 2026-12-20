@@ -2,11 +2,12 @@
 // CPU feature identities, bitsets, ISA implication closures, target policies, and SIMD primitive feature requirements.
 
 use language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
+use {wire}/cpu_feature_tags.omg as feature_tags;
 
 // --- Architecture and policy codes ------------------------------------------
 
-public const CPU_ARCH_X86_64: u8 = 0u8;
-public const CPU_ARCH_AARCH64: u8 = 1u8;
+public const CPU_ARCH_X86_64: u8 = |feature_tags|::X86_64;
+public const CPU_ARCH_AARCH64: u8 = |feature_tags|::AARCH64;
 
 public const CPU_POLICY_RUNTIME: u8 = 0u8;
 public const CPU_POLICY_GUARANTEED: u8 = 1u8;
@@ -14,7 +15,7 @@ public const CPU_POLICY_DISABLED: u8 = 2u8;
 
 // --- X86TargetFeature (exact `X86TargetFeature::ALL` order) ---------
 
-public const X86_FEATURE_COUNT: u64 = 21u64;
+public const X86_FEATURE_COUNT: u64 = |feature_tags|::X86_FEATURE_COUNT;
 public const X86_ALL_BITS: u32 = (1u32 << (X86_FEATURE_COUNT as u32)) - 1u32;
 
 public const X86_FEATURE_SSE2: u8 = 0u8;
@@ -39,35 +40,11 @@ public const X86_FEATURE_AVX512_VNNI: u8 = 18u8;
 public const X86_FEATURE_BMI2: u8 = 19u8;
 public const X86_FEATURE_BMI1: u8 = 20u8;
 
-// Source cases use zero-based ordinals. Target masks and wire values use
-// one-based tags, with the original Avx and Fma tags kept at 1 and 2.
-public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = [
-    3u8,
-    4u8,
-    5u8,
-    6u8,
-    7u8,
-    1u8,
-    8u8,
-    2u8,
-    9u8,
-    10u8,
-    11u8,
-    12u8,
-    13u8,
-    14u8,
-    15u8,
-    16u8,
-    17u8,
-    18u8,
-    19u8,
-    20u8,
-    21u8
-];
+public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = |feature_tags|::X86_FEATURE_TAGS;
 
 // --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=4) --
 
-public const AARCH64_FEATURE_COUNT: u64 = 5u64;
+public const AARCH64_FEATURE_COUNT: u64 = |feature_tags|::AARCH64_FEATURE_COUNT;
 
 public const AARCH64_FEATURE_NEON: u8 = 0u8;
 public const AARCH64_FEATURE_DOT_PROD: u8 = 1u8;

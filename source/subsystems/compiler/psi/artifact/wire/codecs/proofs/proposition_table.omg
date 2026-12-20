@@ -1,6 +1,7 @@
 // Canonical postorder proposition tables and embedded terms. The root
 // span lets a proof rule compare children without materializing a second AST.
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/cpu_feature.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/terms/integer_values.omg as integers;
@@ -1052,21 +1053,7 @@ public machine decode_proposition_row(
                         }
                     }
                 },
-                row_tag == 30u8 -> {
-                    let architecture_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    match architecture_result.status != |codec|::CODEC_OK {
-                        true -> architecture_result.status,
-                        false -> {
-                            let feature_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                            transition {
-                                feature_result.status != |codec|::CODEC_OK -> feature_result.status,
-                                architecture_result.value == 0u8 && feature_result.value >= 1u8 && feature_result.value <= 19u8 -> |codec|::CODEC_OK,
-                                architecture_result.value == 1u8 && feature_result.value >= 1u8 && feature_result.value <= 5u8 -> |codec|::CODEC_OK,
-                                _ -> |codec|::CODEC_ERR_INVALID_TAG
-                            }
-                        }
-                    }
-                },
+                row_tag == 30u8 -> |cpu_feature|::skip(reader, bytes),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }

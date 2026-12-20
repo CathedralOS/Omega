@@ -1,5 +1,6 @@
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use codecs/sections/structure/machine_body_catalog.omg as catalog;
+use codecs/proofs/proposition_table.omg as propositions;
 use verification/operation_evidence.omg as evidence;
 use codecs/structural/structural_operation_encode.omg as enc;
 use codecs/values/semantic_prefix.omg as prefix;
@@ -1239,7 +1240,7 @@ public machine test_operation_terminator_and_assembly_exit_refusals()
     require_true(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_length], 0u64).status == |codec|::CODEC_OK);
 }
 
-public machine test_cpu_supports_and_ranked_tuple_refusals()
+public machine test_cpu_supports_operation_tags()
     satisfies MachineBodyCatalogTests::run
     crashes? Trap {
     // Test CpuSupports invalid arch/feature tags
@@ -1274,18 +1275,54 @@ public machine test_cpu_supports_and_ranked_tuple_refusals()
     // Out-of-range AArch64 feature tag (6)
     cpu_buffer[feature_offset] = 6u8;
     require_error_result(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
-    // Valid x86-64 feature tag 19 (Avx512Vnni)
     cpu_buffer[arch_offset] = 0u8;
-    cpu_buffer[feature_offset] = 19u8;
+    cpu_buffer[feature_offset] = 19u8; // Avx512Vnni
     require_true(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64).status == |codec|::CODEC_OK);
-    // Out-of-range x86-64 feature tag 20
-    cpu_buffer[feature_offset] = 20u8;
+    cpu_buffer[feature_offset] = 20u8; // Bmi2
+    require_true(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64).status == |codec|::CODEC_OK);
+    cpu_buffer[feature_offset] = 21u8; // Bmi1
+    require_true(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64).status == |codec|::CODEC_OK);
+    require_error_result(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..feature_offset], 0u64), |codec|::CODEC_ERR_UNEXPECTED_END, 0u64);
+    cpu_buffer[feature_offset] = 22u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    cpu_buffer[feature_offset] = 0u8;
     require_error_result(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
     // Unknown architecture 2
     cpu_buffer[arch_offset] = 2u8;
     cpu_buffer[feature_offset] = 1u8;
     require_error_result(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+}
 
+public machine test_cpu_supports_proposition_tags()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap {
+    check_feature(0, 20, |codec|::CODEC_OK);
+    check_feature(0, 21, |codec|::CODEC_OK);
+    check_feature(1, 5, |codec|::CODEC_OK);
+    check_feature(0, 0, |codec|::CODEC_ERR_INVALID_TAG);
+    check_feature(0, 22, |codec|::CODEC_ERR_INVALID_TAG);
+    check_feature(1, 6, |codec|::CODEC_ERR_INVALID_TAG);
+    check_feature(2, 1, |codec|::CODEC_ERR_INVALID_TAG);
+    let truncated: [u8; 6] = [1, 0, 0, 0, 30, 0];
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    require_true(|propositions|::read(@mutable reader, @truncated[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    machine check_feature(
+        architecture: u8,
+        tag: u8,
+        expected_status: u8
+    )
+        crashes? Trap {
+        let bytes: [u8; 7] = [1, 0, 0, 0, 30, architecture, tag];
+        mutable reader: |wire|::WireReader = |wire|::reader_new();
+        require_true(|propositions|::read(@mutable reader, @bytes[..]).status == expected_status);
+        require_true(reader.offset == bytes.length);
+    }
+}
+
+public machine test_ranked_tuple_width_refusal()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap {
     // Mismatched rank edge tuple width (header has 2 entries, edge has 1) fails closed.
     mutable rank_buffer: [u8; 160];
     mutable rank_writer: |wire|::WireWriter = |wire|::writer_new();

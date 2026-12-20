@@ -17,12 +17,37 @@ use crate::{
     },
 };
 use arena::NumericId;
+use language_core::cpu_features::CpuFeature;
 use semantic_vocabulary::{ContentProjectionIdentity, StructuralFieldId};
 use terminal_psi::StructuralContentProjection;
 
 pub trait Field<T> {
     fn write(writer: &mut Writer, value: &T) -> Result<(), CodecError>;
     fn read(reader: &mut Reader<'_>) -> Result<T, CodecError>;
+}
+
+/// Shared payload of CpuSupports operation 159 and proposition 30.
+pub struct CpuFeatureField;
+impl Field<CpuFeature> for CpuFeatureField {
+    fn write(writer: &mut Writer, feature: &CpuFeature) -> Result<(), CodecError> {
+        let (architecture, tag) = feature.tags();
+        writer.u8(architecture);
+        writer.u8(tag);
+        Ok(())
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<CpuFeature, CodecError> {
+        let architecture = reader.u8()?;
+        let tag = reader.u8()?;
+        match CpuFeature::from_tags(architecture, tag) {
+            Some(feature) => Ok(feature),
+            None if architecture > 1 => Err(CodecError::InvalidTag(
+                "CpuFeatureArchitecture",
+                architecture,
+            )),
+            None => Err(CodecError::InvalidTag("CpuFeature", tag)),
+        }
+    }
 }
 
 pub struct ResultField<Success, Failure>(std::marker::PhantomData<(Success, Failure)>);
