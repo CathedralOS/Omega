@@ -416,3 +416,40 @@ public machine test_package_witness_callables_and_reflection_args()
     assert_true(|cb|::resolve_nested_generic_reflection_arg(8u64, 8u64, true, true, false) == |cb|::REFLECTION_ARG_DEPTH_EXCEEDED);
     assert_true(|cb|::resolve_nested_generic_reflection_arg(0u64, 8u64, false, false, false) == |cb|::REFLECTION_ARG_UNRESOLVED);
 }
+
+// #24396: pure indirect callbacks in Token-Wait DAG, callable boundary scalar
+// storage resolution, and discharged termination premise promotion.
+public machine test_pure_indirect_callbacks_boundary_scalars_and_premise_promotion()
+    satisfies Stage04CallableBinderTests::run
+    crashes? Trap {
+    let pure_cb: |cb|::PureCallbackContractInput = |cb|::PureCallbackContractInput {
+        guarantees_termination: true,
+        has_termination_premises: false,
+        blocks: false,
+        suspends: false,
+        reaches_any_service: false,
+        invokes_any_service: false,
+        declares_recoverable_trap: false,
+        touches_linear_sync_token: false
+    };
+    assert_true(|cb|::is_pure_indirect_callback_contract(pure_cb));
+
+    mutable trap_cb: |cb|::PureCallbackContractInput = pure_cb;
+    trap_cb.declares_recoverable_trap = true;
+    assert_true(!|cb|::is_pure_indirect_callback_contract(trap_cb));
+
+    mutable sync_cb: |cb|::PureCallbackContractInput = pure_cb;
+    sync_cb.touches_linear_sync_token = true;
+    assert_true(!|cb|::is_pure_indirect_callback_contract(sync_cb));
+
+    mutable premised_cb: |cb|::PureCallbackContractInput = pure_cb;
+    premised_cb.has_termination_premises = true;
+    assert_true(!|cb|::is_pure_indirect_callback_contract(premised_cb));
+
+    assert_true(|cb|::boundary_scalar_storage_admitted(true, false, true));
+    assert_true(!|cb|::boundary_scalar_storage_admitted(true, true, false));
+    assert_true(|cb|::boundary_scalar_storage_admitted(false, true, false));
+
+    assert_true(|cb|::promote_wrapper_termination_from_premise(false, false, true) == |cb|::TERMINATION_UNCONDITIONAL);
+    assert_true(|cb|::promote_wrapper_termination_from_premise(false, false, false) == |cb|::TERMINATION_NONE);
+}
