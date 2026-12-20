@@ -2987,8 +2987,13 @@ impl<'a> SideTableContext<'a> {
                         } else if let Some(frame) = self.outer_spec_type_args.pop_frame_span() {
                             popped.push(frame);
                         }
+                        // A nested argument belongs to the same parameter scope as
+                        // the argument slice. Using the inner record's parameters
+                        // would intern an unresolved generic as a second sum type.
+                        let inner_parameters = self.active_type_parameters;
                         let lowered = match popped.last() {
-                            Some(&(span, _)) => {
+                            Some(&(span, parameters)) => {
+                                self.active_type_parameters = parameters;
                                 let len = span.1 as usize;
                                 if len <= INLINE_OUTER_SPEC_ARGS {
                                     let mut inline = [0u32; INLINE_OUTER_SPEC_ARGS];
@@ -3002,6 +3007,7 @@ impl<'a> SideTableContext<'a> {
                             }
                             None => self.lower_type(machine_id, arg_type, &[]),
                         };
+                        self.active_type_parameters = inner_parameters;
                         while let Some(frame) = popped.pop() {
                             self.outer_spec_type_args.restore_frame_span(frame);
                         }
