@@ -6095,15 +6095,17 @@ machine guarded_read(
                 |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || (access != |tside|::REF_ACCESS_SHARED && access != |tside|::REF_ACCESS_MUTABLE) ->
                     false,
                 |tside|::type_kind(@typed.pool, slice) != |tside|::TY_KIND_SLICE -> false,
-                receiver_guarded(program, typed, workspace, block, index_op, field_index, receiver) -> true,
+                receiver_guarded(program, typed, workspace, verdict, block, index, index_op, field_index, receiver) -> true,
                 machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
                 _ ->
                     peer_receiver_guarded(
                         program,
                         typed,
                         workspace,
+                        verdict,
                         (machine_idx - 1u32) as u64,
                         block,
+                        index,
                         index_op,
                         field_index,
                         receiver,
@@ -6117,7 +6119,9 @@ machine guarded_read(
         program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
         workspace: @MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         block: u64,
+        raw_index: u32,
         index_op: |branch_bounds|::Operand,
         field_index: u32,
         target_receiver: u32
@@ -6136,7 +6140,33 @@ machine guarded_read(
                 order.less && !order.equal && !order.greater
             }
         };
-        by_local || |projection_bounds|::guarded_field_below_length(
+        let add_init: u64 = |branch_bounds|::unique_immutable_init(program, raw_index) as u64;
+        let by_sum_diff: bool = match add_init > 0u64 && add_init <= program.insts.length && (add_init - 1u64) < verdict.exact_arithmetic_proved.length
+                && verdict.exact_arithmetic_proved[add_init - 1u64] {
+            false -> false,
+            true -> {
+                let add_row: |lpir|::LoweredInst = program.insts[add_init - 1u64];
+                match add_row.op == |lpir|::OP_ADD && add_row.imm_u64 == 0u64 && add_row.type_id == |tside|::TYPE_U64 {
+                    false -> false,
+                    true ->
+                        |branch_bounds|::branch_difference_bound(
+                            program,
+                            typed,
+                            verdict,
+                            |tside|::TYPE_U64,
+                            @workspace.branches[..],
+                            @workspace.dominators[block].positive,
+                            @workspace.dominators[block].negative,
+                            add_row.arg_a,
+                            add_row.arg_b,
+                            true,
+                            target_receiver,
+                            true
+                        ).proved
+                }
+            }
+        };
+        by_local || by_sum_diff || |projection_bounds|::guarded_field_below_length(
             program,
             typed,
             @workspace.history,
@@ -6152,8 +6182,10 @@ machine guarded_read(
         program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
         workspace: @MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         owner: u64,
         block: u64,
+        raw_index: u32,
         index_op: |branch_bounds|::Operand,
         field_index: u32,
         receiver: u32,
@@ -6172,9 +6204,20 @@ machine guarded_read(
                         pair.left,
                     _ -> 0u32
                 };
-                transition peer != 0u32 && peer != receiver && receiver_guarded(program, typed, workspace, block, index_op, field_index, peer) {
+                transition peer != 0u32 && peer != receiver && receiver_guarded(
+                        program,
+                        typed,
+                        workspace,
+                        verdict,
+                        block,
+                        raw_index,
+                        index_op,
+                        field_index,
+                        peer
+                    ) {
                     true -> true,
-                    false -> peer_receiver_guarded(program, typed, workspace, owner, block, index_op, field_index, receiver, remaining - 1u64)
+                    false ->
+                        peer_receiver_guarded(program, typed, workspace, verdict, owner, block, raw_index, index_op, field_index, receiver, remaining - 1u64)
                 }
             }
         }
@@ -8176,26 +8219,26 @@ machine check_instruction(
                                 inst.type_id,
                                 inst.arg_a,
                                 inst.arg_b as u64
-                            ) || fits_distance(@mutable workspace.calls, program, verdict, inst.type_id, inst.arg_b, inst.arg_a as u64) || (block_local_slot < workspace.dominators.length
-                                && |guards|::difference_bound_fits_sum(
+                            ) || fits_distance(@mutable workspace.calls, program, verdict, inst.type_id, inst.arg_b, inst.arg_a as u64) || |guards|::difference_bound_fits_sum(
                                 program,
-                                verdict,
                                 machine_idx,
                                 inst.type_id,
                                 inst.arg_a,
-                                inst.arg_b,
-                                @workspace.branches[..],
-                                @workspace.dominators[block_local_slot].positive
-                            ) || |branch_bounds|::branch_difference_bound_upper(
+                                inst.arg_b
+                            ) || (block_local_slot < workspace.dominators.length && |branch_bounds|::branch_difference_bound(
                                 program,
                                 typed,
                                 verdict,
                                 inst.type_id,
                                 @workspace.branches[..],
                                 @workspace.dominators[block_local_slot].positive,
+                                @workspace.dominators[block_local_slot].negative,
                                 inst.arg_a,
-                                inst.arg_b
-                            ) != 0u32));
+                                inst.arg_b,
+                                false,
+                                0u32,
+                                false
+                            ).proved));
                             let result: |cverdict|::Interval = match sum {
                                 true -> {
                                     |cverdict|::set_value_range(verdict, inst.arg_a, a);
