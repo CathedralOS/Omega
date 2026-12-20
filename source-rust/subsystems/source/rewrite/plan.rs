@@ -1,6 +1,7 @@
 // Token-exact, comment-preserving byte-span planner and O(N) edit applier for `omega source rewrite`.
 
 use super::rules::RewriteRule;
+use super::tokens::{CodeToken, CodeTokens};
 use source_syntax::Span;
 use source_syntax::tokens::{KeywordKind, PunctuationKind, TokenKind};
 
@@ -46,13 +47,6 @@ pub struct PlannedEdit {
     pub column: usize, // 1-based byte column of the authored construct before line-expansion.
 }
 
-#[derive(Clone, Copy)]
-struct CodeTok<'a> {
-    kind: TokenKind,
-    text: &'a str,
-    span: Span,
-}
-
 /// Plan exact, non-overlapping byte-span edits for one source file.
 ///
 /// Preserves all comments and untouched text. Rejects ambiguous, missing, or
@@ -64,19 +58,7 @@ pub fn plan_file_edits(
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let parsed = source_syntax::parse_text(source)
-        .map_err(|error| format!("cannot re-parse source for rewrite planning: {error:?}"))?;
-
-    let mut code_tokens = Vec::with_capacity(parsed.tokens.len() / 2 + 1);
-    for tok in parsed.tokens.iter() {
-        if !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment(_)) {
-            code_tokens.push(CodeTok {
-                kind: tok.kind,
-                text: &source[tok.span.start..tok.span.end],
-                span: tok.span,
-            });
-        }
-    }
+    let code_tokens = CodeTokens::parse(source)?;
 
     let mut line_lookup = LineLookup::new(source);
     let marker_candidates = candidates
@@ -106,7 +88,7 @@ pub fn plan_file_edits(
                 let previous_count = call_marker_edits.len();
                 let mut prefix = call_marker_prefix(&code_tokens, call_span);
                 while prefix.start < prefix.end {
-                    let marker = code_tokens[prefix.start];
+                    let marker = code_tokens.at(prefix.start);
                     let selected = if is_ident(marker, "suspends") {
                         strip_suspend
                     } else if is_ident(marker, "blocks") {
@@ -116,7 +98,7 @@ pub fn plan_file_edits(
                     };
                     let mut span = marker.span;
                     prefix.start += 1;
-                    if let Some(&question) = code_tokens.get(prefix.start)
+                    if let Some(question) = code_tokens.get(prefix.start)
                         && attached_question(marker, question)
                     {
                         span.end = question.span.end;
@@ -344,37 +326,21 @@ fn line_start_upper_bound(line_starts: &[usize], clamped_offset: usize) -> usize
     1 + middle.partition_point(|&line_start| line_start <= clamped_offset)
 }
 
-fn token_lower_bound(tokens: &[CodeTok<'_>], target_start: usize) -> usize {
-    let Some((first, rest)) = tokens.split_first() else {
-        return 0;
-    };
-    if first.span.start >= target_start {
-        return 0;
-    }
-    let Some((last, middle)) = rest.split_last() else {
-        return 1;
-    };
-    if last.span.start < target_start {
-        return tokens.len();
-    }
-    1 + middle.partition_point(|token| token.span.start < target_start)
+fn token_index_at_start(tokens: &CodeTokens<'_>, target_start: usize) -> Option<usize> {
+    let index = tokens.lower_bound(target_start);
+    (index < tokens.len() && tokens.at(index).span.start == target_start).then_some(index)
 }
 
-fn token_index_at_start(tokens: &[CodeTok<'_>], target_start: usize) -> Option<usize> {
-    let index = token_lower_bound(tokens, target_start);
-    (index < tokens.len() && tokens[index].span.start == target_start).then_some(index)
+fn is_ident(token: CodeToken<'_>, name: &str) -> bool {
+    token.kind == TokenKind::Identifier && token.text == name
 }
 
-fn is_ident(tok: CodeTok<'_>, name: &str) -> bool {
-    tok.kind == TokenKind::Identifier && tok.text == name
+fn is_punct(token: CodeToken<'_>, kind: PunctuationKind) -> bool {
+    token.kind == TokenKind::Punctuation(kind)
 }
 
-fn is_punct(tok: CodeTok<'_>, kind: PunctuationKind) -> bool {
-    tok.kind == TokenKind::Punctuation(kind)
-}
-
-fn clause_word_is_an_operand(tokens: &[CodeTok<'_>], token_index: usize) -> bool {
-    let Some(&next) = tokens.get(token_index + 1) else {
+fn clause_word_is_an_operand(tokens: &CodeTokens<'_>, token_index: usize) -> bool {
+    let Some(next) = tokens.get(token_index + 1) else {
         return false;
     };
     if next.kind == TokenKind::Keyword(KeywordKind::As)
@@ -388,7 +354,7 @@ fn clause_word_is_an_operand(tokens: &[CodeTok<'_>], token_index: usize) -> bool
     if punctuation == PunctuationKind::Question {
         return false;
     }
-    if punctuation == PunctuationKind::LessEqual && tokens[token_index].text == "reaches" {
+    if punctuation == PunctuationKind::LessEqual && tokens.at(token_index).text == "reaches" {
         return false;
     }
     matches!(
@@ -412,29 +378,22 @@ fn clause_word_is_an_operand(tokens: &[CodeTok<'_>], token_index: usize) -> bool
     )
 }
 
-fn is_stack_demand_clause_start(tokens: &[CodeTok<'_>], token_index: usize) -> bool {
-    let tok = tokens[token_index];
-    if !is_ident(tok, "stack") {
+fn is_header_clause_start(tokens: &CodeTokens<'_>, token_index: usize) -> bool {
+    let token = tokens.at(token_index);
+    if token.kind != TokenKind::Identifier {
         return false;
     }
-    let Some(&size_tok) = tokens.get(token_index + 1) else {
-        return false;
-    };
-    let Some(&unit_tok) = tokens.get(token_index + 2) else {
-        return false;
-    };
-    matches!(size_tok.kind, TokenKind::NumericLiteral(_)) && is_ident(unit_tok, "bytes")
-}
-
-fn is_header_clause_start(tokens: &[CodeTok<'_>], token_index: usize) -> bool {
-    let tok = tokens[token_index];
-    if tok.kind != TokenKind::Identifier {
-        return false;
-    }
-    match tok.text {
+    match token.text {
         "requires" | "ensures" | "satisfies" | "same_stack" | "registers" | "clobbers"
         | "outcomes" | "selectors" | "where" => true,
-        "stack" => is_stack_demand_clause_start(tokens, token_index),
+        "stack" => {
+            tokens
+                .get(token_index + 1)
+                .is_some_and(|size| matches!(size.kind, TokenKind::NumericLiteral(_)))
+                && tokens
+                    .get(token_index + 2)
+                    .is_some_and(|unit| is_ident(unit, "bytes"))
+        }
         "reaches" | "invokes" | "terminates" | "crashes" | "blocks" | "suspends" => {
             !clause_word_is_an_operand(tokens, token_index)
         }
@@ -442,31 +401,31 @@ fn is_header_clause_start(tokens: &[CodeTok<'_>], token_index: usize) -> bool {
     }
 }
 
-fn is_call_marker(token: CodeTok<'_>) -> bool {
+fn is_call_marker(token: CodeToken<'_>) -> bool {
     is_ident(token, "suspends") || is_ident(token, "blocks")
 }
 
-fn attached_question(marker: CodeTok<'_>, next: CodeTok<'_>) -> bool {
+fn attached_question(marker: CodeToken<'_>, next: CodeToken<'_>) -> bool {
     is_punct(next, PunctuationKind::Question) && next.span.start == marker.span.end
 }
 
 // A span beginning on an acknowledgement owns only its leading markers.
 // A span beginning on the callee owns the adjacent prefix to its left.
-fn call_marker_prefix(tokens: &[CodeTok<'_>], call_span: Span) -> std::ops::Range<usize> {
-    let anchor = token_lower_bound(tokens, call_span.start);
-    if let Some(&first) = tokens.get(anchor)
+fn call_marker_prefix(tokens: &CodeTokens<'_>, call_span: Span) -> std::ops::Range<usize> {
+    let anchor = tokens.lower_bound(call_span.start);
+    if let Some(first) = tokens.get(anchor)
         && first.span.start < call_span.end
         && is_call_marker(first)
     {
-        return anchor..token_lower_bound(tokens, call_span.end);
+        return anchor..tokens.lower_bound(call_span.end);
     }
     let mut start = anchor;
     while start > 0 {
         let mut previous = start - 1;
-        if previous > 0 && attached_question(tokens[previous - 1], tokens[previous]) {
+        if previous > 0 && attached_question(tokens.at(previous - 1), tokens.at(previous)) {
             previous -= 1;
         }
-        if !is_call_marker(tokens[previous]) {
+        if !is_call_marker(tokens.at(previous)) {
             break;
         }
         start = previous;
@@ -489,7 +448,7 @@ fn expand_inline_prefix_deletion(source: &str, raw: Span) -> Span {
 }
 
 /// Resolve `terminates?` inside a machine header starting at or before `machine_span`.
-fn resolve_terminates_opt_out(tokens: &[CodeTok<'_>], machine_span: Span) -> Result<Span, String> {
+fn resolve_terminates_opt_out(tokens: &CodeTokens<'_>, machine_span: Span) -> Result<Span, String> {
     let header_start_index = find_machine_header_start(tokens, machine_span)?;
     let header_end_index = find_machine_header_end(tokens, header_start_index);
 
@@ -497,7 +456,7 @@ fn resolve_terminates_opt_out(tokens: &[CodeTok<'_>], machine_span: Span) -> Res
     let mut bracket_depth = 0usize;
     let mut terminates_span = None;
     for token_index in header_start_index..header_end_index {
-        match tokens[token_index].kind {
+        match tokens.at(token_index).kind {
             TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
             TokenKind::Punctuation(PunctuationKind::RightParen) => {
                 parenthesis_depth = parenthesis_depth.saturating_sub(1)
@@ -516,9 +475,9 @@ fn resolve_terminates_opt_out(tokens: &[CodeTok<'_>], machine_span: Span) -> Res
         }
         if parenthesis_depth == 0
             && bracket_depth == 0
-            && is_ident(tokens[token_index], "terminates")
+            && is_ident(tokens.at(token_index), "terminates")
             && token_index + 1 < header_end_index
-            && is_punct(tokens[token_index + 1], PunctuationKind::Question)
+            && is_punct(tokens.at(token_index + 1), PunctuationKind::Question)
         {
             if terminates_span.is_some() {
                 return Err(format!(
@@ -527,8 +486,8 @@ fn resolve_terminates_opt_out(tokens: &[CodeTok<'_>], machine_span: Span) -> Res
                 ));
             }
             terminates_span = Some(Span {
-                start: tokens[token_index].span.start,
-                end: tokens[token_index + 1].span.end,
+                start: tokens.at(token_index).span.start,
+                end: tokens.at(token_index + 1).span.end,
             });
         }
     }
@@ -543,12 +502,12 @@ fn resolve_terminates_opt_out(tokens: &[CodeTok<'_>], machine_span: Span) -> Res
 // Bare `blocks`/`suspends` without `?` declares a guaranteed effect contract, not an opt-out,
 // so we refuse to strip it rather than silently changing machine semantics.
 fn resolve_keyword_question(
-    tokens: &[CodeTok<'_>],
+    tokens: &CodeTokens<'_>,
     keyword_span: Span,
     keyword: &str,
 ) -> Result<Span, String> {
     let keyword_index = token_index_at_start(tokens, keyword_span.start)
-        .filter(|&token_index| is_ident(tokens[token_index], keyword))
+        .filter(|&token_index| is_ident(tokens.at(token_index), keyword))
         .ok_or_else(|| {
             format!(
                 "cannot locate `{keyword}?` keyword at bytes {}..{}",
@@ -556,7 +515,7 @@ fn resolve_keyword_question(
             )
         })?;
     if keyword_index + 1 >= tokens.len()
-        || !is_punct(tokens[keyword_index + 1], PunctuationKind::Question)
+        || !is_punct(tokens.at(keyword_index + 1), PunctuationKind::Question)
     {
         return Err(format!(
             "refusing to strip guaranteed `{keyword}` clause (missing `?`) at bytes {}..{}",
@@ -564,15 +523,15 @@ fn resolve_keyword_question(
         ));
     }
     Ok(Span {
-        start: tokens[keyword_index].span.start,
-        end: tokens[keyword_index + 1].span.end,
+        start: tokens.at(keyword_index).span.start,
+        end: tokens.at(keyword_index + 1).span.end,
     })
 }
 
 /// Resolve `crashes? <Cause> [route guards...]` anchored at `keyword_span`.
-fn resolve_crashes_opt_out(tokens: &[CodeTok<'_>], keyword_span: Span) -> Result<Span, String> {
+fn resolve_crashes_opt_out(tokens: &CodeTokens<'_>, keyword_span: Span) -> Result<Span, String> {
     let crashes_keyword_index = token_index_at_start(tokens, keyword_span.start)
-        .filter(|&token_index| is_ident(tokens[token_index], "crashes"))
+        .filter(|&token_index| is_ident(tokens.at(token_index), "crashes"))
         .ok_or_else(|| {
             format!(
                 "cannot locate `crashes?` keyword at bytes {}..{}",
@@ -580,7 +539,10 @@ fn resolve_crashes_opt_out(tokens: &[CodeTok<'_>], keyword_span: Span) -> Result
             )
         })?;
     if crashes_keyword_index + 1 >= tokens.len()
-        || !is_punct(tokens[crashes_keyword_index + 1], PunctuationKind::Question)
+        || !is_punct(
+            tokens.at(crashes_keyword_index + 1),
+            PunctuationKind::Question,
+        )
     {
         return Err(format!(
             "refusing to strip guaranteed `crashes` clause (missing `?`) at bytes {}..{}",
@@ -595,25 +557,26 @@ fn resolve_crashes_opt_out(tokens: &[CodeTok<'_>], keyword_span: Span) -> Result
         ));
     }
     Ok(Span {
-        start: tokens[crashes_keyword_index].span.start,
-        end: tokens[clause_end_index - 1].span.end,
+        start: tokens.at(crashes_keyword_index).span.start,
+        end: tokens.at(clause_end_index - 1).span.end,
     })
 }
 
 /// Resolve `invokes <handler>` anchored at `clause_span` (either on `invokes` or on `<handler>`).
-fn resolve_invokes_clause(tokens: &[CodeTok<'_>], clause_span: Span) -> Result<Span, String> {
-    let clause_anchor_index = token_lower_bound(tokens, clause_span.start);
-    let invokes_keyword_index =
-        if clause_anchor_index < tokens.len() && is_ident(tokens[clause_anchor_index], "invokes") {
-            clause_anchor_index
-        } else if clause_anchor_index > 0 && is_ident(tokens[clause_anchor_index - 1], "invokes") {
-            clause_anchor_index - 1
-        } else {
-            return Err(format!(
-                "cannot locate `invokes` keyword for clause at bytes {}..{}",
-                clause_span.start, clause_span.end
-            ));
-        };
+fn resolve_invokes_clause(tokens: &CodeTokens<'_>, clause_span: Span) -> Result<Span, String> {
+    let clause_anchor_index = tokens.lower_bound(clause_span.start);
+    let invokes_keyword_index = if clause_anchor_index < tokens.len()
+        && is_ident(tokens.at(clause_anchor_index), "invokes")
+    {
+        clause_anchor_index
+    } else if clause_anchor_index > 0 && is_ident(tokens.at(clause_anchor_index - 1), "invokes") {
+        clause_anchor_index - 1
+    } else {
+        return Err(format!(
+            "cannot locate `invokes` keyword for clause at bytes {}..{}",
+            clause_span.start, clause_span.end
+        ));
+    };
     let clause_end_index = scan_header_clause_end(tokens, invokes_keyword_index + 1);
     if clause_end_index <= invokes_keyword_index + 1 {
         return Err(format!(
@@ -622,34 +585,30 @@ fn resolve_invokes_clause(tokens: &[CodeTok<'_>], clause_span: Span) -> Result<S
         ));
     }
     Ok(Span {
-        start: tokens[invokes_keyword_index].span.start,
-        end: tokens[clause_end_index - 1].span.end,
+        start: tokens.at(invokes_keyword_index).span.start,
+        end: tokens.at(clause_end_index - 1).span.end,
     })
 }
 
-fn find_machine_header_start(tokens: &[CodeTok<'_>], machine_span: Span) -> Result<usize, String> {
-    let anchor_token_index = token_lower_bound(tokens, machine_span.start);
+fn find_machine_header_start(tokens: &CodeTokens<'_>, machine_span: Span) -> Result<usize, String> {
+    let anchor_token_index = tokens.lower_bound(machine_span.start);
     // `machine_span` may point to the machine's name identifier OR to the `machine` keyword.
     if anchor_token_index < tokens.len()
-        && tokens[anchor_token_index].kind == TokenKind::Keyword(KeywordKind::Machine)
+        && tokens.at(anchor_token_index).kind == TokenKind::Keyword(KeywordKind::Machine)
     {
         return Ok(anchor_token_index);
     }
     // Search backward a few tokens for `machine` keyword (handles name span or modifiers).
     let search_from = anchor_token_index.saturating_sub(8);
     for token_index in (search_from..anchor_token_index.min(tokens.len())).rev() {
-        if tokens[token_index].kind == TokenKind::Keyword(KeywordKind::Machine) {
+        if tokens.at(token_index).kind == TokenKind::Keyword(KeywordKind::Machine) {
             return Ok(token_index);
         }
     }
     // Or forward a few tokens if `machine_span` started at `public`/`boundary`.
     let search_to = (anchor_token_index + 4).min(tokens.len());
-    for (token_index, token) in tokens
-        .iter()
-        .enumerate()
-        .take(search_to)
-        .skip(anchor_token_index)
-    {
+    for token_index in anchor_token_index..search_to {
+        let token = tokens.at(token_index);
         if token.kind == TokenKind::Keyword(KeywordKind::Machine) {
             return Ok(token_index);
         }
@@ -660,16 +619,17 @@ fn find_machine_header_start(tokens: &[CodeTok<'_>], machine_span: Span) -> Resu
     ))
 }
 
-fn find_machine_header_end(tokens: &[CodeTok<'_>], header_start_index: usize) -> usize {
+fn find_machine_header_end(tokens: &CodeTokens<'_>, header_start_index: usize) -> usize {
     let mut parenthesis_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
-    for (token_index, token) in tokens.iter().enumerate().skip(header_start_index) {
+    for token_index in header_start_index..tokens.len() {
+        let token = tokens.at(token_index);
         if parenthesis_depth == 0
             && bracket_depth == 0
             && brace_depth == 0
-            && (is_punct(*token, PunctuationKind::LeftBrace)
-                || is_punct(*token, PunctuationKind::Semicolon))
+            && (is_punct(token, PunctuationKind::LeftBrace)
+                || is_punct(token, PunctuationKind::Semicolon))
         {
             return token_index;
         }
@@ -700,16 +660,17 @@ fn find_machine_header_end(tokens: &[CodeTok<'_>], header_start_index: usize) ->
 
 /// Scan forward from the first token of a header clause's payload until the next
 /// top-level header clause keyword, `{`, or `;`.
-fn scan_header_clause_end(tokens: &[CodeTok<'_>], payload_start_index: usize) -> usize {
+fn scan_header_clause_end(tokens: &CodeTokens<'_>, payload_start_index: usize) -> usize {
     let mut parenthesis_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
-    for (token_index, token) in tokens.iter().enumerate().skip(payload_start_index) {
+    for token_index in payload_start_index..tokens.len() {
+        let token = tokens.at(token_index);
         if parenthesis_depth == 0
             && bracket_depth == 0
             && brace_depth == 0
-            && (is_punct(*token, PunctuationKind::LeftBrace)
-                || is_punct(*token, PunctuationKind::Semicolon)
+            && (is_punct(token, PunctuationKind::LeftBrace)
+                || is_punct(token, PunctuationKind::Semicolon)
                 || is_header_clause_start(tokens, token_index))
         {
             return token_index;

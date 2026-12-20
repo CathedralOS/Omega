@@ -1,16 +1,12 @@
-/*
-Source/rewrite/tokens.omg:
-Lightweight code-token scanner mirroring `plan.rs::CodeTok` (whitespace and
-comments skipped; identifiers, keywords, string literals, and punctuation
-retained with exact byte spans) with proved termination (zero `terminates?`).
-*/
-
+// Code token spans for rewrite planning. Skip trivia and preserve the exact
+// source offsets of words, literals and punctuation. See rewrite/tokens.rs.
 use {omega_source_text}/source_text.omg as st;
 
 public const MAX_CODE_TOKENS: u64 = 256u64;
 
 public const TOK_OTHER: u16 = 0u16;
 public const TOK_IDENT: u16 = 1u16;
+public const TOK_NUMBER: u16 = 2u16;
 public const TOK_MACHINE: u16 = 10u16;
 public const TOK_REQUIRES: u16 = 18u16;
 public const TOK_ENSURES: u16 = 19u16;
@@ -33,17 +29,6 @@ public const TOK_LT: u16 = 58u16;
 public const TOK_GT: u16 = 59u16;
 public const TOK_QUESTION: u16 = 66u16;
 
-const KW_MACHINE: [u8; 7] = "machine";
-const KW_REQUIRES: [u8; 8] = "requires";
-const KW_ENSURES: [u8; 7] = "ensures";
-const KW_REACHES: [u8; 7] = "reaches";
-const KW_CRASHES: [u8; 7] = "crashes";
-const KW_SUSPENDS: [u8; 8] = "suspends";
-const KW_BLOCKS: [u8; 6] = "blocks";
-const KW_INVOKES: [u8; 7] = "invokes";
-const KW_TERMINATES: [u8; 10] = "terminates";
-const KW_CLOBBERS: [u8; 8] = "clobbers";
-
 public data CodeToken [copy] {
     kind: u16;
     start: u64;
@@ -51,7 +36,7 @@ public data CodeToken [copy] {
 }
 
 public data CodeTokenTable [copy] {
-    tokens: [CodeToken; 256];
+    tokens: [CodeToken; MAX_CODE_TOKENS];
     token_count: u64;
     overflowed: bool;
 }
@@ -59,20 +44,6 @@ public data CodeTokenTable [copy] {
 public data CodeTokenScanResult [copy] {
     token_count: u64;
     overflowed: bool;
-}
-
-machine is_ident_start(
-    byte_value: u8
-) -> bool
-    reaches none {
-    (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || byte_value == 95u8
-}
-
-machine is_ident_continue(
-    byte_value: u8
-) -> bool
-    reaches none {
-    is_ident_start(byte_value) || (byte_value >= 48u8 && byte_value <= 57u8)
 }
 
 machine is_whitespace(
@@ -87,58 +58,29 @@ machine word_equals(
     right: @[u8]
 ) -> bool
     reaches none {
-    |st|::source_bytes_eq(left, |st|::SourceByteRange { start: 0u64, end: left.length }, right, |st|::SourceByteRange { start: 0u64, end: right.length })
+    left.length == right.length && |st|::source_bytes_eq(
+        left,
+        |st|::SourceByteRange { start: 0u64, end: left.length },
+        right,
+        |st|::SourceByteRange { start: 0u64, end: right.length }
+    )
 }
 
 machine classify_word(
     word: @[u8]
 ) -> u16
     reaches none {
-    match word.length {
-        6u64 ->
-            match word_equals(word, @KW_BLOCKS[..]) {
-                true -> TOK_BLOCKS,
-                _ -> TOK_IDENT
-            },
-        7u64 ->
-            match word_equals(word, @KW_MACHINE[..]) {
-                true -> TOK_MACHINE,
-                _ ->
-                    match word_equals(word, @KW_CRASHES[..]) {
-                        true -> TOK_CRASHES,
-                        _ ->
-                            match word_equals(word, @KW_INVOKES[..]) {
-                                true -> TOK_INVOKES,
-                                _ ->
-                                    match word_equals(word, @KW_ENSURES[..]) {
-                                        true -> TOK_ENSURES,
-                                        _ ->
-                                            match word_equals(word, @KW_REACHES[..]) {
-                                                true -> TOK_REACHES,
-                                                _ -> TOK_IDENT
-                                            }
-                                    }
-                            }
-                    }
-            },
-        8u64 ->
-            match word_equals(word, @KW_SUSPENDS[..]) {
-                true -> TOK_SUSPENDS,
-                _ ->
-                    match word_equals(word, @KW_REQUIRES[..]) {
-                        true -> TOK_REQUIRES,
-                        _ ->
-                            match word_equals(word, @KW_CLOBBERS[..]) {
-                                true -> TOK_CLOBBERS,
-                                _ -> TOK_IDENT
-                            }
-                    }
-            },
-        10u64 ->
-            match word_equals(word, @KW_TERMINATES[..]) {
-                true -> TOK_TERMINATES,
-                _ -> TOK_IDENT
-            },
+    match {
+        word_equals(word, "machine") -> TOK_MACHINE,
+        word_equals(word, "requires") -> TOK_REQUIRES,
+        word_equals(word, "ensures") -> TOK_ENSURES,
+        word_equals(word, "reaches") -> TOK_REACHES,
+        word_equals(word, "crashes") -> TOK_CRASHES,
+        word_equals(word, "suspends") -> TOK_SUSPENDS,
+        word_equals(word, "blocks") -> TOK_BLOCKS,
+        word_equals(word, "invokes") -> TOK_INVOKES,
+        word_equals(word, "terminates") -> TOK_TERMINATES,
+        word_equals(word, "clobbers") -> TOK_CLOBBERS,
         _ -> TOK_IDENT
     }
 }
@@ -164,218 +106,133 @@ machine classify_punct(
 
 machine skip_line_comment(
     source: @[u8],
-    byte_index: u64
+    cursor: u64
 ) -> u64
-    requires byte_index <= source.length
-    ensures result >= byte_index && result <= source.length
+    requires cursor <= source.length
+    ensures result >= cursor && result <= source.length
     reaches none
-    terminates by source.length - byte_index {
-    transition byte_index < source.length {
-        true -> {
-            transition source[byte_index] == 10u8 {
-                true -> {
-                    byte_index + 1u64
-                },
-                _ -> skip_line_comment(source, byte_index + 1u64)
-            }
-        },
-        _ -> byte_index
+    terminates by source.length - cursor {
+    transition cursor == source.length || source[cursor] == 10 {
+        true -> cursor,
+        false -> skip_line_comment(source, cursor + 1)
     }
 }
 
 machine skip_block_comment(
     source: @[u8],
-    byte_index: u64,
-    nesting_depth: u64
+    cursor: u64,
+    depth: u64
 ) -> u64
-    requires byte_index <= source.length
+    requires cursor <= source.length
+    ensures result >= cursor && result <= source.length
     reaches none
-    terminates by source.length - byte_index {
-    transition nesting_depth == 0u64 {
-        true -> byte_index,
-        _ -> {
-            transition byte_index < source.length {
-                false -> byte_index,
-                true -> {
-                    let next_byte_index: u64 = byte_index + 1u64;
-                    transition next_byte_index < source.length && source[byte_index] == 47u8 && source[next_byte_index] == 42u8 {
-                        true -> {
-                            let next_depth: u64 = match nesting_depth < source.length {
-                                true -> nesting_depth + 1u64,
-                                false -> nesting_depth
-                            };
-                            skip_block_comment(source, next_byte_index + 1u64, next_depth)
-                        },
-                        _ -> {
-                            transition next_byte_index < source.length && source[byte_index] == 42u8 && source[next_byte_index] == 47u8 {
-                                true -> skip_block_comment(source, next_byte_index + 1u64, nesting_depth - 1u64),
-                                _ -> skip_block_comment(source, next_byte_index, nesting_depth)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine scan_ident_end(
-    source: @[u8],
-    byte_index: u64
-) -> u64
-    requires byte_index <= source.length
-    ensures result >= byte_index && result <= source.length
-    reaches none
-    terminates by source.length - byte_index {
-    transition byte_index < source.length {
-        true -> {
-            transition is_ident_continue(source[byte_index]) {
-                true -> scan_ident_end(source, byte_index + 1u64),
-                _ -> byte_index
-            }
-        },
-        _ -> byte_index
+    terminates by source.length - cursor {
+    transition {
+        depth == 0 -> cursor,
+        cursor == source.length || cursor + 1 == source.length -> source.length,
+        source[cursor] == 47 && source[cursor + 1] == 42 -> skip_block_comment(source, cursor + 2, depth +| 1),
+        source[cursor] == 42 && source[cursor + 1] == 47 -> skip_block_comment(source, cursor + 2, depth - 1),
+        _ -> skip_block_comment(source, cursor + 1, depth)
     }
 }
 
 machine scan_string_end(
     source: @[u8],
-    byte_index: u64
+    cursor: u64
 ) -> u64
-    requires byte_index <= source.length
-    ensures result >= byte_index && result <= source.length
+    requires cursor <= source.length
+    ensures result >= cursor && result <= source.length
     reaches none
-    terminates by source.length - byte_index {
-    transition byte_index < source.length {
-        true -> {
-            let current_byte: u8 = source[byte_index];
-            transition current_byte == 34u8 {
-                true -> {
-                    byte_index + 1u64
-                },
-                _ -> {
-                    transition current_byte == 92u8 && source.length - byte_index >= 2u64 {
-                        true -> scan_string_end(source, byte_index + 2u64),
-                        _ -> scan_string_end(source, byte_index + 1u64)
-                    }
-                }
-            }
-        },
-        _ -> byte_index
+    terminates by source.length - cursor {
+    transition {
+        cursor == source.length -> cursor,
+        source[cursor] == 34 -> cursor + 1,
+        source[cursor] == 92 && source.length - cursor >= 2 -> scan_string_end(source, cursor + 2),
+        _ -> scan_string_end(source, cursor + 1)
     }
 }
 
-machine push_code_token_slice(
-    out_tokens: @mutable [CodeToken],
-    scan_state: @mutable CodeTokenScanResult,
-    token: CodeToken
-)
+machine is_digit(
+    byte: u8
+) -> bool
     reaches none {
-    let count: u64 = scan_state.token_count;
-    transition count < out_tokens.length {
-        true -> {
-            out_tokens[count] = token;
-            scan_state.token_count = count + 1u64;
-        },
-        _ -> {
-            scan_state.overflowed = true;
-        }
+    byte >= 48 && byte <= 57
+}
+
+machine is_identifier_start(
+    byte: u8
+) -> bool
+    reaches none {
+    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
+}
+
+// Identifiers and integer spellings continue through the same ASCII
+// letters, digits and underscores. The leading byte distinguishes them.
+// The parser has already checked the radix, value and suffix.
+machine word_end(
+    source: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= source.length
+    ensures result >= cursor && result <= source.length
+    reaches none
+    terminates by source.length - cursor {
+    transition cursor < source.length && (is_identifier_start(source[cursor]) || is_digit(source[cursor])) {
+        true -> word_end(source, cursor + 1),
+        false -> cursor
     }
 }
 
-/// Scan `source` into non-trivia `CodeToken`s over an arbitrary caller-owned
-/// slice (removes the legacy `MAX_CODE_TOKENS = 256` cap).
+machine token_end(
+    source: @[u8],
+    start: u64
+) -> u64
+    requires start < source.length
+    ensures result > start && result <= source.length
+    reaches none {
+    let first: u8 = source[start];
+    transition {
+        is_identifier_start(first) || is_digit(first) -> word_end(source, start + 1),
+        first == 34 -> scan_string_end(source, start + 1),
+        _ -> start + 1
+    }
+}
+
 public machine scan_code_tokens_slice(
     source: @[u8],
     out_tokens: @mutable [CodeToken]
 ) -> CodeTokenScanResult
     reaches none {
-    mutable scan_state: CodeTokenScanResult = CodeTokenScanResult { token_count: 0u64, overflowed: false };
-    scan_loop(source, out_tokens, @mutable scan_state, 0u64);
-    scan_state
+    scan_loop(source, out_tokens, 0, 0)
 
     machine scan_loop(
         source: @[u8],
-        out_tokens: @mutable [CodeToken],
-        scan_state: @mutable CodeTokenScanResult,
-        byte_index: u64
-    )
-        requires byte_index <= source.length
+        output: @mutable [CodeToken],
+        cursor: u64,
+        count: u64
+    ) -> CodeTokenScanResult
+        requires cursor <= source.length && count <= output.length
         reaches none
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
-            true -> {
-                let current_byte: u8 = source[byte_index];
-                let next_byte_index: u64 = byte_index + 1u64;
-                transition is_whitespace(current_byte) {
-                    true -> scan_loop(source, out_tokens, scan_state, next_byte_index),
-                    _ -> {
-                        transition next_byte_index < source.length && current_byte == 47u8 && source[next_byte_index] == 47u8 {
-                            true -> {
-                                let after_comment: u64 = skip_line_comment(source, next_byte_index + 1u64);
-                                transition after_comment <= source.length && source.length - after_comment < source.length - byte_index {
-                                    true -> scan_loop(source, out_tokens, scan_state, after_comment),
-                                    _ -> {}
-                                }
-                            },
-                            _ -> {
-                                transition next_byte_index < source.length && current_byte == 47u8 && source[next_byte_index] == 42u8 {
-                                    true -> {
-                                        let after_comment: u64 = skip_block_comment(source, next_byte_index + 1u64, 1u64);
-                                        transition after_comment <= source.length && source.length - after_comment < source.length - byte_index {
-                                            true -> scan_loop(source, out_tokens, scan_state, after_comment),
-                                            _ -> {}
-                                        }
-                                    },
-                                    _ -> {
-                                        transition is_ident_start(current_byte) {
-                                            true -> {
-                                                let word_end: u64 = scan_ident_end(source, next_byte_index);
-                                                let kind: u16 = classify_word(@source[byte_index..word_end]);
-                                                push_code_token_slice(
-                                                    out_tokens,
-                                                    scan_state,
-                                                    CodeToken { kind: kind, start: byte_index, len: word_end - byte_index }
-                                                );
-                                                transition word_end <= source.length && source.length - word_end < source.length - byte_index {
-                                                    true -> scan_loop(source, out_tokens, scan_state, word_end),
-                                                    _ -> {}
-                                                }
-                                            },
-                                            _ -> {
-                                                transition current_byte == 34u8 {
-                                                    true -> {
-                                                        let string_end: u64 = scan_string_end(source, next_byte_index);
-                                                        push_code_token_slice(
-                                                            out_tokens,
-                                                            scan_state,
-                                                            CodeToken {
-                                                                kind: TOK_OTHER,
-                                                                start: byte_index,
-                                                                len: string_end - byte_index
-                                                            }
-                                                        );
-                                                        transition string_end <= source.length && source.length - string_end < source.length - byte_index {
-                                                            true -> scan_loop(source, out_tokens, scan_state, string_end),
-                                                            _ -> {}
-                                                        }
-                                                    },
-                                                    _ -> {
-                                                        let kind: u16 = classify_punct(current_byte);
-                                                        push_code_token_slice(out_tokens, scan_state, CodeToken { kind: kind, start: byte_index, len: 1u64 });
-                                                        scan_loop(source, out_tokens, scan_state, next_byte_index)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> {}
+        terminates by source.length - cursor {
+        transition {
+            cursor == source.length -> CodeTokenScanResult { token_count: count, overflowed: false },
+            is_whitespace(source[cursor]) -> scan_loop(source, output, cursor + 1, count),
+            source[cursor] == 47 && cursor + 1 < source.length && source[cursor + 1] == 47 ->
+                scan_loop(source, output, skip_line_comment(source, cursor + 2), count),
+            source[cursor] == 47 && cursor + 1 < source.length && source[cursor + 1] == 42 ->
+                scan_loop(source, output, skip_block_comment(source, cursor + 2, 1), count),
+            count == output.length -> CodeTokenScanResult { token_count: count, overflowed: true },
+            _ -> {
+                let first: u8 = source[cursor];
+                let end: u64 = token_end(source, cursor);
+                let kind: u16 = match {
+                    is_identifier_start(first) -> classify_word(@source[cursor..end]),
+                    is_digit(first) -> TOK_NUMBER,
+                    _ -> classify_punct(first)
+                };
+                output[count] = CodeToken { kind: kind, start: cursor, len: end - cursor };
+                scan_loop(source, output, end, count + 1)
+            }
         }
     }
 }

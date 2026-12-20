@@ -1,8 +1,9 @@
 // Lossless span-based source rewriting primitives for `omega source rewrite`.
 //
-// The module splits rewriting into three layers:
+// The module splits rewriting into four parts:
 // - `rules.rs` defines the closed registry of named rewrite rules.
-// - `plan.rs` re-parses one file's token stream to turn compiler-reported `RewriteCandidate`
+// - `tokens.rs` indexes non-trivia positions in the parser's original token stream.
+// - `plan.rs` uses that index to turn compiler-reported `RewriteCandidate`
 //   anchors into exact, sorted, non-overlapping byte-span `PlannedEdit`s while preserving
 //   every comment and untouched byte, then applies them in one O(N) forward pass.
 // - `transaction.rs` commits a multi-file batch atomically through a synced
@@ -19,6 +20,7 @@
 
 mod plan;
 mod rules;
+mod tokens;
 mod transaction;
 
 #[cfg(test)]
