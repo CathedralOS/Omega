@@ -1,0 +1,817 @@
+use emit_pipeline.omg as pipeline;
+use text_buffer.omg as text;
+use patches.omg;
+use frames.omg;
+use calls.omg;
+use x86_memory_forms.omg as x86_bytes;
+use x86_instructions.omg as x86;
+use arm64_instructions.omg as arm64;
+use terminators.omg;
+use container.omg;
+use x86_flags.omg;
+use hosted_stack.omg;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
+
+machine emit_hosted_image(
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    function_ids: @mutable [u64],
+    function_offsets: @mutable [u64],
+    call_patch_offsets: @mutable [u64],
+    call_target_machines: @mutable [u64],
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64
+) -> |pipeline|::EmittedNativeImage {
+    let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
+        selected_profile,
+        |target_profile_mod|::target_linux_x64()
+    );
+    let arch_ok: bool = match bound.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> native_target.architecture == |target_profile_mod|::ARCH_X86_64,
+        false -> bound.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && native_target.architecture == |target_profile_mod|::ARCH_AARCH64
+    };
+    transition !arch_ok {
+        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
+        false -> {
+            transition total > function_ids.length || total > function_offsets.length || first > total || bound.function_count > total - first
+                    || first > function_ids.length || bound.function_count > function_ids.length - first || first > function_offsets.length || bound.function_count > function_offsets.length - first
+                    || bound.function_count == 0u64 || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
+                    || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
+                false -> {
+                    match first == 0 {
+                        true -> {
+                            workspace.call_patch_count = 0;
+                            workspace.pending_length = 0;
+                            workspace.pending_encoded = 0;
+                        },
+                        false -> {}
+                    };
+                    let init_cursor: |text|::EncodeCursor = |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_OK,
+                        site: 0u64,
+                        text_len: workspace.pending_length,
+                        encoded_count: workspace.pending_encoded
+                    };
+                    let after_fns: |text|::EncodeCursor = encode_all_functions(
+                        text_store,
+                        bound,
+                        selected_profile,
+                        0u64,
+                        bound.function_count,
+                        first,
+                        init_cursor,
+                        workspace,
+                        function_ids,
+                        function_offsets,
+                        call_patch_offsets,
+                        call_target_machines
+                    );
+                    transition after_fns.status != |pipeline|::EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > text_store.length {
+                        true ->
+                            |pipeline|::failed_emit(
+                                match after_fns.status == |pipeline|::EMIT_OK {
+                                    true -> |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                    false -> after_fns.status
+                                },
+                                after_fns.site,
+                                selected_profile
+                            ),
+                        false -> {
+                            transition bound.function_count < total - first {
+                                true -> {
+                                    workspace.pending_functions = first + bound.function_count;
+                                    workspace.pending_total = total;
+                                    workspace.pending_profile = selected_profile;
+                                    workspace.pending_entry = bound.entry_machine_id;
+                                    workspace.pending_facts = bound.entry;
+                                    workspace.pending_length = after_fns.text_len;
+                                    workspace.pending_encoded = after_fns.encoded_count;
+                                    |pipeline|::failed_emit(|pipeline|::EMIT_BATCH_PENDING, first, selected_profile)
+                                },
+                                false -> {
+                                    let calls_ok: bool = |patches|::apply_call_patches(
+                                        @mutable text_store[..after_fns.text_len],
+                                        workspace,
+                                        @function_ids[..total],
+                                        @function_offsets[..total],
+                                        @call_patch_offsets[..],
+                                        @call_target_machines[..],
+                                        total,
+                                        native_target.architecture
+                                    );
+                                    let entry_offset: u64 = |patches|::find_function_text_offset(
+                                        @function_ids[..total],
+                                        @function_offsets[..total],
+                                        total,
+                                        bound.entry_machine_id
+                                    );
+                                    let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
+                                        @mutable workspace.frames,
+                                        total,
+                                        workspace.call_patch_count,
+                                        bound.entry_machine_id,
+                                        selected_profile,
+                                        text_store,
+                                        after_fns.text_len,
+                                        entry_offset
+                                    );
+                                    transition !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length {
+                                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
+                                        false ->
+                                            |container|::emit_container(
+                                                text_store,
+                                                selected_profile,
+                                                native_target,
+                                                after_fns.encoded_count,
+                                                entry.length,
+                                                entry.offset,
+                                                entry.reserve,
+                                                workspace,
+                                                image_output
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_all_functions(
+        text_store: @mutable [u8],
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        profile: u8,
+        fn_index: u64,
+        fn_count: u64,
+        base: u64,
+        cursor: |text|::EncodeCursor,
+        ws: @mutable |pipeline|::EmitScratch,
+        function_ids: @mutable [u64],
+        function_offsets: @mutable [u64],
+        call_patch_offsets: @mutable [u64],
+        call_target_machines: @mutable [u64]
+    ) -> |text|::EncodeCursor
+        requires fn_index <= fn_count
+            && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+            && base <= function_ids.length
+            && fn_count <= function_ids.length - base
+            && base <= function_offsets.length
+            && fn_count <= function_offsets.length - base
+        terminates by fn_count - fn_index {
+        transition fn_index >= fn_count || cursor.status != |pipeline|::EMIT_OK {
+            true -> cursor,
+            false -> {
+                let func: |bound_ir|::BoundFunctionEntry = prog.functions[fn_index];
+                let bstart: u64 = func.blocks_start;
+                let blen: u64 = func.blocks_len;
+                transition blen == 0u64 || bstart >= |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart || bstart > prog.block_count
+                        || blen > prog.block_count - bstart {
+                    true ->
+                        |text|::EncodeCursor {
+                            status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
+                            site: fn_index,
+                            text_len: 0u64,
+                            encoded_count: cursor.encoded_count
+                        },
+                    false -> {
+                        function_ids[base + fn_index] = func.machine_id;
+                        function_offsets[base + fn_index] = cursor.text_len;
+                        ws.patch_count = 0u64;
+                        ws.block_base = bstart;
+                        ws.dense_prefix = true;
+                        let is_entry_fn: bool = func.machine_id == prog.entry_machine_id;
+                        let spill_slots: u64 = func.spill_slot_count;
+                        transition spill_slots > |bound_ir|::MAX_FRAME_SLOTS {
+                            true ->
+                                |text|::EncodeCursor {
+                                    status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                    site: fn_index,
+                                    text_len: 0u64,
+                                    encoded_count: cursor.encoded_count
+                                },
+                            false -> {
+                                let lr_slots: u64 = match prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && func.has_calls {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                };
+                                let saved_reg_count: u64 = |frames|::count_callee_saved_regs(prog.target_arch, func.callee_saved_mask);
+                                let min_slots: u64 = spill_slots + lr_slots + saved_reg_count;
+                                let min_frame_bytes: u64 = ((min_slots + 1u64) >> 1u64) << 4u64;
+                                let aligned_frame: u64 = match func.frame_size_bytes >= min_frame_bytes {
+                                    true -> func.frame_size_bytes,
+                                    false -> min_frame_bytes
+                                };
+                                // Linux starts directly on a 16-byte boundary. Other
+                                // x86 callers also have a return address on the stack.
+                                let frame_bytes: u64 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (!is_entry_fn || profile != |target_profile_mod|::PROFILE_LINUX_X64)
+                                        && func.has_calls {
+                                    true -> aligned_frame | 8u64,
+                                    false -> aligned_frame
+                                };
+                                // Keep PE frames within a page until stack probing is available.
+                                let stack_ok: bool = |hosted_stack|::begin_function(
+                                    @mutable ws.frames,
+                                    base + fn_index,
+                                    func.machine_id,
+                                    frame_bytes,
+                                    ws.call_patch_count
+                                );
+                                let saved_entry: u64 = match !stack_ok || (|target_profile_mod|::profile_imports_through_pe(profile) && frame_bytes > 4080) {
+                                    true -> |text|::INVALID_OFFSET,
+                                    false ->
+                                        |frames|::emit_function_prologue(
+                                            text_store,
+                                            prog.target_arch,
+                                            frame_bytes,
+                                            spill_slots,
+                                            func.has_calls,
+                                            func.callee_saved_mask,
+                                            cursor.text_len,
+                                            ws
+                                        )
+                                };
+                                let after_parameters: u64 = |frames|::emit_parameter_moves(
+                                    text_store,
+                                    prog,
+                                    fn_index,
+                                    0u64,
+                                    func.parameter_move_mask,
+                                    frame_bytes,
+                                    saved_entry,
+                                    ws
+                                );
+                                // Calls and process startup must enter through the frame setup.
+                                // Only fall through when the first layout block is the declared entry.
+                                let after_pro: u64 = match after_parameters > |text|::REL32_SPAN || prog.blocks[bstart].block_id == func.entry_block_id {
+                                    true -> after_parameters,
+                                    false -> |terminators|::emit_jump_target(text_store, prog.target_arch, 0, func.entry_block_id, after_parameters, ws)
+                                };
+                                transition after_pro > |text|::REL32_SPAN {
+                                    true ->
+                                        |text|::EncodeCursor {
+                                            status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                            site: fn_index,
+                                            text_len: 0u64,
+                                            encoded_count: cursor.encoded_count
+                                        },
+                                    false -> {
+                                        let fn_cursor: |text|::EncodeCursor = |text|::EncodeCursor {
+                                            status: |pipeline|::EMIT_OK,
+                                            site: 0u64,
+                                            text_len: after_pro,
+                                            encoded_count: cursor.encoded_count
+                                        };
+                                        mutable flag_events: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+                                        match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                            true -> clear_dead_cache(@mutable ws.flags_dead_after_cache[..blen], 0u64),
+                                            false -> {}
+                                        };
+                                        let after_blocks: |text|::EncodeCursor = encode_function_blocks(
+                                            text_store,
+                                            prog,
+                                            profile,
+                                            is_entry_fn,
+                                            frame_bytes,
+                                            spill_slots,
+                                            func.has_calls,
+                                            func.callee_saved_mask,
+                                            bstart,
+                                            0u64,
+                                            blen,
+                                            fn_cursor,
+                                            @mutable flag_events[..],
+                                            ws,
+                                            call_patch_offsets,
+                                            call_target_machines
+                                        );
+                                        transition after_blocks.status != |pipeline|::EMIT_OK {
+                                            true -> after_blocks,
+                                            false -> {
+                                                let patched_ok: bool = match after_blocks.text_len <= text_store.length {
+                                                    true -> |patches|::apply_branch_patches(@mutable text_store[..after_blocks.text_len], ws, blen),
+                                                    false -> false
+                                                };
+                                                transition !patched_ok {
+                                                    true ->
+                                                        |text|::EncodeCursor {
+                                                            status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
+                                                            site: ws.patch_count,
+                                                            text_len: 0u64,
+                                                            encoded_count: after_blocks.encoded_count
+                                                        },
+                                                    false ->
+                                                        encode_all_functions(
+                                                            text_store,
+                                                            prog,
+                                                            profile,
+                                                            fn_index + 1u64,
+                                                            fn_count,
+                                                            base,
+                                                            after_blocks,
+                                                            ws,
+                                                            function_ids,
+                                                            function_offsets,
+                                                            call_patch_offsets,
+                                                            call_target_machines
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_dead_cache(
+        cache: @mutable [u8],
+        index: u64
+    )
+        requires index <= cache.length
+        terminates by cache.length - index {
+        transition index < cache.length {
+            true -> {
+                cache[index] = 0u8;
+                clear_dead_cache(cache, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine encode_function_blocks(
+        text_store: @mutable [u8],
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        profile: u8,
+        is_entry_fn: bool,
+        frame_bytes: u64,
+        spill_slot_count: u64,
+        has_calls: bool,
+        callee_saved_mask: u32,
+        bstart: u64,
+        boffset: u64,
+        blen: u64,
+        cursor: |text|::EncodeCursor,
+        flag_events: @mutable [u8],
+        ws: @mutable |pipeline|::EmitScratch,
+        call_patch_offsets: @mutable [u64],
+        call_target_machines: @mutable [u64]
+    ) -> |text|::EncodeCursor
+        requires boffset <= blen
+            && blen <= |bound_ir|::MAX_BOUND_BLOCKS
+            && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
+            && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
+            && flag_events.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        terminates by blen - boffset {
+        transition boffset >= blen || cursor.status != |pipeline|::EMIT_OK {
+            true -> cursor,
+            false -> {
+                let bslot: u64 = bstart + boffset;
+                let blk: |bound_ir|::BoundBlockEntry = prog.blocks[bslot];
+                ws.dense_prefix = ws.dense_prefix && blk.block_id == bslot + 1;
+                ws.block_ids[boffset] = blk.block_id;
+                ws.block_offsets[boffset] = cursor.text_len;
+                let istart: u64 = blk.instructions_start;
+                let ilen: u64 = blk.instructions_len;
+                transition istart > |bound_ir|::MAX_BOUND_INSTRUCTIONS || ilen > |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart || istart > prog.instruction_count
+                        || ilen > prog.instruction_count - istart {
+                    true ->
+                        |text|::EncodeCursor {
+                            status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
+                            site: bslot,
+                            text_len: 0u64,
+                            encoded_count: cursor.encoded_count
+                        },
+                    false -> {
+                        match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true -> |x86_flags|::events(@prog.instructions[istart..istart + ilen], @mutable flag_events[..ilen], 0),
+                            false -> {}
+                        };
+                        let dead: bool = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && ilen != 0 && |x86_flags|::dead_after_cached(
+                            prog,
+                            bstart,
+                            blen,
+                            bslot,
+                            @mutable ws.flags_dead_after_cache[..blen]
+                        );
+                        let after_insts: |text|::EncodeCursor = encode_block_insts(
+                            text_store,
+                            @flag_events[..ilen],
+                            dead,
+                            |flags|::FlagsLivenessCursor { .. },
+                            prog,
+                            spill_slot_count,
+                            istart,
+                            0u64,
+                            ilen,
+                            cursor,
+                            ws,
+                            call_patch_offsets,
+                            call_target_machines
+                        );
+                        transition after_insts.status != |pipeline|::EMIT_OK {
+                            true -> after_insts,
+                            false -> {
+                                mutable term_entry: |bound_ir|::BoundTerminatorEntry = prog.terminators[bslot];
+                                let term_spilled: bool = term_entry.condition_preg == |bound_ir|::PHYS_REG_NONE && term_entry.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                                    && (term_entry.condition_spill_slot as u64) <= spill_slot_count;
+                                let term_scratch: u8 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                    true -> 10u8,
+                                    false -> 14u8
+                                };
+                                let after_low_reload: u64 = match term_spilled {
+                                    true -> {
+                                        term_entry.condition_preg = term_scratch;
+                                        |frames|::emit_spill_load(
+                                            text_store,
+                                            prog.target_arch,
+                                            term_scratch,
+                                            term_entry.condition_spill_slot,
+                                            after_insts.text_len,
+                                            ws
+                                        )
+                                    },
+                                    false -> after_insts.text_len
+                                };
+                                let after_term_reload: u64 = match term_entry.high_result.present {
+                                    false -> after_low_reload,
+                                    true -> {
+                                        let low: u8 = term_entry.condition_preg;
+                                        term_entry.condition_preg = 0;
+                                        match term_entry.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && prog.scalar_calls.shadow_bytes == 0 {
+                                            true ->
+                                                |calls|::transfer_result_pair(
+                                                    text_store,
+                                                    prog.target_arch,
+                                                    true,
+                                                    low,
+                                                    term_entry.high_result,
+                                                    spill_slot_count,
+                                                    after_low_reload,
+                                                    ws
+                                                ),
+                                            false -> |text|::INVALID_OFFSET
+                                        }
+                                    }
+                                };
+                                transition after_term_reload > |text|::REL32_SPAN {
+                                    true ->
+                                        |text|::EncodeCursor {
+                                            status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                            site: bslot,
+                                            text_len: 0u64,
+                                            encoded_count: after_insts.encoded_count
+                                        },
+                                    false -> {
+                                        let term_cursor: |text|::EncodeCursor = |text|::EncodeCursor {
+                                            status: |pipeline|::EMIT_OK,
+                                            site: 0u64,
+                                            text_len: after_term_reload,
+                                            encoded_count: after_insts.encoded_count
+                                        };
+                                        let has_next_block: bool = boffset + 1u64 < blen && bslot + 1u64 < |bound_ir|::MAX_BOUND_BLOCKS;
+                                        let next_block_id: u64 = match has_next_block {
+                                            true -> prog.blocks[bslot + 1u64].block_id,
+                                            false -> 0u64
+                                        };
+                                        let after_term: |text|::EncodeCursor = |terminators|::encode_terminator(
+                                            text_store,
+                                            prog.target_arch,
+                                            profile,
+                                            is_entry_fn,
+                                            frame_bytes,
+                                            spill_slot_count,
+                                            has_calls,
+                                            callee_saved_mask,
+                                            boffset + 1u64,
+                                            has_next_block,
+                                            next_block_id,
+                                            term_entry,
+                                            bslot,
+                                            term_cursor,
+                                            ws
+                                        );
+                                        encode_function_blocks(
+                                            text_store,
+                                            prog,
+                                            profile,
+                                            is_entry_fn,
+                                            frame_bytes,
+                                            spill_slot_count,
+                                            has_calls,
+                                            callee_saved_mask,
+                                            bstart,
+                                            boffset + 1u64,
+                                            blen,
+                                            after_term,
+                                            flag_events,
+                                            ws,
+                                            call_patch_offsets,
+                                            call_target_machines
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The Rust post-allocation zero idiom requires dead RFLAGS at the
+    // following instruction. Record only definite flag kills. A move or
+    // an elided operation must never hide a later consumer of the compare.
+    machine encode_block_insts(
+        text_store: @mutable [u8],
+        events: @[u8],
+        flags_dead_at_end: bool,
+        flags_cursor: |flags|::FlagsLivenessCursor,
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        spill_slot_count: u64,
+        istart: u64,
+        ioffset: u64,
+        ilen: u64,
+        cursor: |text|::EncodeCursor,
+        ws: @mutable |pipeline|::EmitScratch,
+        call_patch_offsets: @mutable [u64],
+        call_target_machines: @mutable [u64]
+    ) -> |text|::EncodeCursor
+        requires events.length == ilen && ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
+        terminates by ilen - ioffset {
+        transition ioffset >= ilen || cursor.status != |pipeline|::EMIT_OK {
+            true -> cursor,
+            false -> {
+                let islot: u64 = istart + ioffset;
+                let is_x64: bool = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64;
+                let fast_op: u8 = prog.instructions[islot].opcode;
+                let fast_lhs: u8 = prog.instructions[islot].source_left_preg;
+                let fast_rhs: u8 = prog.instructions[islot].source_right_preg;
+                let fast_width_raw: u8 = prog.instructions[islot].memory_width_bytes;
+                let fast_store: bool = is_x64 && fast_op == |selected_ir|::SEL_OP_STORE_MEM && fast_lhs < 16u8 && fast_rhs < 16u8 && !|selected_ir|::packed_memory(
+                    fast_op,
+                    fast_width_raw
+                ) && !prog.instructions[islot].high_result.present && prog.instructions[islot].destination_spill_slot == |bound_ir|::SPILL_SLOT_NONE;
+                transition fast_store {
+                    true -> {
+                        let next_cursor: |text|::EncodeCursor = |x86_bytes|::encode_x86_store_fast(
+                            text_store,
+                            fast_lhs,
+                            fast_rhs,
+                            fast_width_raw,
+                            prog.instructions[islot].memory_offset,
+                            islot,
+                            cursor,
+                            ws
+                        );
+                        encode_block_insts(
+                            text_store,
+                            events,
+                            flags_dead_at_end,
+                            flags_cursor,
+                            prog,
+                            spill_slot_count,
+                            istart,
+                            ioffset + 1u64,
+                            ilen,
+                            next_cursor,
+                            ws,
+                            call_patch_offsets,
+                            call_target_machines
+                        )
+                    },
+                    false -> {
+                        mutable inst: |bound_ir|::BoundInstructionEntry = prog.instructions[islot];
+                        let scratch: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(prog.target_arch);
+                        // Packed transfers reserve the right reload register for
+                        // the byte loop. The value uses the separate result register
+                        // on both a spilled load and a spilled store.
+                        let packed: bool = |selected_ir|::packed_memory(inst.opcode, inst.memory_width_bytes);
+                        let right_reg: u8 = match packed {
+                            true -> scratch.result,
+                            false -> scratch.right
+                        };
+                        let fixed: bool = packed || inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER
+                            || (is_x64 && |selected_ir|::word_division(inst.opcode));
+                        let result_reg: u8 = match fixed {
+                            true -> scratch.result,
+                            false -> scratch.left
+                        };
+                        let destination_slot: u16 = inst.destination_spill_slot;
+                        let spill_left: bool = inst.source_left_preg == |bound_ir|::PHYS_REG_NONE && inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                            && (inst.source_left_spill_slot as u64) <= spill_slot_count;
+                        let spill_right: bool = inst.source_right_preg == |bound_ir|::PHYS_REG_NONE && inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                            && (inst.source_right_spill_slot as u64) <= spill_slot_count;
+                        let spill_dst: bool = inst.destination_preg == |bound_ir|::PHYS_REG_NONE && inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                            && (inst.destination_spill_slot as u64) <= spill_slot_count;
+                        let after_left: u64 = match spill_left {
+                            true -> {
+                                inst.source_left_preg = scratch.left;
+                                |frames|::emit_spill_load(text_store, prog.target_arch, scratch.left, inst.source_left_spill_slot, cursor.text_len, ws)
+                            },
+                            false -> cursor.text_len
+                        };
+                        let after_right: u64 = match spill_right {
+                            true -> {
+                                inst.source_right_preg = right_reg;
+                                |frames|::emit_spill_load(text_store, prog.target_arch, right_reg, inst.source_right_spill_slot, after_left, ws)
+                            },
+                            false -> after_left
+                        };
+                        // The encoder consumes register operands. Clear a stack
+                        // location only after its checked reload has been emitted.
+                        match spill_left {
+                            true -> {
+                                inst.source_left_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                            },
+                            false -> {}
+                        };
+                        match spill_right {
+                            true -> {
+                                inst.source_right_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                            },
+                            false -> {}
+                        };
+                        let is_call_with_args: bool = (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
+                            && inst.call_arg_count > 0u64;
+                        let indirect: bool = inst.result_storage_bytes != 0;
+                        let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(prog.scalar_calls, prog.target_arch, indirect);
+                        let after_arguments: u64 = match is_call_with_args {
+                            true -> {
+                                let first: u64 = inst.call_arg_start;
+                                let count: u64 = inst.call_arg_count;
+                                match |bound_ir|::contains_arguments(@prog.arguments, first, count) {
+                                    true ->
+                                        |calls|::emit_call_arg_marshaling(
+                                            text_store,
+                                            prog.target_arch,
+                                            bank,
+                                            inst.opcode,
+                                            inst.outgoing_bytes,
+                                            @prog.arguments.rows[first..first + count],
+                                            spill_slot_count,
+                                            after_right,
+                                            ws
+                                        ),
+                                    false -> |text|::INVALID_OFFSET
+                                }
+                            },
+                            false -> after_right
+                        };
+                        let after_call_marshal: u64 = match indirect {
+                            true ->
+                                |calls|::prepare_result_address(text_store, prog.target_arch, prog.scalar_calls, inst, spill_slot_count, after_arguments, ws),
+                            false -> after_arguments
+                        };
+                        match spill_dst {
+                            true -> {
+                                inst.destination_preg = result_reg;
+                                inst.destination_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                            },
+                            false -> {}
+                        };
+                        let low: u8 = inst.destination_preg;
+                        match inst.high_result.present {
+                            true -> {
+                                inst.destination_preg = 0;
+                            },
+                            false -> {}
+                        };
+                        transition after_call_marshal > |text|::REL32_SPAN {
+                            true ->
+                                |text|::EncodeCursor {
+                                    status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                    site: islot,
+                                    text_len: 0u64,
+                                    encoded_count: cursor.encoded_count
+                                },
+                            false -> {
+                                let pre_cursor: |text|::EncodeCursor = |text|::EncodeCursor {
+                                    status: |pipeline|::EMIT_OK,
+                                    site: 0u64,
+                                    text_len: after_call_marshal,
+                                    encoded_count: cursor.encoded_count
+                                };
+                                mutable next_flags: |flags|::FlagsLivenessCursor = flags_cursor;
+                                let encoded_cursor: |text|::EncodeCursor = match {
+                                    inst.opcode == |selected_ir|::SEL_OP_FRAME_ADDRESS -> {
+                                        let offset: u64 = inst.memory_offset as u64;
+                                        let end: u64 = match (offset & 7) == 0 && (offset >> 3) < spill_slot_count {
+                                            true -> |calls|::frame_address(text_store, prog.target_arch, low, offset, pre_cursor.text_len, ws),
+                                            false -> |text|::INVALID_OFFSET
+                                        };
+                                        |text|::finish_instruction(end, pre_cursor, islot)
+                                    },
+                                    is_x64 -> {
+                                        match !packed && (inst.opcode == |selected_ir|::SEL_OP_STORE_MEM || inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM) {
+                                            true ->
+                                                |x86|::encode_x86_64_instruction(
+                                                    bank,
+                                                    text_store,
+                                                    false,
+                                                    inst,
+                                                    islot,
+                                                    pre_cursor,
+                                                    ws,
+                                                    call_patch_offsets,
+                                                    call_target_machines
+                                                ),
+                                            false -> {
+                                                let live: |flags|::FlagsLivenessStep = |flags|::flags_dead_step(
+                                                    flags_cursor,
+                                                    events,
+                                                    ioffset + 1,
+                                                    flags_dead_at_end
+                                                );
+                                                next_flags = live.cursor;
+                                                |x86|::encode_x86_64_instruction(
+                                                    bank,
+                                                    text_store,
+                                                    live.dead,
+                                                    inst,
+                                                    islot,
+                                                    pre_cursor,
+                                                    ws,
+                                                    call_patch_offsets,
+                                                    call_target_machines
+                                                )
+                                            }
+                                        }
+                                    },
+                                    _ -> |arm64|::encode_aarch64_instruction(text_store, inst, islot, pre_cursor, ws, call_patch_offsets, call_target_machines)
+                                };
+                                transition encoded_cursor.status != |pipeline|::EMIT_OK {
+                                    true -> encoded_cursor,
+                                    false -> {
+                                        let after_pair: u64 = match {
+                                            !inst.high_result.present -> encoded_cursor.text_len,
+                                            inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || prog.scalar_calls.shadow_bytes != 0 -> |text|::INVALID_OFFSET,
+                                            _ ->
+                                                |calls|::transfer_result_pair(
+                                                    text_store,
+                                                    prog.target_arch,
+                                                    false,
+                                                    low,
+                                                    inst.high_result,
+                                                    spill_slot_count,
+                                                    encoded_cursor.text_len,
+                                                    ws
+                                                )
+                                        };
+                                        let final_len: u64 = match spill_dst {
+                                            true -> |frames|::emit_spill_store(text_store, prog.target_arch, result_reg, destination_slot, after_pair, ws),
+                                            false -> after_pair
+                                        };
+                                        let next_cursor: |text|::EncodeCursor = match final_len > |text|::REL32_SPAN {
+                                            true ->
+                                                |text|::EncodeCursor {
+                                                    status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                    site: islot,
+                                                    text_len: 0u64,
+                                                    encoded_count: encoded_cursor.encoded_count
+                                                },
+                                            false ->
+                                                |text|::EncodeCursor {
+                                                    status: |pipeline|::EMIT_OK,
+                                                    site: 0u64,
+                                                    text_len: final_len,
+                                                    encoded_count: encoded_cursor.encoded_count
+                                                }
+                                        };
+                                        encode_block_insts(
+                                            text_store,
+                                            events,
+                                            flags_dead_at_end,
+                                            next_flags,
+                                            prog,
+                                            spill_slot_count,
+                                            istart,
+                                            ioffset + 1u64,
+                                            ilen,
+                                            next_cursor,
+                                            ws,
+                                            call_patch_offsets,
+                                            call_target_machines
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

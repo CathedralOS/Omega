@@ -1,0 +1,856 @@
+use emit_pipeline.omg as pipeline;
+use text_buffer.omg as text;
+use arm64_opcodes.omg as opcodes;
+use patches.omg;
+use frames.omg;
+use conditions.omg;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
+use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
+use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
+use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
+
+machine emit_x86_jmp_target(
+    text_store: @mutable [u8],
+    emitted_block_count: u64,
+    target_block: u64,
+    text_len: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
+    match text_len > |text|::REL32_SPAN {
+        true -> text_len,
+        false -> {
+            let target_off: u64 = |patches|::find_block_text_offset(workspace, emitted_block_count, target_block);
+            let relax_rel8: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8);
+            match relax_rel8 && target_off <= text_len && text_len - target_off <= 126u64 {
+                true -> {
+                    // Backward short `JMP rel8` (0xEB rel8, 2 bytes instead of 5; no patch entry needed).
+                    let delta_back: u64 = (text_len - target_off) + 2u64;
+                    let rel8: u8 = ((0u64 -% delta_back) & 255u64) as u8;
+                    let seq: [u8; 2] = [235u8, rel8];
+                    |text|::append_text_slice(@seq[..], 2u64, text_len, text_store)
+                },
+                false -> {
+                    let jmp_seq: [u8; 5] = [233u8, 0u8, 0u8, 0u8, 0u8];
+                    let patch_off: u64 = text_len +% 1u64;
+                    let next_len: u64 = |text|::append_text_slice(@jmp_seq[..], 5u64, text_len, text_store);
+                    match next_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_off, target_block, |patches|::PATCH_X86_REL32, 0u8) {
+                        true -> next_len,
+                        false -> |text|::INVALID_OFFSET
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_x86_jcc_target(
+    text_store: @mutable [u8],
+    emitted_block_count: u64,
+    jcc_opcode_0f: u8,
+    target_block: u64,
+    text_len: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
+    match text_len > |text|::REL32_SPAN {
+        true -> text_len,
+        false -> {
+            let target_off: u64 = |patches|::find_block_text_offset(workspace, emitted_block_count, target_block);
+            let relax_rel8: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8);
+            match relax_rel8 && target_off <= text_len && text_len - target_off <= 126u64 {
+                true -> {
+                    // Backward short `Jcc rel8` (0x70|cc rel8, 2 bytes instead of 6; no patch entry needed).
+                    let short_opc: u8 = 112u8 | (jcc_opcode_0f & 15u8);
+                    let delta_back: u64 = (text_len - target_off) + 2u64;
+                    let rel8: u8 = ((0u64 -% delta_back) & 255u64) as u8;
+                    let seq: [u8; 2] = [short_opc, rel8];
+                    |text|::append_text_slice(@seq[..], 2u64, text_len, text_store)
+                },
+                false -> {
+                    let jcc_seq: [u8; 6] = [15u8, jcc_opcode_0f, 0u8, 0u8, 0u8, 0u8];
+                    let patch_off: u64 = text_len +% 2u64;
+                    let next_len: u64 = |text|::append_text_slice(@jcc_seq[..], 6u64, text_len, text_store);
+                    match next_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_off, target_block, |patches|::PATCH_X86_REL32, 0u8) {
+                        true -> next_len,
+                        false -> |text|::INVALID_OFFSET
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_jump_target(
+    text_store: @mutable [u8],
+    target_arch: u8,
+    emitted_block_count: u64,
+    target_block: u64,
+    text_len: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
+    transition {
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 -> emit_x86_jmp_target(text_store, emitted_block_count, target_block, text_len, workspace),
+        target_arch == |bound_ir|::BOUND_ARCH_AARCH64 -> {
+            let next_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, text_len, text_store);
+            match next_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, text_len, target_block, |patches|::PATCH_ARM64_B26, 0u8) {
+                true -> next_len,
+                false -> |text|::INVALID_OFFSET
+            }
+        },
+        _ -> |text|::INVALID_OFFSET
+    }
+}
+
+machine encode_terminator(
+    text_store: @mutable [u8],
+    target_arch: u8,
+    selected_profile: u8,
+    is_entry_fn: bool,
+    frame_bytes: u64,
+    spill_slot_count: u64,
+    has_calls: bool,
+    callee_saved_mask: u32,
+    emitted_block_count: u64,
+    has_next_block: bool,
+    next_block_id: u64,
+    term: |bound_ir|::BoundTerminatorEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> |text|::EncodeCursor
+    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
+    let kind: u8 = term.terminator_kind;
+    let elide_fallthrough: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS);
+    transition {
+        kind == |selected_ir|::SEL_TERM_JUMP -> {
+            // Fallthrough jump elision: when the jump target is the immediately following block,
+            // emit 0 bytes and 0 branch patches.
+            match elide_fallthrough && has_next_block && term.taken_target_block == next_block_id {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_OK,
+                        site: 0u64,
+                        text_len: cursor.text_len,
+                        encoded_count: cursor.encoded_count +% 1u64
+                    },
+                false -> {
+                    let next_len: u64 = emit_jump_target(text_store, target_arch, emitted_block_count, term.taken_target_block, cursor.text_len, workspace);
+                    match next_len <= |text|::REL32_SPAN {
+                        true ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            },
+                        false ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            }
+                    }
+                }
+            }
+        },
+        kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH -> {
+            let raw_cond: u64 = term.branch_condition_kind;
+            match raw_cond >= 128u64 {
+                true ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let same_target: bool = term.taken_target_block == term.fallthrough_target_block;
+                    let fallthrough_is_next: bool = elide_fallthrough && has_next_block && term.fallthrough_target_block == next_block_id;
+                    let taken_is_next: bool = elide_fallthrough && has_next_block && term.taken_target_block == next_block_id;
+                    let emit_cond: u64 = match !fallthrough_is_next && taken_is_next {
+                        true -> raw_cond ^ 64u64,
+                        false -> raw_cond
+                    };
+                    let branch_target: u64 = match !fallthrough_is_next && taken_is_next {
+                        true -> term.fallthrough_target_block,
+                        false -> term.taken_target_block
+                    };
+                    let needs_fallthrough_jmp: bool = !fallthrough_is_next && !taken_is_next;
+                    let bit_idx: u8 = (emit_cond & 63u64) as u8;
+                    let is_tbnz: bool = (emit_cond & 64u64) != 0u64;
+                    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                        true ->
+                            match term.condition_preg >= 16u8 {
+                                true ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false ->
+                                    match same_target {
+                                        true ->
+                                            match taken_is_next {
+                                                true ->
+                                                    |text|::EncodeCursor {
+                                                        status: |pipeline|::EMIT_OK,
+                                                        site: 0u64,
+                                                        text_len: cursor.text_len,
+                                                        encoded_count: cursor.encoded_count +% 1u64
+                                                    },
+                                                false -> {
+                                                    let final_len: u64 = emit_x86_jmp_target(
+                                                        text_store,
+                                                        emitted_block_count,
+                                                        term.taken_target_block,
+                                                        cursor.text_len,
+                                                        workspace
+                                                    );
+                                                    match final_len <= |text|::REL32_SPAN {
+                                                        true ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_OK,
+                                                                site: 0u64,
+                                                                text_len: final_len,
+                                                                encoded_count: cursor.encoded_count +% 1u64
+                                                            },
+                                                        false ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                                site: site,
+                                                                text_len: 0u64,
+                                                                encoded_count: cursor.encoded_count
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            // `BT reg, bit_idx` (5 bytes: REX.W 0x0F 0xBA /4 imm8) + `JC`/`JNC` (2B rel8 backward or 6B rel32 forward)
+                                            let reg: u8 = term.condition_preg;
+                                            let rex: u8 = 72u8 | (
+                                                match reg >= 8u8 {
+                                                    true -> 1u8,
+                                                    false -> 0u8
+                                                }
+                                            );
+                                            let bt_seq: [u8; 5] = [rex, 15u8, 186u8, 224u8 | (reg & 7u8), bit_idx];
+                                            let after_bt: u64 = |text|::append_text_slice(@bt_seq[..], 5u64, cursor.text_len, text_store);
+                                            let jcc_op: u8 = match is_tbnz {
+                                                true -> 130u8, // 0x82 JC (CF == 1)
+                                                false -> 131u8 // 0x83 JNC (CF == 0)
+                                            };
+                                            let after_jcc: u64 = emit_x86_jcc_target(
+                                                text_store,
+                                                emitted_block_count,
+                                                jcc_op,
+                                                branch_target,
+                                                after_bt,
+                                                workspace
+                                            );
+                                            let final_len: u64 = match needs_fallthrough_jmp {
+                                                false -> after_jcc,
+                                                true ->
+                                                    emit_x86_jmp_target(text_store, emitted_block_count, term.fallthrough_target_block, after_jcc, workspace)
+                                            };
+                                            match final_len <= |text|::REL32_SPAN {
+                                                true ->
+                                                    |text|::EncodeCursor {
+                                                        status: |pipeline|::EMIT_OK,
+                                                        site: 0u64,
+                                                        text_len: final_len,
+                                                        encoded_count: cursor.encoded_count +% 1u64
+                                                    },
+                                                false ->
+                                                    |text|::EncodeCursor {
+                                                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                        site: site,
+                                                        text_len: 0u64,
+                                                        encoded_count: cursor.encoded_count
+                                                    }
+                                            }
+                                        }
+                                    }
+                            },
+                        false ->
+                            match term.condition_preg > 30u8 {
+                                true ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false ->
+                                    match same_target {
+                                        true ->
+                                            match taken_is_next {
+                                                true ->
+                                                    |text|::EncodeCursor {
+                                                        status: |pipeline|::EMIT_OK,
+                                                        site: 0u64,
+                                                        text_len: cursor.text_len,
+                                                        encoded_count: cursor.encoded_count +% 1u64
+                                                    },
+                                                false -> {
+                                                    let b_patch: u64 = cursor.text_len;
+                                                    let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, cursor.text_len, text_store);
+                                                    let ok_p: bool = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                        workspace,
+                                                        b_patch,
+                                                        term.taken_target_block,
+                                                        |patches|::PATCH_ARM64_B26,
+                                                        0u8
+                                                    );
+                                                    match ok_p {
+                                                        true ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_OK,
+                                                                site: 0u64,
+                                                                text_len: final_len,
+                                                                encoded_count: cursor.encoded_count +% 1u64
+                                                            },
+                                                        false ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                                site: site,
+                                                                text_len: 0u64,
+                                                                encoded_count: cursor.encoded_count
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            // Single-instruction 4-byte AArch64 `TBZ`/`TBNZ Rt, #bit_idx, target`!
+                                            let b5: u32 = ((bit_idx >> 5u8) & 1u8) as u32;
+                                            let b40: u32 = (bit_idx & 31u8) as u32;
+                                            let tb_base: u32 = match is_tbnz {
+                                                true -> |opcodes|::ARM64_OPC_TBNZ,
+                                                false -> |opcodes|::ARM64_OPC_TBZ
+                                            };
+                                            let tb_word: u32 = tb_base | (b5 <<% 31u32) | (b40 <<% 19u32) | ((term.condition_preg & 31u8) as u32);
+                                            let tb_patch: u64 = cursor.text_len;
+                                            let after_tb: u64 = |text|::append_u32_le_text(tb_word, cursor.text_len, text_store);
+                                            let ok_tb: bool = after_tb <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                workspace,
+                                                tb_patch,
+                                                branch_target,
+                                                |patches|::PATCH_ARM64_TB14,
+                                                0u8
+                                            );
+                                            match needs_fallthrough_jmp {
+                                                false ->
+                                                    match ok_tb {
+                                                        true ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_OK,
+                                                                site: 0u64,
+                                                                text_len: after_tb,
+                                                                encoded_count: cursor.encoded_count +% 1u64
+                                                            },
+                                                        false ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                                site: site,
+                                                                text_len: 0u64,
+                                                                encoded_count: cursor.encoded_count
+                                                            }
+                                                    },
+                                                true -> {
+                                                    let b_patch: u64 = after_tb;
+                                                    let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, after_tb, text_store);
+                                                    let ok_patches: bool = ok_tb && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                        workspace,
+                                                        b_patch,
+                                                        term.fallthrough_target_block,
+                                                        |patches|::PATCH_ARM64_B26,
+                                                        0u8
+                                                    );
+                                                    match ok_patches {
+                                                        true ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_OK,
+                                                                site: 0u64,
+                                                                text_len: final_len,
+                                                                encoded_count: cursor.encoded_count +% 1u64
+                                                            },
+                                                        false ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                                site: site,
+                                                                text_len: 0u64,
+                                                                encoded_count: cursor.encoded_count
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH -> {
+            let is_fused: bool = kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+            let raw_cond: u64 = term.branch_condition_kind;
+            let cond_valid: bool = match is_fused {
+                true -> raw_cond >= 2u64 && raw_cond <= 11u64,
+                false -> raw_cond == 0u64 || raw_cond == 2u64 || raw_cond == 3u64
+            };
+            match !cond_valid {
+                true ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let cond_kind: u64 = match !is_fused && raw_cond == 0u64 {
+                        true -> 2u64, // Default omitted non-fused branch condition to TERM_COND_NONZERO.
+                        false -> raw_cond
+                    };
+                    let same_target: bool = term.taken_target_block == term.fallthrough_target_block;
+                    let fallthrough_is_next: bool = elide_fallthrough && has_next_block && term.fallthrough_target_block == next_block_id;
+                    let taken_is_next: bool = elide_fallthrough && has_next_block && term.taken_target_block == next_block_id;
+                    let emit_cond: u64 = match !fallthrough_is_next && taken_is_next {
+                        true -> |conditions|::invert_branch_cond_kind(cond_kind),
+                        false -> cond_kind
+                    };
+                    let branch_target: u64 = match !fallthrough_is_next && taken_is_next {
+                        true -> term.fallthrough_target_block,
+                        false -> term.taken_target_block
+                    };
+                    let needs_fallthrough_jmp: bool = !fallthrough_is_next && !taken_is_next;
+                    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                        true -> {
+                            let preg_bad: bool = !is_fused && term.condition_preg >= 16u8;
+                            match preg_bad {
+                                true ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false ->
+                                    match same_target {
+                                        true ->
+                                            match taken_is_next {
+                                                true ->
+                                                    |text|::EncodeCursor {
+                                                        status: |pipeline|::EMIT_OK,
+                                                        site: 0u64,
+                                                        text_len: cursor.text_len,
+                                                        encoded_count: cursor.encoded_count +% 1u64
+                                                    },
+                                                false -> {
+                                                    let final_len: u64 = emit_x86_jmp_target(
+                                                        text_store,
+                                                        emitted_block_count,
+                                                        term.taken_target_block,
+                                                        cursor.text_len,
+                                                        workspace
+                                                    );
+                                                    match final_len <= |text|::REL32_SPAN {
+                                                        true ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_OK,
+                                                                site: 0u64,
+                                                                text_len: final_len,
+                                                                encoded_count: cursor.encoded_count +% 1u64
+                                                            },
+                                                        false ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                                site: site,
+                                                                text_len: 0u64,
+                                                                encoded_count: cursor.encoded_count
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            let after_test: u64 = match !is_fused {
+                                                true -> {
+                                                    let reg: u8 = term.condition_preg;
+                                                    let rex: u8 = 72u8 | (
+                                                        match reg >= 8u8 {
+                                                            true -> 5u8,
+                                                            false -> 0u8
+                                                        }
+                                                    );
+                                                    let modrm: u8 = 192u8 | ((reg & 7u8) << 3u8) | (reg & 7u8);
+                                                    let tseq: [u8; 3] = [rex, 133u8, modrm];
+                                                    |text|::append_text_slice(@tseq[..], 3u64, cursor.text_len, text_store)
+                                                },
+                                                false -> cursor.text_len
+                                            };
+                                            let after_jcc: u64 = emit_x86_jcc_target(
+                                                text_store,
+                                                emitted_block_count,
+                                                |conditions|::x86_jcc_opcode(emit_cond),
+                                                branch_target,
+                                                after_test,
+                                                workspace
+                                            );
+                                            let final_len: u64 = match needs_fallthrough_jmp {
+                                                false -> after_jcc,
+                                                true ->
+                                                    emit_x86_jmp_target(text_store, emitted_block_count, term.fallthrough_target_block, after_jcc, workspace)
+                                            };
+                                            match final_len <= |text|::REL32_SPAN {
+                                                true ->
+                                                    |text|::EncodeCursor {
+                                                        status: |pipeline|::EMIT_OK,
+                                                        site: 0u64,
+                                                        text_len: final_len,
+                                                        encoded_count: cursor.encoded_count +% 1u64
+                                                    },
+                                                false ->
+                                                    |text|::EncodeCursor {
+                                                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                        site: site,
+                                                        text_len: 0u64,
+                                                        encoded_count: cursor.encoded_count
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        false -> {
+                            let preg_bad: bool = !is_fused && term.condition_preg > 30u8;
+                            match preg_bad {
+                                true ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false ->
+                                    match same_target {
+                                        true ->
+                                            match taken_is_next {
+                                                true ->
+                                                    |text|::EncodeCursor {
+                                                        status: |pipeline|::EMIT_OK,
+                                                        site: 0u64,
+                                                        text_len: cursor.text_len,
+                                                        encoded_count: cursor.encoded_count +% 1u64
+                                                    },
+                                                false -> {
+                                                    let b_patch: u64 = cursor.text_len;
+                                                    let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, cursor.text_len, text_store);
+                                                    let ok_p: bool = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                        workspace,
+                                                        b_patch,
+                                                        term.taken_target_block,
+                                                        |patches|::PATCH_ARM64_B26,
+                                                        0u8
+                                                    );
+                                                    match ok_p {
+                                                        true ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_OK,
+                                                                site: 0u64,
+                                                                text_len: final_len,
+                                                                encoded_count: cursor.encoded_count +% 1u64
+                                                            },
+                                                        false ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                                site: site,
+                                                                text_len: 0u64,
+                                                                encoded_count: cursor.encoded_count
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            let use_cbz_cbnz: bool = !is_fused && (emit_cond == 2u64 || emit_cond == 3u64);
+                                            let bcond_patch: u64 = cursor.text_len;
+                                            let patch_kind: u8 = match {
+                                                use_cbz_cbnz && emit_cond == 3u64 -> |patches|::PATCH_ARM64_CBZ19,
+                                                use_cbz_cbnz -> |patches|::PATCH_ARM64_CBNZ19,
+                                                _ -> |patches|::PATCH_ARM64_BCOND19
+                                            };
+                                            let patch_aux: u8 = match use_cbz_cbnz {
+                                                true -> term.condition_preg,
+                                                false -> |conditions|::arm64_bcond_code(emit_cond)
+                                            };
+                                            let placeholder_word: u32 = match {
+                                                use_cbz_cbnz && emit_cond == 3u64 -> |opcodes|::ARM64_OPC_CBZ_X | (term.condition_preg as u32),
+                                                use_cbz_cbnz -> |opcodes|::ARM64_OPC_CBNZ_X | (term.condition_preg as u32),
+                                                _ -> |opcodes|::ARM64_OPC_BCOND | (patch_aux as u32)
+                                            };
+                                            let after_bcond: u64 = |text|::append_u32_le_text(placeholder_word, cursor.text_len, text_store);
+                                            let ok_bcond: bool = after_bcond <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                workspace,
+                                                bcond_patch,
+                                                branch_target,
+                                                patch_kind,
+                                                patch_aux
+                                            );
+                                            match needs_fallthrough_jmp {
+                                                false ->
+                                                    match ok_bcond {
+                                                        true ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_OK,
+                                                                site: 0u64,
+                                                                text_len: after_bcond,
+                                                                encoded_count: cursor.encoded_count +% 1u64
+                                                            },
+                                                        false ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                                site: site,
+                                                                text_len: 0u64,
+                                                                encoded_count: cursor.encoded_count
+                                                            }
+                                                    },
+                                                true -> {
+                                                    let b_patch: u64 = after_bcond;
+                                                    let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, after_bcond, text_store);
+                                                    let ok_patches: bool = ok_bcond && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                        workspace,
+                                                        b_patch,
+                                                        term.fallthrough_target_block,
+                                                        |patches|::PATCH_ARM64_B26,
+                                                        0u8
+                                                    );
+                                                    match ok_patches {
+                                                        true ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_OK,
+                                                                site: 0u64,
+                                                                text_len: final_len,
+                                                                encoded_count: cursor.encoded_count +% 1u64
+                                                            },
+                                                        false ->
+                                                            |text|::EncodeCursor {
+                                                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                                                site: site,
+                                                                text_len: 0u64,
+                                                                encoded_count: cursor.encoded_count
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        kind == |selected_ir|::SEL_TERM_CRASH -> {
+            let final_len: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                true -> {
+                    let ud2: [u8; 2] = [15u8, 11u8]; // 0F 0B (`ud2`)
+                    |text|::append_text_slice(@ud2[..], 2u64, cursor.text_len, text_store)
+                },
+                false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BRK_0, cursor.text_len, text_store)
+            };
+            match final_len <= |text|::REL32_SPAN {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_OK,
+                        site: 0u64,
+                        text_len: final_len,
+                        encoded_count: cursor.encoded_count +% 1u64
+                    },
+                false ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    }
+            }
+        },
+        kind != |selected_ir|::SEL_TERM_RETURN_VALUE && kind != |selected_ir|::SEL_TERM_RETURN_UNIT ->
+            |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        _ -> {
+            transition target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                true -> {
+                    let after_move: u64 = match {
+                        kind == |selected_ir|::SEL_TERM_RETURN_VALUE && term.condition_preg != 0u8 ->
+                            match term.condition_preg < 16u8 {
+                                true -> {
+                                    let mv: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(
+                                        term.condition_preg,
+                                        0u8,
+                                        @mutable workspace.instruction_scratch[..]
+                                    );
+                                    match mv.ok && mv.next_len <= 64u64 {
+                                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], mv.next_len, cursor.text_len, text_store),
+                                        false -> |text|::INVALID_OFFSET
+                                    }
+                                },
+                                false -> |text|::INVALID_OFFSET
+                            },
+                        is_entry_fn && kind == |selected_ir|::SEL_TERM_RETURN_UNIT -> {
+                            // Hosted unit entry exits cleanly with status 0: `xor eax, eax` (31 c0).
+                            let zero_eax: [u8; 2] = [49u8, 192u8];
+                            |text|::append_text_slice(@zero_eax[..], 2u64, cursor.text_len, text_store)
+                        },
+                        _ -> cursor.text_len
+                    };
+                    transition after_move > |text|::REL32_SPAN {
+                        true ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> {
+                            let after_epi: u64 = |frames|::emit_function_epilogue(
+                                text_store,
+                                target_arch,
+                                frame_bytes,
+                                spill_slot_count,
+                                has_calls,
+                                callee_saved_mask,
+                                after_move,
+                                workspace
+                            );
+                            // Emit Linux x86-64 `exit_group(eax)` for entry function, or `ret` (0xC3) for helper/Windows/macOS.
+                            let final_len: u64 = match after_epi > |text|::REL32_SPAN {
+                                true -> after_epi,
+                                false ->
+                                    match is_entry_fn && selected_profile == |target_profile_mod|::PROFILE_LINUX_X64 {
+                                        true -> {
+                                            // mov edi, eax (89 c7); mov eax, 231 (b8 e7 00 00 00); syscall (0f 05); ud2 (0f 0b)
+                                            let seq: [u8; 11] = [
+                                                137u8,
+                                                199u8,
+                                                184u8,
+                                                231u8,
+                                                0u8,
+                                                0u8,
+                                                0u8,
+                                                15u8,
+                                                5u8,
+                                                15u8,
+                                                11u8
+                                            ];
+                                            |text|::append_text_slice(@seq[..], 11u64, after_epi, text_store)
+                                        },
+                                        false -> {
+                                            let ret_byte: [u8; 1] = [195u8];
+                                            |text|::append_text_slice(@ret_byte[..], 1u64, after_epi, text_store)
+                                        }
+                                    }
+                            };
+                            match final_len > |text|::REL32_SPAN {
+                                true ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_OK,
+                                        site: 0u64,
+                                        text_len: final_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let after_move: u64 = match {
+                        kind == |selected_ir|::SEL_TERM_RETURN_VALUE && term.condition_preg != 0u8 ->
+                            match term.condition_preg <= 30u8 {
+                                true -> {
+                                    let mv_word: u32 = |opcodes|::ARM64_OPC_ORR_X | ((term.condition_preg as u32) << 16u32) | (31u32 << 5u32);
+                                    |text|::append_u32_le_text(mv_word, cursor.text_len, text_store)
+                                },
+                                false -> |text|::INVALID_OFFSET
+                            },
+                        is_entry_fn && kind == |selected_ir|::SEL_TERM_RETURN_UNIT ->
+                            // Hosted unit entry exits cleanly with status 0: `movz x0, #0` (0xD280_0000).
+                            |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVZ_X, cursor.text_len, text_store),
+                        _ -> cursor.text_len
+                    };
+                    transition after_move > |text|::REL32_SPAN {
+                        true ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> {
+                            let after_epi: u64 = |frames|::emit_function_epilogue(
+                                text_store,
+                                target_arch,
+                                frame_bytes,
+                                spill_slot_count,
+                                has_calls,
+                                callee_saved_mask,
+                                after_move,
+                                workspace
+                            );
+                            let final_len: u64 = match after_epi > |text|::REL32_SPAN {
+                                true -> after_epi,
+                                false ->
+                                    match is_entry_fn && selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64 {
+                                        true -> {
+                                            let hosted_exit: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_hosted_exit_process_form(
+                                                false,
+                                                0u8,
+                                                @mutable workspace.instruction_scratch[..]
+                                            );
+                                            match hosted_exit.ok && hosted_exit.next_len <= 64u64 {
+                                                true ->
+                                                    |text|::append_text_slice(@workspace.instruction_scratch[..], hosted_exit.next_len, after_epi, text_store),
+                                                false -> |text|::INVALID_OFFSET
+                                            }
+                                        },
+                                        false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_RET, after_epi, text_store)
+                                    }
+                            };
+                            match final_len > |text|::REL32_SPAN {
+                                true ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_OK,
+                                        site: 0u64,
+                                        text_len: final_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

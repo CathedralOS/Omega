@@ -1,0 +1,308 @@
+use emit_pipeline.omg as pipeline;
+use text_buffer.omg as text;
+use arm64_opcodes.omg as opcodes;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {selected_instruction_operations}/instructions/aarch64_logical_immediate.omg as a64_imm;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+
+machine aarch64_power_of_two_shift(
+    value: u64
+) -> u8 {
+    match value >= 2u64 && (value & (value -% 1u64)) == 0u64 {
+        false -> 0u8,
+        true -> {
+            let shift_32: u8 = match (value & 4294967295u64) == 0u64 {
+                true -> 32u8,
+                false -> 0u8
+            };
+            let remaining_32: u64 = value >>(shift_32 as u64);
+            let shift_16: u8 = match (remaining_32 & 65535u64) == 0u64 {
+                true -> 16u8,
+                false -> 0u8
+            };
+            let remaining_16: u64 = remaining_32 >>(shift_16 as u64);
+            let shift_8: u8 = match (remaining_16 & 255u64) == 0u64 {
+                true -> 8u8,
+                false -> 0u8
+            };
+            let remaining_8: u64 = remaining_16 >>(shift_8 as u64);
+            let shift_4: u8 = match (remaining_8 & 15u64) == 0u64 {
+                true -> 4u8,
+                false -> 0u8
+            };
+            let remaining_4: u64 = remaining_8 >>(shift_4 as u64);
+            let shift_2: u8 = match (remaining_4 & 3u64) == 0u64 {
+                true -> 2u8,
+                false -> 0u8
+            };
+            let remaining_2: u64 = remaining_4 >>(shift_2 as u64);
+            let shift_1: u8 = match (remaining_2 & 1u64) == 0u64 {
+                true -> 1u8,
+                false -> 0u8
+            };
+            shift_32 +% shift_16 +% shift_8 +% shift_4 +% shift_2 +% shift_1
+        }
+    }
+}
+
+machine encode_aarch64_mov_imm64(
+    dst: u8,
+    imm: u64,
+    text_len: u64,
+    text: @mutable [u8]
+) -> u64
+    requires dst <= 30u8 {
+    let cap: u64 = text.length;
+    let rd: u32 = dst as u32;
+    let hw0: u32 = (imm & 65535u64) as u32;
+    let hw1: u32 = ((imm >> 16u64) & 65535u64) as u32;
+    let hw2: u32 = ((imm >> 32u64) & 65535u64) as u32;
+    let hw3: u32 = ((imm >> 48u64) & 65535u64) as u32;
+    let zero_chunks: u32 = (
+        match hw0 == 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw1 == 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw2 == 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw3 == 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    );
+    let ones_chunks: u32 = (
+        match hw0 == 65535u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw1 == 65535u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw2 == 65535u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw3 == 65535u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    );
+    let log_enc: |a64_imm|::OptionalU32 = match zero_chunks < 3u32 && ones_chunks < 3u32 {
+        true -> |a64_imm|::aarch64_logical_immediate_encoding(imm),
+        false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
+    };
+    match {
+        log_enc.present -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ORR_X_IMM | (log_enc.value <<% 10u32) | (31u32 <<% 5u32) | rd, text_len, text),
+        ones_chunks > zero_chunks -> {
+            // Use MOVN on the first non-0xFFFF chunk (or chunk 0 with #0 for -1), then MOVK for remaining non-0xFFFF chunks.
+            let first_shift: u32 = match {
+                hw0 != 65535u32 -> 0u32,
+                hw1 != 65535u32 -> 1u32,
+                hw2 != 65535u32 -> 2u32,
+                hw3 != 65535u32 -> 3u32,
+                _ -> 0u32
+            };
+            let first_hw: u32 = match first_shift {
+                0u32 -> hw0,
+                1u32 -> hw1,
+                2u32 -> hw2,
+                _ -> hw3
+            };
+            let inv_hw: u32 = (first_hw ^ 65535u32) & 65535u32;
+            let len1: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVN_X | (first_shift <<% 21u32) | (inv_hw <<% 5u32) | rd, text_len, text);
+            let len2: u64 = match first_shift < 1u32 && hw1 != 65535u32 && len1 <= cap {
+                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (1u32 <<% 21u32) | (hw1 <<% 5u32) | rd, len1, text),
+                false -> len1
+            };
+            let len3: u64 = match first_shift < 2u32 && hw2 != 65535u32 && len2 <= cap {
+                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (2u32 <<% 21u32) | (hw2 <<% 5u32) | rd, len2, text),
+                false -> len2
+            };
+            match first_shift < 3u32 && hw3 != 65535u32 && len3 <= cap {
+                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (3u32 <<% 21u32) | (hw3 <<% 5u32) | rd, len3, text),
+                false -> len3
+            }
+        },
+        _ -> {
+            // Use MOVZ on the first non-zero chunk (or chunk 0 with #0 for 0), then MOVK for remaining non-zero chunks.
+            let first_shift: u32 = match {
+                hw0 != 0u32 -> 0u32,
+                hw1 != 0u32 -> 1u32,
+                hw2 != 0u32 -> 2u32,
+                hw3 != 0u32 -> 3u32,
+                _ -> 0u32
+            };
+            let first_hw: u32 = match first_shift {
+                0u32 -> hw0,
+                1u32 -> hw1,
+                2u32 -> hw2,
+                _ -> hw3
+            };
+            let len1: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVZ_X | (first_shift <<% 21u32) | (first_hw <<% 5u32) | rd, text_len, text);
+            let len2: u64 = match first_shift < 1u32 && hw1 != 0u32 && len1 <= cap {
+                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (1u32 <<% 21u32) | (hw1 <<% 5u32) | rd, len1, text),
+                false -> len1
+            };
+            let len3: u64 = match first_shift < 2u32 && hw2 != 0u32 && len2 <= cap {
+                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (2u32 <<% 21u32) | (hw2 <<% 5u32) | rd, len2, text),
+                false -> len2
+            };
+            match first_shift < 3u32 && hw3 != 0u32 && len3 <= cap {
+                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (3u32 <<% 21u32) | (hw3 <<% 5u32) | rd, len3, text),
+                false -> len3
+            }
+        }
+    }
+}
+
+machine encode_aarch64_test_rr_word(
+    lhs: u8,
+    rhs: u8,
+    test_aux: u8,
+    test_sh: u8
+) -> u32
+    requires lhs <= 30u8
+    requires rhs <= 30u8 {
+    let sh_kind: u32 = ((test_sh >> 6u8) & 3u8) as u32;
+    let sh_imm: u32 = (test_sh & 63u8) as u32;
+    match test_aux {
+        |selected_ir|::SEL_TEST_RR_PLAIN ->
+            match test_sh == 0u8 {
+                true -> |opcodes|::ARM64_OPC_ANDS_X | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | 31u32,
+                false -> 0u32
+            },
+        |selected_ir|::SEL_TEST_RR_SHIFTED ->
+            |opcodes|::ARM64_OPC_ANDS_X | (sh_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_imm << 10u32) | ((lhs as u32) << 5u32) | 31u32,
+        |selected_ir|::SEL_TEST_RR_BICS ->
+            |opcodes|::ARM64_OPC_ANDS_X | 2097152u32 | (sh_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_imm << 10u32) | ((lhs as u32) << 5u32) | 31u32,
+        _ -> 0u32
+    }
+}
+
+machine encode_aarch64_test_rr(
+    text_store: @mutable [u8],
+    inst: |bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> |text|::EncodeCursor {
+    let lhs: u8 = inst.source_left_preg;
+    let rhs: u8 = inst.source_right_preg;
+    transition lhs > 30u8 || rhs > 30u8 {
+        true -> |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        false -> {
+            let word: u32 = encode_aarch64_test_rr_word(lhs, rhs, inst.auxiliary_kind, inst.shift_amount);
+            match word == 0u32 {
+                true ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let next_len: u64 = |text|::append_u32_le_text(word, cursor.text_len, text_store);
+                    match next_len > |text|::REL32_SPAN {
+                        true ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_aarch64_cmp_rr_word(
+    lhs: u8,
+    rhs: u8,
+    cmp_aux: u8,
+    cmp_sh: u8
+) -> u32
+    requires lhs <= 30u8
+    requires rhs <= 30u8 {
+    match cmp_aux {
+        |selected_ir|::SEL_CMP_RR_PLAIN ->
+            match cmp_sh == 0u8 {
+                true -> |opcodes|::ARM64_OPC_CMP_X_REG | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32),
+                false -> 0u32
+            },
+        |selected_ir|::SEL_CMP_RR_SHIFTED -> {
+            let sh_kind: u8 = (cmp_sh >> 6u8) & 3u8;
+            match sh_kind < 3u8 {
+                true -> {
+                    let sh_imm: u32 = (cmp_sh & 63u8) as u32;
+                    |opcodes|::ARM64_OPC_CMP_X_REG | ((sh_kind as u32) << 22u32) | ((rhs as u32) << 16u32) | (sh_imm << 10u32) | ((lhs as u32) << 5u32)
+                },
+                false -> 0u32
+            }
+        },
+        |selected_ir|::SEL_CMP_RR_EXTENDED -> {
+            let ext_opt: u8 = (cmp_sh >> 3u8) & 7u8;
+            let ext_imm3: u8 = cmp_sh & 7u8;
+            match cmp_sh < 64u8 && ext_opt != 3u8 && ext_opt != 7u8 && ext_imm3 <= 4u8 {
+                true ->
+                    |opcodes|::ARM64_OPC_CMP_X_EXT | ((rhs as u32) << 16u32) | ((ext_opt as u32) << 13u32) | ((ext_imm3 as u32) << 10u32) | ((lhs as u32) << 5u32),
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    }
+}
+
+// Both explicit extensions and inputs recovered from a wider ABI carrier
+// select bits [0, width). SBFM replicates the payload sign bit.
+machine append_aarch64_integer_input(
+    text_store: @mutable [u8],
+    src: u8,
+    dst: u8,
+    bits: u16,
+    signed: bool,
+    pos: u64
+) -> u64
+    requires src <= 30 && dst <= 30 {
+    let source: u32 = src as u32;
+    let destination: u32 = dst as u32;
+    transition {
+        pos > |text|::REL32_SPAN || bits == 0 || bits > 64 -> |text|::INVALID_OFFSET,
+        bits == 64 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ORR_X | (source << 16) | (31u32 << 5) | destination, pos, text_store),
+        bits == 32 && !signed -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOV_W | (source << 16) | destination, pos, text_store),
+        _ -> {
+            let opcode: u32 = match signed {
+                true -> |opcodes|::ARM64_OPC_SBFM_X,
+                false -> |opcodes|::ARM64_OPC_UBFM_X
+            };
+            let word: u32 = opcode | (((bits - 1) as u32) << 10) | (source << 5) | destination;
+            |text|::append_u32_le_text(word, pos, text_store)
+        }
+    }
+}
