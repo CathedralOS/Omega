@@ -1,0 +1,15 @@
+use tests.omg as unit_tests;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "test_lineage_phase3" };
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let vectors_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../conformance/vectors" });
+    _ = |dependency|::add(builder, vectors_dep, @allowed[..]);
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @allowed[..]);
+    _ = builder.tests.group::<|unit_tests|::LineagePhase3Tests::run>();
+}

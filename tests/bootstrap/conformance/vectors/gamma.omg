@@ -1,0 +1,241 @@
+// Gamma conformance vectors (`GAMMA_CASES`, `INVALID_GAMMA`, and request framing)
+// matching `tests/bootstrap/conformance/vectors.py`.
+
+use byte_arena.omg;
+use case_table.omg;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const GAMMA_CASE_COUNT: u64 = 37u64;
+public const INVALID_GAMMA_COUNT: u64 = 32u64;
+
+public data GammaCaseParts [copy] {
+    ok: bool;
+    name: @[u8];
+    source: @[u8];
+    stdin_bytes: @[u8];
+    expected_exit: u32;
+    expected_stdout: @[u8];
+}
+
+public machine frame_gamma_request(
+    source: @[u8],
+    stdin_bytes: @[u8],
+    output: |byte_arena|::ByteBuffer
+) -> |byte_arena|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition source.length > 0xFFFFFFFFu64 {
+        true -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move output },
+        false ->
+            match |byte_arena|::buffer_push_u32_le(move output, source.length as u32) {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as after_length } -> |byte_arena|::buffer_push_two(move after_length, source, stdin_bytes)
+            }
+    }
+}
+
+public machine gamma_case_parts(
+    case_index: u64
+) -> GammaCaseParts
+    reaches none {
+    match case_index {
+        0u64 -> make_parts("constant", "(def main () Int 42)", "", 0u32, "*"),
+        1u64 -> make_parts("wrap", "(def main () Int (+ 18446744073709551615 43))", "", 0u32, "*"),
+        2u64 -> make_parts("signed", "(def main () Int (+ (/ -85 2) 84))", "", 0u32, "*"),
+        3u64 -> make_parts("modulo", "(def main () Int (+ (% -85 2) 43))", "", 0u32, "*"),
+        4u64 -> make_parts("character", "(def main () Int ' ')", "", 0u32, " "),
+        5u64 ->
+            make_parts(
+                "character-delimiters",
+                "(def 4id ((a'b Int)) Int a'b) (def main () Int (let ((x Int (write '(')) (y Int (write ')')) (z Int (write ';')) (s Int (write '\\s'))) (4id '\\n')))",
+                "",
+                0u32,
+                "(); \n"
+            ),
+        6u64 -> make_parts("packed-eight", "(def main () Int (eq 'ABCDEFGH' 5208208757389214273))", "", 0u32, "\x01"),
+        7u64 -> make_parts("packed-delimiters", "(def main () Int (eq ');\\n\\s' 537541417))", "", 0u32, "\x01"),
+        8u64 -> make_parts("near-application-marker", "(def $applicatioN () Int 42) (def main () Int ($applicatioN))", "", 0u32, "*"),
+        9u64 -> make_parts("grouped", "(def main () Int (let ((first Int 40) (second Int (+ first 2))) second))", "", 0u32, "*"),
+        10u64 -> make_parts("binder-let", "(def main () Int (let ((let Int 42)) let))", "", 0u32, "*"),
+        11u64 -> make_parts("minimum-word", "(def main () Int (+ 41 (lt -9223372036854775808 0)))", "", 0u32, "*"),
+        12u64 -> make_parts("cr-comment", "(def main () Int (f)); comment\r(def f () Int 42)", "", 0u32, "*"),
+        13u64 ->
+            make_parts(
+                "intrinsic-prefix-calls",
+                "(def secondX () Int (second (pair 0 40))) (def secondXY () Int (+ 1 (secondX))) (def secondXYZ () Int (+ 1 (secondXY))) (def main () Int (secondXYZ))",
+                "",
+                0u32,
+                "*"
+            ),
+        14u64 -> make_parts("nested-pair", "(def main () Int (first (second (pair 0 (pair 42 9)))))", "", 0u32, "*"),
+        15u64 -> make_parts("order", "(def f ((a Int) (b Int)) Int (+ a b)) (def main () Int (f (write 20) (write 22)))", "", 0u32, "\x14\x16*"),
+        16u64 -> make_parts("sealed", "(def main () Int (+ (input) (read 1)))", "AB", 0u32, "D"),
+        17u64 -> make_parts("recursive", "(def sum ((n Int)) Int (if (eq n 0) 0 (+ n (sum (- n 1))))) (def main () Int (sum 7))", "", 0u32, "\x1c"),
+        18u64 ->
+            make_parts(
+                "tail-swap",
+                "(def loop ((n Int) (a Int) (b Int)) Int (if (eq n 0) a (loop (- n 1) b a))) (def main () Int (loop 100001 41 42))",
+                "",
+                0u32,
+                "*"
+            ),
+        19u64 ->
+            make_parts(
+                "tail-arity",
+                "(def one ((n Int)) Int (if (eq n 0) 42 (two (- n 1) 9))) (def two ((n Int) (x Int)) Int (one n)) (def main () Int (one 10000))",
+                "",
+                0u32,
+                "*"
+            ),
+        20u64 -> make_parts("tail-nested", "(def f ((n Int)) Int (if (eq n 0) 40 (f (- n 1)))) (def main () Int (let x Int 2 (+ (f 100) x)))", "", 0u32, "*"),
+        21u64 ->
+            make_parts(
+                "tail-pair",
+                "(def f ((p Int) (n Int)) Int (if (eq n 0) p (g n p 7))) (def g ((n Int) (p Int) (x Int)) Int (let next Int (- n 1) (f p next))) (def main () Int (first (f (pair 42 43) 100)))",
+                "",
+                0u32,
+                "*"
+            ),
+        22u64 -> make_parts("bad-projection", "(def main () Int (first 42))", "", 2u32, ""),
+        23u64 -> make_parts("tagged-condition", "(def main () Int (if (pair 0 0) 42 41))", "", 2u32, ""),
+        24u64 -> make_parts("tagged-arithmetic", "(def main () Int (+ (pair 0 0) 42))", "", 2u32, ""),
+        25u64 -> make_parts("tagged-io", "(def main () Int (write (pair 0 0)))", "", 2u32, ""),
+        26u64 -> make_parts("pair-main", "(def main () Int (pair 0 1))", "", 2u32, ""),
+        27u64 -> make_parts("atomic", "(def main () Int (let x Int (write 42) (/ x 0)))", "", 2u32, ""),
+        28u64 -> make_parts("divide-overflow", "(def main () Int (/ -9223372036854775808 -1))", "", 2u32, ""),
+        29u64 -> make_parts("mod-overflow", "(def main () Int (% -9223372036854775808 -1))", "", 2u32, ""),
+        30u64 -> make_parts("read-negative", "(def main () Int (read -1))", "A", 2u32, ""),
+        31u64 -> make_parts("read-end", "(def main () Int (read 1))", "A", 2u32, ""),
+        32u64 -> make_parts("write-range", "(def main () Int (write 256))", "", 2u32, ""),
+        33u64 -> make_parts("app-publish", "(def $application () Int 1) (def main () Int (let x Int (write 42) (pair 7 1)))", "", 7u32, "*"),
+        34u64 -> make_parts("app-discard", "(def $application () Int 1) (def main () Int (let x Int (write 42) (pair 7 0)))", "", 7u32, ""),
+        35u64 -> make_parts("app-trap", "(def $application () Int 1) (def main () Int (let x Int (write 42) (pair 0 0)))", "", 249u32, ""),
+        36u64 -> make_parts("app-empty-error", "(def $application () Int 1) (def main () Int (pair 7 1))", "", 249u32, ""),
+        _ -> GammaCaseParts {
+                ok: false,
+                name: "",
+                source: "",
+                stdin_bytes: "",
+                expected_exit: 1u32,
+                expected_stdout: ""
+            }
+    }
+
+    machine make_parts(
+        name: @[u8],
+        source: @[u8],
+        stdin_bytes: @[u8],
+        expected_exit: u32,
+        expected_stdout: @[u8]
+    ) -> GammaCaseParts
+        reaches none {
+        GammaCaseParts {
+            ok: true,
+            name: name,
+            source: source,
+            stdin_bytes: stdin_bytes,
+            expected_exit: expected_exit,
+            expected_stdout: expected_stdout
+        }
+    }
+}
+
+public machine append_gamma_observations(
+    list: |case_table|::ObservationList
+) -> |case_table|::ObservationListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    walk(move list, 0u64)
+
+    machine walk(
+        list: |case_table|::ObservationList,
+        case_index: u64
+    ) -> |case_table|::ObservationListStepOutcome
+        requires case_index <= GAMMA_CASE_COUNT
+        terminates by GAMMA_CASE_COUNT - case_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition case_index >= GAMMA_CASE_COUNT {
+            true -> |case_table|::ObservationListStepOutcome::Ok { list: move list },
+            false -> {
+                let parts: GammaCaseParts = gamma_case_parts(case_index);
+                match parts.ok {
+                    false -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+                    true ->
+                        match |byte_arena|::buffer_open(parts.source.length +| parts.stdin_bytes.length +| 16u64) {
+                            |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+                            |byte_arena|::BufferOpenOutcome::Ok { buffer as request_init } ->
+                                match frame_gamma_request(parts.source, parts.stdin_bytes, move request_init) {
+                                    |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |byte_arena|::buffer_close(move kept);
+                                        |case_table|::ObservationListStepOutcome::Failed { list: move list }
+                                    },
+                                    |byte_arena|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
+                                        let request_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@request_buffer.run);
+                                        let safe_length: u64 = |byte_arena|::min_u64(request_buffer.length, request_raw.length);
+                                        let step: |case_table|::ObservationListStepOutcome = |case_table|::observation_list_push(
+                                            move list,
+                                            parts.name,
+                                            @request_raw[0..safe_length],
+                                            parts.expected_exit as u64,
+                                            parts.expected_stdout
+                                        );
+                                        |byte_arena|::buffer_close(move request_buffer);
+                                        match step {
+                                            |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                                |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                                            |case_table|::ObservationListStepOutcome::Ok { list as next_list } -> walk(move next_list, case_index + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine invalid_gamma_source(
+    case_index: u64
+) -> @[u8]
+    requires case_index < INVALID_GAMMA_COUNT
+    reaches none {
+    match case_index {
+        0u64 -> "(def main () Int 42",
+        1u64 -> "(def main () Int 42)\x00",
+        2u64 -> "(def main () Int 42) (def main () Int 43)",
+        3u64 -> "(def main ((x Int)) Int x)",
+        4u64 -> "(def main () Bytes 42)",
+        5u64 -> "(def main () Int (if 1 42 unknown))",
+        6u64 -> "(def main () Int 42) (def unused () Int (missing 1))",
+        7u64 -> "(def main () Int (let x Int x x))",
+        8u64 -> "(def main () Int (let ((x Int 1) (x Int 2)) x))",
+        9u64 -> "(def f ((x Int) (x Int)) Int x) (def main () Int 42)",
+        10u64 -> "(def f ((x Int)) Int x) (def main () Int (f))",
+        11u64 -> "(def main () Int (+ 1))",
+        12u64 -> "(def main () Int '')",
+        13u64 -> "(def main () Int 'abcdefghi')",
+        14u64 -> "(def main () Int 'abcdefgh\\s')",
+        15u64 -> "(def main () Int 'a\\q')",
+        16u64 -> "(def 'if' () Int 0) (def main () Int 42)",
+        17u64 -> "(def main () Int 'a\tb')",
+        18u64 -> "(def main () Int 'unfinished)",
+        19u64 -> "(def main () Int 42);comment\r(def unused () Wrong 0)",
+        20u64 -> "(def main () Int '\t')",
+        21u64 -> "(def main () Int '\n')",
+        22u64 -> "(def main () Int '\r')",
+        23u64 -> "(def '\\q' () Int 0) (def main () Int 42)",
+        24u64 -> "(def main () Int (let '\\q' Int 6 '\\q'))",
+        25u64 -> "(def 'x' () Int 0) (def main () Int 42)",
+        26u64 -> "(def unused (('x' Int)) Int 0) (def main () Int 42)",
+        27u64 -> "(def main () Int (let (('x' Int 1)) 42))",
+        28u64 -> "(def 42 () Int 0) (def main () Int 42)",
+        29u64 -> "(def main () Int (let -42 Int 1 42))",
+        30u64 -> "(def main () Int ''')",
+        _ -> "(def main () Int '\\')"
+    }
+}

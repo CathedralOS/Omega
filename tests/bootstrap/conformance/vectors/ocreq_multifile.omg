@@ -1,0 +1,74 @@
+// Unified dispatcher for `ocreq_multifile_cases()` across groups 0..14
+// matching `tests/bootstrap/conformance/vectors.py`.
+
+use case_table.omg;
+use ocreq_multifile_part1.omg as part1;
+use ocreq_multifile_part2.omg as part2;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const OCREQ_MULTIFILE_GROUP_COUNT: u64 = 15u64;
+
+public machine append_ocreq_multifile_group_0_case(
+    list: |case_table|::OcreqCaseList,
+    case_index: u64
+) -> |case_table|::OcreqCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |part1|::append_ocreq_multifile_group_0_case(move list, case_index)
+}
+
+public machine append_ocreq_multifile_group(
+    list: |case_table|::OcreqCaseList,
+    group_index: u64
+) -> |case_table|::OcreqCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition group_index {
+        0u64 -> |part1|::append_ocreq_multifile_group_0(move list),
+        1u64 -> |part1|::append_ocreq_multifile_group_1(move list),
+        2u64 -> |part1|::append_ocreq_multifile_group_2(move list),
+        3u64 -> |part1|::append_ocreq_multifile_group_3(move list),
+        4u64 -> |part1|::append_ocreq_multifile_group_4(move list),
+        5u64 -> |part1|::append_ocreq_multifile_group_5(move list),
+        6u64 -> |part1|::append_ocreq_multifile_group_6(move list),
+        7u64 -> |part1|::append_ocreq_multifile_group_7(move list),
+        8u64 -> |part2|::append_ocreq_multifile_group_8(move list),
+        9u64 -> |part2|::append_ocreq_multifile_group_9(move list),
+        10u64 -> |part2|::append_ocreq_multifile_group_10(move list),
+        11u64 -> |part2|::append_ocreq_multifile_group_11(move list),
+        12u64 -> |part2|::append_ocreq_multifile_group_12(move list),
+        13u64 -> |part2|::append_ocreq_multifile_group_13(move list),
+        14u64 -> |part2|::append_ocreq_multifile_group_14(move list),
+        _ -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+    }
+}
+
+public machine append_ocreq_multifile_cases(
+    list: |case_table|::OcreqCaseList
+) -> |case_table|::OcreqCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    append_range(move list, 0u64)
+
+    machine append_range(
+        current: |case_table|::OcreqCaseList,
+        group_index: u64
+    ) -> |case_table|::OcreqCaseListStepOutcome
+        requires group_index <= OCREQ_MULTIFILE_GROUP_COUNT
+        terminates by OCREQ_MULTIFILE_GROUP_COUNT - group_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition group_index >= OCREQ_MULTIFILE_GROUP_COUNT {
+            true -> |case_table|::OcreqCaseListStepOutcome::Ok { list: move current },
+            false ->
+                match append_ocreq_multifile_group(move current, group_index) {
+                    |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
+                    |case_table|::OcreqCaseListStepOutcome::Ok { list as next_list } -> append_range(move next_list, group_index + 1u64)
+                }
+        }
+    }
+}

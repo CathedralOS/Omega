@@ -1,0 +1,98 @@
+// Public overview & convenience wrapper facade for the bootstrap conformance
+// test vector package (`tests/bootstrap/conformance/vectors/`). Downstream
+// callers may either import individual modules (`{vectors}/gamma.omg`,
+// `{vectors}/epsilon.omg`, `{vectors}/epsilon_syntax.omg`, `{vectors}/ocreq.omg`,
+// `{vectors}/ocreq_cases.omg`, `{vectors}/ocreq_multifile.omg`,
+// `{vectors}/case_table.omg`, `{vectors}/byte_arena.omg`) or call the shared
+// entrypoints exported here.
+
+use case_table.omg;
+use epsilon.omg;
+use gamma.omg;
+use ocreq.omg;
+use ocreq_cases.omg;
+use ocreq_multifile.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const GAMMA_CASE_COUNT: u64 = |gamma|::GAMMA_CASE_COUNT;
+public const INVALID_GAMMA_COUNT: u64 = |gamma|::INVALID_GAMMA_COUNT;
+public const EPSILON_PROGRAM_CASE_COUNT: u64 = |epsilon|::EPSILON_PROGRAM_CASE_COUNT;
+public const OCREQ_SUBJECT_LIMIT: u64 = |ocreq|::OCREQ_SUBJECT_LIMIT;
+public const OCREQ_INVOCATION_LIMIT: u64 = |ocreq|::OCREQ_INVOCATION_LIMIT;
+public const OCREQ_MULTIFILE_GROUP_COUNT: u64 = |ocreq_multifile|::OCREQ_MULTIFILE_GROUP_COUNT;
+
+public machine append_gamma_observations(
+    list: |case_table|::ObservationList
+) -> |case_table|::ObservationListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |gamma|::append_gamma_observations(move list)
+}
+
+public machine append_ocreq_provenance_cases(
+    list: |case_table|::OcreqCaseList
+) -> |case_table|::OcreqCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |ocreq_cases|::append_ocreq_provenance_cases(move list)
+}
+
+public machine append_ocreq_lineage_cases(
+    list: |case_table|::OcreqCaseList
+) -> |case_table|::OcreqCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |ocreq_cases|::append_ocreq_lineage_cases(move list)
+}
+
+public machine append_ocreq_phase3_lineage_cases(
+    list: |case_table|::OcreqCaseList
+) -> |case_table|::OcreqCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |ocreq_cases|::append_ocreq_phase3_lineage_cases(move list)
+}
+
+public machine append_ocreq_service_cases(
+    list: |case_table|::OcreqCaseList,
+    workspace_digest: @[u8]
+) -> |case_table|::OcreqCaseListStepOutcome
+    requires workspace_digest.length == 32u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |ocreq_cases|::append_ocreq_service_cases(move list, workspace_digest)
+}
+
+public machine append_ocreq_multifile_group_0_case(
+    list: |case_table|::OcreqCaseList,
+    case_index: u64
+) -> |case_table|::OcreqCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |ocreq_multifile|::append_ocreq_multifile_group_0_case(move list, case_index)
+}
+
+public machine append_ocreq_multifile_group(
+    list: |case_table|::OcreqCaseList,
+    group_index: u64
+) -> |case_table|::OcreqCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |ocreq_multifile|::append_ocreq_multifile_group(move list, group_index)
+}
+
+public machine append_ocreq_multifile_cases(
+    list: |case_table|::OcreqCaseList
+) -> |case_table|::OcreqCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |ocreq_multifile|::append_ocreq_multifile_cases(move list)
+}

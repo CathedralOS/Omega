@@ -1,0 +1,632 @@
+// Dynamic OS-page-backed case tables for Gamma, Epsilon, and OCREQ V1 vectors.
+
+use byte_arena.omg;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg;
+
+const OBSERVATION_ROW_BYTES: u64 = 56u64;
+const PROGRAM_CASE_ROW_BYTES: u64 = 64u64;
+const OCREQ_CASE_ROW_BYTES: u64 = 88u64;
+
+public data ObservationList [linear] {
+    data_buffer: |byte_arena|::ByteBuffer;
+    index_buffer: |byte_arena|::ByteBuffer;
+}
+
+public data ObservationListOpenOutcome {
+    case Ok(list: ObservationList);
+    case Failed;
+}
+
+public data ObservationListStepOutcome {
+    case Ok(list: ObservationList);
+    case Failed(list: ObservationList);
+}
+
+public data ObservationMeta [copy] {
+    ok: bool;
+    label_start: u64;
+    label_length: u64;
+    request_start: u64;
+    request_length: u64;
+    expected_status: u64;
+    expected_start: u64;
+    expected_length: u64;
+}
+
+public data ProgramCaseList [linear] {
+    data_buffer: |byte_arena|::ByteBuffer;
+    index_buffer: |byte_arena|::ByteBuffer;
+}
+
+public data ProgramCaseListOpenOutcome {
+    case Ok(list: ProgramCaseList);
+    case Failed;
+}
+
+public data ProgramCaseListStepOutcome {
+    case Ok(list: ProgramCaseList);
+    case Failed(list: ProgramCaseList);
+}
+
+public data ProgramCaseMeta [copy] {
+    ok: bool;
+    label_start: u64;
+    label_length: u64;
+    source_start: u64;
+    source_length: u64;
+    stdin_start: u64;
+    stdin_length: u64;
+    expected_start: u64;
+    expected_length: u64;
+}
+
+public data OcreqCaseList [linear] {
+    data_buffer: |byte_arena|::ByteBuffer;
+    index_buffer: |byte_arena|::ByteBuffer;
+}
+
+public data OcreqCaseListOpenOutcome {
+    case Ok(list: OcreqCaseList);
+    case Failed;
+}
+
+public data OcreqCaseListStepOutcome {
+    case Ok(list: OcreqCaseList);
+    case Failed(list: OcreqCaseList);
+}
+
+public data OcreqCaseMeta [copy] {
+    ok: bool;
+    label_start: u64;
+    label_length: u64;
+    request_start: u64;
+    request_length: u64;
+    has_expected_value: bool;
+    expected_value: u64;
+    has_key: bool;
+    key: [u8; 32];
+}
+
+public machine observation_list_open(
+) -> ObservationListOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_arena|::buffer_open(65536u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> ObservationListOpenOutcome::Failed,
+        |byte_arena|::BufferOpenOutcome::Ok { buffer as data_buffer } ->
+            match |byte_arena|::buffer_open(4096u64) {
+                |byte_arena|::BufferOpenOutcome::Failed -> {
+                    |byte_arena|::buffer_close(move data_buffer);
+                    ObservationListOpenOutcome::Failed
+                },
+                |byte_arena|::BufferOpenOutcome::Ok { buffer as index_buffer } ->
+                    ObservationListOpenOutcome::Ok {
+                        list: ObservationList {
+                            data_buffer: move data_buffer,
+                            index_buffer: move index_buffer
+                        }
+                    }
+            }
+    }
+}
+
+public machine observation_list_close(
+    list: ObservationList
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |byte_arena|::buffer_close(move list.data_buffer);
+    |byte_arena|::buffer_close(move list.index_buffer);
+}
+
+public machine observation_list_count(
+    list: @ObservationList
+) -> u64
+    reaches none {
+    list.index_buffer.length / OBSERVATION_ROW_BYTES
+}
+
+public machine observation_list_meta(
+    list: @ObservationList,
+    case_index: u64
+) -> ObservationMeta
+    reaches none {
+    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.index_buffer.run);
+    let offset: u64 = case_index *| OBSERVATION_ROW_BYTES;
+    let valid_index: bool = list.index_buffer.length <= raw.length && raw.length >= OBSERVATION_ROW_BYTES && list.index_buffer.length >= OBSERVATION_ROW_BYTES
+        && offset <= list.index_buffer.length - OBSERVATION_ROW_BYTES && offset <= raw.length - OBSERVATION_ROW_BYTES && offset <= 0x7FFFFFFFFFFFFFFFu64;
+    transition valid_index {
+        false ->
+            ObservationMeta {
+                ok: false,
+                label_start: 0u64,
+                label_length: 0u64,
+                request_start: 0u64,
+                request_length: 0u64,
+                expected_status: 0u64,
+                expected_start: 0u64,
+                expected_length: 0u64
+            },
+        true ->
+            ObservationMeta {
+                ok: true,
+                label_start: |byte_arena|::read_u64_le(raw, offset),
+                label_length: |byte_arena|::read_u64_le(raw, offset + 8u64),
+                request_start: |byte_arena|::read_u64_le(raw, offset + 16u64),
+                request_length: |byte_arena|::read_u64_le(raw, offset + 24u64),
+                expected_start: |byte_arena|::read_u64_le(raw, offset + 32u64),
+                expected_length: |byte_arena|::read_u64_le(raw, offset + 40u64),
+                expected_status: |byte_arena|::read_u64_le(raw, offset + 48u64)
+            }
+    }
+}
+
+public machine observation_list_push(
+    list: ObservationList,
+    label: @[u8],
+    request_bytes: @[u8],
+    expected_status: u64,
+    expected_bytes: @[u8]
+) -> ObservationListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let label_start: u64 = list.data_buffer.length;
+    transition |byte_arena|::buffer_push_slice(move list.data_buffer, label) {
+        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
+            ObservationListStepOutcome::Failed {
+                list: ObservationList {
+                    data_buffer: move kept_data,
+                    index_buffer: move list.index_buffer
+                }
+            },
+        |byte_arena|::BufferGrowOutcome::Ok { buffer as after_label } -> {
+            let request_start: u64 = after_label.length;
+            transition |byte_arena|::buffer_push_slice(move after_label, request_bytes) {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
+                    ObservationListStepOutcome::Failed {
+                        list: ObservationList {
+                            data_buffer: move kept_data,
+                            index_buffer: move list.index_buffer
+                        }
+                    },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as after_request } -> {
+                    let expected_start: u64 = after_request.length;
+                    transition |byte_arena|::buffer_push_slice(move after_request, expected_bytes) {
+                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
+                            ObservationListStepOutcome::Failed {
+                                list: ObservationList {
+                                    data_buffer: move kept_data,
+                                    index_buffer: move list.index_buffer
+                                }
+                            },
+                        |byte_arena|::BufferGrowOutcome::Ok { buffer as after_expected } -> {
+                            mutable row_bytes: [u8; 56];
+                            let words: [u64; 7] = [
+                                label_start,
+                                label.length,
+                                request_start,
+                                request_bytes.length,
+                                expected_start,
+                                expected_bytes.length,
+                                expected_status
+                            ];
+                            encode_u64_words(@mutable row_bytes[..], @words[..], 0u64);
+                            transition |byte_arena|::buffer_push_slice(move list.index_buffer, @row_bytes[..]) {
+                                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_index } ->
+                                    ObservationListStepOutcome::Failed {
+                                        list: ObservationList {
+                                            data_buffer: move after_expected,
+                                            index_buffer: move kept_index
+                                        }
+                                    },
+                                |byte_arena|::BufferGrowOutcome::Ok { buffer as grown_index } ->
+                                    ObservationListStepOutcome::Ok {
+                                        list: ObservationList {
+                                            data_buffer: move after_expected,
+                                            index_buffer: move grown_index
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine program_case_list_open(
+) -> ProgramCaseListOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_arena|::buffer_open(65536u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> ProgramCaseListOpenOutcome::Failed,
+        |byte_arena|::BufferOpenOutcome::Ok { buffer as data_buffer } ->
+            match |byte_arena|::buffer_open(4096u64) {
+                |byte_arena|::BufferOpenOutcome::Failed -> {
+                    |byte_arena|::buffer_close(move data_buffer);
+                    ProgramCaseListOpenOutcome::Failed
+                },
+                |byte_arena|::BufferOpenOutcome::Ok { buffer as index_buffer } ->
+                    ProgramCaseListOpenOutcome::Ok {
+                        list: ProgramCaseList {
+                            data_buffer: move data_buffer,
+                            index_buffer: move index_buffer
+                        }
+                    }
+            }
+    }
+}
+
+public machine program_case_list_close(
+    list: ProgramCaseList
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |byte_arena|::buffer_close(move list.data_buffer);
+    |byte_arena|::buffer_close(move list.index_buffer);
+}
+
+public machine program_case_list_count(
+    list: @ProgramCaseList
+) -> u64
+    reaches none {
+    list.index_buffer.length / PROGRAM_CASE_ROW_BYTES
+}
+
+public machine program_case_list_meta(
+    list: @ProgramCaseList,
+    case_index: u64
+) -> ProgramCaseMeta
+    reaches none {
+    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.index_buffer.run);
+    let offset: u64 = case_index *| PROGRAM_CASE_ROW_BYTES;
+    let valid_index: bool = list.index_buffer.length <= raw.length && raw.length >= PROGRAM_CASE_ROW_BYTES && list.index_buffer.length >= PROGRAM_CASE_ROW_BYTES
+        && offset <= list.index_buffer.length - PROGRAM_CASE_ROW_BYTES && offset <= raw.length - PROGRAM_CASE_ROW_BYTES && offset <= 0x7FFFFFFFFFFFFFFFu64;
+    transition valid_index {
+        false ->
+            ProgramCaseMeta {
+                ok: false,
+                label_start: 0u64,
+                label_length: 0u64,
+                source_start: 0u64,
+                source_length: 0u64,
+                stdin_start: 0u64,
+                stdin_length: 0u64,
+                expected_start: 0u64,
+                expected_length: 0u64
+            },
+        true ->
+            ProgramCaseMeta {
+                ok: true,
+                label_start: |byte_arena|::read_u64_le(raw, offset),
+                label_length: |byte_arena|::read_u64_le(raw, offset + 8u64),
+                source_start: |byte_arena|::read_u64_le(raw, offset + 16u64),
+                source_length: |byte_arena|::read_u64_le(raw, offset + 24u64),
+                stdin_start: |byte_arena|::read_u64_le(raw, offset + 32u64),
+                stdin_length: |byte_arena|::read_u64_le(raw, offset + 40u64),
+                expected_start: |byte_arena|::read_u64_le(raw, offset + 48u64),
+                expected_length: |byte_arena|::read_u64_le(raw, offset + 56u64)
+            }
+    }
+}
+
+public machine program_case_list_push(
+    list: ProgramCaseList,
+    label: @[u8],
+    source_bytes: @[u8],
+    stdin_bytes: @[u8],
+    expected_bytes: @[u8]
+) -> ProgramCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let label_start: u64 = list.data_buffer.length;
+    transition |byte_arena|::buffer_push_slice(move list.data_buffer, label) {
+        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
+            ProgramCaseListStepOutcome::Failed {
+                list: ProgramCaseList {
+                    data_buffer: move kept_data,
+                    index_buffer: move list.index_buffer
+                }
+            },
+        |byte_arena|::BufferGrowOutcome::Ok { buffer as after_label } -> {
+            let source_start: u64 = after_label.length;
+            transition |byte_arena|::buffer_push_slice(move after_label, source_bytes) {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
+                    ProgramCaseListStepOutcome::Failed {
+                        list: ProgramCaseList {
+                            data_buffer: move kept_data,
+                            index_buffer: move list.index_buffer
+                        }
+                    },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as after_source } -> {
+                    let stdin_start: u64 = after_source.length;
+                    transition |byte_arena|::buffer_push_slice(move after_source, stdin_bytes) {
+                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
+                            ProgramCaseListStepOutcome::Failed {
+                                list: ProgramCaseList {
+                                    data_buffer: move kept_data,
+                                    index_buffer: move list.index_buffer
+                                }
+                            },
+                        |byte_arena|::BufferGrowOutcome::Ok { buffer as after_stdin } -> {
+                            let expected_start: u64 = after_stdin.length;
+                            transition |byte_arena|::buffer_push_slice(move after_stdin, expected_bytes) {
+                                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
+                                    ProgramCaseListStepOutcome::Failed {
+                                        list: ProgramCaseList {
+                                            data_buffer: move kept_data,
+                                            index_buffer: move list.index_buffer
+                                        }
+                                    },
+                                |byte_arena|::BufferGrowOutcome::Ok { buffer as after_expected } -> {
+                                    mutable row_bytes: [u8; 64];
+                                    let words: [u64; 8] = [
+                                        label_start,
+                                        label.length,
+                                        source_start,
+                                        source_bytes.length,
+                                        stdin_start,
+                                        stdin_bytes.length,
+                                        expected_start,
+                                        expected_bytes.length
+                                    ];
+                                    encode_u64_words(@mutable row_bytes[..], @words[..], 0u64);
+                                    transition |byte_arena|::buffer_push_slice(move list.index_buffer, @row_bytes[..]) {
+                                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_index } ->
+                                            ProgramCaseListStepOutcome::Failed {
+                                                list: ProgramCaseList {
+                                                    data_buffer: move after_expected,
+                                                    index_buffer: move kept_index
+                                                }
+                                            },
+                                        |byte_arena|::BufferGrowOutcome::Ok { buffer as grown_index } ->
+                                            ProgramCaseListStepOutcome::Ok {
+                                                list: ProgramCaseList {
+                                                    data_buffer: move after_expected,
+                                                    index_buffer: move grown_index
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine ocreq_case_list_open(
+) -> OcreqCaseListOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_arena|::buffer_open(65536u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> OcreqCaseListOpenOutcome::Failed,
+        |byte_arena|::BufferOpenOutcome::Ok { buffer as data_buffer } ->
+            match |byte_arena|::buffer_open(4096u64) {
+                |byte_arena|::BufferOpenOutcome::Failed -> {
+                    |byte_arena|::buffer_close(move data_buffer);
+                    OcreqCaseListOpenOutcome::Failed
+                },
+                |byte_arena|::BufferOpenOutcome::Ok { buffer as index_buffer } ->
+                    OcreqCaseListOpenOutcome::Ok {
+                        list: OcreqCaseList {
+                            data_buffer: move data_buffer,
+                            index_buffer: move index_buffer
+                        }
+                    }
+            }
+    }
+}
+
+public machine ocreq_case_list_close(
+    list: OcreqCaseList
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |byte_arena|::buffer_close(move list.data_buffer);
+    |byte_arena|::buffer_close(move list.index_buffer);
+}
+
+public machine ocreq_case_list_count(
+    list: @OcreqCaseList
+) -> u64
+    reaches none {
+    list.index_buffer.length / OCREQ_CASE_ROW_BYTES
+}
+
+public machine ocreq_case_list_meta(
+    list: @OcreqCaseList,
+    case_index: u64
+) -> OcreqCaseMeta
+    reaches none {
+    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.index_buffer.run);
+    let offset: u64 = case_index *| OCREQ_CASE_ROW_BYTES;
+    let valid_index: bool = list.index_buffer.length <= raw.length && raw.length >= OCREQ_CASE_ROW_BYTES && list.index_buffer.length >= OCREQ_CASE_ROW_BYTES
+        && offset <= list.index_buffer.length - OCREQ_CASE_ROW_BYTES && offset <= raw.length - OCREQ_CASE_ROW_BYTES && offset <= 0x7FFFFFFFFFFFFFFFu64;
+    mutable key_copy: [u8; 32];
+    transition valid_index {
+        false ->
+            OcreqCaseMeta {
+                ok: false,
+                label_start: 0u64,
+                label_length: 0u64,
+                request_start: 0u64,
+                request_length: 0u64,
+                has_expected_value: false,
+                expected_value: 0u64,
+                has_key: false,
+                key: key_copy
+            },
+        true -> {
+            let key_slice: @[u8] = @raw[offset + 56u64..offset + 88u64];
+            transition key_slice.length == 32u64 {
+                false ->
+                    OcreqCaseMeta {
+                        ok: false,
+                        label_start: 0u64,
+                        label_length: 0u64,
+                        request_start: 0u64,
+                        request_length: 0u64,
+                        has_expected_value: false,
+                        expected_value: 0u64,
+                        has_key: false,
+                        key: key_copy
+                    },
+                true -> {
+                    |byte_arena|::copy_bytes(@mutable key_copy[..], 0u64, key_slice);
+                    OcreqCaseMeta {
+                        ok: true,
+                        label_start: |byte_arena|::read_u64_le(raw, offset),
+                        label_length: |byte_arena|::read_u64_le(raw, offset + 8u64),
+                        request_start: |byte_arena|::read_u64_le(raw, offset + 16u64),
+                        request_length: |byte_arena|::read_u64_le(raw, offset + 24u64),
+                        has_expected_value: |byte_arena|::read_u64_le(raw, offset + 32u64) != 0u64,
+                        expected_value: |byte_arena|::read_u64_le(raw, offset + 40u64),
+                        has_key: |byte_arena|::read_u64_le(raw, offset + 48u64) != 0u64,
+                        key: key_copy
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine ocreq_case_list_push(
+    list: OcreqCaseList,
+    label: @[u8],
+    request_bytes: @[u8],
+    has_expected_value: bool,
+    expected_value: u64,
+    has_key: bool,
+    key_bytes: @[u8]
+) -> OcreqCaseListStepOutcome
+    requires !has_key || key_bytes.length == 32u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let label_start: u64 = list.data_buffer.length;
+    transition |byte_arena|::buffer_push_slice(move list.data_buffer, label) {
+        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
+            OcreqCaseListStepOutcome::Failed {
+                list: OcreqCaseList {
+                    data_buffer: move kept_data,
+                    index_buffer: move list.index_buffer
+                }
+            },
+        |byte_arena|::BufferGrowOutcome::Ok { buffer as after_label } -> {
+            let request_start: u64 = after_label.length;
+            transition |byte_arena|::buffer_push_slice(move after_label, request_bytes) {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
+                    OcreqCaseListStepOutcome::Failed {
+                        list: OcreqCaseList {
+                            data_buffer: move kept_data,
+                            index_buffer: move list.index_buffer
+                        }
+                    },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as after_request } -> {
+                    mutable row_bytes: [u8; 88];
+                    let has_exp_word: u64 = match has_expected_value {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let has_key_word: u64 = match has_key {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let words: [u64; 7] = [
+                        label_start,
+                        label.length,
+                        request_start,
+                        request_bytes.length,
+                        has_exp_word,
+                        expected_value,
+                        has_key_word
+                    ];
+                    encode_u64_words(@mutable row_bytes[0..56], @words[..], 0u64);
+                    match has_key {
+                        true -> |byte_arena|::copy_bytes(@mutable row_bytes[..], 56u64, key_bytes),
+                        false -> zero_slice(@mutable row_bytes[56..88], 0u64)
+                    };
+                    transition |byte_arena|::buffer_push_slice(move list.index_buffer, @row_bytes[..]) {
+                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_index } ->
+                            OcreqCaseListStepOutcome::Failed {
+                                list: OcreqCaseList {
+                                    data_buffer: move after_request,
+                                    index_buffer: move kept_index
+                                }
+                            },
+                        |byte_arena|::BufferGrowOutcome::Ok { buffer as grown_index } ->
+                            OcreqCaseListStepOutcome::Ok {
+                                list: OcreqCaseList {
+                                    data_buffer: move after_request,
+                                    index_buffer: move grown_index
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine zero_slice(
+        destination: @mutable [u8],
+        byte_index: u64
+    )
+        requires byte_index <= destination.length
+        terminates by destination.length - byte_index
+        reaches none {
+        transition byte_index < destination.length {
+            true -> {
+                destination[byte_index] = 0u8;
+                zero_slice(destination, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine encode_u64_words(
+    destination: @mutable [u8],
+    words: @[u64],
+    word_index: u64
+)
+    requires words.length <= 0x1000000000000000u64 && destination.length >= words.length * 8u64 && word_index <= words.length
+    terminates by words.length - word_index
+    reaches none {
+    transition word_index < words.length {
+        true -> {
+            let offset: u64 = word_index * 8u64;
+            match 8u64 <= destination.length - offset {
+                false -> {},
+                true -> {
+                    let value: u64 = words[word_index];
+                    let encoded: [u8; 8] = [
+                        (value & 255u64) as u8,
+                        ((value >> 8u64) & 255u64) as u8,
+                        ((value >> 16u64) & 255u64) as u8,
+                        ((value >> 24u64) & 255u64) as u8,
+                        ((value >> 32u64) & 255u64) as u8,
+                        ((value >> 40u64) & 255u64) as u8,
+                        ((value >> 48u64) & 255u64) as u8,
+                        ((value >> 56u64) & 255u64) as u8
+                    ];
+                    |byte_arena|::copy_bytes(destination, offset, @encoded[..]);
+                    encode_u64_words(destination, words, word_index + 1u64)
+                }
+            }
+        },
+        false -> {}
+    }
+}
