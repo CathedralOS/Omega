@@ -389,7 +389,7 @@ public machine publish_for_entry(
         true -> select_entry(resolved, program, entry_name),
         false -> select_application_entry(resolved, typed, program, entry_name)
     };
-    let result: CanonicalPsiCustodyPublishResult = publish_selected(
+    publish_selected(
         resolved,
         typed,
         program,
@@ -403,14 +403,7 @@ public machine publish_for_entry(
         },
         workspace,
         output
-    );
-    match result.result.ok && entry_name.length != 0 && custody.is_portable_artifact {
-        true -> {
-            workspace.application_target = custody.requested_target_id;
-        },
-        false -> {}
-    };
-    result
+    )
 }
 
 // A portable inspection may describe an unbound requirement. An
@@ -641,47 +634,7 @@ machine publish_selected(
                                                 receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
                                                 _ -> {
-                                                    workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
-                                                    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_source_psiart_v4(
-                                                        @mutable workspace.input,
-                                                        @mutable workspace.scratch,
-                                                        output
-                                                    );
-                                                    transition !published.ok || published.written == 0u64 || published.written > output.length {
-                                                        true -> failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
-                                                        false -> {
-                                                            let expected: |closed_module|::TerminalPsiIdentity = |closed_module|::TerminalPsiIdentity {
-                                                                vocabulary_marker: VOCABULARY_MARKER_V4,
-                                                                program_fingerprint: published.fingerprint
-                                                            };
-                                                            match |report|::reopen_publication_in(
-                                                                    @output[..published.written],
-                                                                    @expected,
-                                                                    entry_id,
-                                                                    machine_count,
-                                                                    workspace.input.service_count,
-                                                                    workspace.input.boundary_machine_count,
-                                                                    workspace.input.candidate_count,
-                                                                    workspace.input.interfaces.provider_count,
-                                                                    @mutable workspace.reopen
-                                                                ) {
-                                                                |report|::ReopenedPublication::Refused ->
-                                                                    failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
-                                                                |report|::ReopenedPublication::Checked { module } ->
-                                                                    CanonicalPsiCustodyPublishResult {
-                                                                        result: CanonicalPsiPublishResult {
-                                                                            ok: true,
-                                                                            error_code: CANONICAL_PUB_OK,
-                                                                            written: published.written,
-                                                                            entry_machine_id: entry_id,
-                                                                            machine_count: machine_count
-                                                                        },
-                                                                        fingerprint: published.fingerprint,
-                                                                        closed_module: module
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
+                                                    seal_publication(custody, purpose, entry_id, machine_count, workspace, output)
                                                 }
                                             }
                                         }
@@ -689,6 +642,65 @@ machine publish_selected(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seal_publication(
+    custody: @CanonicalPublicationCustody,
+    purpose: CallablePurpose,
+    entry_id: u64,
+    machine_count: u64,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult {
+    workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_source_psiart_v4(
+        @mutable workspace.input,
+        @mutable workspace.scratch,
+        output
+    );
+    transition !published.ok || published.written == 0u64 || published.written > output.length {
+        true -> failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
+        false -> {
+            let expected: |closed_module|::TerminalPsiIdentity = |closed_module|::TerminalPsiIdentity {
+                vocabulary_marker: VOCABULARY_MARKER_V4,
+                program_fingerprint: published.fingerprint
+            };
+            match |report|::reopen_publication_in(
+                    @output[..published.written],
+                    @expected,
+                    entry_id,
+                    machine_count,
+                    workspace.input.service_count,
+                    workspace.input.boundary_machine_count,
+                    workspace.input.candidate_count,
+                    workspace.input.interfaces.provider_count,
+                    @mutable workspace.reopen
+                ) {
+                |report|::ReopenedPublication::Refused -> failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
+                |report|::ReopenedPublication::Checked { module } -> {
+                    // Retain only a reopened portable Product for policy attachment.
+                    // A Build publishes its own invocation record instead.
+                    match purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && custody.is_portable_artifact {
+                        true -> {
+                            workspace.application_target = custody.requested_target_id;
+                        },
+                        false -> {}
+                    };
+                    CanonicalPsiCustodyPublishResult {
+                        result: CanonicalPsiPublishResult {
+                            ok: true,
+                            error_code: CANONICAL_PUB_OK,
+                            written: published.written,
+                            entry_machine_id: entry_id,
+                            machine_count: machine_count
+                        },
+                        fingerprint: published.fingerprint,
+                        closed_module: module
                     }
                 }
             }

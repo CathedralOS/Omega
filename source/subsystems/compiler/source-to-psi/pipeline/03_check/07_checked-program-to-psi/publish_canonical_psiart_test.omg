@@ -2648,6 +2648,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
+    require_ok(bufs.workspace.application_target == 0);
     let length: u64 = callable.result.written;
     match callable.result.ok && length > 0 && length <= bufs.out_bytes.length {
         false -> {
@@ -11485,6 +11486,20 @@ public machine test_sealed_stream_requires_the_resolved_owner_and_alpha_target()
     require_ok(spec.source.execution.tag == |execution|::ALPHA_CONSOLE_WRITE_BYTE && spec.kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE);
     require_ok(spec.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN && !spec.unconditional_termination && !spec.has_owning_service);
     require_ok(spec.fixed_reach_count == 1 && spec.service_ceiling_count == 1 && |canonical_stage07|::all_boundaries_discharged(@bufs.workspace));
+    let selected: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_checked_callable(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        |canonical_stage07|::CallablePurpose::Application,
+        1,
+        program.machines[0].sym_id,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(selected.result.ok && selected.result.entry_machine_id == published.result.entry_machine_id);
+    require_ok(bufs.workspace.application_target == custody.requested_target_id && |canonical_stage07|::all_boundaries_discharged(@bufs.workspace));
     bufs.workspace.input.candidate_count = 1;
     bufs.workspace.input.candidates[0].boundary = 1;
     bufs.workspace.input.candidates[0].candidate = 1;
@@ -11500,5 +11515,5 @@ public machine test_sealed_stream_requires_the_resolved_owner_and_alpha_target()
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(!unowned.result.ok)
+    require_ok(!unowned.result.ok && bufs.workspace.application_target == 0)
 }
