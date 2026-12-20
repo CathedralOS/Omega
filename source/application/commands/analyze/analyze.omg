@@ -2,7 +2,7 @@
 // Mirrors `source-rust/application/src/commands/analyze/analyze.rs`:
 // compiles an Omega source root to checked Psi in memory or reads a saved `.psi` artifact
 // bounded by `--max-psi-input-bytes`, validates the closed module via `module_inspection::read`,
-// extracts structural layouts, constraint roots, control-flow cycles (Kosaraju SCCs), and
+// extracts structural layouts, constraint roots, cycles via the Psi control graph, and
 // loop allocation sites, drives `source_analysis`, optionally writes `--wire <new-file>`
 // (`OMANALY\0`), and prints stdout matching `render.rs`.
 // All large buffers live in OS virtual memory (`VirtualMemoryHost`) so default
@@ -28,6 +28,7 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use arguments/target.omg as target_option;
 use {cli_options}/subcommands.omg as tokens;
 use {cli_inspection}/inspection.omg;
+use {cli_inspection}/control_cycles.omg;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
@@ -78,8 +79,8 @@ const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const MAX_TYPES: u64 = 256u64;
 const MAX_FIELDS: u64 = 2048u64;
 const MAX_SEEDS: u64 = 2048u64;
-const MAX_BLOCKS: u64 = 1024u64;
-const MAX_EDGES: u64 = 4096u64;
+const MAX_BLOCKS: u64 = |control_cycles|::MAX_BLOCKS;
+const MAX_EDGES: u64 = |control_cycles|::MAX_EDGES;
 
 public domain AnalyzeWorkspace::AnalyzeMemory;
 
@@ -118,28 +119,20 @@ public data AnalyzeScratch {
     placement_work: [|ordering|::Placement; 256];
     order_work: [u32; 256];
     dp_work: [|ordering|::SubsetBest; 4096];
-    // Control-flow cycle (Kosaraju SCC) scratch
-    blk_ids: [u64; 1024];
-    blk_offsets: [u64; 1024];
-    blk_ops_starts: [u64; 1024];
-    blk_op_counts: [u64; 1024];
-    blk_term_offsets: [u64; 1024];
-    blk_param_offsets: [u64; 1025];
+    // Decoded wire slots and the shared graph query's packed cycle spans.
+    blk_ids: [u64; MAX_BLOCKS];
+    blk_offsets: [u64; MAX_BLOCKS];
+    blk_ops_starts: [u64; MAX_BLOCKS];
+    blk_op_counts: [u64; MAX_BLOCKS];
+    blk_term_offsets: [u64; MAX_BLOCKS];
+    blk_param_offsets: [u64; MAX_BLOCKS + 1];
     blk_param_ids: [u64; 2048];
     place_ids: [u64; 1024];
     place_types: [u64; 1024];
-    edge_offsets: [u64; 1025];
-    edge_targets: [u64; 4096];
-    in_offsets: [u64; 1025];
-    in_cursors: [u64; 1024];
-    in_sources: [u64; 4096];
-    dfs_state: [u8; 1024];
-    dfs_stack_node: [u64; 1024];
-    dfs_stack_pos: [u64; 1024];
-    finished: [u64; 1024];
-    assigned: [bool; 1024];
-    comp_queue: [u64; 1024];
-    comp_members: [u64; 1024];
+    edge_offsets: [u64; MAX_BLOCKS + 1];
+    edge_targets: [u64; MAX_EDGES];
+    cycle_workspace: |control_cycles|::Workspace;
+    regions: |control_cycles|::Regions;
     // Allocation rule scratch
     claims: [|alloc_rule|::ActivationClaim; 512];
     sites: [|alloc_rule|::AllocationSiteOp; 512];
@@ -1514,7 +1507,7 @@ machine seed_opaque_loop(
 }
 
 // ============================================================================
-// Machine metadata + Control-flow cyclic regions (Kosaraju SCC)
+// Machine metadata + wire block and successor decoding
 // ============================================================================
 
 machine populate_machine_names_loop(
@@ -1695,60 +1688,70 @@ machine read_successor_edge_target(
     EdgeTargetRead { status: s5, target_block: tid.value }
 }
 
-machine read_case_targets_loop(
+machine read_case_edge_target(
     reader: @mutable |wire|::WireReader,
-    semantic: @[u8],
-    rem: u64,
-    edge_targets: @mutable [u64],
-    ecount: u64
-) -> u64
-    requires ecount <= edge_targets.length
-    terminates? {
-    transition rem == 0u64 {
-        true -> ecount,
-        false -> {
-            let eid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let tid: |wire|::ReadU64Result = match eid.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(reader, semantic),
-                false -> |wire|::ReadU64Result { status: eid.status, value: 0u64 }
-            };
-            let target_block: u64 = tid.value;
-            let cid: |wire|::ReadU64Result = match tid.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(reader, semantic),
-                false -> |wire|::ReadU64Result { status: tid.status, value: 0u64 }
-            };
-            let s1: u8 = match cid.status == |codec|::CODEC_OK {
-                true -> |mbody|::skip_counted_ids_pub(reader, semantic),
-                false -> cid.status
-            };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
-                true -> |mbody|::skip_structural_arguments_pub(reader, semantic),
-                false -> s1
-            };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
-                true -> |mbody|::skip_cleanup_actions_pub(reader, semantic),
-                false -> s2
-            };
-            transition s3 != |codec|::CODEC_OK {
-                true -> ecount,
-                false -> {
-                    let next_e: u64 = match ecount < edge_targets.length {
-                        true -> {
-                            edge_targets[ecount] = target_block;
-                            ecount + 1u64
-                        },
-                        false -> ecount
-                    };
-                    read_case_targets_loop(reader, semantic, rem - 1u64, edge_targets, next_e)
-                }
-            }
-        }
-    }
+    semantic: @[u8]
+) -> EdgeTargetRead {
+    let eid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let tid: |wire|::ReadU64Result = match eid.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: eid.status, value: 0u64 }
+    };
+    let cid: |wire|::ReadU64Result = match tid.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: tid.status, value: 0u64 }
+    };
+    let s1: u8 = match cid.status == |codec|::CODEC_OK {
+        true -> |mbody|::skip_counted_ids_pub(reader, semantic),
+        false -> cid.status
+    };
+    let s2: u8 = match s1 == |codec|::CODEC_OK {
+        true -> |mbody|::skip_structural_arguments_pub(reader, semantic),
+        false -> s1
+    };
+    let s3: u8 = match s2 == |codec|::CODEC_OK {
+        true -> |mbody|::skip_cleanup_actions_pub(reader, semantic),
+        false -> s2
+    };
+    EdgeTargetRead { status: s3, target_block: tid.value }
 }
 
 data TermEdgeResult [copy] {
     status: u8;
     next_edge: u64;
+}
+
+// A terminator contributes every successor or the whole graph is refused.
+machine read_terminator_targets(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    structural: bool,
+    remaining: u64,
+    targets: @mutable [u64],
+    next: u64
+) -> TermEdgeResult
+    requires next <= targets.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> TermEdgeResult { status: |codec|::CODEC_OK, next_edge: next },
+        next == targets.length -> TermEdgeResult {
+                status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                next_edge: next
+            },
+        _ -> {
+            let edge: EdgeTargetRead = match structural {
+                true -> read_case_edge_target(reader, semantic),
+                false -> read_successor_edge_target(reader, semantic)
+            };
+            transition edge.status == |codec|::CODEC_OK {
+                false -> TermEdgeResult { status: edge.status, next_edge: next },
+                true -> {
+                    targets[next] = edge.target_block;
+                    read_terminator_targets(reader, semantic, structural, remaining - 1, targets, next + 1)
+                }
+            }
+        }
+    }
 }
 
 machine decode_terminator_edges(
@@ -1758,48 +1761,14 @@ machine decode_terminator_edges(
     edge_targets: @mutable [u64],
     ecount: u64
 ) -> TermEdgeResult
-    requires ecount <= edge_targets.length
-    terminates? {
+    requires ecount <= edge_targets.length {
     transition {
-        ttag == 14u8 -> {
-            let er: EdgeTargetRead = read_successor_edge_target(reader, semantic);
-            let next_e: u64 = match er.status == |codec|::CODEC_OK && ecount < edge_targets.length {
-                true -> {
-                    edge_targets[ecount] = er.target_block;
-                    ecount + 1u64
-                },
-                false -> ecount
-            };
-            TermEdgeResult { status: er.status, next_edge: next_e }
-        },
+        ttag == 14u8 -> read_terminator_targets(reader, semantic, false, 1, edge_targets, ecount),
         ttag == 15u8 -> {
-            let cond: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            match cond.status != |codec|::CODEC_OK {
-                true -> TermEdgeResult { status: cond.status, next_edge: ecount },
-                false -> {
-                    let er1: EdgeTargetRead = read_successor_edge_target(reader, semantic);
-                    match er1.status != |codec|::CODEC_OK {
-                        true -> TermEdgeResult { status: er1.status, next_edge: ecount },
-                        false -> {
-                            let e1: u64 = match ecount < edge_targets.length {
-                                true -> {
-                                    edge_targets[ecount] = er1.target_block;
-                                    ecount + 1u64
-                                },
-                                false -> ecount
-                            };
-                            let er2: EdgeTargetRead = read_successor_edge_target(reader, semantic);
-                            let e2: u64 = match er2.status == |codec|::CODEC_OK && e1 < edge_targets.length {
-                                true -> {
-                                    edge_targets[e1] = er2.target_block;
-                                    e1 + 1u64
-                                },
-                                false -> e1
-                            };
-                            TermEdgeResult { status: er2.status, next_edge: e2 }
-                        }
-                    }
-                }
+            let condition: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            match condition.status == |codec|::CODEC_OK {
+                true -> read_terminator_targets(reader, semantic, false, 2, edge_targets, ecount),
+                false -> TermEdgeResult { status: condition.status, next_edge: ecount }
             }
         },
         ttag == 16u8 -> {
@@ -1813,10 +1782,7 @@ machine decode_terminator_edges(
                 false -> |wire|::ReadU64Result { status: ps, value: 0u64 }
             };
             match ccnt.status == |codec|::CODEC_OK {
-                true -> {
-                    let next_e: u64 = read_case_targets_loop(reader, semantic, ccnt.value, edge_targets, ecount);
-                    TermEdgeResult { status: |codec|::CODEC_OK, next_edge: next_e }
-                },
+                true -> read_terminator_targets(reader, semantic, true, ccnt.value, edge_targets, ecount),
                 false -> TermEdgeResult { status: ccnt.status, next_edge: ecount }
             }
         },
@@ -1828,7 +1794,7 @@ machine decode_terminator_edges(
 }
 
 data MachineGraphResult [copy] {
-    ok: bool;
+    status: u8;
     block_count: u64;
     edge_count: u64;
     entry_index: u64;
@@ -1838,15 +1804,25 @@ data MachineGraphResult [copy] {
 }
 
 machine fail_machine_graph(
+    status: u8
 ) -> MachineGraphResult {
-    MachineGraphResult {
-        ok: false,
-        block_count: 0u64,
-        edge_count: 0u64,
-        entry_index: 0u64,
-        entry_jump_only: false,
-        entry_jump_target: 0u64,
-        block1_offset: 0u64
+    MachineGraphResult { status: status, .. }
+}
+
+// Both activation claims and cycle analysis consume the same wire block
+// layout. Keep the missing entry outside the active slots until it is found.
+machine read_machine_graph(
+    body: |mbody|::MachineBodyRow,
+    semantic: @[u8],
+    scratch: @mutable AnalyzeScratch
+) -> MachineGraphResult
+    terminates? {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: body.blocks_start };
+    let blocks: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 30);
+    transition {
+        blocks.status != |codec|::CODEC_OK -> fail_machine_graph(blocks.status),
+        blocks.value > MAX_BLOCKS -> fail_machine_graph(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        _ -> scan_machine_blocks_loop(@mutable reader, semantic, body.entry_block, 0, blocks.value, 0, blocks.value, false, 0, 0, scratch)
     }
 }
 
@@ -1869,7 +1845,7 @@ machine scan_machine_blocks_loop(
         true -> {
             scratch.edge_offsets[bcount] = ecount;
             MachineGraphResult {
-                ok: true,
+                status: |codec|::CODEC_OK,
                 block_count: bcount,
                 edge_count: ecount,
                 entry_index: entry_idx,
@@ -1882,7 +1858,7 @@ machine scan_machine_blocks_loop(
             let blk_off: u64 = reader.offset;
             let bid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             transition bid.status != |codec|::CODEC_OK {
-                true -> fail_machine_graph(),
+                true -> fail_machine_graph(bid.status),
                 false -> {
                     scratch.blk_ids[idx] = bid.value;
                     scratch.blk_offsets[idx] = blk_off;
@@ -1914,7 +1890,7 @@ machine scan_machine_blocks_loop(
                         false -> |wire|::ReadU64Result { status: s3, value: 0u64 }
                     };
                     transition op_cnt.status != |codec|::CODEC_OK {
-                        true -> fail_machine_graph(),
+                        true -> fail_machine_graph(op_cnt.status),
                         false -> {
                             scratch.blk_ops_starts[idx] = reader.offset;
                             scratch.blk_op_counts[idx] = op_cnt.value;
@@ -1925,7 +1901,7 @@ machine scan_machine_blocks_loop(
                                 false -> |wire|::ReadU8Result { status: os, value: 0u8 }
                             };
                             transition ttag.status != |codec|::CODEC_OK {
-                                true -> fail_machine_graph(),
+                                true -> fail_machine_graph(ttag.status),
                                 false -> {
                                     let term_r: TermEdgeResult = decode_terminator_edges(
                                         reader,
@@ -1963,381 +1939,12 @@ machine scan_machine_blocks_loop(
                                                 next_b1,
                                                 scratch
                                             ),
-                                        false -> fail_machine_graph()
+                                        false -> fail_machine_graph(as_s)
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-machine find_block_slot_loop(
-    blk_ids: @[u64],
-    idx: u64,
-    bcount: u64,
-    target_id: u64
-) -> u64
-    requires bcount <= blk_ids.length, idx <= bcount
-    terminates by bcount - idx {
-    match idx < bcount {
-        false -> bcount,
-        true ->
-            match blk_ids[idx] == target_id {
-                true -> idx,
-                false -> find_block_slot_loop(blk_ids, idx + 1u64, bcount, target_id)
-            }
-    }
-}
-
-machine resolve_edge_targets_to_slots(
-    idx: u64,
-    ecount: u64,
-    bcount: u64,
-    scratch: @mutable AnalyzeScratch
-)
-    requires ecount <= MAX_EDGES, bcount <= MAX_BLOCKS, idx <= ecount
-    terminates by ecount - idx {
-    match idx < ecount {
-        false -> {},
-        true -> {
-            let tid: u64 = scratch.edge_targets[idx];
-            let slot: u64 = find_block_slot_loop(@scratch.blk_ids[..bcount], 0u64, bcount, tid);
-            scratch.edge_targets[idx] = slot;
-            resolve_edge_targets_to_slots(idx + 1u64, ecount, bcount, scratch)
-        }
-    }
-}
-
-data DfsOutcome [copy] {
-    finished_count: u64;
-    has_back_edge: bool;
-}
-
-machine run_kosaraju_dfs(
-    bcount: u64,
-    entry_idx: u64,
-    scratch: @mutable AnalyzeScratch
-) -> DfsOutcome
-    requires bcount <= MAX_BLOCKS, entry_idx < bcount
-    terminates? {
-    clear_u8_loop(@mutable scratch.dfs_state[..], 0u64, bcount);
-    scratch.dfs_state[entry_idx] = 1u8;
-    scratch.dfs_stack_node[0u64] = entry_idx;
-    scratch.dfs_stack_pos[0u64] = scratch.edge_offsets[entry_idx];
-    kosaraju_dfs_loop(bcount, 1u64, 0u64, false, scratch)
-}
-
-machine clear_u8_loop(
-    buf: @mutable [u8],
-    idx: u64,
-    count: u64
-)
-    requires count <= buf.length, idx <= count
-    terminates by count - idx {
-    match idx < count {
-        false -> {},
-        true -> {
-            buf[idx] = 0u8;
-            clear_u8_loop(buf, idx + 1u64, count)
-        }
-    }
-}
-
-machine clear_u64_loop(
-    buf: @mutable [u64],
-    idx: u64,
-    count: u64
-)
-    requires count <= buf.length, idx <= count
-    terminates by count - idx {
-    match idx < count {
-        false -> {},
-        true -> {
-            buf[idx] = 0u64;
-            clear_u64_loop(buf, idx + 1u64, count)
-        }
-    }
-}
-
-machine clear_bool_loop(
-    buf: @mutable [bool],
-    idx: u64,
-    count: u64
-)
-    requires count <= buf.length, idx <= count
-    terminates by count - idx {
-    match idx < count {
-        false -> {},
-        true -> {
-            buf[idx] = false;
-            clear_bool_loop(buf, idx + 1u64, count)
-        }
-    }
-}
-
-machine kosaraju_dfs_loop(
-    bcount: u64,
-    sp: u64,
-    fin_count: u64,
-    has_back: bool,
-    scratch: @mutable AnalyzeScratch
-) -> DfsOutcome
-    requires bcount <= MAX_BLOCKS, sp <= MAX_BLOCKS
-    terminates? {
-    transition sp == 0u64 {
-        true -> DfsOutcome { finished_count: fin_count, has_back_edge: has_back },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let cur: u64 = scratch.dfs_stack_node[top];
-            let pos: u64 = scratch.dfs_stack_pos[top];
-            transition cur >= bcount {
-                true -> kosaraju_dfs_loop(bcount, top, fin_count, has_back, scratch),
-                false -> {
-                    let end_pos: u64 = scratch.edge_offsets[cur + 1u64];
-                    transition pos >= end_pos || pos >= MAX_EDGES {
-                        true -> {
-                            scratch.dfs_state[cur] = 2u8;
-                            let next_fin: u64 = match fin_count < MAX_BLOCKS {
-                                true -> {
-                                    scratch.finished[fin_count] = cur;
-                                    fin_count + 1u64
-                                },
-                                false -> fin_count
-                            };
-                            kosaraju_dfs_loop(bcount, top, next_fin, has_back, scratch)
-                        },
-                        false -> {
-                            scratch.dfs_stack_pos[top] = pos + 1u64;
-                            let tgt: u64 = scratch.edge_targets[pos];
-                            transition tgt >= bcount {
-                                true -> kosaraju_dfs_loop(bcount, sp, fin_count, has_back, scratch),
-                                false -> {
-                                    let st: u8 = scratch.dfs_state[tgt];
-                                    transition {
-                                        st == 0u8 && sp < MAX_BLOCKS -> {
-                                            scratch.dfs_state[tgt] = 1u8;
-                                            scratch.dfs_stack_node[sp] = tgt;
-                                            scratch.dfs_stack_pos[sp] = scratch.edge_offsets[tgt];
-                                            kosaraju_dfs_loop(bcount, sp + 1u64, fin_count, has_back, scratch)
-                                        },
-                                        st == 1u8 -> kosaraju_dfs_loop(bcount, sp, fin_count, true, scratch),
-                                        _ -> kosaraju_dfs_loop(bcount, sp, fin_count, has_back, scratch)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine build_reverse_edges(
-    bcount: u64,
-    ecount: u64,
-    scratch: @mutable AnalyzeScratch
-)
-    requires bcount <= MAX_BLOCKS, ecount <= MAX_EDGES
-    terminates? {
-    clear_u64_loop(@mutable scratch.in_offsets[..], 0u64, bcount + 1u64);
-    count_in_degrees_loop(0u64, ecount, bcount, scratch);
-    prefix_sum_in_offsets_loop(0u64, bcount, scratch);
-    copy_in_cursors_loop(0u64, bcount, scratch);
-    fill_in_sources_block_loop(0u64, bcount, scratch);
-}
-
-machine count_in_degrees_loop(
-    idx: u64,
-    ecount: u64,
-    bcount: u64,
-    scratch: @mutable AnalyzeScratch
-)
-    requires ecount <= MAX_EDGES, bcount <= MAX_BLOCKS, idx <= ecount
-    terminates by ecount - idx {
-    match idx < ecount {
-        false -> {},
-        true -> {
-            let t: u64 = scratch.edge_targets[idx];
-            match t < bcount {
-                true -> {
-                    let cur: u64 = scratch.in_offsets[t + 1u64];
-                    match cur < MAX_EDGES {
-                        true -> {
-                            scratch.in_offsets[t + 1u64] = cur + 1u64;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            count_in_degrees_loop(idx + 1u64, ecount, bcount, scratch)
-        }
-    }
-}
-
-machine prefix_sum_in_offsets_loop(
-    idx: u64,
-    bcount: u64,
-    scratch: @mutable AnalyzeScratch
-)
-    requires bcount <= MAX_BLOCKS, idx <= bcount
-    terminates by bcount - idx {
-    match idx < bcount {
-        false -> {},
-        true -> {
-            let a: u64 = scratch.in_offsets[idx + 1u64];
-            let b: u64 = scratch.in_offsets[idx];
-            match a <= MAX_EDGES && b <= MAX_EDGES {
-                true -> {
-                    scratch.in_offsets[idx + 1u64] = a + b;
-                },
-                false -> {}
-            };
-            prefix_sum_in_offsets_loop(idx + 1u64, bcount, scratch)
-        }
-    }
-}
-
-machine copy_in_cursors_loop(
-    idx: u64,
-    bcount: u64,
-    scratch: @mutable AnalyzeScratch
-)
-    requires bcount <= MAX_BLOCKS, idx <= bcount
-    terminates by bcount - idx {
-    match idx < bcount {
-        false -> {},
-        true -> {
-            scratch.in_cursors[idx] = scratch.in_offsets[idx];
-            copy_in_cursors_loop(idx + 1u64, bcount, scratch)
-        }
-    }
-}
-
-machine fill_in_sources_edge_loop(
-    src: u64,
-    pos: u64,
-    end_pos: u64,
-    bcount: u64,
-    scratch: @mutable AnalyzeScratch
-)
-    requires end_pos <= MAX_EDGES, pos <= end_pos, bcount <= MAX_BLOCKS
-    terminates by end_pos - pos {
-    match pos < end_pos {
-        false -> {},
-        true -> {
-            let t: u64 = scratch.edge_targets[pos];
-            match t < bcount {
-                true -> {
-                    let slot: u64 = scratch.in_cursors[t];
-                    match slot < MAX_EDGES {
-                        true -> {
-                            scratch.in_sources[slot] = src;
-                            scratch.in_cursors[t] = slot + 1u64;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            fill_in_sources_edge_loop(src, pos + 1u64, end_pos, bcount, scratch)
-        }
-    }
-}
-
-machine fill_in_sources_block_loop(
-    src: u64,
-    bcount: u64,
-    scratch: @mutable AnalyzeScratch
-)
-    requires bcount <= MAX_BLOCKS, src <= bcount
-    terminates? {
-    match src < bcount {
-        false -> {},
-        true -> {
-            let start: u64 = scratch.edge_offsets[src];
-            let end_p: u64 = scratch.edge_offsets[src + 1u64];
-            match start <= end_p && end_p <= MAX_EDGES {
-                true -> fill_in_sources_edge_loop(src, start, end_p, bcount, scratch),
-                false -> {}
-            };
-            fill_in_sources_block_loop(src + 1u64, bcount, scratch)
-        }
-    }
-}
-
-machine has_self_loop(
-    node: u64,
-    pos: u64,
-    end_pos: u64,
-    scratch: @AnalyzeScratch
-) -> bool
-    requires end_pos <= MAX_EDGES, pos <= end_pos
-    terminates by end_pos - pos {
-    match pos < end_pos {
-        false -> false,
-        true ->
-            match scratch.edge_targets[pos] == node {
-                true -> true,
-                false -> has_self_loop(node, pos + 1u64, end_pos, scratch)
-            }
-    }
-}
-
-machine drain_scc_preds_loop(
-    pos: u64,
-    end_pos: u64,
-    bcount: u64,
-    q_len: u64,
-    m_len: u64,
-    scratch: @mutable AnalyzeScratch
-) -> u64
-    requires end_pos <= MAX_EDGES, pos <= end_pos, bcount <= MAX_BLOCKS
-    terminates by end_pos - pos {
-    match pos < end_pos {
-        false -> q_len,
-        true -> {
-            let pred: u64 = scratch.in_sources[pos];
-            let next_q: u64 = match pred < bcount && !scratch.assigned[pred] && q_len < MAX_BLOCKS {
-                true -> {
-                    scratch.assigned[pred] = true;
-                    scratch.comp_queue[q_len] = pred;
-                    q_len + 1u64
-                },
-                false -> q_len
-            };
-            drain_scc_preds_loop(pos + 1u64, end_pos, bcount, next_q, m_len, scratch)
-        }
-    }
-}
-
-machine expand_scc_bfs_loop(
-    head: u64,
-    tail: u64,
-    bcount: u64,
-    scratch: @mutable AnalyzeScratch
-) -> u64
-    requires bcount <= MAX_BLOCKS
-    terminates? {
-    transition head >= tail || head >= MAX_BLOCKS {
-        true -> tail,
-        false -> {
-            let node: u64 = scratch.comp_queue[head];
-            transition node >= bcount {
-                true -> expand_scc_bfs_loop(head + 1u64, tail, bcount, scratch),
-                false -> {
-                    let s: u64 = scratch.in_offsets[node];
-                    let e: u64 = scratch.in_offsets[node + 1u64];
-                    let next_tail: u64 = match s <= e && e <= MAX_EDGES {
-                        true -> drain_scc_preds_loop(s, e, bcount, tail, tail, scratch),
-                        false -> tail
-                    };
-                    expand_scc_bfs_loop(head + 1u64, next_tail, bcount, scratch)
                 }
             }
         }
@@ -2832,118 +2439,30 @@ machine collect_all_activation_claims_loop(
     transition midx >= mcount {
         true -> claim_count,
         false -> {
-            let m: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
-            let mname: |model|::TextSlice = scratch.machine_names[midx];
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: m.body.blocks_start };
-            let bcnt_r: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 30u64);
-            let bcount: u64 = bcnt_r.value;
-            let next_cc: u64 = match bcnt_r.status == |codec|::CODEC_OK && bcount > 0u64 && bcount <= MAX_BLOCKS {
+            let entry: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
+            let machine_name: |model|::TextSlice = scratch.machine_names[midx];
+            let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch);
+            let next_count: u64 = match graph.status == |codec|::CODEC_OK && graph.block_count <= MAX_BLOCKS {
                 false -> claim_count,
                 true -> {
-                    let g: MachineGraphResult = scan_machine_blocks_loop(
-                        @mutable r,
+                    mutable param_ids: [u64; 64];
+                    let parameter_count: u64 = read_machine_scalar_param_ids(semantic, entry.contract.parameters_start, @mutable param_ids[..]);
+                    let literal_count: u64 = collect_machine_literals_blocks_loop(0u64, graph.block_count, semantic, 0u64, scratch);
+                    collect_machine_claims_blocks_loop(
+                        0u64,
+                        graph.block_count,
                         semantic,
-                        m.body.entry_block,
-                        0u64,
-                        bcount,
-                        0u64,
-                        0u64,
-                        false,
-                        0u64,
-                        0u64,
+                        entry.body.machine_id,
+                        machine_name,
+                        @param_ids[..],
+                        parameter_count,
+                        literal_count,
+                        claim_count,
                         scratch
-                    );
-                    match g.ok && g.block_count <= MAX_BLOCKS {
-                        false -> claim_count,
-                        true -> {
-                            mutable param_ids: [u64; 64];
-                            let pcnt: u64 = read_machine_scalar_param_ids(semantic, m.contract.parameters_start, @mutable param_ids[..]);
-                            let lcnt: u64 = collect_machine_literals_blocks_loop(0u64, g.block_count, semantic, 0u64, scratch);
-                            collect_machine_claims_blocks_loop(
-                                0u64,
-                                g.block_count,
-                                semantic,
-                                m.body.machine_id,
-                                mname,
-                                @param_ids[..],
-                                pcnt,
-                                lcnt,
-                                claim_count,
-                                scratch
-                            )
-                        }
-                    }
+                    )
                 }
             };
-            collect_all_activation_claims_loop(midx + 1u64, mcount, semantic, next_cc, scratch)
-        }
-    }
-}
-
-machine insert_u64_asc(
-    buf: @mutable [u64],
-    slot: u64,
-    val: u64
-)
-    requires slot < buf.length
-    terminates by slot {
-    transition slot == 0u64 {
-        true -> {
-            buf[0u64] = val;
-        },
-        false -> {
-            let prev: u64 = buf[slot - 1u64];
-            transition val < prev {
-                true -> {
-                    buf[slot] = prev;
-                    insert_u64_asc(buf, slot - 1u64, val)
-                },
-                false -> {
-                    buf[slot] = val;
-                }
-            }
-        }
-    }
-}
-
-machine sort_u64_asc_loop(
-    buf: @mutable [u64],
-    cur: u64,
-    count: u64
-)
-    requires count <= buf.length, cur <= count
-    terminates by count - cur {
-    transition cur >= count {
-        true -> {},
-        false -> {
-            let v: u64 = buf[cur];
-            insert_u64_asc(buf, cur, v);
-            sort_u64_asc_loop(buf, cur + 1u64, count)
-        }
-    }
-}
-
-machine copy_comp_block_ids_loop(
-    idx: u64,
-    comp_size: u64,
-    bcount: u64,
-    scratch: @mutable AnalyzeScratch
-)
-    requires comp_size <= MAX_BLOCKS, idx <= comp_size, bcount <= MAX_BLOCKS
-    terminates by comp_size - idx {
-    transition idx >= comp_size {
-        true -> {},
-        false -> {
-            let slot: u64 = scratch.comp_queue[idx];
-            match slot < bcount {
-                true -> {
-                    scratch.comp_members[idx] = scratch.blk_ids[slot];
-                },
-                false -> {
-                    scratch.comp_members[idx] = 0u64;
-                }
-            };
-            copy_comp_block_ids_loop(idx + 1u64, comp_size, bcount, scratch)
+            collect_all_activation_claims_loop(midx + 1u64, mcount, semantic, next_count, scratch)
         }
     }
 }
@@ -3402,8 +2921,8 @@ machine extract_block_alloc_sites_loop(
 }
 
 machine extract_cycle_alloc_sites_loop(
-    cidx: u64,
-    comp_size: u64,
+    member: u64,
+    end: u64,
     bcount: u64,
     semantic: @[u8],
     mcount: u64,
@@ -3412,16 +2931,16 @@ machine extract_cycle_alloc_sites_loop(
     st: SiteExtractState,
     scratch: @mutable AnalyzeScratch
 ) -> SiteExtractState
-    requires comp_size <= MAX_BLOCKS, cidx <= comp_size, bcount <= MAX_BLOCKS
+    requires end <= MAX_BLOCKS, member <= end, bcount <= MAX_BLOCKS
     requires mcount <= 512u64, boundary_count <= 512u64, id_count <= 16384u64
     requires st.site_count <= 512u64, st.args_used <= 2048u64
     ensures result.site_count <= 512u64, result.args_used <= 2048u64
-    terminates by comp_size - cidx {
-    transition cidx >= comp_size {
+    terminates by end - member {
+    transition member >= end {
         true -> st,
         false -> {
-            let blk_id: u64 = scratch.comp_members[cidx];
-            let slot: u64 = find_block_slot_loop(@scratch.blk_ids[..bcount], 0u64, bcount, blk_id);
+            let blk_id: u64 = scratch.regions.members[member];
+            let slot: u64 = scratch.regions.slots[member];
             let next_st: SiteExtractState = match slot < bcount {
                 true -> {
                     mutable r: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[slot] };
@@ -3440,7 +2959,7 @@ machine extract_cycle_alloc_sites_loop(
                 },
                 false -> st
             };
-            extract_cycle_alloc_sites_loop(cidx + 1u64, comp_size, bcount, semantic, mcount, boundary_count, id_count, next_st, scratch)
+            extract_cycle_alloc_sites_loop(member + 1u64, end, bcount, semantic, mcount, boundary_count, id_count, next_st, scratch)
         }
     }
 }
@@ -4959,7 +4478,7 @@ machine decode_sparse_successor_edge(
     transition acnt.status != |codec|::CODEC_OK {
         true -> EdgeSparseOutcome { ok: false, has_nonempty_transfer: true, next_pf: pf_used },
         false -> {
-            let tslot: u64 = find_block_slot_loop(@scratch.blk_ids[..bcount], 0u64, bcount, tid.value);
+            let tslot: u64 = |control_cycles|::block_slot(@scratch.cycle_workspace, bcount, tid.value);
             let pstart: u64 = match tslot < bcount {
                 true -> scratch.blk_param_offsets[tslot],
                 false -> 0u64
@@ -5011,8 +4530,8 @@ machine decode_sparse_successor_edge(
 }
 
 machine extract_cycle_sparse_loop(
-    cidx: u64,
-    comp_size: u64,
+    member: u64,
+    end: u64,
     bcount: u64,
     pcount: u64,
     tcount: u64,
@@ -5020,17 +4539,17 @@ machine extract_cycle_sparse_loop(
     st: SparseExtractState,
     scratch: @mutable AnalyzeScratch
 ) -> SparseExtractState
-    requires comp_size <= MAX_BLOCKS, cidx <= comp_size, bcount <= MAX_BLOCKS, pcount <= 1024u64, tcount <= MAX_TYPES
+    requires end <= MAX_BLOCKS, member <= end, bcount <= MAX_BLOCKS, pcount <= 1024u64, tcount <= MAX_TYPES
     requires st.blk_count <= 256u64, st.op_count <= 1024u64, st.seg_count <= 2048u64
     requires st.scalar_op_count <= 1024u64, st.param_fwd_count <= 2048u64
     ensures result.blk_count <= 256u64, result.op_count <= 1024u64, result.seg_count <= 2048u64
     ensures result.scalar_op_count <= 1024u64, result.param_fwd_count <= 2048u64
-    terminates by comp_size - cidx {
-    transition cidx >= comp_size || !st.ok {
+    terminates by end - member {
+    transition member >= end || !st.ok {
         true -> st,
         false -> {
-            let blk_id: u64 = scratch.comp_members[cidx];
-            let slot: u64 = find_block_slot_loop(@scratch.blk_ids[..bcount], 0u64, bcount, blk_id);
+            let blk_id: u64 = scratch.regions.members[member];
+            let slot: u64 = scratch.regions.slots[member];
             transition slot >= bcount || st.blk_count >= 256u64 {
                 true ->
                     SparseExtractState {
@@ -5123,7 +4642,7 @@ machine extract_cycle_sparse_loop(
                             };
                             transition next_st.blk_count <= 256u64 && next_st.op_count <= 1024u64 && next_st.seg_count <= 2048u64 && next_st.scalar_op_count <= 1024u64
                                     && next_st.param_fwd_count <= 2048u64 {
-                                true -> extract_cycle_sparse_loop(cidx + 1u64, comp_size, bcount, pcount, tcount, semantic, next_st, scratch),
+                                true -> extract_cycle_sparse_loop(member + 1u64, end, bcount, pcount, tcount, semantic, next_st, scratch),
                                 false -> after_ops
                             }
                         }
@@ -5139,11 +4658,35 @@ data CyclePassState [copy] {
     finding_count: u32;
     text_used: u32;
     sparse_fields_used: u32;
+    failed_machine: u64;
+    failure: |control_cycles|::Outcome;
 }
 
-machine count_machine_cycles_loop(
+machine cycle_failure(
+    machine_id: u64,
+    failure: |control_cycles|::Outcome
+) -> CyclePassState {
+    CyclePassState { failed_machine: machine_id, failure: failure, .. }
+}
+
+machine report_cycle_failure(
+    result: CyclePassState
+) -> i32
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("cannot analyze program: cannot inspect cycles in machine #");
+    write_err_u64(result.failed_machine);
+    match result.failure {
+        |control_cycles|::Outcome::Capacity -> |err|::ErrorConsole::write_line(": control graph exceeds analysis capacity"),
+        |control_cycles|::Outcome::Unreachable -> |err|::ErrorConsole::write_line(": unreachable block"),
+        _ -> |err|::ErrorConsole::write_line(": invalid control graph")
+    };
+    1i32
+}
+
+machine analyze_cycle_regions(
     trace: @mutable |timings|::Trace,
-    rem: u64,
+    group: u64,
+    count: u64,
     bcount: u64,
     midx: u64,
     mcount: u64,
@@ -5155,199 +4698,167 @@ machine count_machine_cycles_loop(
     lctx: SparseLayoutContext,
     config: |model|::Config,
     semantic: @[u8],
-    ps: CyclePassState,
+    state: CyclePassState,
     scratch: @mutable AnalyzeScratch
 ) -> CyclePassState
-    requires bcount <= MAX_BLOCKS, rem <= MAX_BLOCKS
+    requires bcount <= MAX_BLOCKS, group <= count, count <= MAX_BLOCKS
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64
     requires lit_count <= 2048u64, claim_count <= 512u64, place_count <= 1024u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
     terminates? {
-    transition rem == 0u64 {
-        true -> ps,
+    transition group == count {
+        true -> state,
         false -> {
-            let root: u64 = scratch.finished[rem - 1u64];
-            transition root >= bcount || scratch.assigned[root] {
-                true ->
-                    count_machine_cycles_loop(
-                        trace,
-                        rem - 1u64,
-                        bcount,
-                        midx,
-                        mcount,
-                        boundary_count,
-                        id_count,
-                        lit_count,
-                        claim_count,
-                        place_count,
-                        lctx,
-                        config,
-                        semantic,
-                        ps,
-                        scratch
-                    ),
-                false -> {
-                    scratch.assigned[root] = true;
-                    scratch.comp_queue[0u64] = root;
-                    let comp_size: u64 = expand_scc_bfs_loop(0u64, 1u64, bcount, scratch);
-                    let is_cyclic: bool = match comp_size > 1u64 {
-                        true -> true,
-                        false -> {
-                            let es: u64 = scratch.edge_offsets[root];
-                            let ee: u64 = scratch.edge_offsets[root + 1u64];
-                            match es <= ee && ee <= MAX_EDGES {
-                                true -> has_self_loop(root, es, ee, scratch),
-                                false -> false
-                            }
-                        }
-                    };
-                    let next_ps: CyclePassState = match is_cyclic && comp_size > 0u64 && comp_size <= MAX_BLOCKS {
-                        false -> ps,
+            let start: u64 = scratch.regions.offsets[group];
+            let end: u64 = scratch.regions.offsets[group + 1];
+            transition start < end && end <= bcount {
+                false -> cycle_failure(scratch.tables.machines[midx].body.machine_id, |control_cycles|::Outcome::InvalidGraph),
+                true -> {
+                    let member_count: u64 = end - start;
+                    let cycle_count: u64 = state.cycles +| 1;
+                    let representative: u64 = scratch.regions.members[start];
+                    let machine_id: u64 = scratch.tables.machines[midx].body.machine_id;
+                    let machine_name: |model|::TextSlice = scratch.machine_names[midx];
+                    // 1. Sparse field access rule
+                    let sparse_start: |timings|::Sample = |timings|::sample(trace.enabled && config.sparse);
+                    let sparse: |access_rule|::SparseCollectOutcome = match config.sparse {
+                        false ->
+                            |access_rule|::SparseCollectOutcome {
+                                finding_count: state.finding_count,
+                                sparse_fields_used: state.sparse_fields_used,
+                                peak_scratch_bytes: 0u64
+                            },
                         true -> {
-                            let next_cyc: u64 = match ps.cycles < 1048576u64 {
-                                true -> ps.cycles + 1u64,
-                                false -> ps.cycles
-                            };
-                            copy_comp_block_ids_loop(0u64, comp_size, bcount, scratch);
-                            sort_u64_asc_loop(@mutable scratch.comp_members[..], 0u64, comp_size);
-                            let rep_blk: u64 = scratch.comp_members[0u64];
-                            let mach_id: u64 = scratch.tables.machines[midx].body.machine_id;
-                            let mname: |model|::TextSlice = scratch.machine_names[midx];
-                            // 1. Sparse field access rule
-                            let sparse_start: |timings|::Sample = |timings|::sample(trace.enabled && config.sparse);
-                            let sp_out: |access_rule|::SparseCollectOutcome = match config.sparse {
+                            let accesses: SparseExtractState = extract_cycle_sparse_loop(
+                                start,
+                                end,
+                                bcount,
+                                place_count,
+                                lctx.type_count,
+                                semantic,
+                                SparseExtractState {
+                                    ok: true,
+                                    blk_count: 0u64,
+                                    op_count: 0u64,
+                                    seg_count: 0u64,
+                                    scalar_op_count: 0u64,
+                                    param_fwd_count: 0u64
+                                },
+                                scratch
+                            );
+                            match accesses.ok {
                                 false ->
                                     |access_rule|::SparseCollectOutcome {
-                                        finding_count: ps.finding_count,
-                                        sparse_fields_used: ps.sparse_fields_used,
+                                        finding_count: state.finding_count,
+                                        sparse_fields_used: state.sparse_fields_used,
                                         peak_scratch_bytes: 0u64
                                     },
-                                true -> {
-                                    let sx: SparseExtractState = extract_cycle_sparse_loop(
-                                        0u64,
-                                        comp_size,
-                                        bcount,
-                                        place_count,
+                                true ->
+                                    |access_rule|::collect_sparse_findings(
+                                        machine_id,
+                                        machine_name,
+                                        representative,
+                                        @scratch.acc_blocks[..],
+                                        accesses.blk_count,
+                                        @scratch.acc_ops[..],
+                                        @scratch.acc_segs[..],
+                                        @scratch.acc_scalar_ops[..],
+                                        accesses.scalar_op_count,
+                                        @scratch.acc_param_fwds[..],
+                                        accesses.param_fwd_count,
+                                        @scratch.regions.members[start..end],
+                                        member_count,
+                                        @scratch.declarations[..],
                                         lctx.type_count,
-                                        semantic,
-                                        SparseExtractState {
-                                            ok: true,
-                                            blk_count: 0u64,
-                                            op_count: 0u64,
-                                            seg_count: 0u64,
-                                            scalar_op_count: 0u64,
-                                            param_fwd_count: 0u64
-                                        },
-                                        scratch
-                                    );
-                                    match sx.ok {
-                                        false ->
-                                            |access_rule|::SparseCollectOutcome {
-                                                finding_count: ps.finding_count,
-                                                sparse_fields_used: ps.sparse_fields_used,
-                                                peak_scratch_bytes: 0u64
-                                            },
-                                        true ->
-                                            |access_rule|::collect_sparse_findings(
-                                                mach_id,
-                                                mname,
-                                                rep_blk,
-                                                @scratch.acc_blocks[..],
-                                                sx.blk_count,
-                                                @scratch.acc_ops[..],
-                                                @scratch.acc_segs[..],
-                                                @scratch.acc_scalar_ops[..],
-                                                sx.scalar_op_count,
-                                                @scratch.acc_param_fwds[..],
-                                                sx.param_fwd_count,
-                                                @scratch.comp_members[..],
-                                                comp_size,
-                                                @scratch.declarations[..],
-                                                lctx.type_count,
-                                                @scratch.field_specs[..],
-                                                @scratch.records_scratch[..],
-                                                lctx.record_count,
-                                                lctx.first_type_id,
-                                                @scratch.placements_scratch[..],
-                                                config,
-                                                @mutable scratch.acc_direct[..],
-                                                @mutable scratch.acc_units[..],
-                                                @mutable scratch.acc_transfers[..],
-                                                @mutable scratch.acc_pending[..],
-                                                @mutable scratch.acc_seen[..],
-                                                @mutable scratch.findings[..],
-                                                ps.finding_count,
-                                                @mutable scratch.sparse_fields[..],
-                                                ps.sparse_fields_used
-                                            )
-                                    }
-                                }
-                            };
-                            |timings|::record(@mutable trace.parts.sparse, sparse_start, sp_out.peak_scratch_bytes);
-                            // 2. Repeated storage requests rule
-                            match config.allocations {
-                                false ->
-                                    CyclePassState {
-                                        cycles: next_cyc,
-                                        finding_count: sp_out.finding_count,
-                                        text_used: ps.text_used,
-                                        sparse_fields_used: sp_out.sparse_fields_used
-                                    },
-                                true -> {
-                                    let allocation_start: |timings|::Sample = |timings|::sample(trace.enabled);
-                                    let se: SiteExtractState = extract_cycle_alloc_sites_loop(
-                                        0u64,
-                                        comp_size,
-                                        bcount,
-                                        semantic,
-                                        mcount,
-                                        boundary_count,
-                                        id_count,
-                                        SiteExtractState { site_count: 0u64, args_used: 0u64, text_used: ps.text_used },
-                                        scratch
-                                    );
-                                    let no_vis: |alloc_vis|::VisitsBoundOutcome = |alloc_vis|::VisitsBoundOutcome { found: false, max_visits: 0u64 };
-                                    let aloc: |alloc_rule|::AllocationCollectOutcome = |alloc_rule|::collect_allocation_findings(
-                                        mach_id,
-                                        mname,
-                                        rep_blk,
-                                        false,
-                                        no_vis,
-                                        @scratch.sites[..],
-                                        se.site_count,
-                                        @scratch.call_args[..],
-                                        @scratch.literals[..],
-                                        lit_count,
-                                        @scratch.empty_lt_blocks[..],
-                                        0u64,
-                                        @scratch.empty_lt_ops[..],
-                                        @scratch.empty_lt_edges[..],
-                                        @scratch.empty_lt_args[..],
-                                        @scratch.comp_members[..],
-                                        comp_size,
-                                        @scratch.claims[..],
-                                        claim_count,
+                                        @scratch.field_specs[..],
+                                        @scratch.records_scratch[..],
+                                        lctx.record_count,
+                                        lctx.first_type_id,
+                                        @scratch.placements_scratch[..],
                                         config,
-                                        @mutable scratch.text_pool[..],
-                                        se.text_used,
+                                        @mutable scratch.acc_direct[..],
+                                        @mutable scratch.acc_units[..],
+                                        @mutable scratch.acc_transfers[..],
+                                        @mutable scratch.acc_pending[..],
+                                        @mutable scratch.acc_seen[..],
                                         @mutable scratch.findings[..],
-                                        sp_out.finding_count
-                                    );
-                                    |timings|::record(@mutable trace.parts.allocations, allocation_start, 0);
-                                    CyclePassState {
-                                        cycles: next_cyc,
-                                        finding_count: aloc.finding_count,
-                                        text_used: aloc.text_pool_used,
-                                        sparse_fields_used: sp_out.sparse_fields_used
-                                    }
-                                }
+                                        state.finding_count,
+                                        @mutable scratch.sparse_fields[..],
+                                        state.sparse_fields_used
+                                    )
                             }
                         }
                     };
-                    count_machine_cycles_loop(
+                    |timings|::record(@mutable trace.parts.sparse, sparse_start, sparse.peak_scratch_bytes);
+                    // 2. Repeated storage requests rule
+                    let next_state: CyclePassState = match config.allocations {
+                        false ->
+                            CyclePassState {
+                                cycles: cycle_count,
+                                finding_count: sparse.finding_count,
+                                text_used: state.text_used,
+                                sparse_fields_used: sparse.sparse_fields_used,
+                                ..
+                            },
+                        true -> {
+                            let allocation_start: |timings|::Sample = |timings|::sample(trace.enabled);
+                            let sites: SiteExtractState = extract_cycle_alloc_sites_loop(
+                                start,
+                                end,
+                                bcount,
+                                semantic,
+                                mcount,
+                                boundary_count,
+                                id_count,
+                                SiteExtractState {
+                                    site_count: 0u64,
+                                    args_used: 0u64,
+                                    text_used: state.text_used
+                                },
+                                scratch
+                            );
+                            let unknown_visits: |alloc_vis|::VisitsBoundOutcome = |alloc_vis|::VisitsBoundOutcome { found: false, max_visits: 0u64 };
+                            let allocation: |alloc_rule|::AllocationCollectOutcome = |alloc_rule|::collect_allocation_findings(
+                                machine_id,
+                                machine_name,
+                                representative,
+                                false,
+                                unknown_visits,
+                                @scratch.sites[..],
+                                sites.site_count,
+                                @scratch.call_args[..],
+                                @scratch.literals[..],
+                                lit_count,
+                                @scratch.empty_lt_blocks[..],
+                                0u64,
+                                @scratch.empty_lt_ops[..],
+                                @scratch.empty_lt_edges[..],
+                                @scratch.empty_lt_args[..],
+                                @scratch.regions.members[start..end],
+                                member_count,
+                                @scratch.claims[..],
+                                claim_count,
+                                config,
+                                @mutable scratch.text_pool[..],
+                                sites.text_used,
+                                @mutable scratch.findings[..],
+                                sparse.finding_count
+                            );
+                            |timings|::record(@mutable trace.parts.allocations, allocation_start, 0);
+                            CyclePassState {
+                                cycles: cycle_count,
+                                finding_count: allocation.finding_count,
+                                text_used: allocation.text_pool_used,
+                                sparse_fields_used: sparse.sparse_fields_used,
+                                ..
+                            }
+                        }
+                    };
+                    analyze_cycle_regions(
                         trace,
-                        rem - 1u64,
+                        group + 1,
+                        count,
                         bcount,
                         midx,
                         mcount,
@@ -5359,7 +4870,7 @@ machine count_machine_cycles_loop(
                         lctx,
                         config,
                         semantic,
-                        next_ps,
+                        next_state,
                         scratch
                     )
                 }
@@ -5385,65 +4896,66 @@ machine analyze_single_machine_cycles(
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
     terminates? {
-    let m: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: m.body.blocks_start };
-    let bcnt_r: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 30u64);
-    let bcount: u64 = bcnt_r.value;
-    transition bcnt_r.status != |codec|::CODEC_OK || bcount == 0u64 || bcount > MAX_BLOCKS {
-        true -> ps,
-        false -> {
-            let g: MachineGraphResult = scan_machine_blocks_loop(@mutable r, semantic, m.body.entry_block, 0u64, bcount, 0u64, 0u64, false, 0u64, 0u64, scratch);
-            transition !g.ok || g.block_count == 0u64 || g.block_count > MAX_BLOCKS || g.edge_count > MAX_EDGES || g.entry_index >= g.block_count {
-                true -> ps,
-                false -> {
-                    // Populate MachineDedupMeta for identical-tail deduplication
-                    match g.entry_jump_only && g.block_count >= 2u64 && g.block1_offset <= m.body.blocks_end && m.body.blocks_end <= semantic.length {
-                        true -> {
-                            let thash: u64 = fnv1a_hash(@semantic[g.block1_offset..m.body.blocks_end]);
-                            scratch.machine_metas[midx] = |sa|::MachineDedupMeta {
-                                machine_id: m.body.machine_id,
-                                has_entry_jump_body: true,
-                                entry_jump_target: g.entry_jump_target,
-                                tail_body_hash: thash
-                            };
-                        },
-                        false -> {}
+    let entry: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
+    let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch);
+    let block_count: u64 = graph.block_count;
+    transition {
+        graph.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG || graph.edge_count > MAX_EDGES || block_count > MAX_BLOCKS ->
+            cycle_failure(entry.body.machine_id, |control_cycles|::Outcome::Capacity),
+        graph.status != |codec|::CODEC_OK -> cycle_failure(entry.body.machine_id, |control_cycles|::Outcome::InvalidGraph),
+        _ -> {
+            // Populate MachineDedupMeta for identical-tail deduplication
+            match graph.entry_jump_only && block_count >= 2u64 && graph.block1_offset <= entry.body.blocks_end && entry.body.blocks_end <= semantic.length {
+                true -> {
+                    let thash: u64 = fnv1a_hash(@semantic[graph.block1_offset..entry.body.blocks_end]);
+                    scratch.machine_metas[midx] = |sa|::MachineDedupMeta {
+                        machine_id: entry.body.machine_id,
+                        has_entry_jump_body: true,
+                        entry_jump_target: graph.entry_jump_target,
+                        tail_body_hash: thash
                     };
-                    resolve_edge_targets_to_slots(0u64, g.edge_count, g.block_count, scratch);
-                    let dfs: DfsOutcome = run_kosaraju_dfs(g.block_count, g.entry_index, scratch);
-                    transition !dfs.has_back_edge || dfs.finished_count > MAX_BLOCKS {
-                        true -> ps,
-                        false -> {
-                            build_reverse_edges(g.block_count, g.edge_count, scratch);
-                            clear_bool_loop(@mutable scratch.assigned[..], 0u64, g.block_count);
-                            let lit_count: u64 = match config.allocations {
-                                true -> collect_machine_literals_blocks_loop(0u64, g.block_count, semantic, 0u64, scratch),
-                                false -> 0u64
-                            };
-                            let place_count: u64 = match config.sparse {
-                                true -> collect_machine_places_and_block_params(midx, g.block_count, semantic, scratch),
-                                false -> 0u64
-                            };
-                            count_machine_cycles_loop(
-                                trace,
-                                dfs.finished_count,
-                                g.block_count,
-                                midx,
-                                mcount,
-                                boundary_count,
-                                id_count,
-                                lit_count,
-                                claim_count,
-                                place_count,
-                                lctx,
-                                config,
-                                semantic,
-                                ps,
-                                scratch
-                            )
-                        }
-                    }
-                }
+                },
+                false -> {}
+            };
+            let result: |control_cycles|::Outcome = |control_cycles|::classify(
+                @scratch.blk_ids[..block_count],
+                @scratch.edge_offsets[..block_count + 1],
+                @mutable scratch.edge_targets[..graph.edge_count],
+                graph.entry_index,
+                @mutable scratch.cycle_workspace,
+                @mutable scratch.regions
+            );
+            transition result {
+                |control_cycles|::Outcome::Ready { count } if count == 0 -> ps,
+                |control_cycles|::Outcome::Ready { count } if count <= MAX_BLOCKS -> {
+                    let lit_count: u64 = match config.allocations {
+                        true -> collect_machine_literals_blocks_loop(0u64, block_count, semantic, 0u64, scratch),
+                        false -> 0u64
+                    };
+                    let place_count: u64 = match config.sparse {
+                        true -> collect_machine_places_and_block_params(midx, block_count, semantic, scratch),
+                        false -> 0u64
+                    };
+                    analyze_cycle_regions(
+                        trace,
+                        0,
+                        count,
+                        block_count,
+                        midx,
+                        mcount,
+                        boundary_count,
+                        id_count,
+                        lit_count,
+                        claim_count,
+                        place_count,
+                        lctx,
+                        config,
+                        semantic,
+                        ps,
+                        scratch
+                    )
+                },
+                _ -> cycle_failure(entry.body.machine_id, result)
             }
         }
     }
@@ -5466,7 +4978,7 @@ machine analyze_all_machine_cycles_loop(
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
     terminates? {
-    transition idx >= mcount {
+    transition idx >= mcount || ps.failed_machine != 0 {
         true -> ps,
         false -> {
             let graph_start: |timings|::Sample = |timings|::sample(trace.enabled);
@@ -5814,7 +5326,8 @@ machine run_analysis_on_module(
                                     cycles: 0u64,
                                     finding_count: finding_count,
                                     text_used: est.text_used,
-                                    sparse_fields_used: 0u32
+                                    sparse_fields_used: 0u32,
+                                    ..
                                 },
                                 scratch
                             ),
@@ -5822,7 +5335,8 @@ machine run_analysis_on_module(
                                 cycles: 0u64,
                                 finding_count: finding_count,
                                 text_used: est.text_used,
-                                sparse_fields_used: 0u32
+                                sparse_fields_used: 0u32,
+                                ..
                             }
                     };
                     let total_cycles: u64 = cyc_res.cycles;
@@ -5865,8 +5379,9 @@ machine run_analysis_on_module(
                     |timings|::record(@mutable trace.parts.report, report_start, 0);
                     let duplicates: u64 = before_cnt - after_cnt;
                     // 5. Check --finding bounds
-                    transition req.view_kind == |args|::ANALYZE_VIEW_FINDING && req.finding_number > after_cnt {
-                        true -> {
+                    transition {
+                        cyc_res.failed_machine != 0 -> report_cycle_failure(cyc_res),
+                        req.view_kind == |args|::ANALYZE_VIEW_FINDING && req.finding_number > after_cnt -> {
                             |err|::ErrorConsole::write("cannot analyze program: no finding #");
                             write_err_u64(req.finding_number);
                             |err|::ErrorConsole::write(" (");
@@ -5874,7 +5389,7 @@ machine run_analysis_on_module(
                             |err|::ErrorConsole::write_line(" findings)");
                             1i32
                         },
-                        false -> {
+                        _ -> {
                             let header: |model|::ReportHeader = |model|::ReportHeader {
                                 target: target_text.slice,
                                 config: config,
