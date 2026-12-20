@@ -13,9 +13,17 @@ fn machine_path<'module>(
         .declaration
         .as_ref()
         .and_then(|declaration| module.identities.text(declaration.callable))
-        .filter(|text| text.len() < 4096)
-        .map(application_identity::type_identity::callable_display_path)
+        .map(display_identity)
         .unwrap_or_default()
+}
+
+// A partial identity can look like another machine. Apply the inspection
+// limit to the whole string before the display path is decoded.
+fn display_identity(identity: &str) -> Cow<'_, str> {
+    if identity.len() >= 4096 {
+        return Cow::Borrowed("");
+    }
+    application_identity::type_identity::callable_display_path(identity)
 }
 
 /// Qualified callable path from the published Psi declaration, when present.
@@ -58,6 +66,20 @@ fn select_path<'path>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_identities_never_select_a_shorter_helper() {
+        let short = "a".repeat(4095);
+        let long = format!("{short}s");
+        let first = MachineId::new(1).unwrap();
+        let second = MachineId::new(2).unwrap();
+        let names = [
+            (first, display_identity(&short)),
+            (second, display_identity(&long)),
+        ];
+        assert_eq!(select_path(names.into_iter(), &short), Ok(first));
+        assert!(display_identity(&long).is_empty());
+    }
 
     #[test]
     fn only_a_full_path_or_unique_leaf_selects_a_published_helper() {

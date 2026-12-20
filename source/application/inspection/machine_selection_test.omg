@@ -82,6 +82,46 @@ public machine test_declaring_symbol_distinguishes_overloads_from_specialization
     expect(|selection|::first_product_machine(@workspace.resolved, @workspace.program) in |selection|::Selection::NotFound);
 }
 
+public machine test_packed_names_never_turn_a_longer_name_into_its_prefix(
+    workspace: @mutable Workspace
+)
+    satisfies MachineSelectionTests::run
+    crashes? Trap {
+    let module: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "math");
+    let short: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "step");
+    let long: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "steps");
+    workspace.resolved.symbol_count = 4;
+    workspace.resolved.symbol_kind[1] = |symbols|::KIND_MODULE;
+    workspace.resolved.symbol_parent[1] = |symbols|::ROOT_SYMBOL;
+    workspace.resolved.symbol_name[1] = module;
+    workspace.resolved.symbol_kind[2] = |symbols|::KIND_MACHINE;
+    workspace.resolved.symbol_parent[2] = 2;
+    workspace.resolved.symbol_name[2] = short;
+    workspace.resolved.symbol_kind[3] = |symbols|::KIND_MACHINE;
+    workspace.resolved.symbol_parent[3] = 2;
+    workspace.resolved.symbol_name[3] = long;
+    workspace.program.machine_count = 2;
+    workspace.program.machines[0].sym_id = 3;
+    workspace.program.machines[1].sym_id = 4;
+
+    mutable bytes: [u8; 21];
+    mutable starts: [u64; 2];
+    mutable lengths: [u64; 2];
+    expect(|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..], @mutable starts[..], @mutable lengths[..]));
+    expect(starts[0] == 0 && lengths[0] == 10 && starts[1] == 10 && lengths[1] == 11);
+    expect(|symbols|::name_equals(@workspace.resolved.names, module, @bytes[..4]));
+    expect(bytes[4] == 58 && bytes[5] == 58 && bytes[14] == 58 && bytes[15] == 58);
+    expect(|symbols|::name_equals(@workspace.resolved.names, short, @bytes[6..10]));
+    expect(|symbols|::name_equals(@workspace.resolved.names, long, @bytes[16..]));
+
+    // A single missing byte used to produce a second "math::step".
+    expect(!|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..20], @mutable starts[..], @mutable lengths[..]));
+    expect(lengths[0] == 10 && lengths[1] == 0);
+    expect(!|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..], @mutable starts[..1], @mutable lengths[..]));
+    workspace.resolved.names.byte_len = 0;
+    expect(!|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..], @mutable starts[..], @mutable lengths[..]));
+}
+
 machine write_parent_chain(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     name: u32,

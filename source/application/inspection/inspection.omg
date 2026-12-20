@@ -1,7 +1,7 @@
 // Entry point and directory map for `cli_inspection` (CLI inspection and reporting):
 //
 // Source inspection:
-//   - `machine_selection.omg` resolves a product machine for both CLI commands.
+//   - `machine_selection.omg` resolves product machines and packs display names for complexity.
 //   - `published_length` admits the artifact before any report reads it.
 //
 // Shared formatting:

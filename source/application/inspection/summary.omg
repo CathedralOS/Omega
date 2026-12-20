@@ -226,7 +226,8 @@ machine copy_bytes_loop(
     }
 }
 
-machine append_bytes(
+// Append a complete field or leave the cursor and destination unchanged.
+public machine append_bytes(
     out: @mutable [u8],
     pos: u64,
     src: @[u8]
