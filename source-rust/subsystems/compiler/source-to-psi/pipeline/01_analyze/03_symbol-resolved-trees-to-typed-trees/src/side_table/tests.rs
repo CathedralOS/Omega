@@ -5199,3 +5199,28 @@ fn closed_boolean_mismatches_name_both_carriers() {
         );
     }
 }
+
+#[test]
+fn closed_boolean_fields_retain_their_width_after_type_substitution() {
+    let source = "
+        data Packet<T> { flag: T; }
+        machine read(packet: Packet<bool<24>>) -> bool24 { packet.flag }
+    ";
+    let program = parse_resolve_and_type(source);
+    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+    assert!(program.typed.field_applications.iter().any(|field| {
+        program
+            .typed
+            .type_pool
+            .row(field.field_type)
+            .and_then(|row| row.boolean_width())
+            == Some(24)
+    }));
+    let wrong = parse_resolve_and_type(&source.replace("-> bool24", "-> bool8"));
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch)
+    );
+}

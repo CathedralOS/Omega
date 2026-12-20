@@ -1,6 +1,7 @@
 // We hold generic parameter tables, builtin type lowering, bounded type substitution, and structural generic argument inference for Stage 03's side-table typer.
 
 use numeric_literals::{FloatFormat, LandedIntegerType};
+use numerics::integer_carrier::positive_decimal_width;
 use symbol_resolved_trees::side_table::SymbolId;
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypePool};
 
@@ -53,6 +54,9 @@ pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<
         "f64" => Some(TypeId::F64),
         "i" => Some(pool.intern(TypeKind::Int, 1, 0, 1)),
         "u" => Some(pool.intern(TypeKind::Int, 0, 0, 1)),
+        _ if let Some(digits) = name.strip_prefix("bool") => {
+            pool.intern_boolean(positive_decimal_width(digits)?.get())
+        }
         _ => parse_arbitrary_width_integer(pool, name),
     }
 }
