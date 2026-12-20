@@ -2400,7 +2400,7 @@ machine select_direct_call(
         false -> first - 1
     };
     transition {
-        symbols >|rside|::MAX_SYMBOLS || used >|tside|::MAX_TYPE_ARGS || count >|tside|::MAX_TYPE_ARGS -> {
+        symbols >|rside|::MAX_SYMBOLS || used >|tside|::MAX_TYPE_ARGS || count > 256u64 -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
             |rside|::SYMBOL_NONE
         },
@@ -2409,9 +2409,9 @@ machine select_direct_call(
             |rside|::SYMBOL_NONE
         },
         _ -> {
-            mutable candidates: [|call_select|::OverloadCandidateRow; |rside|::MAX_SYMBOLS];
+            mutable candidates: [|call_select|::OverloadCandidateRow; 256];
             mutable formals: [|call_select|::FormalParamRow; |tside|::MAX_TYPE_ARGS];
-            mutable actuals: [|call_select|::CallArgumentRow; |tside|::MAX_TYPE_ARGS];
+            mutable actuals: [|call_select|::CallArgumentRow; 256];
             let members: u64 = collect(
                 resolved,
                 typed,
@@ -2422,32 +2422,40 @@ machine select_direct_call(
                 0,
                 symbols
             );
-            fill_formals(@typed.pool, @mutable formals[..], 0, used);
-            arguments(tables, typed, base, @mutable actuals[..], 0, count);
-            let selected: |call_select|::OverloadSelectionResult = |call_select|::select_call_overload(
-                @candidates[..members],
-                @formals[..used],
-                @actuals[..count],
-                expected_domain,
-                false,
-                0,
-                false
-            );
-            let structural: u32 = match selected.status == |call_select|::OVERLOAD_STATUS_SELECTED {
-                true -> selected.selected_symbol,
-                false -> select_structural_overload(tables, typed, @candidates[..members], base, count, 0u64, 0u32, 0u64)
-            };
-            transition structural != |rside|::SYMBOL_NONE {
-                false -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0);
+            transition members > candidates.length {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
                     |rside|::SYMBOL_NONE
                 },
-                true -> {
-                    let symbol: u32 = structural;
-                    let signature: u32 = |type_declarations|::get_sym_type(typed, symbol);
-                    typed.call_targets[slot] = symbol;
-                    typed.expr_types[callee - 1] = signature;
-                    symbol
+                false -> {
+                    fill_formals(@typed.pool, @mutable formals[..], 0, used);
+                    arguments(tables, typed, base, @mutable actuals[..], 0, count);
+                    let selected: |call_select|::OverloadSelectionResult = |call_select|::select_call_overload(
+                        @candidates[..members],
+                        @formals[..used],
+                        @actuals[..count],
+                        expected_domain,
+                        false,
+                        0,
+                        false
+                    );
+                    let structural: u32 = match selected.status == |call_select|::OVERLOAD_STATUS_SELECTED {
+                        true -> selected.selected_symbol,
+                        false -> select_structural_overload(tables, typed, @candidates[..members], base, count, 0u64, 0u32, 0u64)
+                    };
+                    transition structural != |rside|::SYMBOL_NONE {
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0);
+                            |rside|::SYMBOL_NONE
+                        },
+                        true -> {
+                            let symbol: u32 = structural;
+                            let signature: u32 = |type_declarations|::get_sym_type(typed, symbol);
+                            typed.call_targets[slot] = symbol;
+                            typed.expr_types[callee - 1] = signature;
+                            symbol
+                        }
+                    }
                 }
             }
         }
@@ -2479,8 +2487,8 @@ machine select_direct_call(
         n: u64,
         limit: u64
     ) -> u64
-        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= out.length
-        ensures result <= |rside|::MAX_SYMBOLS {
+        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && n <= out.length && out.length <= 256u64
+        ensures result <= 257u64 {
         let group_u64: u64 = group as u64;
         transition index == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[group_u64 - 1] != 0u32 {
             true -> {
@@ -2503,17 +2511,19 @@ machine select_direct_call(
         remaining: u64,
         limit: u64
     ) -> u64
-        requires n <= |rside|::MAX_SYMBOLS && n <= out.length && limit <= |rside|::MAX_SYMBOLS && limit <= out.length
-        ensures result <= |rside|::MAX_SYMBOLS
+        requires n <= out.length && out.length <= 256u64 && limit <= |rside|::MAX_SYMBOLS
+        ensures result <= 257u64
         terminates by remaining {
-        transition symbol == |rside|::SYMBOL_NONE || remaining == 0 || n >= out.length || n >= |rside|::MAX_SYMBOLS {
+        transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
             true -> n,
             false -> {
                 let index: u64 = (symbol - 1u32) as u64;
                 let next_sym: u32 = |rside|::next_parent_name_symbol(resolved, symbol);
-                transition index >= limit || !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) {
-                    true -> collect_chain(resolved, typed, group, public_only, out, next_sym, n, remaining - 1, limit),
-                    false -> {
+                transition {
+                    index >= limit || !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) ->
+                        collect_chain(resolved, typed, group, public_only, out, next_sym, n, remaining - 1, limit),
+                    n >= out.length -> 257u64,
+                    _ -> {
                         out[n] = candidate(typed, symbol);
                         collect_chain(resolved, typed, group, public_only, out, next_sym, n + 1, remaining - 1, limit)
                     }
@@ -2532,13 +2542,14 @@ machine select_direct_call(
         n: u64,
         limit: u64
     ) -> u64
-        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= out.length
-        ensures result <= |rside|::MAX_SYMBOLS
+        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && n <= out.length && out.length <= 256u64
+        ensures result <= 257u64
         terminates by limit - index {
         transition {
-            index >= limit || n >= out.length -> n,
+            index >= limit -> n,
             !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) ->
                 collect_scan(resolved, typed, group, public_only, out, index + 1, n, limit),
+            n >= out.length -> 257u64,
             _ -> {
                 let symbol: u32 = (index + 1) as u32;
                 out[n] = candidate(typed, symbol);

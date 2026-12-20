@@ -604,7 +604,9 @@ machine retry_check_product<'stage, 'library>(
 // and other resolution failures retain their Stage 02 diagnostics.
 data ProductResolution [copy] {
     case PageCapacity;
-    case InvalidImports;
+    case RetainInvalid;
+    case RetainRefused(source_id: u64);
+    case MissingProviders;
     case Resolved(resolved: |resolver|::ModuleResult);
 }
 
@@ -649,7 +651,8 @@ machine resolve_product<'stage, 'library>(
                 _ -> {
                     let previous: u64 = extras.count;
                     transition {
-                        !|child_selections|::collect_missing_providers(retained_children, inputs, slabs, resolved, extras) -> ProductResolution::InvalidImports,
+                        !|child_selections|::collect_missing_providers(retained_children, inputs, slabs, resolved, extras) ->
+                            ProductResolution::MissingProviders,
                         extras.count == previous -> ProductResolution::Resolved { resolved: result },
                         remaining == 0 -> ProductResolution::Resolved { resolved: |resolver|::ModuleResult::Capacity },
                         _ ->
@@ -671,7 +674,8 @@ machine resolve_product<'stage, 'library>(
                 }
             }
         },
-        _ -> ProductResolution::InvalidImports
+        |batch|::BatchResult::Refused { source_id,.. } -> ProductResolution::RetainRefused { source_id: source_id },
+        _ -> ProductResolution::RetainInvalid
     }
 }
 
@@ -712,6 +716,18 @@ machine lower_product<'stage, 'library>(
             );
             transition resolution {
                 ProductResolution::PageCapacity -> SourceCheck::PageCapacity,
+                ProductResolution::RetainRefused { source_id } -> {
+                    report_query_file(SourceCommand::Build { verbose: true }, logical_path, inputs, source_id, 0, "stage 01 imported source parse failed");
+                    SourceCheck::InvalidImports
+                },
+                ProductResolution::RetainInvalid -> {
+                    source_error(SourceCommand::Build { verbose: true }, "", logical_path, "", ": ", "stage 01 invalid source batch");
+                    SourceCheck::InvalidImports
+                },
+                ProductResolution::MissingProviders -> {
+                    source_error(SourceCommand::Build { verbose: true }, "", logical_path, "", ": ", "stage 02 missing provider collection failed");
+                    SourceCheck::InvalidImports
+                },
                 ProductResolution::Resolved { resolved } -> {
                     transition {
                         !(resolved in |resolver|::ModuleResult::Complete) ->
@@ -719,7 +735,17 @@ machine lower_product<'stage, 'library>(
                                 |resolver|::ModuleResult::Refused { source_id, refusal } ->
                                     match source_id == inputs.files[0].source_id.index || refusal.kind == |symbols|::REFUSAL_CAPACITY {
                                         true -> finished(source, |frontend|::ParseThroughCheckResult::ResolveRefused { refusal: refusal }, @workspace.lowered),
-                                        false -> SourceCheck::InvalidImports
+                                        false -> {
+                                            report_query_file(
+                                                SourceCommand::Build { verbose: true },
+                                                logical_path,
+                                                inputs,
+                                                source_id,
+                                                refusal.span_start,
+                                                resolve_refusal_label(refusal.kind)
+                                            );
+                                            SourceCheck::InvalidImports
+                                        }
                                     },
                                 |resolver|::ModuleResult::Capacity ->
                                     finished(
@@ -729,6 +755,10 @@ machine lower_product<'stage, 'library>(
                                         },
                                         @workspace.lowered
                                     ),
+                                |resolver|::ModuleResult::InvalidPage { index } -> {
+                                    report_query_file(SourceCommand::Build { verbose: true }, logical_path, inputs, index, 0, "stage 02 invalid page");
+                                    SourceCheck::InvalidImports
+                                },
                                 _ -> SourceCheck::InvalidImports
                             },
                         !(|build_sources|::type_entry(@workspace.parsed.roots, inputs, slabs, @mutable workspace.resolved, @mutable workspace.typed) in |typing|::ModuleResult::Complete) ->
@@ -753,8 +783,7 @@ machine lower_product<'stage, 'library>(
                             }
                         }
                     }
-                },
-                _ -> SourceCheck::InvalidImports
+                }
             }
         }
     }
@@ -873,13 +902,41 @@ machine warn_pages_loop(
     }
 }
 
+machine resolve_refusal_label(
+    kind: u8
+) -> @[u8] {
+    match kind {
+        |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "omega: source name resolution failed (REFUSAL_DUPLICATE_DECLARATION)",
+        |symbols|::REFUSAL_UNDECLARED_TYPE -> "omega: source name resolution failed (REFUSAL_UNDECLARED_TYPE)",
+        |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "omega: source name resolution failed (REFUSAL_UNDECLARED_IDENTIFIER)",
+        |symbols|::REFUSAL_AMBIGUOUS_NAME -> "omega: source name resolution failed (REFUSAL_AMBIGUOUS_NAME)",
+        |symbols|::REFUSAL_CAPACITY -> "omega: source name resolution failed (REFUSAL_CAPACITY)",
+        |symbols|::REFUSAL_INVALID_HANDLE -> "omega: source name resolution failed (REFUSAL_INVALID_HANDLE)",
+        |symbols|::REFUSAL_DEPTH_LIMIT -> "omega: source name resolution failed (REFUSAL_DEPTH_LIMIT)",
+        |symbols|::REFUSAL_BINDING_NAME_CONFLICT -> "omega: source name resolution failed (REFUSAL_BINDING_NAME_CONFLICT)",
+        |symbols|::REFUSAL_DUPLICATE_PARAMETER -> "omega: source name resolution failed (REFUSAL_DUPLICATE_PARAMETER)",
+        |symbols|::REFUSAL_AMBIGUOUS_MEMBERSHIP -> "omega: source name resolution failed (REFUSAL_AMBIGUOUS_MEMBERSHIP)",
+        |symbols|::REFUSAL_DUPLICATE_MEMBER -> "omega: source name resolution failed (REFUSAL_DUPLICATE_MEMBER)",
+        |symbols|::REFUSAL_UNSUPPORTED_MATHEMATICS -> "omega: source name resolution failed (REFUSAL_UNSUPPORTED_MATHEMATICS)",
+        |symbols|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION -> "omega: source name resolution failed (REFUSAL_INVALID_CONSTRUCTOR_APPLICATION)",
+        |symbols|::REFUSAL_DATA_OWNED_MACHINE -> "omega: source name resolution failed (REFUSAL_DATA_OWNED_MACHINE)",
+        |symbols|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH -> "omega: source name resolution failed (REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH)",
+        |symbols|::REFUSAL_INVALID_DOMAIN_ACCESS_POLICY -> "omega: source name resolution failed (REFUSAL_INVALID_DOMAIN_ACCESS_POLICY)",
+        |symbols|::REFUSAL_INVALID_ROOT_BINDING -> "omega: source name resolution failed (REFUSAL_INVALID_ROOT_BINDING)",
+        |symbols|::REFUSAL_INVALID_COMPUTED_MEASURE -> "omega: source name resolution failed (REFUSAL_INVALID_COMPUTED_MEASURE)",
+        |symbols|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION -> "omega: source name resolution failed (REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION)",
+        |symbols|::REFUSAL_INVALID_IMPORTED_INTERFACE -> "omega: source name resolution failed (REFUSAL_INVALID_IMPORTED_INTERFACE)",
+        _ -> "omega: source name resolution failed"
+    }
+}
+
 machine source_check_error(
     outcome: |frontend|::ParseThroughCheckResult
 ) -> @[u8] {
     match outcome {
         |frontend|::ParseThroughCheckResult::Complete -> "",
         |frontend|::ParseThroughCheckResult::ParseFailed { .. } -> "omega: source parsing failed",
-        |frontend|::ParseThroughCheckResult::ResolveRefused { .. } -> "omega: source name resolution failed",
+        |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> resolve_refusal_label(refusal.kind),
         |frontend|::ParseThroughCheckResult::TypeRefused { refusal } ->
             match refusal.kind {
                 |types|::TYPE_REFUSAL_TYPE_MISMATCH -> "omega: source type checking failed (TYPE_MISMATCH)",
