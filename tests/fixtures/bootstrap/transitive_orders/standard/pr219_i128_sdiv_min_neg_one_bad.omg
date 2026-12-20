@@ -1,0 +1,7 @@
+machine bad_min_neg1(a: i128, coeff: i64) -> i128
+    requires coeff != 0i64 {
+    a / (coeff as i128)
+}
+public machine main() -> u8 {
+    42u8
+}

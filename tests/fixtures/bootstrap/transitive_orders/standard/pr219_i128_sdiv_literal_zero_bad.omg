@@ -1,0 +1,6 @@
+machine bad_zero(a: i128) -> i128 {
+    a / 0i128
+}
+public machine main() -> u8 {
+    42u8
+}

@@ -1,0 +1,36 @@
+machine floor_dec(v: i64, d: i64) -> i64
+    requires d >= 2i64 {
+    let q: i64 = v / d;
+    let r: i64 = v % d;
+    match v < 0i64 && r != 0i64 {
+        true ->
+            match q >= -9223372036854775807i64 {
+                true -> q - 1i64,
+                _ -> q
+            },
+        _ -> q
+    }
+}
+machine floor_dec_le_rev(v: i64, d: i64) -> i64
+    requires d >= 2i64 {
+    let q: i64 = v / d;
+    let r: i64 = v % d;
+    match v < 0i64 && r != 0i64 {
+        true ->
+            match -9223372036854775807i64 <= q {
+                true -> q - 1i64,
+                _ -> q
+            },
+        _ -> q
+    }
+}
+public machine main() -> u8 {
+    let a: i64 = floor_dec(-7i64, 2i64);
+    let b: i64 = floor_dec(-8i64, 2i64);
+    let c: i64 = floor_dec(7i64, 2i64);
+    let d: i64 = floor_dec_le_rev(-9223372036854775807i64, 2i64);
+    match a == -4i64 && b == -4i64 && c == 3i64 && d == -4611686018427387904i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

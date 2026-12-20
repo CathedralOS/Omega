@@ -1752,3 +1752,11 @@ pr218_i128_prod_plus_sum_i64_bad	refuse	2	0	+ ((lit as i128)
 pr218_field_var_sum_local_struct_missing_diff_bad	refuse	2	0	use_slice(cat, op.input_start, op.input_len)
 pr218_field_var_sum_local_struct_wrong_field_bad	refuse	2	0	use_slice(cat, op.input_start, op.other_len)
 pr218_field_var_sum_local_struct_wrong_limit_bad	refuse	2	0	use_slice(cat, op.input_start, op.input_len)
+pr219_i128_sdivrem_signs_ok	exit	42
+pr219_i64_ge_neg_max_sub_one_ok	exit	42
+pr219_i128_sdiv_missing_nonzero_bad	refuse	2	0	/ (coeff as i128)
+pr219_i128_smod_missing_nonzero_bad	refuse	2	0	% (coeff as i128)
+pr219_i128_sdiv_literal_zero_bad	refuse	2	0	/ 0i128
+pr219_i128_sdiv_min_neg_one_bad	refuse	2	0	/ (coeff as i128)
+pr219_i64_ge_min_sub_one_bad	refuse	2	0	- 1i64
+pr219_i64_le_neg_max_sub_one_bad	refuse	2	0	- 1i64
