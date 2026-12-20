@@ -1099,6 +1099,13 @@ machine supplied_domain(
                             false -> 0
                         }
                     },
+                    |exprs|::ExpressionNode::Binary { .. } -> {
+                        let target: u64 = typed.call_targets[slot] as u64;
+                        match target > 0 && target <= typed.binding_domains.length {
+                            true -> typed.binding_domains[target -1],
+                            false -> 0
+                        }
+                    },
                     |exprs|::ExpressionNode::Indexed { expression } -> supplied_domain_depth(expressions, resolved, expression.collection, typed, remaining - 1),
                     _ -> 0
                 }
@@ -5298,14 +5305,35 @@ machine finish_expression_type(
                             let rhs: u32 = get_expr_type(typed, expression.right);
                             let left_ty: u32 = policy_operand(tables, expression.left, lhs, rhs, typed);
                             let right_ty: u32 = policy_operand(tables, expression.right, rhs, lhs, typed);
-                            let selected: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
+                            let policy: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
                             let scoped: bool = resolved.expr_syms[slot] != |rside|::SYMBOL_NONE;
                             let term: u32 = match contract_embed != 0 && !scoped {
                                 true -> |projections|::contract_operands(tables, typed, expression, left_ty, right_ty),
                                 false -> 0
                             };
                             let math: bool = term != 0;
+                            let selected: u32 = match {
+                                policy != 0 || math || scoped -> policy,
+                                !|tside|::is_int_type(@typed.pool, left_ty) || !|tside|::is_int_type(@typed.pool, right_ty) -> 0,
+                                _ -> {
+                                    let left_domain: u32 = supplied_domain(@tables.expressions, resolved, expression.left, typed);
+                                    let right_domain: u32 = supplied_domain(@tables.expressions, resolved, expression.right, typed);
+                                    |policy_operators|::select_local(
+                                        resolved,
+                                        parameters,
+                                        expression,
+                                        tables.expressions.spans[slot],
+                                        slot,
+                                        left_ty,
+                                        right_ty,
+                                        left_domain,
+                                        right_domain,
+                                        typed
+                                    )
+                                }
+                            };
                             match {
+                                !|tside|::is_ok(typed) -> |tside|::TYPE_NONE,
                                 selected != 0 -> selected,
                                 expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
                                     let left_bool: bool = boolean_carrier(resolved, @typed.pool, left_ty);

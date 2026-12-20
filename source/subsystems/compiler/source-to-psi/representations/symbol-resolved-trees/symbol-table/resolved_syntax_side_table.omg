@@ -264,6 +264,7 @@ public machine body_deferred(
 public data MachineOverload [copy] {
     has_body: bool;
     free: bool;
+    spelling: |semantics|::OperatorSpellingResult;
     group: u32;
     parameters: u32;
     parameter_count: u32;

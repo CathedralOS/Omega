@@ -910,6 +910,58 @@ public machine test_logical_results_choose_width_without_converting_operands()
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
+public machine test_domain_arithmetic_keeps_the_selected_operator_result()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage04Workspace;
+    let wide: @[u8] = "domain u32::Small; machine + Small::wide(left: u32 in Small, right: u32 in Small) -> u64 { ((left as -Small) as u64) + ((right as -Small) as u64) } machine read(left: u32 in Small, right: u32 in Small) -> u64 { left + right }";
+    check(|envelope|::parse_through_prepare_text(wide, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    let end: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(end > 0 && end <= workspace.typed.expr_types.length && end <= workspace.typed.call_targets.length);
+    let name: u32 = |side|::lookup_name_id(@workspace.resolved.names, "Small::wide");
+    let target: u32 = |side|::find_child_by_name_and_kind(@workspace.resolved, |side|::ROOT_SYMBOL, name, |side|::KIND_MACHINE);
+    check(target != 0 && workspace.typed.call_targets[end - 1] == target && workspace.typed.expr_types[end - 1] == |types|::TYPE_U64);
+    check(end <= workspace.prepared.calls.length);
+    let spec: u64 = |prepared|::machine_spec(workspace.prepared.calls[end - 1]) as u64;
+    check(spec > 0 && spec <= |prepared|::MAX_SPECS && workspace.prepared.specs.template_sym[spec - 1] == target);
+}
+
+public machine test_domain_arithmetic_refuses_a_narrow_destination()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let narrow: @[u8] = "domain u32::Small; machine + Small::wide(left: u32 in Small, right: u32 in Small) -> u64 { ((left as -Small) as u64) + ((right as -Small) as u64) } machine read(left: u32 in Small, right: u32 in Small) -> u32 { left + right }";
+    check(|envelope|::parse_resolve_and_type_text(narrow, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    check(workspace.typed.refusal.expected_type == |types|::TYPE_U32 && workspace.typed.refusal.found_type == |types|::TYPE_U64);
+}
+
+public machine test_domain_arithmetic_preserves_qualified_results_at_writes()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let writes: @[u8] = "domain u64::Small; machine read(n: u64 in Small) { let x: u64 in Small = n + n; mutable y: u64 in Small = n; y = y + x; } machine + Small::add(left: u64 in Small, right: u64 in Small) -> u64 in Small { ((left as -Small) +% (right as -Small)) as +Small }";
+    check(|envelope|::parse_resolve_and_type_text(writes, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+}
+
+public machine test_domain_arithmetic_checks_both_operands()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let wrong: @[u8] = "domain u32::Small; domain u32::Other; machine + Small::add(left: u32 in Small, right: u32 in Other) -> u32 { left as -Small } machine read(n: u32 in Small) -> u32 { n + n }";
+    check(|envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
+public machine test_domain_arithmetic_refuses_duplicate_matches()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let duplicate: @[u8] = "domain u32::Small; machine + Small::first(a: u32 in Small, b: u32 in Small) -> u32 { a as -Small } machine + Small::second(a: u32 in Small, b: u32 in Small) -> u32 { b as -Small } machine read(n: u32 in Small) -> u32 { n + n }";
+    check(|envelope|::parse_resolve_and_type_text(duplicate, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS);
+}
+
 public machine test_machine_widths_require_static_parameters()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
