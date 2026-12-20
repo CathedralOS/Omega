@@ -1012,25 +1012,32 @@ def ocreq_multifile_cases():
     )
     yield "refuse-unranked-cross-file-cycle", req_cyc, None
 
-    # Refusal: local build.omg in dependency package (must never be bypassed).
-    req_bld, _ = ocreq_multi_package_request(
-        [
-            {
-                "owner": 1, "build": 1, "name": b"pkg",
-                "lineage_payload": ws_lineage(b"pkg"), "role": 1,
-                "snapshots": [
-                    (2, b"build.omg", (0, b"machine build(builder: @mutable BuildPlan) {}\n")),
-                    (2, b"mod.omg", (0, b"public machine ok() -> u8 { 42 }\n")),
-                ],
-            },
-            {
-                "owner": 2, "build": 2, "role": 2,
-                "snapshots": [(2, b"main.omg", (0, b"use {pkg}/mod.omg;\nmachine main() -> u8 { |mod|::ok() }\n"))],
-            },
-        ],
-        edges=[(1, 1, b"pkg", 0)], root_package=1, root_role=2,
-    )
-    yield "refuse-local-build-in-dep", req_bld, None
+    # Same Product and dependency graph. Only the executed Package
+    # declaration can admit the dependency under the requested name.
+    for label, body, expected in (
+        ("local-build-in-dep", b'builder.product = BuildProduct::Package { name: "pkg" };', 42),
+        ("refuse-local-build-wrong-package", b'builder.product = BuildProduct::Package { name: "other" };', None),
+        ("refuse-local-build-in-dep", b"", None),
+    ):
+        build = b"machine build(builder: @mutable BuildPlan) {" + body + b"}\n"
+        req_bld, _ = ocreq_multi_package_request(
+            [
+                {
+                    "owner": 1, "build": 1, "name": b"pkg",
+                    "lineage_payload": ws_lineage(b"pkg"), "role": 1,
+                    "snapshots": [
+                        (2, b"build.omg", (0, build)),
+                        (2, b"mod.omg", (0, b"public machine ok() -> u8 { 42 }\n")),
+                    ],
+                },
+                {
+                    "owner": 2, "build": 2, "role": 2,
+                    "snapshots": [(2, b"main.omg", (0, b"use {pkg}/mod.omg;\nmachine main() -> u8 { |mod|::ok() }\n"))],
+                },
+            ],
+            edges=[(1, 1, b"pkg", 0)], root_package=1, root_role=2,
+        )
+        yield label, req_bld, expected
 
     # Refusal: executable .omg in dependency package.
     req_exec, _ = ocreq_multi_package_request(

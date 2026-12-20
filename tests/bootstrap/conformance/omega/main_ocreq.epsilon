@@ -11,7 +11,7 @@
 // Admitted slice of the route: product `alpha_bootstrap_tape`, target
 // profile `alpha_bootstrap`, empty admissions (the contract assigns no
 // kinds), default-build applications with Product dependencies and named
-// single-package applications with a ground local Build. An authored
+// leaf owners with a ground local Build. An authored
 // application selects the Alpha entry by executing its Build. The default
 // path retains its main convention. The subject commitment is shape-checked;
 // BLAKE3 verification belongs to the separate commitment phase.
@@ -101,7 +101,7 @@ machine Main::run(@mutable self, request: @[u8]) {
     machine finish_sources() {
         let ok: i32 = self.compiler.finish_ocreq_sources(
             request,
-            self.structure.envelope.subject_start);
+            self.structure.envelope.subject_start, self.structure.root_package);
         transition ok {
             1 -> invocation_product()
             _ -> refuse(self.compiler.outcome_coordinate)
@@ -142,22 +142,45 @@ machine Main::run(@mutable self, request: @[u8]) {
     machine invocation_commitment() {
         let start: i32 = self.structure.take_fixed(32);
         transition start >= 0 {
-            true -> select_entry()
+            true -> owner_build(0)
             _ -> internal()
         }
     }
 
-    machine select_entry() {
-        transition self.compiler.parser.sources.request_build.path.end > 0 {
-            true -> local_build()
-            _ -> compile("main")
+    machine owner_build(pkg: i32) {
+        transition pkg < self.structure.package_count {
+            true -> check_owner(pkg)
+            _ -> select_entry()
         }
     }
 
-    machine local_build() {
-        transition self.compiler.select_request_entry(request, 0) {
-            1 -> selected(self.compiler.build.entry_definition)
+    machine check_owner(pkg: i32) {
+        transition self.compiler.parser.sources.request_builds[pkg].path.end > 0 {
+            true -> local_build(pkg)
+            _ -> owner_build(pkg + 1)
+        }
+    }
+
+    // Registration and provider replay are still required for non-leaves.
+    // Never let a Product edge supply an unverified Build binding.
+    machine local_build(pkg: i32) {
+        transition self.structure.owners[pkg].first_edge {
+            0 -> evaluate(pkg)
             _ -> build_incomplete()
+        }
+    }
+
+    machine evaluate(pkg: i32) {
+        transition self.compiler.evaluate_request_build(request, pkg, pkg == self.structure.root_package, 0) {
+            1 -> owner_build(pkg + 1)
+            _ -> build_incomplete()
+        }
+    }
+
+    machine select_entry() {
+        transition self.compiler.parser.sources.request_builds[self.structure.root_package].path.end > 0 {
+            true -> selected(self.compiler.build.entry_definition)
+            _ -> compile("main")
         }
     }
 

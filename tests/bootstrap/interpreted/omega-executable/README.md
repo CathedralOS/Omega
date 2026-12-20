@@ -20,7 +20,11 @@ Build route currently covers one package without dependency registrations
 or service providers.
 
 Default-build applications use the sole source file or `main.omg` and can
-reach default-build dependencies through Product edges. The smoke program
+reach dependencies through Product edges. D retains each local Build outside
+the Product file ordinals. A leaf dependency can declare its own matching
+Package through a ground Build. A missing or mismatched declaration stops
+compilation. Local Builds with outgoing edges still need registration
+checking and return Incomplete. The smoke program
 returns [42](../../conformance/omega/expected.txt).
 
 The test [execution driver](execution_driver.delta) frames the Epsilon source
@@ -180,7 +184,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 10,364 | `5033d6873abc0024bac33d49aa12578238ad4495a7db5a895863fe35cf0541a4` |
+| `main_ocreq.epsilon` | 11,173 | `d25bf8fd70cbc3bd4091b897893153e11e00ff0933904a987f2b4c3058f627d5` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
@@ -307,7 +311,7 @@ D checks the staging limit on the immutable console input view and keeps
 request offsets relative to the start of that view.
 Alpha indexes up to 8,192 files and 8,192 Product edges. These provisions
 cover framing only. The enclosing evaluator has its own input and heap
-limits. D still selects default Builds and `main`. The compiler requires
-authored Builds and `entry_start`. Product admission, shared product tests
+limits. The compiler still requires
+dependency registrations and a staged Build to select `entry_start`. Product admission, shared product tests
 and blank-host reconstruction remain open in
 [TASKS_BOOTSTRAP.md](../../../../TASKS_BOOTSTRAP.md).
