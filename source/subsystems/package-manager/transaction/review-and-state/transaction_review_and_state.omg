@@ -276,25 +276,31 @@ public machine budget_source_diff_document(
 public machine plan_old_source_recovery(
     input: OldSourceRecoveryInput
 ) -> OldSourceRecoveryResult {
-    transition (input.candidate_matches_resolution && input.candidate_matches_navigation) {
-        true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_REUSE_CANDIDATE },
+    let valid_kind: bool = input.resolution_kind == RES_LOCAL || input.resolution_kind == RES_GIT || input.resolution_kind == RES_OTHER;
+    transition (!valid_kind) {
+        true -> OldSourceRecoveryResult { status: ERR_INVALID_INPUT, source_path: 0u64 },
         false -> {
-            transition (input.resolution_kind == RES_LOCAL && input.local_cache_hit) {
-                true -> {
-                    transition (input.recovered_matches_expected) {
-                        true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_LOCAL_CACHE },
-                        false -> OldSourceRecoveryResult { status: ERR_RECOVERY_MISMATCH, source_path: 0u64 }
-                    }
-                },
+            transition (input.candidate_matches_resolution && input.candidate_matches_navigation) {
+                true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_REUSE_CANDIDATE },
                 false -> {
-                    transition (input.resolution_kind == RES_GIT && input.has_git_edge) {
+                    transition (input.resolution_kind == RES_LOCAL && input.local_cache_hit) {
                         true -> {
                             transition (input.recovered_matches_expected) {
-                                true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_GIT_PIN },
+                                true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_LOCAL_CACHE },
                                 false -> OldSourceRecoveryResult { status: ERR_RECOVERY_MISMATCH, source_path: 0u64 }
                             }
                         },
-                        false -> OldSourceRecoveryResult { status: ERR_BASELINE_UNAVAILABLE, source_path: 0u64 }
+                        false -> {
+                            transition (input.resolution_kind == RES_GIT && input.has_git_edge) {
+                                true -> {
+                                    transition (input.recovered_matches_expected) {
+                                        true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_GIT_PIN },
+                                        false -> OldSourceRecoveryResult { status: ERR_RECOVERY_MISMATCH, source_path: 0u64 }
+                                    }
+                                },
+                                false -> OldSourceRecoveryResult { status: ERR_BASELINE_UNAVAILABLE, source_path: 0u64 }
+                            }
+                        }
                     }
                 }
             }
