@@ -720,43 +720,38 @@ public machine find_service(
     find_service_unique_step(services, 0u64, len, target_id, 0u64, len)
 }
 
-machine installation_reach_step(
+// Mirror Psi::installation_reach_requirements over the live declaration
+// slice, preserving the order of the installation-bound requirements.
+public machine collect_installation_reach_requirements(
     decls: @[|bm|::BoundaryMachineDeclaration],
-    declaration_index: u64,
-    len: u64,
-    output: @mutable [u64],
-    output_len: u64
-) -> u64
-    requires declaration_index <= len
-    requires len <= decls.length
-    requires output_len <= output.length
-    terminates by len - declaration_index {
-    transition declaration_index == len {
-        true -> output_len,
-        false -> {
-            let row: |bm|::BoundaryMachineDeclaration = decls[declaration_index];
-            transition row.service_reach_is_installation_bound {
-                false -> installation_reach_step(decls, declaration_index + 1u64, len, output, output_len),
-                true -> {
-                    transition output_len < output.length {
-                        false -> output_len,
-                        true -> {
-                            output[output_len] = row.id;
-                            installation_reach_step(decls, declaration_index + 1u64, len, output, output_len + 1u64)
-                        }
-                    }
-                }
+    output: @mutable [u64]
+) -> |bm|::ReachCollection {
+    let needed: u64 = collect(decls, 0, @mutable output[..0], 0);
+    transition needed > output.length {
+        true -> |bm|::ReachCollection { ok: false, count: needed },
+        false -> |bm|::ReachCollection { ok: true, count: collect(decls, 0, output, 0) }
+    }
+
+    machine collect(
+        decls: @[|bm|::BoundaryMachineDeclaration],
+        index: u64,
+        output: @mutable [u64],
+        used: u64
+    ) -> u64
+        requires index <= decls.length && used <= index
+        terminates by decls.length - index {
+        transition {
+            index == decls.length || used >= decls.length -> used,
+            !decls[index].service_reach_is_installation_bound -> collect(decls, index + 1, output, used),
+            _ -> {
+                match used < output.length {
+                    true -> {
+                        output[used] = decls[index].id;
+                    },
+                    false -> {}
+                };
+                collect(decls, index + 1, output, used + 1)
             }
         }
     }
-}
-
-// Mirrors `Psi::installation_reach_requirements`.
-public machine collect_installation_reach_requirements(
-    decls: @[|bm|::BoundaryMachineDeclaration],
-    len: u64,
-    output: @mutable [u64]
-) -> u64
-    requires len <= decls.length {
-    installation_reach_step(decls, 0u64, len, output, 0u64)
 }
