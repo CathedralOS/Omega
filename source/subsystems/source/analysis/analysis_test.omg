@@ -1798,6 +1798,133 @@ public machine test_scalar_arguments_keep_the_complete_encoded_list()
     require_true(|call_arguments|::value_id(@bytes[..], invalid, 18446744073709551614u64) == 0);
 }
 
+public machine test_artifact_allocation_after_many_ordinary_calls()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap {
+    mutable text: [u8; 128];
+    mutable used: u32;
+    let helper: |model|::TextSlice = push_text(@mutable text[..], @mutable used, "helper");
+    let cycle: |allocation|::AllocationCycle = |allocation|::AllocationCycle { machine_id: 1, representative: 2, minimum: 96, .. };
+    mutable arguments: [u8; 12];
+    arguments[0] = 1;
+    arguments[4] = 77;
+    let literals: [|visits|::ScalarLiteral; 1] = [|visits|::ScalarLiteral { value_id: 77, unsigned_value: 96 }];
+    let claims: [|allocation|::ActivationClaim; 1] = [|allocation|::ActivationClaim { machine_id: 5, operation_id: 3, bound: 128, parameter_position: 1, callee_name: helper,.. }];
+    mutable findings: [|model|::Finding; 1];
+    let initial: |allocation|::AllocationCollectOutcome = |allocation|::AllocationCollectOutcome { text_pool_used: used, .. };
+    let result: |allocation|::AllocationCollectOutcome = visit(
+        cycle,
+        1,
+        @arguments[..],
+        @literals[..],
+        @claims[..],
+        @mutable text[..],
+        @mutable findings[..],
+        initial
+    );
+    require_true(result.finding_count == 1 && result.text_pool_used > used);
+    let evidence: |model|::AllocationEvidence = findings[0].allocation;
+    require_true(evidence.operation == 513 && evidence.requested == 96 && evidence.has_requested && evidence.bound == 128);
+    require_true(evidence.has_via && evidence.lifetime == |model|::LIFETIME_UNKNOWN && !evidence.has_max_visits);
+
+    machine visit(
+        cycle: |allocation|::AllocationCycle,
+        operation: u64,
+        arguments: @[u8],
+        literals: @[|visits|::ScalarLiteral],
+        claims: @[|allocation|::ActivationClaim],
+        text: @mutable [u8],
+        findings: @mutable [|model|::Finding],
+        output: |allocation|::AllocationCollectOutcome
+    ) -> |allocation|::AllocationCollectOutcome
+        requires !cycle.checked_rankings, operation <= 513
+        terminates by 513 - operation {
+        let site: |allocation|::AllocationSiteOp = |allocation|::AllocationSiteOp {
+            block_id: 2,
+            operation_id: operation,
+            site_kind: |allocation|::ALLOC_SITE_MODULE_CALL,
+            callee_machine_id: match operation == 513 {
+                true -> 5,
+                false -> 4
+            },
+            scalar_arguments: |call_arguments|::read_counted(arguments, 0),
+            ..
+        };
+        let next: |allocation|::AllocationCollectOutcome = |allocation|::collect_artifact_site(cycle, site, arguments, literals, claims, text, findings, output);
+        transition operation == 513 {
+            true -> next,
+            false -> visit(cycle, operation + 1, arguments, literals, claims, text, findings, next)
+        }
+    }
+}
+
+public machine test_artifact_allocation_retains_only_the_reported_path()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap {
+    mutable pool: [u8; 64];
+    let helper: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable pool[..], 0, "helper");
+    let temporary: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable pool[..], helper.next_used, "helper");
+    let initial: |allocation|::AllocationCollectOutcome = |allocation|::AllocationCollectOutcome { text_pool_used: helper.next_used, .. };
+    let claims: [|allocation|::ActivationClaim; 1] = [|allocation|::ActivationClaim { machine_id: 5, operation_id: 7, bound: 128, has_requested: true, requested: 96, callee_name: helper.slice,.. }];
+    let cycle: |allocation|::AllocationCycle = |allocation|::AllocationCycle { machine_id: 1, representative: 2, .. };
+    mutable arguments: [u8; 12];
+    arguments[0] = 1;
+    arguments[4] = 77;
+    let literals: [|visits|::ScalarLiteral; 1] = [|visits|::ScalarLiteral { value_id: 77, unsigned_value: 96 }];
+    mutable findings: [|model|::Finding; 1];
+    mutable site: |allocation|::AllocationSiteOp = |allocation|::AllocationSiteOp {
+        site_kind: |allocation|::ALLOC_SITE_DECLARED_CALL,
+        has_structural_result: true,
+        callee_machine_id: 5,
+        scalar_arguments: |call_arguments|::read_counted(@arguments[..], 0),
+        structural_args_count: 1,
+        declared_path: temporary.slice,
+        ..
+    };
+    // Exactly enough room for the helper name and operation, with no spare copy.
+    let forwarded: |allocation|::AllocationCollectOutcome = |allocation|::collect_artifact_site(
+        cycle,
+        site,
+        @arguments[..],
+        @literals[..],
+        @claims[..],
+        @mutable pool[..26],
+        @mutable findings[..],
+        initial
+    );
+    require_true(forwarded.finding_count == 1 && forwarded.text_pool_used == 26);
+    require_true(|model|::text_slice_equals_bytes(@pool[..], findings[0].allocation.via, "helper (operation 7)"));
+
+    let library: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable pool[..], initial.text_pool_used, "bump/bump.omg::try_allocate");
+    site.declared_path = library.slice;
+    let direct: |allocation|::AllocationCollectOutcome = |allocation|::collect_artifact_site(
+        cycle,
+        site,
+        @arguments[..],
+        @literals[..],
+        @claims[..],
+        @mutable pool[..],
+        @mutable findings[..],
+        initial
+    );
+    require_true(direct.finding_count == 1 && direct.text_pool_used == library.next_used);
+    require_true(findings[0].allocation.kind == |model|::ALLOCATION_BUMP && findings[0].allocation.requested == 96);
+    require_true(|model|::text_slice_equals_bytes(@pool[..], findings[0].allocation.via, "bump/bump.omg::try_allocate"));
+    mutable threshold: |allocation|::AllocationCycle = cycle;
+    threshold.minimum = 97;
+    let filtered: |allocation|::AllocationCollectOutcome = |allocation|::collect_artifact_site(
+        threshold,
+        site,
+        @arguments[..],
+        @literals[..],
+        @claims[..],
+        @mutable pool[..],
+        @mutable findings[..],
+        initial
+    );
+    require_true(filtered.finding_count == 0 && filtered.text_pool_used == initial.text_pool_used);
+}
+
 // Mirrors `allocation.rs`, `allocation/lifetime.rs`, and `allocation/visits.rs` tests.
 public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     satisfies SourceAnalysisTests::run

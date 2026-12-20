@@ -60,7 +60,6 @@ use {source_analysis}/access/induction.omg as ind_rule;
 use {source_analysis}/analysis.omg as sa;
 use {source_analysis}/allocation/allocation.omg as alloc_rule;
 use {source_analysis}/allocation/call_arguments.omg;
-use {source_analysis}/allocation/lifetime.omg as alloc_lt;
 use {source_analysis}/allocation/visits.omg as alloc_vis;
 use {source_analysis}/layout/constraints.omg;
 use {source_analysis}/layout/layout.omg;
@@ -141,12 +140,7 @@ public data AnalyzeScratch {
     regions: |control_cycles|::Regions;
     // Allocation rule scratch
     claims: [|alloc_rule|::ActivationClaim; 512];
-    sites: [|alloc_rule|::AllocationSiteOp; 512];
     literals: [|alloc_vis|::ScalarLiteral; 2048];
-    empty_lt_blocks: [|alloc_lt|::LifetimeBlock; 1];
-    empty_lt_ops: [|alloc_lt|::LifetimeOp; 1];
-    empty_lt_edges: [|alloc_lt|::LifetimeEdge; 1];
-    empty_lt_args: [|alloc_lt|::LifetimeEdgeArg; 1];
     // Sparse-access rule scratch
     acc_blocks: [|access_rule|::CycleAccessBlock; 256];
     acc_ops: [|access_rule|::CycleAccessOp; 1024];
@@ -2201,204 +2195,158 @@ machine resolve_call_declared_path(
     }
 }
 
-data SiteExtractState [copy] {
-    site_count: u64;
-    text_used: u32;
+// Borrow the module indices for one cycle. Only emitted findings and their
+// text survive the operation that produced them.
+data AllocationScan [copy] {
+    cycle: |alloc_rule|::AllocationCycle;
+    machine_count: u64;
+    boundary_count: u64;
+    identity_count: u64;
+    literal_count: u64;
+    claim_count: u64;
 }
 
-machine empty_lifetime_op(
-) -> |alloc_lt|::LifetimeOp {
-    |alloc_lt|::LifetimeOp {
-        operation_id: 0u64,
-        kind: 0u8,
-        has_result_place: false,
-        result_place_id: 0u64,
-        source_place_id: 0u64,
-        source_path_empty: false,
-        source_is_owned: false,
-        destination_place_id: 0u64
+machine collect_allocation_operation(
+    semantic: @[u8],
+    operation: |rows|::Operation,
+    block_id: u64,
+    block_index: u64,
+    scan: AllocationScan,
+    output: |alloc_rule|::AllocationCollectOutcome,
+    scratch: @mutable AnalyzeScratch
+) -> |alloc_rule|::AllocationCollectOutcome
+    requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384
+    requires scan.literal_count <= 2048, scan.claim_count <= 512, !scan.cycle.checked_rankings {
+    mutable site: |alloc_rule|::AllocationSiteOp;
+    match operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM {
+        true -> {
+            let claim: ClaimPayloadRead = peek_establish_claim(semantic, operation.payload_start);
+            match claim.ok {
+                true -> {
+                    site.site_kind = |alloc_rule|::ALLOC_SITE_ESTABLISH_CLAIM;
+                    site.claim_bound = claim.bound;
+                    site.committed_value_id = claim.committed;
+                    site.established_case_id = claim.established_case;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let call: DirectCall = read_direct_call(semantic, operation);
+            let path: |model|::AppendTextOutcome = match call.callee_id != 0 && operation.place != 0 && call.scalar_arguments.count != 0 {
+                true ->
+                    resolve_call_declared_path(
+                        semantic,
+                        call.is_boundary,
+                        call.callee_id,
+                        scan.machine_count,
+                        scan.boundary_count,
+                        scan.identity_count,
+                        output.text_pool_used,
+                        scratch
+                    ),
+                false -> |model|::AppendTextOutcome { .. }
+            };
+            site.callee_machine_id = match call.is_boundary {
+                true -> 0,
+                false -> call.callee_id
+            };
+            site.site_kind = match {
+                path.ok -> |alloc_rule|::ALLOC_SITE_DECLARED_CALL,
+                site.callee_machine_id != 0 -> |alloc_rule|::ALLOC_SITE_MODULE_CALL,
+                _ -> |alloc_rule|::ALLOC_SITE_OTHER
+            };
+            site.scalar_arguments = call.scalar_arguments;
+            site.structural_args_count = call.structural_count;
+            site.declared_path = path.slice;
+        }
+    };
+    transition site.site_kind == |alloc_rule|::ALLOC_SITE_OTHER {
+        true -> output,
+        false -> {
+            site.block_id = block_id;
+            site.block_index = block_index;
+            site.operation_id = operation.identity;
+            site.has_structural_result = operation.place != 0;
+            |alloc_rule|::collect_artifact_site(
+                scan.cycle,
+                site,
+                semantic,
+                @scratch.literals[..scan.literal_count],
+                @scratch.claims[..scan.claim_count],
+                @mutable scratch.text_pool[..],
+                @mutable scratch.findings[..],
+                output
+            )
+        }
     }
 }
 
-machine extract_block_alloc_sites_loop(
+machine collect_block_allocations(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     remaining: u64,
     block_id: u64,
     block_index: u64,
-    machine_count: u64,
-    boundary_count: u64,
-    identity_count: u64,
-    state: SiteExtractState,
+    scan: AllocationScan,
+    output: |alloc_rule|::AllocationCollectOutcome,
     scratch: @mutable AnalyzeScratch
-) -> SiteExtractState
-    requires machine_count <= 512u64, boundary_count <= 512u64, identity_count <= 16384u64
-    requires state.site_count <= 512u64
-    ensures result.site_count <= 512u64
+) -> |alloc_rule|::AllocationCollectOutcome
+    requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384
+    requires scan.literal_count <= 2048, scan.claim_count <= 512, !scan.cycle.checked_rankings
     terminates by remaining {
-    transition remaining == 0u64 {
-        true -> state,
+    transition remaining == 0 || (output.finding_count as u64) >= scratch.findings.length {
+        true -> output,
         false -> {
             let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
             transition operation.identity == 0 {
-                true -> state,
+                true -> output,
                 false -> {
-                    let next_state: SiteExtractState = match {
-                        operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM && state.site_count < 512u64 -> {
-                            let claim: ClaimPayloadRead = peek_establish_claim(semantic, operation.payload_start);
-                            match claim.ok {
-                                true -> {
-                                    scratch.sites[state.site_count] = |alloc_rule|::AllocationSiteOp {
-                                        block_id: block_id,
-                                        block_index: block_index,
-                                        operation_id: operation.identity,
-                                        site_kind: |alloc_rule|::ALLOC_SITE_ESTABLISH_CLAIM,
-                                        claim_bound: claim.bound,
-                                        committed_value_id: claim.committed,
-                                        established_case_id: claim.established_case,
-                                        has_structural_result: operation.place != 0,
-                                        callee_machine_id: 0u64,
-                                        declared_path: |model|::TextSlice { offset: 0u32, length: 0u32 },
-                                        scalar_arguments: |call_arguments|::ScalarArguments { .. },
-                                        structural_args_count: 0u64,
-                                        lifetime_op: empty_lifetime_op(),
-                                        has_location: false,
-                                        location: |model|::empty_location()
-                                    };
-                                    SiteExtractState {
-                                        site_count: state.site_count + 1u64,
-                                        text_used: state.text_used
-                                    }
-                                },
-                                false -> state
-                            }
-                        },
-                        is_direct_call(operation.tag) && state.site_count < 512u64 -> {
-                            let direct_call: DirectCall = read_direct_call(semantic, operation);
-                            match direct_call.callee_id != 0 {
-                                false -> state,
-                                true -> {
-                                    let declared_path: |model|::AppendTextOutcome = match operation.place != 0 {
-                                        true ->
-                                            resolve_call_declared_path(
-                                                semantic,
-                                                direct_call.is_boundary,
-                                                direct_call.callee_id,
-                                                machine_count,
-                                                boundary_count,
-                                                identity_count,
-                                                state.text_used,
-                                                scratch
-                                            ),
-                                        false ->
-                                            |model|::AppendTextOutcome {
-                                                ok: false,
-                                                slice: |model|::TextSlice { offset: 0u32, length: 0u32 },
-                                                next_used: state.text_used
-                                            }
-                                    };
-                                    let next_text_used: u32 = match declared_path.ok {
-                                        true -> declared_path.next_used,
-                                        false -> state.text_used
-                                    };
-                                    let site_kind: u8 = match {
-                                        declared_path.ok -> |alloc_rule|::ALLOC_SITE_DECLARED_CALL,
-                                        direct_call.is_boundary -> |alloc_rule|::ALLOC_SITE_OTHER,
-                                        _ -> |alloc_rule|::ALLOC_SITE_MODULE_CALL
-                                    };
-                                    match site_kind != |alloc_rule|::ALLOC_SITE_OTHER {
-                                        true -> {
-                                            let callee_machine_id: u64 = match direct_call.is_boundary {
-                                                true -> 0u64,
-                                                false -> direct_call.callee_id
-                                            };
-                                            scratch.sites[state.site_count] = |alloc_rule|::AllocationSiteOp {
-                                                block_id: block_id,
-                                                block_index: block_index,
-                                                operation_id: operation.identity,
-                                                site_kind: site_kind,
-                                                claim_bound: 0u64,
-                                                committed_value_id: 0u64,
-                                                established_case_id: 0u64,
-                                                has_structural_result: operation.place != 0,
-                                                callee_machine_id: callee_machine_id,
-                                                declared_path: declared_path.slice,
-                                                scalar_arguments: direct_call.scalar_arguments,
-                                                structural_args_count: direct_call.structural_count,
-                                                lifetime_op: empty_lifetime_op(),
-                                                has_location: false,
-                                                location: |model|::empty_location()
-                                            };
-                                            SiteExtractState {
-                                                site_count: state.site_count + 1u64,
-                                                text_used: next_text_used
-                                            }
-                                        },
-                                        false -> state
-                                    }
-                                }
-                            }
-                        },
-                        _ -> state
+                    let next: |alloc_rule|::AllocationCollectOutcome = match operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM || is_direct_call(operation.tag) {
+                        true -> collect_allocation_operation(semantic, operation, block_id, block_index, scan, output, scratch),
+                        false -> output
                     };
-                    extract_block_alloc_sites_loop(
-                        reader,
-                        semantic,
-                        remaining - 1u64,
-                        block_id,
-                        block_index,
-                        machine_count,
-                        boundary_count,
-                        identity_count,
-                        next_state,
-                        scratch
-                    )
+                    collect_block_allocations(reader, semantic, remaining - 1, block_id, block_index, scan, next, scratch)
                 }
             }
         }
     }
 }
 
-machine extract_cycle_alloc_sites_loop(
+machine collect_cycle_allocations(
     member: u64,
     end: u64,
-    bcount: u64,
+    block_count: u64,
     semantic: @[u8],
-    mcount: u64,
-    boundary_count: u64,
-    id_count: u64,
-    st: SiteExtractState,
+    scan: AllocationScan,
+    output: |alloc_rule|::AllocationCollectOutcome,
     scratch: @mutable AnalyzeScratch
-) -> SiteExtractState
-    requires end <= MAX_BLOCKS, member <= end, bcount <= MAX_BLOCKS
-    requires mcount <= 512u64, boundary_count <= 512u64, id_count <= 16384u64
-    requires st.site_count <= 512u64
-    ensures result.site_count <= 512u64
+) -> |alloc_rule|::AllocationCollectOutcome
+    requires end <= MAX_BLOCKS, member <= end, block_count <= MAX_BLOCKS
+    requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384
+    requires scan.literal_count <= 2048, scan.claim_count <= 512, !scan.cycle.checked_rankings
     terminates by end - member {
-    transition member >= end {
-        true -> st,
+    transition member == end || (output.finding_count as u64) >= scratch.findings.length {
+        true -> output,
         false -> {
-            let blk_id: u64 = scratch.regions.members[member];
             let slot: u64 = scratch.regions.slots[member];
-            let next_st: SiteExtractState = match slot < bcount {
+            let next: |alloc_rule|::AllocationCollectOutcome = match slot < block_count {
                 true -> {
-                    mutable r: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[slot] };
-                    extract_block_alloc_sites_loop(
-                        @mutable r,
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[slot] };
+                    collect_block_allocations(
+                        @mutable reader,
                         semantic,
                         scratch.blk_op_counts[slot],
-                        blk_id,
+                        scratch.regions.members[member],
                         slot,
-                        mcount,
-                        boundary_count,
-                        id_count,
-                        st,
+                        scan,
+                        output,
                         scratch
                     )
                 },
-                false -> st
+                false -> output
             };
-            extract_cycle_alloc_sites_loop(member + 1u64, end, bcount, semantic, mcount, boundary_count, id_count, next_st, scratch)
+            collect_cycle_allocations(member + 1, end, block_count, semantic, scan, next, scratch)
         }
     }
 }
@@ -4232,43 +4180,31 @@ machine analyze_cycle_regions(
                             },
                         true -> {
                             let allocation_start: |timings|::Sample = |timings|::sample(trace.enabled);
-                            let sites: SiteExtractState = extract_cycle_alloc_sites_loop(
+                            let scan: AllocationScan = AllocationScan {
+                                cycle: |alloc_rule|::AllocationCycle {
+                                    machine_id: machine_id,
+                                    machine_name: machine_name,
+                                    representative: representative,
+                                    minimum: config.min_allocation,
+                                    ..
+                                },
+                                machine_count: mcount,
+                                boundary_count: boundary_count,
+                                identity_count: id_count,
+                                literal_count: lit_count,
+                                claim_count: claim_count
+                            };
+                            let allocation: |alloc_rule|::AllocationCollectOutcome = collect_cycle_allocations(
                                 start,
                                 end,
                                 bcount,
                                 semantic,
-                                mcount,
-                                boundary_count,
-                                id_count,
-                                SiteExtractState { site_count: 0u64, text_used: state.text_used },
+                                scan,
+                                |alloc_rule|::AllocationCollectOutcome {
+                                    finding_count: sparse.finding_count,
+                                    text_pool_used: state.text_used
+                                },
                                 scratch
-                            );
-                            let unknown_visits: |alloc_vis|::VisitsBoundOutcome = |alloc_vis|::VisitsBoundOutcome { found: false, max_visits: 0u64 };
-                            let allocation: |alloc_rule|::AllocationCollectOutcome = |alloc_rule|::collect_allocation_findings(
-                                machine_id,
-                                machine_name,
-                                representative,
-                                false,
-                                unknown_visits,
-                                @scratch.sites[..],
-                                sites.site_count,
-                                semantic,
-                                @scratch.literals[..],
-                                lit_count,
-                                @scratch.empty_lt_blocks[..],
-                                0u64,
-                                @scratch.empty_lt_ops[..],
-                                @scratch.empty_lt_edges[..],
-                                @scratch.empty_lt_args[..],
-                                @scratch.regions.members[start..end],
-                                member_count,
-                                @scratch.claims[..],
-                                claim_count,
-                                config,
-                                @mutable scratch.text_pool[..],
-                                sites.text_used,
-                                @mutable scratch.findings[..],
-                                sparse.finding_count
                             );
                             |timings|::record(@mutable trace.parts.allocations, allocation_start, 0);
                             CyclePassState {
