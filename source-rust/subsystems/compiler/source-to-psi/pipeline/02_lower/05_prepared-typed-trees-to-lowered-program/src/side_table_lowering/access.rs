@@ -59,6 +59,7 @@ pub(super) struct AccessPolicyPlan {
 pub(crate) struct Issuer {
     pub name: String,
     pub declaration: Option<String>,
+    pub exact_path: Option<String>, // Canonical source-anchored path matching `PlannedDeclaration::declaration_path`.
     pub kind: RouteKind,
     pub bodies: Vec<MachineId>, // Entry-state (`state_index == 0`) machines implementing this route.
     pub schema: Option<(String, Vec<u8>)>, // `(trait_name, v5_schema_bytes)` for non-boundary requirements.
@@ -287,211 +288,233 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
         .resolved
         .expression_symbol(context.dense_index, *target)?;
     let mut schema = None;
-    let (name, declaration, kind) =
-        if let Some((owner_symbol, ordinal)) = context.resolved.trait_method(selected) {
-            let declaration = context.trait_definition(owner_symbol)?;
-            let owner = declaration.name.as_str(syntax);
-            let declared_source = declaration.name.source_span().source_id;
-            let signature = *syntax
+    let (name, declaration, exact_path, kind) = if let Some((owner_symbol, ordinal)) =
+        context.resolved.trait_method(selected)
+    {
+        let declaration = context.trait_definition(owner_symbol)?;
+        let owner = declaration.name.as_str(syntax);
+        let declared_source = declaration.name.source_span().source_id;
+        let signature = *syntax
+            .items
+            .state_signatures(declaration.machines)
+            .get(ordinal as usize)?;
+        let requirement = syntax.items.state_signature(signature);
+        let method = requirement.name.as_str(syntax);
+        if (declared_source != source
+            && (!declaration.is_public
+                || !declaration.is_boundary
+                || !sibling_source(context, source, declared_source)))
+            || (!declaration.is_boundary
+                && (!declaration.type_parameters.is_empty()
+                    || !requirement.type_parameters.is_empty()
+                    || !requirement.lifetime_parameters.is_empty()))
+        {
+            return None;
+        }
+        let parameters = |span| {
+            syntax
                 .items
-                .state_signatures(declaration.machines)
-                .get(ordinal as usize)?;
-            let requirement = syntax.items.state_signature(signature);
-            let method = requirement.name.as_str(syntax);
-            if (declared_source != source
-                && (!declaration.is_public
-                    || !declaration.is_boundary
-                    || !sibling_source(context, source, declared_source)))
-                || (!declaration.is_boundary
-                    && (!declaration.type_parameters.is_empty()
-                        || !requirement.type_parameters.is_empty()
-                        || !requirement.lifetime_parameters.is_empty()))
-            {
-                return None;
-            }
-            let parameters = |span| {
-                syntax
-                    .items
-                    .state_parameters(span)
-                    .iter()
-                    .map(|&handle| {
-                        context.format_schema_type_reference(
-                            syntax.items.state_parameter(handle).type_reference,
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let formals = parameters(requirement.parameters);
-            let result = context.format_schema_type_reference(requirement.return_type);
-            if !declaration.is_boundary {
-                schema = Some((
-                    owner.to_owned(),
-                    requirement_schema(&format!("{owner}::{method}"), &formals, &result)?,
-                ));
-            }
-            let formal_types = syntax
-                .items
-                .state_parameters(requirement.parameters)
+                .state_parameters(span)
                 .iter()
                 .map(|&handle| {
-                    context.type_reference_type(syntax.items.state_parameter(handle).type_reference)
+                    context.format_schema_type_reference(
+                        syntax.items.state_parameter(handle).type_reference,
+                    )
                 })
-                .collect::<Vec<_>>();
-            let result_type = context.type_reference_type(requirement.return_type);
-            for plan in &context.machine_plans {
-                let machine = context.machine_decl(plan.source)?;
-                let same_source = machine.name.source_span().source_id == declared_source;
-                let implements = match plan.source {
-                    MachineSource::TraitDefault { .. } => {
-                        same_source && machine.name.source_span() == requirement.name.source_span()
-                    }
-                    MachineSource::Item(_) => syntax
-                        .items
-                        .satisfies_clauses(machine.satisfies)
-                        .iter()
-                        .any(|clause| {
-                            context
-                                .resolved
-                                .satisfied_traits
-                                .contains(&(clause.trait_name.source_span(), owner_symbol))
-                                && clause
-                                    .requirement
-                                    .as_ref()
-                                    .unwrap_or(&machine.name)
-                                    .as_str(syntax)
-                                    == method
-                        }),
-                    MachineSource::ConformanceMember {
-                        conformance_item,
-                        member_index,
-                    } => {
+                .collect::<Vec<_>>()
+        };
+        let formals = parameters(requirement.parameters);
+        let result = context.format_schema_type_reference(requirement.return_type);
+        if !declaration.is_boundary {
+            schema = Some((
+                owner.to_owned(),
+                requirement_schema(&format!("{owner}::{method}"), &formals, &result)?,
+            ));
+        }
+        let formal_types = syntax
+            .items
+            .state_parameters(requirement.parameters)
+            .iter()
+            .map(|&handle| {
+                context.type_reference_type(syntax.items.state_parameter(handle).type_reference)
+            })
+            .collect::<Vec<_>>();
+        let result_type = context.type_reference_type(requirement.return_type);
+        for plan in &context.machine_plans {
+            let machine = context.machine_decl(plan.source)?;
+            let same_source = machine.name.source_span().source_id == declared_source;
+            let implements = match plan.source {
+                MachineSource::TraitDefault { .. } => {
+                    same_source && machine.name.source_span() == requirement.name.source_span()
+                }
+                MachineSource::Item(_) => syntax
+                    .items
+                    .satisfies_clauses(machine.satisfies)
+                    .iter()
+                    .any(|clause| {
                         context
                             .resolved
-                            .item_symbol(context.dense_index, conformance_item)
-                            .and_then(|implementation| {
-                                context
-                                    .resolved
-                                    .conformance_member_symbol(implementation.raw(), member_index)
-                            })
-                            .and_then(|member| context.typed.projected_method(member.raw()))
-                            == Some(typed_trees::side_table::TraitMethodId {
-                                trait_symbol: owner_symbol.raw(),
-                                signature_index: ordinal,
-                            })
-                    }
-                };
-                if implements && plan.state_index == 0 {
-                    let state = context.machine_state(plan.source, plan.state_index)?;
-                    let signature_matches = if same_source {
-                        parameters(state.parameters) == formals
-                            && context.format_schema_type_reference(state.return_type) == result
-                    } else {
-                        let impl_params = syntax
-                            .items
-                            .state_parameters(state.parameters)
+                            .satisfied_traits
+                            .contains(&(clause.trait_name.source_span(), owner_symbol))
+                            && clause
+                                .requirement
+                                .as_ref()
+                                .unwrap_or(&machine.name)
+                                .as_str(syntax)
+                                == method
+                    }),
+                MachineSource::ConformanceMember {
+                    conformance_item,
+                    member_index,
+                } => {
+                    context
+                        .resolved
+                        .item_symbol(context.dense_index, conformance_item)
+                        .and_then(|implementation| {
+                            context
+                                .resolved
+                                .conformance_member_symbol(implementation.raw(), member_index)
+                        })
+                        .and_then(|member| context.typed.projected_method(member.raw()))
+                        == Some(typed_trees::side_table::TraitMethodId {
+                            trait_symbol: owner_symbol.raw(),
+                            signature_index: ordinal,
+                        })
+                }
+            };
+            if implements && plan.state_index == 0 {
+                let state = context.machine_state(plan.source, plan.state_index)?;
+                let signature_matches = if same_source {
+                    parameters(state.parameters) == formals
+                        && context.format_schema_type_reference(state.return_type) == result
+                } else {
+                    let impl_params = syntax
+                        .items
+                        .state_parameters(state.parameters)
+                        .iter()
+                        .map(|&handle| {
+                            context.type_reference_type(
+                                syntax.items.state_parameter(handle).type_reference,
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    impl_params.len() == formal_types.len()
+                        && impl_params
                             .iter()
-                            .map(|&handle| {
-                                context.type_reference_type(
-                                    syntax.items.state_parameter(handle).type_reference,
-                                )
-                            })
-                            .collect::<Vec<_>>();
-                        impl_params.len() == formal_types.len()
-                            && impl_params
-                                .iter()
-                                .zip(&formal_types)
-                                .all(|(left, right)| left.is_some() && left == right)
-                            && result_type.is_some()
-                            && context.type_reference_type(state.return_type) == result_type
-                    };
-                    let generic_boundary_requirement = declaration.is_boundary
-                        && (!declaration.type_parameters.is_empty()
-                            || !requirement.type_parameters.is_empty());
-                    if !generic_boundary_requirement
-                        && (!machine.type_parameters.is_empty() || !signature_matches)
-                    {
-                        return None;
-                    }
-                    bodies.push(plan.machine_id);
-                }
-            }
-            let qualified = format!("{owner}::{method}");
-            let nominal_state = declaration
-                .is_boundary
-                .then(|| {
-                    context.sources.and_then(|sources| {
-                        super::declarations::nominal_source(
-                            sources,
-                            declared_source,
-                            &qualified,
-                            MachineId::new(1).expect("nonzero machine id"),
-                        )
-                        .ok()
-                        .map(|nominal| nominal.identity(Some("entry")))
-                    })
-                })
-                .flatten();
-            (
-                qualified,
-                nominal_state,
-                RouteKind::Requirement {
-                    boundary: declaration.is_boundary,
-                },
-            )
-        } else {
-            let handle = context.item_for_symbol(selected.raw())?;
-            let Item::Machine(declaration) = syntax.items.item(handle) else {
-                return None;
-            };
-            let declared_source = declaration.name.source_span().source_id;
-            if (declared_source != source && !sibling_source(context, source, declared_source))
-                || !syntax.root_item_handles().contains(&handle)
-            {
-                return None;
-            }
-            for plan in &context.machine_plans {
-                if plan.state_index == 0
-                    && matches!(plan.source,MachineSource::Item(item) if item == handle)
+                            .zip(&formal_types)
+                            .all(|(left, right)| left.is_some() && left == right)
+                        && result_type.is_some()
+                        && context.type_reference_type(state.return_type) == result_type
+                };
+                let generic_boundary_requirement = declaration.is_boundary
+                    && (!declaration.type_parameters.is_empty()
+                        || !requirement.type_parameters.is_empty());
+                if !generic_boundary_requirement
+                    && (!machine.type_parameters.is_empty() || !signature_matches)
                 {
-                    bodies.push(plan.machine_id);
+                    return None;
                 }
+                bodies.push(plan.machine_id);
             }
-            let route_kind = if declaration.boundary || declaration.bodyless {
-                // An issuer names the resolved declaration, including its closed
-                // applications. Never select an overload by its spelling alone.
-                let origin = crate::declare::boundary_sources::BoundaryOrigin::Authored(
-                    declaration.name.source_span(),
-                );
-                let applications = context
-                    .boundaries
-                    .rows
-                    .values()
-                    .filter(|row| row.declaration.origin == origin)
-                    .map(|row| row.declaration.callable.clone())
-                    .collect();
-                RouteKind::Boundary { applications }
-            } else {
-                RouteKind::Exact
-            };
-            let nominal_owner = context.sources.and_then(|sources| {
-                super::declarations::nominal_source(
-                    sources,
-                    declared_source,
-                    declaration.name.as_str(syntax),
-                    MachineId::new(1).expect("nonzero machine id"),
-                )
-                .ok()
-                .map(|nominal| nominal.identity(None))
-            });
-            (
-                declaration.name.as_str(syntax).to_owned(),
-                nominal_owner,
-                route_kind,
-            )
+        }
+        let qualified = format!("{owner}::{method}");
+        let nominal_state = declaration
+            .is_boundary
+            .then(|| {
+                context.sources.and_then(|sources| {
+                    super::declarations::nominal_source(
+                        sources,
+                        declared_source,
+                        &qualified,
+                        MachineId::new(1).expect("nonzero machine id"),
+                    )
+                    .ok()
+                    .map(|nominal| nominal.identity(Some("entry")))
+                })
+            })
+            .flatten();
+        (
+            qualified,
+            nominal_state,
+            None,
+            RouteKind::Requirement {
+                boundary: declaration.is_boundary,
+            },
+        )
+    } else {
+        let handle = context.item_for_symbol(selected.raw())?;
+        let Item::Machine(declaration) = syntax.items.item(handle) else {
+            return None;
         };
+        let declared_source = declaration.name.source_span().source_id;
+        if (declared_source != source && !sibling_source(context, source, declared_source))
+            || !syntax.root_item_handles().contains(&handle)
+        {
+            return None;
+        }
+        for plan in &context.machine_plans {
+            if plan.state_index == 0
+                && matches!(plan.source,MachineSource::Item(item) if item == handle)
+            {
+                bodies.push(plan.machine_id);
+            }
+        }
+        let route_kind = if declaration.boundary || declaration.bodyless {
+            // An issuer names the resolved declaration, including its closed
+            // applications. Never select an overload by its spelling alone.
+            let origin = crate::declare::boundary_sources::BoundaryOrigin::Authored(
+                declaration.name.source_span(),
+            );
+            let applications = context
+                .boundaries
+                .rows
+                .values()
+                .filter(|row| row.declaration.origin == origin)
+                .map(|row| row.declaration.callable.clone())
+                .collect();
+            RouteKind::Boundary { applications }
+        } else {
+            RouteKind::Exact
+        };
+        let nominal = context.sources.and_then(|sources| {
+            super::declarations::nominal_source(
+                sources,
+                declared_source,
+                declaration.name.as_str(syntax),
+                MachineId::new(1).expect("nonzero machine id"),
+            )
+            .ok()
+        });
+        let nominal_owner = nominal.as_ref().map(|owner| owner.identity(None));
+        let exact_path =
+            if matches!(route_kind, RouteKind::Exact) && declaration.type_parameters.is_empty() {
+                let entry_state = syntax
+                    .items
+                    .state_handles(declaration.states)
+                    .first()
+                    .map(|&state| syntax.items.state(state).name.as_str(syntax))
+                    .unwrap_or("entry");
+                nominal.as_ref().map(|owner| {
+                    format!(
+                        "side_table::{}#{}",
+                        owner.identity(Some(entry_state)),
+                        declaration.name.source_span().span.start
+                    )
+                })
+            } else {
+                None
+            };
+        (
+            declaration.name.as_str(syntax).to_owned(),
+            nominal_owner,
+            exact_path,
+            route_kind,
+        )
+    };
     Some(Issuer {
         name,
         declaration,
+        exact_path,
         kind,
         bodies,
         schema,

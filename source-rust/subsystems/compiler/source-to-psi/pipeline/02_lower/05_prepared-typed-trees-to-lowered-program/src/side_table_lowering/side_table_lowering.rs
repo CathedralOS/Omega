@@ -4712,10 +4712,14 @@ fn lower_from_side_tables_internal(
             // Use the qualified declaration and source position for a concrete
             // member. Instantiations still require their specialization identity.
             member_path: match (&nominal, plan.source) {
-                (Some(owner), context::MachineSource::ConformanceMember { .. })
-                    if context.plan_type_args(plan).is_empty()
-                        && context.plan_type_arg_refs(Some(*plan)).is_empty()
-                        && context.plan_const_overrides(plan).is_empty() =>
+                (
+                    Some(owner),
+                    context::MachineSource::ConformanceMember { .. }
+                    | context::MachineSource::Item(_),
+                ) if machine.type_parameters.is_empty()
+                    && context.plan_type_args(plan).is_empty()
+                    && context.plan_type_arg_refs(Some(*plan)).is_empty()
+                    && context.plan_const_overrides(plan).is_empty() =>
                 {
                     Some(format!(
                         "side_table::{}#{}",
