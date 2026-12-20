@@ -243,38 +243,71 @@ machine attach(
 // All predecessors precede the join in the publication schedule. Use
 // their actual arguments to decide which inherited roots survive. If
 // one edge transfers a root, the other edges must settle it here.
-public machine receive(
-    input: @mutable |codec|::CanonicalPublishInput,
+machine clear_moved(
+    moved: @mutable [bool],
+    index: u64
+)
+    requires index <= moved.length
+    terminates by moved.length - index {
+    transition index < moved.length {
+        true -> {
+            moved[index] = false;
+            clear_moved(moved, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public data ReceivePlan {
+    ok: bool;
+    needs_settle: bool;
+    kept: |cleanup|::InheritedLocals;
+    retired: |cleanup|::InheritedLocals;
+}
+
+public machine plan_receive(
+    input: @|codec|::CanonicalPublishInput,
     first_block: u64,
     slot: u64,
     place: |projection|::Place,
-    roots: @mutable |cleanup|::BlockRoots,
-    moved: @mutable [bool]
-) -> bool {
+    inherited: @|cleanup|::InheritedLocals,
+    moved: @mutable [bool; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES]
+) -> ReceivePlan {
     let storage: u64 = place.storage;
+    let fail: ReceivePlan = ReceivePlan { .. };
     transition {
-        place.id == 0 -> true,
-        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
-        input.structural_types[storage - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> true,
-        first_block >= slot || slot >= input.blocks.rows.length || place.id > |codec|::CANONICAL_MAX_STRUCTURAL_PLACES || place.id > 4294967295 || moved.length < |codec|::CANONICAL_MAX_STRUCTURAL_PLACES ->
-            false,
+        place.id == 0 -> ReceivePlan { ok: true, needs_settle: false, kept: $inherited, .. },
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> fail,
+        input.structural_types[storage - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED ->
+            ReceivePlan { ok: true, needs_settle: false, kept: $inherited, .. },
+        first_block >= slot || slot >= input.blocks.rows.length || place.id > |codec|::CANONICAL_MAX_STRUCTURAL_PLACES || place.id > 4294967295 -> fail,
         _ -> {
             let target: u64 = slot - first_block + 1;
             let end: u64 = input.block_ext_count;
+            clear_moved(@mutable moved[..], 0u64);
             mutable retired: |cleanup|::InheritedLocals;
             mutable kept: |cleanup|::InheritedLocals;
             kept.places[0] = place.id as u32;
             kept.count = 1;
             transition {
-                !incoming(input, first_block, target, moved, end, false) -> false,
-                !partition(@roots.inherited, @moved[..], @mutable kept, @mutable retired, 0) -> false,
-                retired.count != 0 && !settle(input, first_block, target, @retired, end) -> false,
-                _ -> {
-                    roots.inherited = kept;
-                    true
-                }
+                !incoming(input, first_block, target, @mutable moved[..], end, false) -> fail,
+                !partition(inherited, @moved[..], @mutable kept, @mutable retired, 0) -> fail,
+                _ -> ReceivePlan { ok: true, needs_settle: true, kept: kept, retired: retired }
             }
         }
+    }
+}
+
+public machine settle_receive(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first_block: u64,
+    slot: u64,
+    retired: @|cleanup|::InheritedLocals
+) -> bool {
+    transition {
+        retired.count == 0 -> true,
+        first_block >= slot || slot >= input.blocks.rows.length -> false,
+        _ -> settle(input, first_block, slot - first_block + 1, retired, input.block_ext_count)
     }
 }
 
