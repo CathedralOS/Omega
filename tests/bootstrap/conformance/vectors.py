@@ -615,6 +615,19 @@ def blake3_package_key(name, lineage_payload):
     return blake3_digest(b"".join(parts))
 
 
+def ocreq_snapshot(snaps):
+    snap_bytes = [_word(len(snaps))]
+    for kind, path, extra in snaps:
+        if kind == 1:
+            snap_bytes.append(_word(1) + _field(path))
+        elif kind == 2:
+            executable, content = extra
+            snap_bytes.append(_word(2) + _field(path) + _word(executable) + _field(content))
+        else:
+            snap_bytes.append(_word(3) + _field(path) + _field(extra))
+    return b"".join(snap_bytes)
+
+
 def ocreq_multi_package_request(
     packages,
     edges=(),
@@ -647,15 +660,6 @@ def ocreq_multi_package_request(
     for pkg in packages:
         row_offsets.append(offset)
         snaps = pkg.get("snapshots", ())
-        snap_bytes = [u32(len(snaps))]
-        for kind, path, extra in snaps:
-            if kind == 1:
-                snap_bytes.append(u32(1) + field(path))
-            elif kind == 2:
-                executable, content = extra
-                snap_bytes.append(u32(2) + field(path) + u32(executable) + field(content))
-            else:
-                snap_bytes.append(u32(3) + field(path) + field(extra))
         row = (
             _owner(pkg.get("owner", 1), pkg.get("build", 2),
                    pkg.get("core", b"C" * 32), pkg.get("default", b"D" * 32))
@@ -670,7 +674,7 @@ def ocreq_multi_package_request(
                 else b""
             )
             + u32(pkg.get("role", 2))
-            + b"".join(snap_bytes)
+            + ocreq_snapshot(snaps)
         )
         subject_parts.append(row)
         offset += len(row)

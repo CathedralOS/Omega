@@ -4040,6 +4040,40 @@ def tree_identity(rows, blake3_digest):
     return blake3_digest(bytes(data))
 
 
+def add_snapshot_file(rows, path, data):
+    relative = PurePosixPath(path)
+    if relative.is_absolute() or '..' in relative.parts or not relative.name:
+        raise ValueError('invalid Alpha snapshot path')
+    for parent in relative.parents:
+        if parent != PurePosixPath('.'):
+            key = parent.as_posix().encode()
+            if rows.setdefault(key, None) is not None:
+                raise ValueError('file used as snapshot directory')
+    key = relative.as_posix().encode()
+    if key in rows:
+        raise ValueError('duplicate Alpha snapshot path')
+    rows[key] = (False, data)
+
+
+def snapshot_identity(rows):
+    state = hashlib.sha256()
+    for path, data in sorted(rows.items()):
+        state.update(struct.pack('<I', len(path)) + path)
+        state.update(b'D' if data is None else b'F' + hashlib.sha256(data[1]).digest())
+    return state.digest()
+
+
+def snapshot_entries(rows):
+    return [(1 if file is None else 2, path, file) for path, file in sorted(rows.items())]
+
+
+def installed_core(library, directory):
+    """Select the same source files for request capture and compiler admission."""
+    for path, file in library_member(library, directory).items():
+        if file is not None and path.endswith(b'.omg'):
+            yield PurePosixPath(path.decode()), file[1]
+
+
 def alpha_request(packages, dependencies, sources, builds, *, build_dependencies=()):
     return alpha_capture(packages, dependencies, sources, builds, build_dependencies, None)[0]
 
@@ -4078,19 +4112,7 @@ def alpha_capture(packages, dependencies, sources, builds, build_dependencies, l
     for owner, path, data in sources + builds:
         if owner in bundled:
             raise ValueError('bundled input supplied outside the installed library')
-        relative = PurePosixPath(path)
-        if relative.is_absolute() or '..' in relative.parts or not relative.name:
-            raise ValueError('invalid Alpha snapshot path')
-        rows = snapshots[owner]
-        for parent in relative.parents:
-            if parent != PurePosixPath('.'):
-                key = parent.as_posix().encode()
-                if rows.setdefault(key, None) is not None:
-                    raise ValueError('file used as snapshot directory')
-        key = relative.as_posix().encode()
-        if key in rows:
-            raise ValueError('duplicate Alpha snapshot path')
-        rows[key] = (False, data)
+        add_snapshot_file(snapshots[owner], path, data)
 
     # Bind the workspace and core to the captured bytes, independently of
     # checkout location. Build selection stays with the receiving compiler.
@@ -4100,11 +4122,7 @@ def alpha_capture(packages, dependencies, sources, builds, build_dependencies, l
         if index in bundled:
             identities.append(tree_identity(rows, blake3_digest))
             continue
-        state = hashlib.sha256()
-        for path, data in sorted(rows.items()):
-            state.update(struct.pack('<I', len(path)) + path)
-            state.update(b'D' if data is None else b'F' + hashlib.sha256(data[1]).digest())
-        identities.append(state.digest())
+        identities.append(snapshot_identity(rows))
     workspace = hashlib.sha256(b''.join(key for i, key in enumerate(identities) if i not in bundled)).digest()
     core, = [index for index, (_, _, role) in enumerate(packages) if role == 1]
     default = hashlib.sha256(snapshots[core][b'defaults/build.omg'][1]).digest()
@@ -4137,8 +4155,7 @@ def alpha_capture(packages, dependencies, sources, builds, build_dependencies, l
                        revision=revision, tree=tree, content=content,
                        core=identities[core], default=default, build=1 if b'build.omg' in rows else 2,
                        role=2 if index == 0 else 1,
-                       snapshots=[(1 if file is None else 2, path, file)
-                                  for path, file in sorted(rows.items())])
+                       snapshots=snapshot_entries(rows))
         ordered.append((blake3_package_key(name.encode(), lineage), index, package))
     ordered.sort()
     indices = {original: index for index, (_, original, _) in enumerate(ordered)}
@@ -4177,9 +4194,7 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, ta
         extra = imports.get(directory.encode('ascii'), ())
         if library is not None and role == 1:
             # Pin the implicit core from the same read as the installed packages.
-            core = library_member(library, root.relative_to('source/library').as_posix().encode())
-            files = ((PurePosixPath(path.decode()), file[1]) for path, file in core.items()
-                     if file is not None and path.endswith(b'.omg'))
+            files = installed_core(library, root.relative_to('source/library').as_posix().encode())
         elif revision is None:
             files = working_sources(snapshot, root, extra)
         else:
