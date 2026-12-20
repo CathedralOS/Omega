@@ -194,7 +194,23 @@ machine format_u64_decimal(
     }
 }
 
+data BudgetStep [copy] {
+    fits: bool;
+    remaining: u64;
+}
+
+machine consume_budget(
+    remaining: u64,
+    need: u64
+) -> BudgetStep {
+    transition need <= remaining {
+        true -> BudgetStep { fits: true, remaining: remaining - need },
+        false -> BudgetStep { fits: false, remaining: 0u64 }
+    }
+}
+
 // Mirrors `state.rs::review_name`: `"review-{target_name}.txt"`.
+// Leaves `output` untouched when capacity is insufficient.
 public machine format_review_document_name(
     target_name: @[u8],
     output: @mutable [u8]
@@ -203,18 +219,36 @@ public machine format_review_document_name(
     transition target_name.length == 0u64 {
         true -> FormatPathOutcome { ok: false, written: 0u64 },
         false -> {
-            let s1: WriteStep = append_bytes(output, 0u64, "review-");
-            transition s1.ok {
+            let b1: BudgetStep = consume_budget(output.length, "review-".length);
+            transition b1.fits {
                 false -> FormatPathOutcome { ok: false, written: 0u64 },
                 true -> {
-                    let s2: WriteStep = append_bytes(output, s1.written, target_name);
-                    transition s2.ok {
+                    let b2: BudgetStep = consume_budget(b1.remaining, target_name.length);
+                    transition b2.fits {
                         false -> FormatPathOutcome { ok: false, written: 0u64 },
                         true -> {
-                            let s3: WriteStep = append_bytes(output, s2.written, ".txt");
-                            transition s3.ok {
+                            let b3: BudgetStep = consume_budget(b2.remaining, ".txt".length);
+                            transition b3.fits {
                                 false -> FormatPathOutcome { ok: false, written: 0u64 },
-                                true -> FormatPathOutcome { ok: true, written: s3.written }
+                                true -> {
+                                    let s1: WriteStep = append_bytes(output, 0u64, "review-");
+                                    transition s1.ok {
+                                        false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                        true -> {
+                                            let s2: WriteStep = append_bytes(output, s1.written, target_name);
+                                            transition s2.ok {
+                                                false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                                true -> {
+                                                    let s3: WriteStep = append_bytes(output, s2.written, ".txt");
+                                                    transition s3.ok {
+                                                        false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                                        true -> FormatPathOutcome { ok: true, written: s3.written }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -225,6 +259,7 @@ public machine format_review_document_name(
 }
 
 // Mirrors `state.rs::state_document_path`: `"{project_root}/build/package-manager/{document_name}"`.
+// Leaves `output` untouched when capacity is insufficient.
 public machine format_state_document_path(
     project_root: @[u8],
     document_name: @[u8],
@@ -236,14 +271,21 @@ public machine format_state_document_path(
         false -> {
             transition project_root.length == 0u64 {
                 true -> {
-                    let s1: WriteStep = append_bytes(output, 0u64, "build/package-manager/");
-                    transition s1.ok {
+                    let prefix: @[u8] = "build/package-manager/";
+                    let b1: BudgetStep = consume_budget(output.length, prefix.length);
+                    transition b1.fits && document_name.length <= b1.remaining {
                         false -> FormatPathOutcome { ok: false, written: 0u64 },
                         true -> {
-                            let s2: WriteStep = append_bytes(output, s1.written, document_name);
-                            transition s2.ok {
+                            let s1: WriteStep = append_bytes(output, 0u64, prefix);
+                            transition s1.ok {
                                 false -> FormatPathOutcome { ok: false, written: 0u64 },
-                                true -> FormatPathOutcome { ok: true, written: s2.written }
+                                true -> {
+                                    let s2: WriteStep = append_bytes(output, s1.written, document_name);
+                                    transition s2.ok {
+                                        false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                        true -> FormatPathOutcome { ok: true, written: s2.written }
+                                    }
+                                }
                             }
                         }
                     }
@@ -251,22 +293,34 @@ public machine format_state_document_path(
                 false -> {
                     let last_byte: u8 = project_root[project_root.length - 1u64];
                     let has_trailing_slash: bool = last_byte == 47u8;
-                    let s1: WriteStep = append_bytes(output, 0u64, project_root);
-                    transition s1.ok {
+                    let mid: @[u8] = match has_trailing_slash {
+                        true -> "build/package-manager/",
+                        false -> "/build/package-manager/"
+                    };
+                    let b1: BudgetStep = consume_budget(output.length, project_root.length);
+                    transition b1.fits {
                         false -> FormatPathOutcome { ok: false, written: 0u64 },
                         true -> {
-                            let mid: @[u8] = match has_trailing_slash {
-                                true -> "build/package-manager/",
-                                false -> "/build/package-manager/"
-                            };
-                            let s2: WriteStep = append_bytes(output, s1.written, mid);
-                            transition s2.ok {
+                            let b2: BudgetStep = consume_budget(b1.remaining, mid.length);
+                            transition b2.fits && document_name.length <= b2.remaining {
                                 false -> FormatPathOutcome { ok: false, written: 0u64 },
                                 true -> {
-                                    let s3: WriteStep = append_bytes(output, s2.written, document_name);
-                                    transition s3.ok {
+                                    let s1: WriteStep = append_bytes(output, 0u64, project_root);
+                                    transition s1.ok {
                                         false -> FormatPathOutcome { ok: false, written: 0u64 },
-                                        true -> FormatPathOutcome { ok: true, written: s3.written }
+                                        true -> {
+                                            let s2: WriteStep = append_bytes(output, s1.written, mid);
+                                            transition s2.ok {
+                                                false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                                true -> {
+                                                    let s3: WriteStep = append_bytes(output, s2.written, document_name);
+                                                    transition s3.ok {
+                                                        false -> FormatPathOutcome { ok: false, written: 0u64 },
+                                                        true -> FormatPathOutcome { ok: true, written: s3.written }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -377,54 +431,41 @@ machine fail_missing_doc(
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written == 0u64
     ensures result.error_written <= error_out.length {
-    let s1: WriteStep = append_bytes(error_out, 0u64, "missing review document review-");
-    transition s1.ok {
-        false ->
-            ChangeDecisionsReportOutcome {
-                status: CD_ERR_CAPACITY,
-                blocked: false,
-                total_bytes: 0u64,
-                resolutions_count: 0u64,
-                reads_count: 0u64,
-                report_written: 0u64,
-                error_written: 0u64
-            },
+    let prefix: @[u8] = "missing review document review-";
+    let suffix: @[u8] = ".txt; discard the proposal and regenerate findings";
+    let b1: BudgetStep = consume_budget(error_out.length, prefix.length);
+    transition b1.fits {
+        false -> capacity_outcome(),
         true -> {
-            let s2: WriteStep = append_bytes(error_out, s1.written, target_name);
-            transition s2.ok {
-                false ->
-                    ChangeDecisionsReportOutcome {
-                        status: CD_ERR_CAPACITY,
-                        blocked: false,
-                        total_bytes: 0u64,
-                        resolutions_count: 0u64,
-                        reads_count: 0u64,
-                        report_written: 0u64,
-                        error_written: 0u64
-                    },
+            let b2: BudgetStep = consume_budget(b1.remaining, target_name.length);
+            transition b2.fits && suffix.length <= b2.remaining {
+                false -> capacity_outcome(),
                 true -> {
-                    let s3: WriteStep = append_bytes(error_out, s2.written, ".txt; discard the proposal and regenerate findings");
-                    transition s3.ok {
-                        false ->
-                            ChangeDecisionsReportOutcome {
-                                status: CD_ERR_CAPACITY,
-                                blocked: false,
-                                total_bytes: 0u64,
-                                resolutions_count: 0u64,
-                                reads_count: 0u64,
-                                report_written: 0u64,
-                                error_written: 0u64
-                            },
-                        true ->
-                            ChangeDecisionsReportOutcome {
-                                status: CD_ERR_MISSING_DOC,
-                                blocked: blocked,
-                                total_bytes: total_bytes,
-                                resolutions_count: resolutions,
-                                reads_count: reads,
-                                report_written: 0u64,
-                                error_written: s3.written
+                    let s1: WriteStep = append_bytes(error_out, 0u64, prefix);
+                    transition s1.ok {
+                        false -> capacity_outcome(),
+                        true -> {
+                            let s2: WriteStep = append_bytes(error_out, s1.written, target_name);
+                            transition s2.ok {
+                                false -> capacity_outcome(),
+                                true -> {
+                                    let s3: WriteStep = append_bytes(error_out, s2.written, suffix);
+                                    transition s3.ok {
+                                        false -> capacity_outcome(),
+                                        true ->
+                                            ChangeDecisionsReportOutcome {
+                                                status: CD_ERR_MISSING_DOC,
+                                                blocked: blocked,
+                                                total_bytes: total_bytes,
+                                                resolutions_count: resolutions,
+                                                reads_count: reads,
+                                                report_written: 0u64,
+                                                error_written: s3.written
+                                            }
+                                    }
+                                }
                             }
+                        }
                     }
                 }
             }
@@ -443,80 +484,62 @@ machine fail_corrupt_doc(
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written == 0u64
     ensures result.error_written <= error_out.length {
-    let s1: WriteStep = append_bytes(error_out, 0u64, "cannot resume review-");
-    transition s1.ok {
-        false ->
-            ChangeDecisionsReportOutcome {
-                status: CD_ERR_CAPACITY,
-                blocked: false,
-                total_bytes: 0u64,
-                resolutions_count: 0u64,
-                reads_count: 0u64,
-                report_written: 0u64,
-                error_written: 0u64
-            },
+    let prefix: @[u8] = "cannot resume review-";
+    let mid: @[u8] = ".txt: ";
+    let suffix: @[u8] = "; accepted project files are unchanged";
+    let b1: BudgetStep = consume_budget(error_out.length, prefix.length);
+    transition b1.fits {
+        false -> capacity_outcome(),
         true -> {
-            let s2: WriteStep = append_bytes(error_out, s1.written, target_name);
-            transition s2.ok {
-                false ->
-                    ChangeDecisionsReportOutcome {
-                        status: CD_ERR_CAPACITY,
-                        blocked: false,
-                        total_bytes: 0u64,
-                        resolutions_count: 0u64,
-                        reads_count: 0u64,
-                        report_written: 0u64,
-                        error_written: 0u64
-                    },
+            let b2: BudgetStep = consume_budget(b1.remaining, target_name.length);
+            transition b2.fits {
+                false -> capacity_outcome(),
                 true -> {
-                    let s3: WriteStep = append_bytes(error_out, s2.written, ".txt: ");
-                    transition s3.ok {
-                        false ->
-                            ChangeDecisionsReportOutcome {
-                                status: CD_ERR_CAPACITY,
-                                blocked: false,
-                                total_bytes: 0u64,
-                                resolutions_count: 0u64,
-                                reads_count: 0u64,
-                                report_written: 0u64,
-                                error_written: 0u64
-                            },
+                    let b3: BudgetStep = consume_budget(b2.remaining, mid.length);
+                    transition b3.fits {
+                        false -> capacity_outcome(),
                         true -> {
-                            let s4: WriteStep = append_bytes(error_out, s3.written, parse_error);
-                            transition s4.ok {
-                                false ->
-                                    ChangeDecisionsReportOutcome {
-                                        status: CD_ERR_CAPACITY,
-                                        blocked: false,
-                                        total_bytes: 0u64,
-                                        resolutions_count: 0u64,
-                                        reads_count: 0u64,
-                                        report_written: 0u64,
-                                        error_written: 0u64
-                                    },
+                            let b4: BudgetStep = consume_budget(b3.remaining, parse_error.length);
+                            transition b4.fits && suffix.length <= b4.remaining {
+                                false -> capacity_outcome(),
                                 true -> {
-                                    let s5: WriteStep = append_bytes(error_out, s4.written, "; accepted project files are unchanged");
-                                    transition s5.ok {
-                                        false ->
-                                            ChangeDecisionsReportOutcome {
-                                                status: CD_ERR_CAPACITY,
-                                                blocked: false,
-                                                total_bytes: 0u64,
-                                                resolutions_count: 0u64,
-                                                reads_count: 0u64,
-                                                report_written: 0u64,
-                                                error_written: 0u64
-                                            },
-                                        true ->
-                                            ChangeDecisionsReportOutcome {
-                                                status: CD_ERR_CORRUPT_DOC,
-                                                blocked: blocked,
-                                                total_bytes: total_bytes,
-                                                resolutions_count: resolutions,
-                                                reads_count: reads,
-                                                report_written: 0u64,
-                                                error_written: s5.written
+                                    let s1: WriteStep = append_bytes(error_out, 0u64, prefix);
+                                    transition s1.ok {
+                                        false -> capacity_outcome(),
+                                        true -> {
+                                            let s2: WriteStep = append_bytes(error_out, s1.written, target_name);
+                                            transition s2.ok {
+                                                false -> capacity_outcome(),
+                                                true -> {
+                                                    let s3: WriteStep = append_bytes(error_out, s2.written, mid);
+                                                    transition s3.ok {
+                                                        false -> capacity_outcome(),
+                                                        true -> {
+                                                            let s4: WriteStep = append_bytes(error_out, s3.written, parse_error);
+                                                            transition s4.ok {
+                                                                false -> capacity_outcome(),
+                                                                true -> {
+                                                                    let s5: WriteStep = append_bytes(error_out, s4.written, suffix);
+                                                                    transition s5.ok {
+                                                                        false -> capacity_outcome(),
+                                                                        true ->
+                                                                            ChangeDecisionsReportOutcome {
+                                                                                status: CD_ERR_CORRUPT_DOC,
+                                                                                blocked: blocked,
+                                                                                total_bytes: total_bytes,
+                                                                                resolutions_count: resolutions,
+                                                                                reads_count: reads,
+                                                                                report_written: 0u64,
+                                                                                error_written: s5.written
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -845,8 +868,264 @@ machine assemble_targets_loop(
     }
 }
 
+machine measure_audit_recommendations_loop(
+    audits: @[AuditPackageEntry],
+    audit_index: u64,
+    audit_limit: u64,
+    remaining: u64
+) -> BudgetStep
+    requires audit_limit <= audits.length
+    requires audit_index <= audit_limit
+    terminates by audit_limit - audit_index {
+    transition audit_index < audit_limit {
+        false -> BudgetStep { fits: true, remaining: remaining },
+        true -> {
+            let entry: AuditPackageEntry = audits[audit_index];
+            transition entry.audit_recommended {
+                false -> measure_audit_recommendations_loop(audits, audit_index + 1u64, audit_limit, remaining),
+                true -> {
+                    // "Audit recommended: " (19) + name + " [" (2) + 12 hex + "].\n" (3) = 36 + name_length
+                    let s1: BudgetStep = consume_budget(remaining, 36u64);
+                    transition s1.fits {
+                        false -> s1,
+                        true -> {
+                            let s2: BudgetStep = consume_budget(s1.remaining, entry.name_length);
+                            transition s2.fits {
+                                false -> s2,
+                                true -> measure_audit_recommendations_loop(audits, audit_index + 1u64, audit_limit, s2.remaining)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_target_report_lines(
+    remaining: u64,
+    target_name_len: u64,
+    is_rejected: bool,
+    source_package_count: u64,
+    audits: @[AuditPackageEntry],
+    audit_start: u64,
+    audit_count: u64
+) -> BudgetStep
+    requires audit_start <= audits.length
+    requires audit_count <= audits.length - audit_start {
+    let rej_len: u64 = ": one or more changes were rejected; this proposal cannot publish.\n".length;
+    let after_rej: BudgetStep = match is_rejected {
+        false -> BudgetStep { fits: true, remaining: remaining },
+        true -> {
+            let r1: BudgetStep = consume_budget(remaining, target_name_len);
+            match r1.fits {
+                false -> r1,
+                true -> consume_budget(r1.remaining, rej_len)
+            }
+        }
+    };
+    transition after_rej.fits {
+        false -> after_rej,
+        true -> {
+            let dec: DecimalDigits = format_u64_decimal(source_package_count);
+            let digits_len: u64 = 20u64 - dec.start;
+            let checked_fixed: u64 = ": checked ".length + digits_len + " source packages.\n".length;
+            let c1: BudgetStep = consume_budget(after_rej.remaining, target_name_len);
+            transition c1.fits {
+                false -> c1,
+                true -> {
+                    let c2: BudgetStep = consume_budget(c1.remaining, checked_fixed);
+                    transition c2.fits {
+                        false -> c2,
+                        true -> {
+                            let audit_tail: @[AuditPackageEntry] = @audits[audit_start..audits.length];
+                            let audit_slice: @[AuditPackageEntry] = @audit_tail[0u64..audit_count];
+                            measure_audit_recommendations_loop(audit_slice, 0u64, audit_slice.length, c2.remaining)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PreflightDecisionsOutcome [copy] {
+    kind: u64;
+    blocked: bool;
+    total_bytes: u64;
+    resolutions_count: u64;
+    reads_count: u64;
+    error_target_index: u64;
+}
+
+machine preflight_targets_loop(
+    targets: @[ChangeDecisionTargetRow],
+    audits: @[AuditPackageEntry],
+    text_pool_len: u64,
+    target_index: u64,
+    resume: bool,
+    byte_limit: u64,
+    total_bytes: u64,
+    blocked: bool,
+    resolutions: u64,
+    reads: u64,
+    report_remaining: u64
+) -> PreflightDecisionsOutcome
+    requires target_index <= targets.length
+    requires total_bytes <= byte_limit
+    requires resolutions <= target_index
+    requires reads <= target_index
+    terminates by targets.length - target_index
+    ensures result.error_target_index <= targets.length {
+    transition target_index < targets.length {
+        false ->
+            PreflightDecisionsOutcome {
+                kind: CD_OK,
+                blocked: blocked,
+                total_bytes: total_bytes,
+                resolutions_count: resolutions,
+                reads_count: reads,
+                error_target_index: 0u64
+            },
+        true -> {
+            let row: ChangeDecisionTargetRow = targets[target_index];
+            let name_off: u64 = row.target_name_offset;
+            let name_len: u64 = row.target_name_length;
+            let err_off: u64 = row.parse_error_offset;
+            let err_len: u64 = row.parse_error_length;
+            let audit_start: u64 = row.audit_start;
+            let audit_count: u64 = row.audit_count;
+            transition name_off <= text_pool_len && err_off <= text_pool_len && audit_start <= audits.length {
+                false ->
+                    PreflightDecisionsOutcome {
+                        kind: CD_ERR_INVALID_INPUT,
+                        blocked: false,
+                        total_bytes: 0u64,
+                        resolutions_count: 0u64,
+                        reads_count: 0u64,
+                        error_target_index: 0u64
+                    },
+                true -> {
+                    transition name_len <= text_pool_len - name_off && err_len <= text_pool_len - err_off && audit_count <= audits.length - audit_start {
+                        false ->
+                            PreflightDecisionsOutcome {
+                                kind: CD_ERR_INVALID_INPUT,
+                                blocked: false,
+                                total_bytes: 0u64,
+                                resolutions_count: 0u64,
+                                reads_count: 0u64,
+                                error_target_index: 0u64
+                            },
+                        true -> {
+                            let add_bytes: u64 = match resume {
+                                true -> row.disk_bytes,
+                                false -> row.rendered_bytes
+                            };
+                            let exceeds_budget: bool = add_bytes > byte_limit - total_bytes;
+                            transition !resume && exceeds_budget {
+                                true ->
+                                    PreflightDecisionsOutcome {
+                                        kind: CD_ERR_BYTE_LIMIT,
+                                        blocked: blocked,
+                                        total_bytes: total_bytes,
+                                        resolutions_count: resolutions,
+                                        reads_count: reads,
+                                        error_target_index: target_index
+                                    },
+                                false -> {
+                                    transition !row.disk_present {
+                                        true ->
+                                            PreflightDecisionsOutcome {
+                                                kind: CD_ERR_MISSING_DOC,
+                                                blocked: blocked,
+                                                total_bytes: total_bytes,
+                                                resolutions_count: resolutions,
+                                                reads_count: reads,
+                                                error_target_index: target_index
+                                            },
+                                        false -> {
+                                            transition exceeds_budget {
+                                                true ->
+                                                    PreflightDecisionsOutcome {
+                                                        kind: CD_ERR_BYTE_LIMIT,
+                                                        blocked: blocked,
+                                                        total_bytes: total_bytes,
+                                                        resolutions_count: resolutions,
+                                                        reads_count: reads,
+                                                        error_target_index: target_index
+                                                    },
+                                                false -> {
+                                                    let next_bytes: u64 = total_bytes + add_bytes;
+                                                    transition row.recovery_outcome >= CD_RECOVER_PARSE_ERROR {
+                                                        true ->
+                                                            PreflightDecisionsOutcome {
+                                                                kind: CD_ERR_CORRUPT_DOC,
+                                                                blocked: blocked,
+                                                                total_bytes: next_bytes,
+                                                                resolutions_count: resolutions,
+                                                                reads_count: reads,
+                                                                error_target_index: target_index
+                                                            },
+                                                        false -> {
+                                                            let is_unresolved: bool = row.recovery_outcome == CD_RECOVER_UNRESOLVED;
+                                                            let is_rejected: bool = row.recovery_outcome == CD_RECOVER_SOME_REJECTED;
+                                                            let next_resolutions: u64 = match is_unresolved {
+                                                                true -> resolutions,
+                                                                false -> resolutions + 1u64
+                                                            };
+                                                            let fit_step: BudgetStep = measure_target_report_lines(
+                                                                report_remaining,
+                                                                name_len,
+                                                                is_rejected,
+                                                                row.source_package_count,
+                                                                audits,
+                                                                audit_start,
+                                                                audit_count
+                                                            );
+                                                            transition fit_step.fits {
+                                                                false ->
+                                                                    PreflightDecisionsOutcome {
+                                                                        kind: CD_ERR_CAPACITY,
+                                                                        blocked: false,
+                                                                        total_bytes: 0u64,
+                                                                        resolutions_count: 0u64,
+                                                                        reads_count: 0u64,
+                                                                        error_target_index: 0u64
+                                                                    },
+                                                                true ->
+                                                                    preflight_targets_loop(
+                                                                        targets,
+                                                                        audits,
+                                                                        text_pool_len,
+                                                                        target_index + 1u64,
+                                                                        resume,
+                                                                        byte_limit,
+                                                                        next_bytes,
+                                                                        blocked || is_unresolved || is_rejected,
+                                                                        next_resolutions,
+                                                                        reads + 1u64,
+                                                                        fit_step.remaining
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Assemble canonical change-decisions review report and enforce cumulative byte/recovery rules
 // matching `source-rust/subsystems/package-manager/transaction/change_decisions.rs::prepare`.
+// Pre-validates and measures output capacity before mutating `report_out` or `error_out`.
 public machine assemble_change_decisions_report(
     targets: @[ChangeDecisionTargetRow],
     audits: @[AuditPackageEntry],
@@ -863,17 +1142,18 @@ public machine assemble_change_decisions_report(
     transition valid_inputs {
         false -> invalid_input_outcome(),
         true -> {
-            let start_step: WriteStep = match missing_baseline {
-                true -> append_bytes(report_out, 0u64, "No accepted lock baseline: reviewing the complete candidate graph.\n"),
-                false -> WriteStep { ok: true, written: 0u64 }
+            let baseline_banner: @[u8] = "No accepted lock baseline: reviewing the complete candidate graph.\n";
+            let start_budget: BudgetStep = match missing_baseline {
+                true -> consume_budget(report_out.length, baseline_banner.length),
+                false -> BudgetStep { fits: true, remaining: report_out.length }
             };
-            transition start_step.ok {
+            transition start_budget.fits {
                 false -> capacity_outcome(),
-                true ->
-                    assemble_targets_loop(
+                true -> {
+                    let preflight: PreflightDecisionsOutcome = preflight_targets_loop(
                         targets,
                         audits,
-                        text_pool,
+                        text_pool.length,
                         0u64,
                         resume,
                         byte_limit,
@@ -881,10 +1161,105 @@ public machine assemble_change_decisions_report(
                         false,
                         0u64,
                         0u64,
-                        report_out,
-                        start_step.written,
-                        error_out
-                    )
+                        start_budget.remaining
+                    );
+                    transition {
+                        preflight.kind == CD_ERR_INVALID_INPUT -> invalid_input_outcome(),
+                        preflight.kind == CD_ERR_CAPACITY -> capacity_outcome(),
+                        preflight.kind == CD_ERR_BYTE_LIMIT ->
+                            fail_with_error(
+                                CD_ERR_BYTE_LIMIT,
+                                preflight.blocked,
+                                preflight.total_bytes,
+                                preflight.resolutions_count,
+                                preflight.reads_count,
+                                error_out,
+                                "combined package review documents exceed the byte limit"
+                            ),
+                        preflight.kind == CD_ERR_MISSING_DOC -> {
+                            transition preflight.error_target_index < targets.length {
+                                false -> invalid_input_outcome(),
+                                true -> {
+                                    let row: ChangeDecisionTargetRow = targets[preflight.error_target_index];
+                                    let name_off: u64 = row.target_name_offset;
+                                    let name_len: u64 = row.target_name_length;
+                                    transition name_off <= text_pool.length {
+                                        false -> invalid_input_outcome(),
+                                        true -> {
+                                            transition name_len <= text_pool.length - name_off {
+                                                false -> invalid_input_outcome(),
+                                                true ->
+                                                    fail_missing_doc(
+                                                        preflight.blocked,
+                                                        preflight.total_bytes,
+                                                        preflight.resolutions_count,
+                                                        preflight.reads_count,
+                                                        slice_text_span(text_pool, name_off, name_len),
+                                                        error_out
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        preflight.kind == CD_ERR_CORRUPT_DOC -> {
+                            transition preflight.error_target_index < targets.length {
+                                false -> invalid_input_outcome(),
+                                true -> {
+                                    let row: ChangeDecisionTargetRow = targets[preflight.error_target_index];
+                                    let name_off: u64 = row.target_name_offset;
+                                    let name_len: u64 = row.target_name_length;
+                                    let err_off: u64 = row.parse_error_offset;
+                                    let err_len: u64 = row.parse_error_length;
+                                    transition name_off <= text_pool.length && err_off <= text_pool.length {
+                                        false -> invalid_input_outcome(),
+                                        true -> {
+                                            transition name_len <= text_pool.length - name_off && err_len <= text_pool.length - err_off {
+                                                false -> invalid_input_outcome(),
+                                                true ->
+                                                    fail_corrupt_doc(
+                                                        preflight.blocked,
+                                                        preflight.total_bytes,
+                                                        preflight.resolutions_count,
+                                                        preflight.reads_count,
+                                                        slice_text_span(text_pool, name_off, name_len),
+                                                        slice_text_span(text_pool, err_off, err_len),
+                                                        error_out
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let start_step: WriteStep = match missing_baseline {
+                                true -> append_bytes(report_out, 0u64, baseline_banner),
+                                false -> WriteStep { ok: true, written: 0u64 }
+                            };
+                            transition start_step.ok {
+                                false -> capacity_outcome(),
+                                true ->
+                                    assemble_targets_loop(
+                                        targets,
+                                        audits,
+                                        text_pool,
+                                        0u64,
+                                        resume,
+                                        byte_limit,
+                                        0u64,
+                                        false,
+                                        0u64,
+                                        0u64,
+                                        report_out,
+                                        start_step.written,
+                                        error_out
+                                    )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

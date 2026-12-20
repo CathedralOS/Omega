@@ -890,3 +890,321 @@ public machine test_prepare_decisions_and_source_diff_budget_in_slice_40_rows()
     // Count exceeding slice length fails closed
     assert_eq_u64(|entry|::budget_source_diff_document_in_slice(1000u64, @drows[..], 41u64, 5000u64).status, |trs|::ERR_INVALID_INPUT);
 }
+
+public machine test_review_and_journal_output_atomicity()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap {
+    // 1. format_review_document_name & format_state_document_path: 1-byte-short preserves sentinels, exact-fit succeeds.
+    mutable name_buf: [u8; 32];
+    name_buf[0u64] = 0xA5u8;
+    name_buf[21u64] = 0x5Au8;
+    let short_name: |cdr|::FormatPathOutcome = |cdr|::format_review_document_name("linux_x86_64", @mutable name_buf[0u64..22u64]);
+    assert_eq_bool(short_name.ok, false);
+    assert_eq_u64(short_name.written, 0u64);
+    assert_eq_bool(name_buf[0u64] == 0xA5u8 && name_buf[21u64] == 0x5Au8, true);
+    let exact_name: |cdr|::FormatPathOutcome = |cdr|::format_review_document_name("linux_x86_64", @mutable name_buf[0u64..23u64]);
+    assert_eq_bool(exact_name.ok && exact_name.written == 23u64, true);
+    assert_eq_bool(bytes_eq(@name_buf[0u64..23u64], "review-linux_x86_64.txt"), true);
+
+    mutable path_buf: [u8; 64];
+    path_buf[0u64] = 0xC3u8;
+    path_buf[40u64] = 0x3Cu8;
+    let short_path: |cdr|::FormatPathOutcome = |cdr|::format_state_document_path("/proj", "review-linux_x86_64.txt", @mutable path_buf[0u64..50u64]);
+    assert_eq_bool(short_path.ok, false);
+    assert_eq_u64(short_path.written, 0u64);
+    assert_eq_bool(path_buf[0u64] == 0xC3u8 && path_buf[40u64] == 0x3Cu8, true);
+    let exact_path: |cdr|::FormatPathOutcome = |cdr|::format_state_document_path("/proj", "review-linux_x86_64.txt", @mutable path_buf[0u64..51u64]);
+    assert_eq_bool(exact_path.ok && exact_path.written == 51u64, true);
+    assert_eq_bool(bytes_eq(@path_buf[0u64..51u64], "/proj/build/package-manager/review-linux_x86_64.txt"), true);
+
+    // 2. assemble_change_decisions_report: 1-byte-short report/error buffers and target-2 error preserve sentinels.
+    let cd_pool: @[u8] = "linux_x86_64macos_arm64core_iofindings changed";
+    let cd_audits: [|cdr|::AuditPackageEntry; 1] = [|cdr|::AuditPackageEntry { name_offset: 23u64, name_length: 7u64, identity_prefix: [0xdeu8, 0xadu8, 0xbeu8, 0xefu8, 0x01u8, 0x23u8], audit_recommended: true }];
+    let cd_ok_targets: [|cdr|::ChangeDecisionTargetRow; 2] = [
+        |cdr|::ChangeDecisionTargetRow {
+            target_name_offset: 0u64,
+            target_name_length: 12u64,
+            rendered_bytes: 100u64,
+            disk_present: true,
+            disk_bytes: 100u64,
+            recovery_outcome: |cdr|::CD_RECOVER_SOME_REJECTED,
+            parse_error_offset: 0u64,
+            parse_error_length: 0u64,
+            source_package_count: 2u64,
+            audit_start: 0u64,
+            audit_count: 1u64
+        },
+        |cdr|::ChangeDecisionTargetRow {
+            target_name_offset: 12u64,
+            target_name_length: 11u64,
+            rendered_bytes: 100u64,
+            disk_present: true,
+            disk_bytes: 100u64,
+            recovery_outcome: |cdr|::CD_RECOVER_ALL_ACCEPTED,
+            parse_error_offset: 0u64,
+            parse_error_length: 0u64,
+            source_package_count: 1u64,
+            audit_start: 1u64,
+            audit_count: 0u64
+        }
+    ];
+    mutable cd_rep_full: [u8; 512];
+    mutable cd_err_full: [u8; 256];
+    let cd_full: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+        @cd_ok_targets[..],
+        @cd_audits[..],
+        cd_pool,
+        true,
+        true,
+        1000u64,
+        @mutable cd_rep_full[..],
+        @mutable cd_err_full[..]
+    );
+    let cd_rep_len: u64 = cd_full.report_written;
+    assert_eq_u64(cd_full.status, |cdr|::CD_OK);
+    transition cd_rep_len > 10u64 && cd_rep_len <= cd_rep_full.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable cd_rep_s: [u8; 512];
+            mutable cd_err_s: [u8; 256];
+            cd_rep_s[0u64] = 0xAAu8;
+            cd_rep_s[cd_rep_len - 2u64] = 0xBBu8;
+            cd_err_s[0u64] = 0xCCu8;
+            let cd_short: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+                @cd_ok_targets[..],
+                @cd_audits[..],
+                cd_pool,
+                true,
+                true,
+                1000u64,
+                @mutable cd_rep_s[0u64..cd_rep_len - 1u64],
+                @mutable cd_err_s[..]
+            );
+            assert_eq_u64(cd_short.status, |cdr|::CD_ERR_CAPACITY);
+            assert_eq_bool(cd_rep_s[0u64] == 0xAAu8 && cd_rep_s[cd_rep_len - 2u64] == 0xBBu8 && cd_err_s[0u64] == 0xCCu8, true);
+
+            let cd_exact: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+                @cd_ok_targets[..],
+                @cd_audits[..],
+                cd_pool,
+                true,
+                true,
+                1000u64,
+                @mutable cd_rep_s[0u64..cd_rep_len],
+                @mutable cd_err_s[..]
+            );
+            assert_eq_u64(cd_exact.status, |cdr|::CD_OK);
+            assert_eq_u64(cd_exact.report_written, cd_rep_len);
+            assert_eq_bool(bytes_eq(@cd_rep_s[0u64..cd_rep_len], @cd_rep_full[0u64..cd_rep_len]), true);
+
+            // Second target missing doc must NOT pollute report_out even though first target succeeded.
+            mutable cd_missing_second: [|cdr|::ChangeDecisionTargetRow; 2] = cd_ok_targets;
+            cd_missing_second[1u64].disk_present = false;
+            cd_rep_s[0u64] = 0xDDu8;
+            let cd_miss: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+                @cd_missing_second[..],
+                @cd_audits[..],
+                cd_pool,
+                true,
+                true,
+                1000u64,
+                @mutable cd_rep_s[..],
+                @mutable cd_err_s[..]
+            );
+            assert_eq_u64(cd_miss.status, |cdr|::CD_ERR_MISSING_DOC);
+            assert_eq_u64(cd_miss.report_written, 0u64);
+            assert_eq_bool(cd_rep_s[0u64] == 0xDDu8, true);
+
+            // Second target corrupt doc with 1-byte-short error_out must preserve BOTH report_out and error_out sentinels.
+            mutable cd_corrupt_second: [|cdr|::ChangeDecisionTargetRow; 2] = cd_ok_targets;
+            cd_corrupt_second[1u64].recovery_outcome = |cdr|::CD_RECOVER_PARSE_ERROR;
+            cd_corrupt_second[1u64].parse_error_offset = 30u64;
+            cd_corrupt_second[1u64].parse_error_length = 16u64;
+            let cd_corrupt_ok: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+                @cd_corrupt_second[..],
+                @cd_audits[..],
+                cd_pool,
+                true,
+                true,
+                1000u64,
+                @mutable cd_rep_s[..],
+                @mutable cd_err_full[..]
+            );
+            let cd_err_len: u64 = cd_corrupt_ok.error_written;
+            assert_eq_u64(cd_corrupt_ok.status, |cdr|::CD_ERR_CORRUPT_DOC);
+            assert_eq_bool(cd_rep_s[0u64] == 0xDDu8, true);
+            transition cd_err_len > 10u64 && cd_err_len <= cd_err_s.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    cd_err_s[0u64] = 0xEEu8;
+                    cd_err_s[cd_err_len - 2u64] = 0xFFu8;
+                    let cd_err_short: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+                        @cd_corrupt_second[..],
+                        @cd_audits[..],
+                        cd_pool,
+                        true,
+                        true,
+                        1000u64,
+                        @mutable cd_rep_s[..],
+                        @mutable cd_err_s[0u64..cd_err_len - 1u64]
+                    );
+                    assert_eq_u64(cd_err_short.status, |cdr|::CD_ERR_CAPACITY);
+                    assert_eq_bool(cd_rep_s[0u64] == 0xDDu8 && cd_err_s[0u64] == 0xEEu8 && cd_err_s[cd_err_len - 2u64] == 0xFFu8, true);
+
+                    // 3. assemble_source_review: 1-byte-short doc or report preserves sentinels in BOTH buffers; exact-fit succeeds.
+                    let sr_pool: @[u8] = "alphadiff alpha\n";
+                    let sr_rows: [|srr|::SourceReviewPackageRow; 1] = [|srr|::SourceReviewPackageRow { name_offset: 0u64, name_length: 5u64, identity_prefix: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8], baseline_kind: |srr|::BASELINE_PRESENT, baseline_reason_offset: 0u64, baseline_reason_length: 0u64, patch_status: |srr|::PATCH_OK, patch_offset: 5u64, patch_length: 11u64, changed_entries: 12u64, requires_standalone_audit: true }];
+                    mutable sr_doc_full: [u8; 512];
+                    mutable sr_rep_full: [u8; 512];
+                    let sr_full: |srr|::SourceReviewAssemblyOutcome = |srr|::assemble_source_review(
+                        @sr_rows[..],
+                        sr_pool,
+                        true,
+                        "out/diff.txt",
+                        |srr|::SOURCE_DIFF_MAXIMUM_BYTES,
+                        @mutable sr_doc_full[..],
+                        @mutable sr_rep_full[..]
+                    );
+                    let sr_doc_len: u64 = sr_full.document_written;
+                    let sr_rep_len: u64 = sr_full.report_written;
+                    assert_eq_u64(sr_full.status, |srr|::SOURCE_REVIEW_OK);
+                    transition sr_doc_len > 10u64 && sr_doc_len <= sr_doc_full.length && sr_rep_len > 10u64 && sr_rep_len <= sr_rep_full.length {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            mutable sr_doc_s: [u8; 512];
+                            mutable sr_rep_s: [u8; 512];
+                            sr_doc_s[0u64] = 0x11u8;
+                            sr_doc_s[sr_doc_len - 2u64] = 0x22u8;
+                            sr_rep_s[0u64] = 0x33u8;
+                            sr_rep_s[sr_rep_len - 2u64] = 0x44u8;
+
+                            let sr_short_doc: |srr|::SourceReviewAssemblyOutcome = |srr|::assemble_source_review(
+                                @sr_rows[..],
+                                sr_pool,
+                                true,
+                                "out/diff.txt",
+                                |srr|::SOURCE_DIFF_MAXIMUM_BYTES,
+                                @mutable sr_doc_s[0u64..sr_doc_len - 1u64],
+                                @mutable sr_rep_s[..]
+                            );
+                            assert_eq_u64(sr_short_doc.status, |srr|::SOURCE_REVIEW_ERR_CAPACITY);
+                            assert_eq_bool(sr_doc_s[0u64] == 0x11u8 && sr_doc_s[sr_doc_len - 2u64] == 0x22u8 && sr_rep_s[0u64] == 0x33u8, true);
+
+                            let sr_short_rep: |srr|::SourceReviewAssemblyOutcome = |srr|::assemble_source_review(
+                                @sr_rows[..],
+                                sr_pool,
+                                true,
+                                "out/diff.txt",
+                                |srr|::SOURCE_DIFF_MAXIMUM_BYTES,
+                                @mutable sr_doc_s[..],
+                                @mutable sr_rep_s[0u64..sr_rep_len - 1u64]
+                            );
+                            assert_eq_u64(sr_short_rep.status, |srr|::SOURCE_REVIEW_ERR_CAPACITY);
+                            assert_eq_bool(sr_doc_s[0u64] == 0x11u8 && sr_rep_s[0u64] == 0x33u8 && sr_rep_s[sr_rep_len - 2u64] == 0x44u8, true);
+
+                            let sr_exact: |srr|::SourceReviewAssemblyOutcome = |srr|::assemble_source_review(
+                                @sr_rows[..],
+                                sr_pool,
+                                true,
+                                "out/diff.txt",
+                                |srr|::SOURCE_DIFF_MAXIMUM_BYTES,
+                                @mutable sr_doc_s[0u64..sr_doc_len],
+                                @mutable sr_rep_s[0u64..sr_rep_len]
+                            );
+                            assert_eq_u64(sr_exact.status, |srr|::SOURCE_REVIEW_OK);
+                            assert_eq_bool(
+                                bytes_eq(@sr_doc_s[0u64..sr_doc_len], @sr_doc_full[0u64..sr_doc_len]) && bytes_eq(
+                                    @sr_rep_s[0u64..sr_rep_len],
+                                    @sr_rep_full[0u64..sr_rep_len]
+                                ),
+                                true
+                            );
+
+                            // 4. encode_publication_journal: 1-byte-short buffer and 1-byte-short limit preserve sentinels; exact-fit round-trips.
+                            let digest: @[u8] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+                            mutable j_full: [u8; 512];
+                            let j_ok: |pjournal|::JournalEncodeResult = |pjournal|::encode_publication_journal(
+                                |pjournal|::COMMAND_UPDATE,
+                                digest,
+                                "before-b",
+                                "after-b",
+                                true,
+                                "before-l",
+                                "after-l",
+                                4096u64,
+                                4096u64,
+                                @mutable j_full[..]
+                            );
+                            let j_len: u64 = j_ok.bytes_written;
+                            assert_eq_u64(j_ok.status, |pjournal|::JOURNAL_OK);
+                            transition j_len > 10u64 && j_len <= j_full.length {
+                                false -> {
+                                    crash Trap;
+                                },
+                                true -> {
+                                    mutable j_s: [u8; 512];
+                                    j_s[0u64] = 0x77u8;
+                                    j_s[j_len - 2u64] = 0x88u8;
+                                    let j_short_buf: |pjournal|::JournalEncodeResult = |pjournal|::encode_publication_journal(
+                                        |pjournal|::COMMAND_UPDATE,
+                                        digest,
+                                        "before-b",
+                                        "after-b",
+                                        true,
+                                        "before-l",
+                                        "after-l",
+                                        4096u64,
+                                        4096u64,
+                                        @mutable j_s[0u64..j_len - 1u64]
+                                    );
+                                    assert_eq_u64(j_short_buf.status, |pjournal|::JOURNAL_ERR_BYTE_LIMIT);
+                                    assert_eq_u64(j_short_buf.bytes_written, 0u64);
+                                    assert_eq_bool(j_s[0u64] == 0x77u8 && j_s[j_len - 2u64] == 0x88u8, true);
+
+                                    let j_short_lim: |pjournal|::JournalEncodeResult = |pjournal|::encode_publication_journal(
+                                        |pjournal|::COMMAND_UPDATE,
+                                        digest,
+                                        "before-b",
+                                        "after-b",
+                                        true,
+                                        "before-l",
+                                        "after-l",
+                                        4096u64,
+                                        j_len - 1u64,
+                                        @mutable j_s[..]
+                                    );
+                                    assert_eq_u64(j_short_lim.status, |pjournal|::JOURNAL_ERR_BYTE_LIMIT);
+                                    assert_eq_u64(j_short_lim.bytes_written, 0u64);
+                                    assert_eq_bool(j_s[0u64] == 0x77u8 && j_s[j_len - 2u64] == 0x88u8, true);
+
+                                    let j_exact: |pjournal|::JournalEncodeResult = |pjournal|::encode_publication_journal(
+                                        |pjournal|::COMMAND_UPDATE,
+                                        digest,
+                                        "before-b",
+                                        "after-b",
+                                        true,
+                                        "before-l",
+                                        "after-l",
+                                        4096u64,
+                                        j_len,
+                                        @mutable j_s[0u64..j_len]
+                                    );
+                                    assert_eq_u64(j_exact.status, |pjournal|::JOURNAL_OK);
+                                    assert_eq_u64(j_exact.bytes_written, j_len);
+                                    let j_rec: |pjournal|::RecoveredJournalView = |pjournal|::recover_publication_journal(@j_s[0u64..j_len], 4096u64, j_len);
+                                    assert_eq_u64(j_rec.status, |pjournal|::JOURNAL_OK);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
