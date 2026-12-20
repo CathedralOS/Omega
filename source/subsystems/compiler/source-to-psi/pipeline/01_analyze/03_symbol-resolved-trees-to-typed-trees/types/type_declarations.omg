@@ -703,12 +703,7 @@ public machine boolean_family(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool {
-    let index: u64 = symbol as u64;
-    index > 0 && index <= resolved.symbol_name.length && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_BUILTIN_TYPE && |rside|::name_equals(
-        @resolved.names,
-        resolved.symbol_name[index - 1],
-        "bool"
-    )
+    |tside|::boolean_family(resolved, symbol)
 }
 
 public machine integer_family(
