@@ -173,8 +173,7 @@ machine main() crashes? Trap {
     );
 }
 
-#[test]
-fn an_entryless_package_checks_the_firmware_table_recast_against_its_policy() {
+fn firmware_table_package(width: u64) -> platform_custody::temporary_directory::TemporaryDirectory {
     let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
     let tables =
         std::fs::read_to_string(library.join("system/firmware/platforms/uefi/x86_64/tables.omg"))
@@ -185,27 +184,32 @@ machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package {
         "review-table-view",
         &[("build.omg", build), ("tables.omg", &tables)],
     );
-    let write = |width| {
-        std::fs::write(
-            scratch.path().join("main.omg"),
-            format!(
-                r#"use tables.omg;
+    std::fs::write(
+        scratch.path().join("main.omg"),
+        format!(
+            r#"use tables.omg;
 public machine inspect(table: @|tables|::EfiSystemTable) -> u8 {{
     let bytes: @[u8; {width}] = table as @[u8; {width}];
     bytes[0]
 }}"#
-            ),
-        )
-        .unwrap();
-    };
-    let run = |args: &[&str]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(scratch.path())
-            .env("OMEGA_LIBRARY_ROOT", &library)
-            .args(args)
-            .output()
-            .unwrap()
-    };
+        ),
+    )
+    .unwrap();
+    scratch
+}
+
+fn run_firmware_table_package(path: &Path, args: &[&str]) -> std::process::Output {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+    std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(path)
+        .env("OMEGA_LIBRARY_ROOT", library)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn an_entryless_package_checks_the_firmware_table_recast_against_its_policy() {
     let audit = [
         "packages",
         "audit",
@@ -214,20 +218,34 @@ public machine inspect(table: @|tables|::EfiSystemTable) -> u8 {{
         "windows_x86_64",
     ];
 
-    write(120);
-    let valid = run(&audit);
+    let valid = run_firmware_table_package(firmware_table_package(120).path(), &audit);
     let report = String::from_utf8_lossy(&valid.stdout);
     assert!(
         valid.status.success() && report.contains("fresh-analysis complete"),
         "{report}"
     );
-    let emitted = run(&[
+    let invalid = run_firmware_table_package(firmware_table_package(119).path(), &audit);
+    let report = String::from_utf8_lossy(&invalid.stdout);
+    assert!(!invalid.status.success());
+    assert!(
+        report.contains(
+            "source and target types are not representation-compatible in machine `inspect`"
+        ),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_entryless_package_realizes_only_layouts_needed_by_the_recast() {
+    let scratch = firmware_table_package(120);
+    let emit = &[
         "--emit-psi",
         "table.psi",
         "--target",
         "windows_x86_64",
         "build.omg",
-    ]);
+    ];
+    let emitted = run_firmware_table_package(scratch.path(), emit);
     assert!(
         emitted.status.success(),
         "{}",
@@ -268,15 +286,12 @@ public machine inspect(table: @|tables|::EfiSystemTable) -> u8 {{
         ]
     );
 
-    write(119);
-    let invalid = run(&audit);
-    let report = String::from_utf8_lossy(&invalid.stdout);
-    assert!(!invalid.status.success());
+    let invalid = run_firmware_table_package(firmware_table_package(119).path(), emit);
+    let diagnostic = String::from_utf8_lossy(&invalid.stderr);
     assert!(
-        report.contains(
-            "source and target types are not representation-compatible in machine `inspect`"
-        ),
-        "{report}"
+        !invalid.status.success()
+            && diagnostic.contains("source and target types are not representation-compatible"),
+        "{diagnostic}"
     );
 }
 

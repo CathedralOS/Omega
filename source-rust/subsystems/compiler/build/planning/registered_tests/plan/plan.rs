@@ -36,13 +36,6 @@ pub(super) fn side_table_test_product_ready(
 ) -> bool {
     let module = compiled.psi.view().module();
     let target_name = target.target_name();
-    let provider_work_ready = !compiled.provider_work.iter().any(|(name, work)| {
-        name == target_name
-            && matches!(
-                work,
-                source_compiler::compile_product::SideTableProviderWork::PrepareLayouts(_)
-            )
-    });
     let external_providers_ready = module.interfaces.external_providers.iter().all(|row| {
         matches!(
             row.sealed_intrinsic,
@@ -52,7 +45,6 @@ pub(super) fn side_table_test_product_ready(
     module.entry.is_some()
         && module.program_entry_contract(target_name).is_ok()
         && external_providers_ready
-        && provider_work_ready
 }
 
 #[derive(Clone, PartialEq, Eq)]

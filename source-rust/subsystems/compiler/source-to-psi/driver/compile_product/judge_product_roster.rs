@@ -5,7 +5,7 @@ use super::entries::entry_shapes::{
     SideTableBoundCallableShape, bound_program_entry_shapes_from_side_tables,
 };
 use super::layout_scopes::{
-    SideTableClaimedNativeRoot, SideTableFixedLayoutTargetScope,
+    LayoutRoots, LayoutTargetScope, SideTableClaimedNativeRoot,
     layout_target_scopes_from_side_tables,
 };
 use super::providers::provider_choices::{
@@ -16,8 +16,7 @@ use diagnostics::Diagnostic;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`program_roots`]: returns deduplicated Stage 02
-/// [`SymbolId`]s for every direct root binding.
+/// Direct Product root symbols in declaration order, without duplicates.
 pub fn program_roots_from_side_tables(bindings: &[SideTableRootBinding]) -> Vec<SymbolId> {
     if bindings.len() <= 1 {
         return bindings
@@ -38,7 +37,7 @@ pub fn program_roots_from_side_tables(bindings: &[SideTableRootBinding]) -> Vec<
 /// Stage 02 `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
 #[derive(Debug, Clone)]
 pub struct SideTablePreparedProductRoster {
-    pub layout_scopes: Vec<SideTableFixedLayoutTargetScope>, // Per-target layout facts and declaration roots.
+    pub layout_scopes: Vec<LayoutTargetScope>, // Per-target layout facts and declaration roots.
     pub external_roots: Vec<SymbolId>, // Deduplicated Stage 02 symbols of all direct root bindings.
     pub entry_shapes: Vec<SideTableBoundCallableShape>, // Arrival trait shapes for each bound entry slot.
     pub provider_choices: SideTablePreparedProviderChoices, // Normalized explicit + default provider records.
@@ -76,109 +75,22 @@ pub fn prepare_roster_from_side_tables(
             requirement: supply.selection.resolved.member,
         })
         .collect();
-    let mut layout_scopes = layout_target_scopes_from_side_tables(
+    let layout_scopes = layout_target_scopes_from_side_tables(
         syntax,
         dense_index,
         resolved,
         sources,
-        direct_bindings,
-        &[],
-        &[],
-        &claimed_roots,
+        LayoutRoots {
+            entries: direct_bindings,
+            providers: explicit_providers,
+            defaults: all_default_providers,
+            native_bindings: &claimed_roots,
+            native_exports: native_export_roots,
+            callbacks: callback_roots,
+        },
         targets,
         calling_targets,
     )?;
-    // Ensure every target named by an explicit selection or unoverridden dependency
-    // default has a layout scope (even when outside `--target`, per wiki/spec/layouts/plans.md).
-    let ensure_scope = |scopes: &mut Vec<SideTableFixedLayoutTargetScope>,
-                        target_name: &str|
-     -> Result<(), Vec<Diagnostic>> {
-        if scopes.iter().any(|scope| scope.target == target_name) {
-            return Ok(());
-        }
-        let profile = super::entries::source_targets::target_named(targets, target_name)
-            .map_err(|error| vec![error])?;
-        scopes.push(SideTableFixedLayoutTargetScope {
-            target: profile.name.to_owned(),
-            facts: profile.layout.clone(),
-            checks_subject: calling_targets.contains(&profile.name),
-            entry_declarations: Vec::new(),
-            provider_declarations: Vec::new(),
-            side_table_providers: Vec::new(),
-        });
-        Ok(())
-    };
-    for explicit in explicit_providers {
-        if let Some(target) = explicit.target {
-            ensure_scope(&mut layout_scopes, target.canonical_name())?;
-        }
-    }
-    for default in all_default_providers {
-        if let Some(target) = default.target {
-            let target_name = target.canonical_name();
-            if !targets.iter().any(|profile| profile.name == target_name) {
-                continue;
-            }
-            let overridden = explicit_providers.iter().any(|explicit| {
-                explicit.subject.symbol == default.subject.symbol
-                    && explicit
-                        .target
-                        .is_none_or(|t| t.canonical_name() == target_name)
-            });
-            if !overridden {
-                ensure_scope(&mut layout_scopes, target_name)?;
-            }
-        }
-    }
-    for &(target, symbol) in native_export_roots {
-        let target_name = target.canonical_name();
-        ensure_scope(&mut layout_scopes, target_name)?;
-        if let Some(scope) = layout_scopes
-            .iter_mut()
-            .find(|scope| scope.target == target_name)
-            && !scope.entry_declarations.contains(&symbol)
-        {
-            scope.entry_declarations.push(symbol);
-        }
-    }
-    if !callback_roots.is_empty() {
-        for scope in &mut layout_scopes {
-            if !scope.entry_declarations.is_empty() {
-                for &symbol in callback_roots {
-                    if !scope.entry_declarations.contains(&symbol) {
-                        scope.entry_declarations.push(symbol);
-                    }
-                }
-            }
-        }
-    }
-    for scope in &mut layout_scopes {
-        for explicit in explicit_providers {
-            if explicit
-                .target
-                .is_none_or(|t| t.canonical_name() == scope.target)
-                && !scope.side_table_providers.contains(explicit)
-            {
-                scope.side_table_providers.push(explicit.clone());
-            }
-        }
-        for default in all_default_providers {
-            if default
-                .target
-                .is_none_or(|t| t.canonical_name() == scope.target)
-            {
-                let overridden = explicit_providers.iter().any(|explicit| {
-                    explicit.subject.symbol == default.subject.symbol
-                        && explicit
-                            .target
-                            .is_none_or(|t| t.canonical_name() == scope.target)
-                });
-                if !overridden && !scope.side_table_providers.contains(default) {
-                    scope.side_table_providers.push(default.clone());
-                }
-            }
-        }
-    }
     let external_roots = program_roots_from_side_tables(direct_bindings);
     let entry_shapes = bound_program_entry_shapes_from_side_tables(
         syntax,
@@ -199,23 +111,6 @@ pub fn prepare_roster_from_side_tables(
         entry_shapes,
         provider_choices,
     })
-}
-
-#[cfg(test)]
-pub(super) fn program_roots(bindings: &[crate::RootBinding]) -> Vec<symbols::SymbolHandle> {
-    if bindings.len() <= 1 {
-        return bindings
-            .iter()
-            .map(|binding| binding.implementation_symbol)
-            .collect();
-    }
-    let mut roots = bindings
-        .iter()
-        .map(|binding| binding.implementation_symbol)
-        .collect::<Vec<_>>();
-    roots.sort_unstable_by_key(|root| (root.arena_index(), root.generation()));
-    roots.dedup();
-    roots
 }
 
 pub(super) struct LoweringTargets {
@@ -261,12 +156,10 @@ pub(super) fn lowering_targets(
 
 #[cfg(test)]
 mod tests {
-    use super::program_roots;
-    use crate::RootBinding;
-    use symbols::SymbolHandle;
+    use super::{SideTableRootBinding, SymbolId, program_roots_from_side_tables};
 
-    fn binding(slot: &str, symbol: SymbolHandle) -> RootBinding {
-        RootBinding {
+    fn binding(slot: &str, symbol: SymbolId) -> SideTableRootBinding {
+        SideTableRootBinding {
             slot: slot.to_owned(),
             implementation: slot.to_owned(),
             implementation_symbol: symbol,
@@ -276,19 +169,19 @@ mod tests {
 
     #[test]
     fn program_roots_fast_paths_empty_and_single_and_dedups_sorted_multi() {
-        assert!(program_roots(&[]).is_empty());
+        assert!(program_roots_from_side_tables(&[]).is_empty());
 
-        let single_symbol = SymbolHandle::from_parts(4, 1);
+        let single_symbol = SymbolId::new(4).unwrap();
         assert_eq!(
-            program_roots(&[binding("main", single_symbol)]),
+            program_roots_from_side_tables(&[binding("main", single_symbol)]),
             vec![single_symbol]
         );
 
-        let symbol_a = SymbolHandle::from_parts(2, 1);
-        let symbol_b = SymbolHandle::from_parts(5, 1);
-        let symbol_c = SymbolHandle::from_parts(5, 2);
+        let symbol_a = SymbolId::new(2).unwrap();
+        let symbol_b = SymbolId::new(5).unwrap();
+        let symbol_c = SymbolId::new(6).unwrap();
         assert_eq!(
-            program_roots(&[
+            program_roots_from_side_tables(&[
                 binding("c", symbol_c),
                 binding("a", symbol_a),
                 binding("b", symbol_b),

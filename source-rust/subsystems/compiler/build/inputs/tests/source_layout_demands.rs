@@ -11,10 +11,7 @@ fn an_entryless_product_does_not_demand_every_library_layout() {
         &dense_index,
         &Default::default(),
         &source_compiler::representations::source_inputs::SourceMap::default(),
-        &[],
-        &[],
-        &[],
-        &[],
+        Default::default(),
         &package_compilation::source_imports::source_targets(None, &target::TargetProfile::ALL)
             .unwrap(),
         &["linux_x86_64"],
@@ -53,10 +50,10 @@ fn a_claimed_native_binding_is_a_layout_root_on_its_own_target() {
         &dense_index,
         &Default::default(),
         &source_compiler::representations::source_inputs::SourceMap::default(),
-        &[],
-        &[],
-        &[],
-        &claimed,
+        source_compiler::compile_product::LayoutRoots {
+            native_bindings: &claimed,
+            ..Default::default()
+        },
         &package_compilation::source_imports::source_targets(None, &target::TargetProfile::ALL)
             .unwrap(),
         &["windows_x86_64"],
@@ -87,4 +84,102 @@ fn source_targets_scopes_to_bound_profiles_and_deduplicates_preserving_order() {
         .map(|row| row.numeric_support.target)
         .collect();
     assert_eq!(names, ["linux_x86_64", "macos_arm64"]);
+}
+
+#[test]
+fn a_target_override_only_shadows_the_matching_provider_application() {
+    use semantic_vocabulary::source_selections::ProductTarget;
+    use source_compiler::compile_product::{
+        LayoutRoots, SideTableProviderSelection, SideTableProviderSelectionIdentity,
+        layout_target_scopes_from_side_tables,
+    };
+    use symbol_resolved_trees::side_table::SymbolId;
+    use target::TargetProfile;
+
+    let identity =
+        |symbol, path: &str, application: Option<&str>| SideTableProviderSelectionIdentity {
+            symbol: SymbolId::new(symbol).unwrap(),
+            path: path.into(),
+            application: application.map(str::to_owned),
+            application_graph: None,
+        };
+    let output = |application, provider, target| SideTableProviderSelection {
+        subject: identity(1, "Output", Some(application)),
+        provider,
+        target,
+        composition_mode: Default::default(),
+        source_span: Default::default(),
+    };
+    let defaults = [
+        output("Output<u8>", identity(2, "ByteWriter", None), None),
+        output("Output<u32>", identity(3, "WordWriter", None), None),
+    ];
+    let replacement = output(
+        "Output<u8>",
+        identity(4, "LinuxByteWriter", None),
+        Some(ProductTarget::LinuxX86_64),
+    );
+    let targets = package_compilation::source_imports::source_targets(
+        None,
+        &[TargetProfile::LinuxX64, TargetProfile::MacosArm64],
+    )
+    .unwrap();
+    let syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(0));
+    let scopes = layout_target_scopes_from_side_tables(
+        &syntax,
+        &syntax_trees::DenseSyntaxIndex::from_trees(&syntax),
+        &Default::default(),
+        &Default::default(),
+        LayoutRoots {
+            providers: std::slice::from_ref(&replacement),
+            defaults: &defaults,
+            ..Default::default()
+        },
+        &targets,
+        &["macos_arm64"],
+    )
+    .unwrap();
+    let linux = scopes
+        .iter()
+        .find(|scope| scope.target == "linux_x86_64")
+        .unwrap();
+    assert!(!linux.checks_subject);
+    assert_eq!(linux.providers, [replacement, defaults[1].clone()]);
+    let mac = scopes
+        .iter()
+        .find(|scope| scope.target == "macos_arm64")
+        .unwrap();
+    assert!(mac.checks_subject);
+    assert_eq!(mac.providers, defaults);
+
+    // A shadowed dependency default alone cannot demand a Linux scope.
+    let mut linux_default = defaults[0].clone();
+    linux_default.target = Some(ProductTarget::LinuxX86_64);
+    let scopes = layout_target_scopes_from_side_tables(
+        &syntax,
+        &syntax_trees::DenseSyntaxIndex::from_trees(&syntax),
+        &Default::default(),
+        &Default::default(),
+        LayoutRoots {
+            providers: &[output(
+                "Output<u8>",
+                identity(5, "CommonWriter", None),
+                None,
+            )],
+            defaults: &[linux_default],
+            native_bindings: &[
+                source_compiler::compile_product::SideTableClaimedNativeRoot {
+                    target: ProductTarget::MacosArm64,
+                    subject: SymbolId::new(6).unwrap(),
+                    requirement: SymbolId::new(7).unwrap(),
+                },
+            ],
+            ..Default::default()
+        },
+        &targets,
+        &["macos_arm64"],
+    )
+    .unwrap();
+    assert_eq!(scopes.len(), 1);
+    assert_eq!(scopes[0].target, "macos_arm64");
 }

@@ -90,9 +90,12 @@ pub fn prepare_provider_choices_from_side_tables(
         }
     }
     for default_selection in defaults.iter().filter(|choice| matches_target(choice)) {
+        // A target filter already limited both lists to applicable rows.
         if selections.iter().any(|existing| {
             existing.subject.same_slot(&default_selection.subject)
-                && (existing.target.is_none() || existing.target == default_selection.target)
+                && (target.is_some()
+                    || existing.target.is_none()
+                    || existing.target == default_selection.target)
         }) {
             continue;
         }
