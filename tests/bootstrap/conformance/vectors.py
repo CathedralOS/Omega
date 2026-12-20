@@ -1080,6 +1080,21 @@ def ocreq_multifile_cases():
             changed, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
             yield "refuse-local-build-member-drift", changed, None
 
+            # The supplier preflights mod.omg. Promoting product.omg then
+            # shifts both run.omg and mod.omg down by one Product ordinal.
+            supplier["member"] = b"src/lib"
+            supplier_build = supplier["snapshots"][0][2][1]
+            supplier["snapshots"][0] = (2, b"build.omg", (0, b"use mod.omg;" + supplier_build))
+            app["snapshots"][0:1] = [
+                (2, b"build.omg", (0, prepare(b"product.omg"))),
+                (2, b"product.omg", (0, build)),
+            ]
+            staged, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
+            yield "local-build-staged-path", staged, 42
+            app["snapshots"][1] = (2, b"product.omg", (0, build.replace(b"../lib", b"../bad")))
+            invalid, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
+            yield "refuse-local-build-staged-path", invalid, None
+
     # Validate the same group as a supplier and as the application.
     # The checks file is only imported by the Build in both requests.
     group = b"_ = builder.tests.group::<|checks|::Checks::run>();"

@@ -26,6 +26,7 @@ class OcreqMultifileTests(unittest.TestCase):
                 "cross-pkg-named-subdir",
                 "local-build-in-dep",
                 "local-build-path",
+                "local-build-staged-path",
                 "local-build-dep-group",
                 "local-build-app-group",
                 "local-build-dep-group-fixture",
