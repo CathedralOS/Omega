@@ -1332,19 +1332,23 @@ pub(super) fn lower_scalar_term(
             let ((root_place, path), field_ty) =
                 resolve_member_place(context, scope, member.receiver, &member.member).ok_or_else(
                     || {
-                        refuse(
+                        let mut error = refuse(
                             scope.machine_id,
                             Construct::Machine,
                             Unserved::Expression("unresolved member projection in contract clause"),
-                        )
+                        );
+                        error.source_span = Some(member.member.source_span());
+                        error
                     },
                 )?;
             let scalar_type = field_ty.scalar().ok_or_else(|| {
-                refuse(
+                let mut error = refuse(
                     scope.machine_id,
                     Construct::Machine,
                     Unserved::Expression("non-scalar member projection in contract clause"),
-                )
+                );
+                error.source_span = Some(member.member.source_span());
+                error
             })?;
             Ok((
                 scalar_field_term(scope.place_version, root_place, path, scalar_type),
