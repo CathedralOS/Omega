@@ -385,6 +385,22 @@ machine check_observer_and_ledger_slice(
     }
 }
 
+data CheckedAddResult [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_add_within_limit(
+    base: u64,
+    delta: u64,
+    limit: u64
+) -> CheckedAddResult {
+    transition base <= limit && delta <= limit - base {
+        true -> CheckedAddResult { ok: true, value: base + delta },
+        false -> CheckedAddResult { ok: false, value: 0u64 }
+    }
+}
+
 machine validate_deps_slice_loop(
     deps: @[CatalogDepRow],
     dep_len: u64,
@@ -406,78 +422,77 @@ machine validate_deps_slice_loop(
         false -> CAT_OK,
         true -> {
             let d: CatalogDepRow = deps[idx];
-            let shape_ok: bool = !d.provider_has_nested_catalog && d.provider_target == subject_target && d.provider_root_role == ROLE_PACKAGE;
+            let shape_ok: bool = !d.provider_has_nested_catalog && d.provider_target == subject_target && d.provider_root_role == ROLE_PACKAGE
+                && d.purpose <= 1u64;
             transition !shape_ok {
                 true -> CAT_ERR_PROVIDER_SHAPE,
                 false -> {
-                    let d_pkgs: u64 = d.provider_pkg_count;
-                    let d_reqs: u64 = d.provider_req_count;
-                    transition max_pkgs <= 1000000000u64 && acc_pkgs <= max_pkgs && d_pkgs <= max_pkgs {
-                        false -> CAT_ERR_PKG_LIMIT,
-                        true -> {
-                            let next_pkgs: u64 = acc_pkgs + d_pkgs + 1u64;
-                            transition next_pkgs > max_pkgs {
-                                true -> CAT_ERR_PKG_LIMIT,
+                    let after_one_pkg: CheckedAddResult = checked_add_within_limit(acc_pkgs, 1u64, max_pkgs);
+                    let next_pkgs_res: CheckedAddResult = match after_one_pkg.ok {
+                        true -> checked_add_within_limit(after_one_pkg.value, d.provider_pkg_count, max_pkgs),
+                        false -> CheckedAddResult { ok: false, value: 0u64 }
+                    };
+                    transition !next_pkgs_res.ok {
+                        true -> CAT_ERR_PKG_LIMIT,
+                        false -> {
+                            let after_one_req: CheckedAddResult = checked_add_within_limit(acc_reqs, 1u64, max_reqs);
+                            let next_reqs_res: CheckedAddResult = match after_one_req.ok {
+                                true -> checked_add_within_limit(after_one_req.value, d.provider_req_count, max_reqs),
+                                false -> CheckedAddResult { ok: false, value: 0u64 }
+                            };
+                            transition !next_reqs_res.ok {
+                                true -> CAT_ERR_REQ_LIMIT,
                                 false -> {
-                                    transition max_reqs <= 1000000000u64 && acc_reqs <= max_reqs && d_reqs <= max_reqs {
-                                        false -> CAT_ERR_REQ_LIMIT,
-                                        true -> {
-                                            let next_reqs: u64 = acc_reqs + d_reqs + 1u64;
-                                            transition next_reqs > max_reqs {
-                                                true -> CAT_ERR_REQ_LIMIT,
+                                    let next_pkgs: u64 = next_pkgs_res.value;
+                                    let next_reqs: u64 = next_reqs_res.value;
+                                    let order_err: u64 = check_prev_dep_slice(deps, idx, d);
+                                    transition order_err != CAT_OK {
+                                        true -> order_err,
+                                        false -> {
+                                            let obs_err: u64 = check_observer_and_ledger_slice(
+                                                d,
+                                                sources,
+                                                src_len,
+                                                has_previous_anchored_workspace,
+                                                previous_anchored_lineage,
+                                                previous_anchored_resolution_id
+                                            );
+                                            transition obs_err != CAT_OK {
+                                                true -> obs_err,
                                                 false -> {
-                                                    let order_err: u64 = check_prev_dep_slice(deps, idx, d);
-                                                    transition order_err != CAT_OK {
-                                                        true -> order_err,
-                                                        false -> {
-                                                            let obs_err: u64 = check_observer_and_ledger_slice(
-                                                                d,
+                                                    transition d.observer_kind == OBS_WORKSPACE {
+                                                        true ->
+                                                            validate_deps_slice_loop(
+                                                                deps,
+                                                                dep_len,
                                                                 sources,
                                                                 src_len,
+                                                                subject_target,
+                                                                max_pkgs,
+                                                                max_reqs,
+                                                                idx + 1u64,
+                                                                next_pkgs,
+                                                                next_reqs,
+                                                                true,
+                                                                d.observer_lineage,
+                                                                d.observer_resolution_id
+                                                            ),
+                                                        false ->
+                                                            validate_deps_slice_loop(
+                                                                deps,
+                                                                dep_len,
+                                                                sources,
+                                                                src_len,
+                                                                subject_target,
+                                                                max_pkgs,
+                                                                max_reqs,
+                                                                idx + 1u64,
+                                                                next_pkgs,
+                                                                next_reqs,
                                                                 has_previous_anchored_workspace,
                                                                 previous_anchored_lineage,
                                                                 previous_anchored_resolution_id
-                                                            );
-                                                            transition obs_err != CAT_OK {
-                                                                true -> obs_err,
-                                                                false -> {
-                                                                    transition d.observer_kind == OBS_WORKSPACE {
-                                                                        true ->
-                                                                            validate_deps_slice_loop(
-                                                                                deps,
-                                                                                dep_len,
-                                                                                sources,
-                                                                                src_len,
-                                                                                subject_target,
-                                                                                max_pkgs,
-                                                                                max_reqs,
-                                                                                idx + 1u64,
-                                                                                next_pkgs,
-                                                                                next_reqs,
-                                                                                true,
-                                                                                d.observer_lineage,
-                                                                                d.observer_resolution_id
-                                                                            ),
-                                                                        false ->
-                                                                            validate_deps_slice_loop(
-                                                                                deps,
-                                                                                dep_len,
-                                                                                sources,
-                                                                                src_len,
-                                                                                subject_target,
-                                                                                max_pkgs,
-                                                                                max_reqs,
-                                                                                idx + 1u64,
-                                                                                next_pkgs,
-                                                                                next_reqs,
-                                                                                has_previous_anchored_workspace,
-                                                                                previous_anchored_lineage,
-                                                                                previous_anchored_resolution_id
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
+                                                            )
                                                     }
                                                 }
                                             }
@@ -750,32 +765,14 @@ machine project_catalog_dependencies_slice_loop(
         false -> CatalogProjectionSummary { status: CAT_OK, projected_count: projected_count },
         true -> {
             let candidate: ProjectedCatalogDependency = observations[observation_index];
-            let search: CoordinateSearchResult = binary_search_projected_coordinate_slice(staging, projected_count, candidate);
-            transition search.found {
-                true -> {
-                    transition search.slot_index < projected_count && staging[search.slot_index].custody_digest == candidate.custody_digest {
-                        true ->
-                            project_catalog_dependencies_slice_loop(
-                                observations,
-                                observation_count,
-                                observation_index + 1u64,
-                                maximum_dependency_requests,
-                                output_capacity,
-                                staging,
-                                projected_count
-                            ),
-                        false -> CatalogProjectionSummary { status: CAT_ERR_OBSERVATION_DISAGREES, projected_count: 0u64 }
-                    }
-                },
+            transition candidate.purpose > 1u64 {
+                true -> CatalogProjectionSummary { status: CAT_ERR_PROVIDER_SHAPE, projected_count: 0u64 },
                 false -> {
-                    transition projected_count >= maximum_dependency_requests {
-                        true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: 0u64 },
-                        false -> {
-                            transition projected_count >= staging.length || projected_count >= output_capacity || search.slot_index > projected_count {
-                                true -> CatalogProjectionSummary { status: CAT_ERR_CAPACITY, projected_count: 0u64 },
-                                false -> {
-                                    shift_projected_right_slice_loop(staging, search.slot_index, projected_count);
-                                    staging[search.slot_index] = candidate;
+                    let search: CoordinateSearchResult = binary_search_projected_coordinate_slice(staging, projected_count, candidate);
+                    transition search.found {
+                        true -> {
+                            transition search.slot_index < projected_count && staging[search.slot_index].custody_digest == candidate.custody_digest {
+                                true ->
                                     project_catalog_dependencies_slice_loop(
                                         observations,
                                         observation_count,
@@ -783,8 +780,31 @@ machine project_catalog_dependencies_slice_loop(
                                         maximum_dependency_requests,
                                         output_capacity,
                                         staging,
-                                        projected_count + 1u64
-                                    )
+                                        projected_count
+                                    ),
+                                false -> CatalogProjectionSummary { status: CAT_ERR_OBSERVATION_DISAGREES, projected_count: 0u64 }
+                            }
+                        },
+                        false -> {
+                            transition projected_count >= maximum_dependency_requests {
+                                true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: 0u64 },
+                                false -> {
+                                    transition projected_count >= staging.length || projected_count >= output_capacity || search.slot_index > projected_count {
+                                        true -> CatalogProjectionSummary { status: CAT_ERR_CAPACITY, projected_count: 0u64 },
+                                        false -> {
+                                            shift_projected_right_slice_loop(staging, search.slot_index, projected_count);
+                                            staging[search.slot_index] = candidate;
+                                            project_catalog_dependencies_slice_loop(
+                                                observations,
+                                                observation_count,
+                                                observation_index + 1u64,
+                                                maximum_dependency_requests,
+                                                output_capacity,
+                                                staging,
+                                                projected_count + 1u64
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
