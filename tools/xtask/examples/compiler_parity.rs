@@ -439,6 +439,17 @@ public data View = |reflect|::FieldInfo;",
                 reason,
             );
         }
+        // The refusal belongs to the imported file. The entry has no third line.
+        fs::write(
+            dir.join("extra.omg"),
+            "// imported declaration\n\npublic machine read() -> Missing { 1 }\n",
+        )
+        .unwrap();
+        check(
+            "use extra.omg as extra;\nmachine main() -> i32 { |extra|::read() }\n",
+            "extra.omg:3:26",
+        );
+        fs::remove_file(dir.join("extra.omg")).unwrap();
         // The bound entry can fail during formation, before its body is read.
         for source in [
             "machine main(x: Missing) {}",

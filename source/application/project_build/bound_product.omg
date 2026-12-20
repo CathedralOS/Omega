@@ -144,6 +144,7 @@ public data Preparation [copy] {
     case WrongType;
     case InvalidParameters;
     case CheckFailed(outcome: |frontend|::ParseThroughCheckResult);
+    case ImportedResolution(source_id: u64, refusal: |symbols|::ResolveRefusal);
     case InvalidSources;
     case InvalidService(index: u64);
     case ParseFailed;
@@ -173,6 +174,7 @@ public machine preparation_message(
         Preparation::InvalidParameters -> "invalid Product parameters",
         Preparation::CheckFailed { .. } -> "could not check Product source",
         Preparation::InvalidService { .. } -> "invalid dependency service declaration",
+        Preparation::ImportedResolution { .. } -> "cannot resolve names in imported Product source",
         Preparation::InvalidSources -> "cannot resolve the selected local Product sources",
         Preparation::ParseFailed -> "could not parse Product source",
         Preparation::InvalidEncoding -> "invalid UTF-8 in Product source",
