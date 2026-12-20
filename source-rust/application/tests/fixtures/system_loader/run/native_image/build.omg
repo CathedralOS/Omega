@@ -1,0 +1,25 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/native_execution_authority.omg as images;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "loader_test" };
+    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    let allowed: [BoundaryServiceReference; 3] = [
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|images|::NativeImageLoad>(builder),
+        Build::service::<|trust|::ForeignCodeExecution>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_linux_x86_64);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_linux_arm64);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_macos);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_macos);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_windows);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_windows);
+}

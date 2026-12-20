@@ -59,6 +59,17 @@ fn local_stream_exchanges_bytes_over_a_path_larger_than_an_ip_address() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn native_library_rejects_relative_paths_and_finds_known_exports() {
+    let build = include_str!("../../fixtures/system_loader/run/native_image/build.omg");
+    let main = include_str!("../../fixtures/system_loader/run/native_image/main.omg");
+    let directory =
+        program::project::stage("native-image", &[("build.omg", build), ("main.omg", main)]);
+    let result = program::project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn directory_change_wakes_after_idle_probe_and_stays_signalled() {
     let build = include_str!("../../fixtures/filesystem/run/directory_changes/build.omg");
     let main = include_str!("../../fixtures/filesystem/run/directory_changes/main.omg");

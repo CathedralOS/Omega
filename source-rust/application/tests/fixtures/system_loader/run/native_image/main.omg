@@ -1,0 +1,57 @@
+use {omega}/language/core/authority/native_execution_authority.omg as images;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/process/process_exit.omg as exit;
+use {system}/loader/loader.omg;
+
+machine exercise(
+    path: @[u8] in |paths|::Path,
+    name: @[u8]
+)
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution + |exit|::ProcessExit {
+    let rejected: bool = match blocks? |loader|::open("relative" as + |paths|::Path) {
+        |loader|::LoadResult::Error -> true,
+        |loader|::LoadResult::Ok { library } -> {
+            _ = blocks? |loader|::close(library);
+            false
+        }
+    };
+    let worked: bool = match blocks? |loader|::open(path) {
+        |loader|::LoadResult::Ok { library } -> {
+            let found: u64 = blocks? |loader|::symbol(@library, name);
+            let absent: u64 = blocks? |loader|::symbol(@library, "omega_missing_export");
+            let closed: bool = blocks? |loader|::close(library);
+            found != 0 && absent == 0 && closed
+        },
+        _ -> false
+    };
+    transition worked && rejected {
+        true -> |exit|::ProcessExit::exit_process(0),
+        false -> |exit|::ProcessExit::exit_process(1)
+    }
+}
+
+public machine entry_linux_x86_64()
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution + |exit|::ProcessExit {
+    blocks? exercise("/lib/x86_64-linux-gnu/libc.so.6" as + |paths|::Path, "getpid")
+}
+
+public machine entry_linux_arm64()
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution + |exit|::ProcessExit {
+    blocks? exercise("/lib/aarch64-linux-gnu/libc.so.6" as + |paths|::Path, "getpid")
+}
+
+public machine entry_macos()
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution + |exit|::ProcessExit {
+    blocks? exercise("/usr/lib/libSystem.B.dylib" as + |paths|::Path, "getpid")
+}
+
+public machine entry_windows()
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution + |exit|::ProcessExit {
+    blocks? exercise("C:/Windows/System32/kernel32.dll" as + |paths|::Path, "GetCurrentProcessId")
+}

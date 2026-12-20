@@ -1,0 +1,93 @@
+use {omega}/language/core/authority/native_execution_authority.omg as images;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use text/terminated.omg;
+
+public data Module {
+    handle: u64;
+}
+public domain Module::Loaded access ModuleAccess;
+ModuleAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(open)] });
+        |access|::allow_writers(@mutable plan, schema, []);
+        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(symbol), |reflect|::callable(close)]);
+        plan
+    }
+}
+public data Library [linear] {
+    module: Module in Module::Loaded;
+}
+public data LoadResult {
+    case Error;
+    case Ok(library: Library);
+}
+
+boundary trait NativeLoader {
+    machine load(
+        path: @[u8] in |paths|::Path
+    ) -> u64
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
+
+    machine lookup(
+        handle: u64,
+        name: @[u8; 512]
+    ) -> u64
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
+
+    machine release(
+        handle: u64
+    ) -> bool
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
+}
+
+// Loading and releasing native code can run constructors and destructors.
+// Only supply images admitted by the application, never arbitrary input.
+public machine open(
+    path: @[u8] in |paths|::Path
+) -> LoadResult
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    let handle: u64 = blocks? NativeLoader::load(path);
+    transition handle != 0 {
+        true -> LoadResult::Ok {
+                library: Library { module: Module { handle: handle } as + Module::Loaded }
+            },
+        false -> LoadResult::Error
+    }
+}
+
+// A numeric address, not a callable or a grant. Zero means unavailable.
+// A symbol address is unusable once its image is released.
+public machine symbol(
+    library: @Library,
+    name: @[u8]
+) -> u64
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    mutable terminated: [u8; 512];
+    transition name.length != 0 && name.length < 512 && |bytes|::no_nul(name) && |terminated|::copy_terminated(name, @mutable terminated[..]) {
+        true -> blocks? NativeLoader::lookup(library.module.handle, @terminated),
+        false -> 0
+    }
+}
+
+public machine close(
+    library: Library
+) -> bool
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    let released: bool = blocks? NativeLoader::release(library.module.handle);
+    let Library { module } = move library;
+    released
+}

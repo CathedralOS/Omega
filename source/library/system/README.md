@@ -39,6 +39,20 @@ imports for CPU-specific files, such as the [Linux x86-64 entry](entry/platforms
 
 [Source libraries](../README.md)
 
+### Loading a native library
+
+[The loader](loader/loader.omg) opens an absolute path to an image you trust.
+Use a drive-rooted UTF-8 path on Windows. Loading and releasing can execute
+library code, so callers must admit `NativeImageLoad` and `ForeignCodeExecution`.
+Linux uses the glibc 2.34 loader symbols; applications that don't use the
+loader don't need those imports.
+
+`symbol` borrows the library and returns a numeric address, or zero for
+unavailable symbols. Names must be 1–511 bytes without NUL. The address
+doesn't prove a signature or authorize a call. Finish every use before
+consuming the library with `close`. This drops one OS reference, not a
+guarantee of unloading. See the [host example](../../../source-rust/application/tests/fixtures/system_loader/run/native_image/main.omg).
+
 ### Waiting on sockets
 
 Configure every entry of a caller-owned `[Slot]` with `Readiness::watch` and
