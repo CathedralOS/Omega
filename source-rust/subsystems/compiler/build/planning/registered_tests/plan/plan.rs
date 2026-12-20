@@ -441,8 +441,7 @@ impl PlannedTest {
                         if run_psi && layouts.is_none() {
                             layouts = Some(super::psi::prepare_layouts(&product, target));
                         }
-                        natives[index] =
-                            Some(super::native::stage_cohort_entry(product, entries[index]));
+                        natives[index] = Some(super::native::stage(product, Some(entries[index])));
                         Ok(())
                     },
                 )?;
@@ -626,7 +625,7 @@ impl PlannedTest {
                 } else {
                     None
                 };
-                let prepared_native = Some(super::native::stage(report));
+                let prepared_native = Some(super::native::stage(report, None));
                 (prepared_psi, prepared_native)
             } else if run_psi {
                 let prepared_psi = if *keep_in_memory {
