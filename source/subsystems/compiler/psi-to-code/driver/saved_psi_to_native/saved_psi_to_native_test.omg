@@ -141,11 +141,11 @@ machine compile_image(
     profile: u8
 ) -> |pipeline|::CanonicalNativeResult
     requires size <= 16384 {
+    mutable request: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(profile);
+    request.load_limits = limits;
     |bridge|::compile_saved_psi(
         @bufs.artifact_bytes[..size],
-        limits,
-        profile,
-        |bridge|::no_imports(),
+        request,
         @mutable bufs.compile_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.identities[..],
@@ -290,9 +290,7 @@ public machine test_saved_psi_to_elf64_and_pe64_x86_64(
     buffers.image_output[0u64] = 199u8;
     let short_pe: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[0u64..artifact_length],
-        load_limits,
-        |target_profile_mod|::PROFILE_WINDOWS_X64,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WINDOWS_X64),
         @mutable buffers.compile_workspace,
         @mutable buffers.image_output[0u64..1023u64],
         @mutable buffers.identities[..],
@@ -396,9 +394,7 @@ public machine test_saved_psi_to_native_fail_closed_negative_twins(
     // Negative twin 4: output buffer too small must fail closed cleanly.
     let tiny_output: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[0u64..artifact_length],
-        load_limits,
-        |target_profile_mod|::PROFILE_LINUX_X64,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable buffers.compile_workspace,
         @mutable buffers.image_output[0u64..64u64],
         @mutable buffers.identities[..],
@@ -797,9 +793,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
     buffers.image_output[0u64] = 199u8;
     let short_pe: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[0u64..pub_arm64.written],
-        load_limits,
-        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WINDOWS_ARM64),
         @mutable buffers.compile_workspace,
         @mutable buffers.image_output[0u64..1023u64],
         @mutable buffers.identities[..],
@@ -1804,9 +1798,7 @@ public machine test_freestanding_closed_module(
     buffers.image_output[0u64] = 199u8;
     let short: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..published.written],
-        limits,
-        profile,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(profile),
         @mutable buffers.compile_workspace,
         @mutable buffers.image_output[..104],
         @mutable buffers.identities[..],
@@ -1823,9 +1815,7 @@ public machine test_freestanding_closed_module(
     require_true(other.ok && other.written > 0u64 && other.written <= 16384u64);
     let guarded: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..other.written],
-        limits,
-        profile,
-        |bridge|::no_imports(),
+        |bridge|::saved_psi_request(profile),
         @mutable buffers.compile_workspace,
         @mutable buffers.image_output[..105],
         @mutable buffers.identities[..],

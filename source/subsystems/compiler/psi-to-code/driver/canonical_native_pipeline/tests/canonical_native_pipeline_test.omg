@@ -28,6 +28,8 @@ public data CanonicalNativeTestBufs {
     publish_scratch: |canonical_publish|::CanonicalPublishScratch;
     psiart_bytes: [u8; 16384];
     // Direct and artifact tests share the same program and pipeline storage.
+    ids: [|semantic_prefix|::IdentitySlot; 8192];
+    inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     image_output: [u8; 65536];
 }
@@ -50,17 +52,6 @@ public trait CanonicalNativePipelineTests {
 machine all_opt_selections(
 ) -> |selections|::OptimizationSelections {
     |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
-}
-
-// Saved artifacts need the same explicit opt-in as direct pipeline tests
-// when the expected result depends on instruction folding or fusion.
-public machine compile_optimized_artifact(
-    artifact: @[u8],
-    profile: u8,
-    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8]
-) -> |driver|::CanonicalNativeResult {
-    |psiart_bridge|::compile_with_selections(artifact, |closed_module|::default_load_limits(), profile, all_opt_selections(), workspace, image_output)
 }
 
 machine require_ok(
@@ -802,11 +793,13 @@ machine compile_sum_with_helper(
         @mutable artifact[..]
     );
     require_ok(published.ok && published.written > 0 && published.written <= artifact.length);
-    |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    |psiart_bridge|::compile_saved_psi(
         @artifact[..published.written],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     )
 
     machine add_terms(
@@ -878,8 +871,6 @@ machine check_selected_program(
 )
     crashes? Trap
     requires length <= 16384 {
-    mutable scratch: |scalar_inspection|::InspectionWorkspace;
-    mutable ids: [|semantic_prefix|::IdentitySlot; 8192];
     mutable parameters: [|scalar_body|::ScalarValue; 1];
     mutable operations: [|scalar_body|::ScalarOperation; 3];
     mutable arguments: [u64; 1];
@@ -891,18 +882,18 @@ machine check_selected_program(
         @mutable operations[..],
         @mutable arguments[..],
         true,
-        @mutable ids[..],
-        @mutable scratch
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(status in |scalar_inspection|::InspectionStatus::Program);
     // The artifact buffer can be reused before target lowering begins.
     let header: u8 = bufs.psiart_bytes[0];
     bufs.psiart_bytes[0] = 0;
-    let expected: [u8; 32] = scratch.summary.identity.program_fingerprint;
+    let expected: [u8; 32] = bufs.inspection.summary.identity.program_fingerprint;
     bufs.image_output[0] = 91;
     let short: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_program(
         target,
-        @mutable scratch.summary,
+        @mutable bufs.inspection.summary,
         @mutable parameters[..],
         @mutable operations[..2],
         @mutable arguments[..],
@@ -912,7 +903,7 @@ machine check_selected_program(
     require_ok(!short.admitted && short.image_byte_length == 0 && bufs.image_output[0] == 91);
     let emitted: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_program(
         target,
-        @mutable scratch.summary,
+        @mutable bufs.inspection.summary,
         @mutable parameters[..],
         @mutable operations[..],
         @mutable arguments[..],
@@ -956,33 +947,39 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
 
     // 1. Compile sealed PSIART v4 -> Linux x86-64 ELF64 through all 5 canonical stages!
-    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub_res.written],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(elf_res.admitted && elf_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(elf_res.object_format == |target_profile_mod|::FMT_ELF);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. Compile exact same sealed PSIART v4 -> macOS ARM64 signed Mach-O through all 5 canonical stages!
-    let macho_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let macho_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub_res.written],
-        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_MACOS_ARM64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(macho_res.admitted && macho_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(macho_res.object_format == |target_profile_mod|::FMT_MACHO);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
     // 3. Negative twin: truncated/corrupt PSIART bytes fail closed at decode stage.
-    let bad_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let bad_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..8u64],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!bad_res.admitted && bad_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_ok(bad_res.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
@@ -995,11 +992,13 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
         @mutable bufs.psiart_bytes[..]
     );
     require_ok(blocked.ok && blocked.written > 0u64 && blocked.written <= 16384u64);
-    let blocking: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let blocking: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..blocked.written],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(blocking.admitted && blocking.image_byte_length > 0 && blocking.object_format == |target_profile_mod|::FMT_ELF);
 
@@ -1013,11 +1012,13 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     );
     require_ok(suspending.ok && suspending.written > 0u64 && suspending.written <= 16384u64);
     bufs.image_output[0] = 91u8;
-    let refused: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let refused: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..suspending.written],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!refused.admitted && refused.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_ok(refused.image_byte_length == 0u64 && bufs.image_output[0] == 91u8);
@@ -1187,11 +1188,13 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
 
     // 1. Multi-block branching sealed PSIART v4 -> Linux x86-64 ELF64 through all 5 canonical stages.
-    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub_res.written],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(elf_res.admitted && elf_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(elf_res.abstract_operation_count == 5u64);
@@ -1200,11 +1203,13 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. Multi-block branching sealed PSIART v4 -> macOS ARM64 signed Mach-O through all 5 canonical stages.
-    let macho_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let macho_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub_res.written],
-        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_MACOS_ARM64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(macho_res.admitted && macho_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(macho_res.abstract_operation_count == 5u64);
@@ -1213,11 +1218,13 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
     // 3. Negative twin: unsupported target profile fails closed at bridge decode.
-    let bad_prof: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let bad_prof: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub_res.written],
-        255u8,
+        |psiart_bridge|::saved_psi_request(255u8),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!bad_prof.admitted && bad_prof.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_ok(bad_prof.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
@@ -1303,23 +1310,26 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     );
     require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
 
-    let alpha_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let alpha_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..pub_res.written],
-        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(alpha_res.admitted && alpha_res.image_byte_length == 42);
     require_ok(alpha_res.entry_machine_id == 1 && alpha_res.machine_count == 1);
     require_ok(|closed_module|::digest32_eq(@alpha_res.program_fingerprint, @pub_res.fingerprint));
 
     // 1. Linux x86-64 ELF64: exact fingerprint, entry_machine_id, machine_count, and `xor eax, eax` zero exit.
-    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(
+    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub_res.written],
-        |closed_module|::default_load_limits(),
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(elf_res.admitted && elf_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(elf_res.entry_machine_id == 1u64 && elf_res.machine_count == 1u64);
@@ -1328,27 +1338,33 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[0] == 49u8 && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[1] == 192u8);
 
     // 2. Undersized 1-byte output buffer reports EMIT_REFUSAL_BUFFER_TOO_SMALL across ELF64, PE64, and Mach-O.
-    let elf_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let elf_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub_res.written],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[0u64..1u64]
+        @mutable bufs.image_output[0u64..1u64],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!elf_small.admitted && elf_small.failed_stage == |driver|::STAGE_EMIT && elf_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 
-    let win_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let win_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub_res.written],
-        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WINDOWS_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[0u64..1u64]
+        @mutable bufs.image_output[0u64..1u64],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!win_small.admitted && win_small.failed_stage == |driver|::STAGE_EMIT && win_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 
-    let mac_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let mac_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub_res.written],
-        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_MACOS_ARM64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[0u64..1u64]
+        @mutable bufs.image_output[0u64..1u64],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!mac_small.admitted && mac_small.failed_stage == |driver|::STAGE_EMIT && mac_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 }
@@ -1516,11 +1532,13 @@ public machine test_canonical_native_pipeline_entrypoints(
 
     // 3. psiart_to_canonical_native: empty bytes fail closed cleanly.
     let empty_bytes: [u8; 0] = [];
-    let failed_res: |driver|::CanonicalNativeResult = |entry|::compile_psiart_v4(
+    let failed_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @empty_bytes[..],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!failed_res.admitted);
 

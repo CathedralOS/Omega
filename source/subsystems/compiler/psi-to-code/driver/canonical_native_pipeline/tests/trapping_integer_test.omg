@@ -214,11 +214,13 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     require_ok(bufs.inspection.summary.count == 1);
     require_ok(bufs.inspection.summary.machines[0].body.has_trapping_integer);
     require_ok(!|scalar_body|::supports_scalar_output(@bufs.inspection.summary.machines[0].body));
-    let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         bytes,
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(result.admitted && result.image_byte_length > 0 && result.failed_stage == |driver|::STAGE_NONE);
     let shift: |selected_ir|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[2];
@@ -233,11 +235,13 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     require_ok(op.result_value_id == 3 && op.left_value_id == 1 && op.right_value_id == 2);
 
     // Same artifact now lowers, allocates, and emits checked AArch64 trapping right shift across ELF/Mach-O/PE.
-    let arm_linux: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let arm_linux: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         bytes,
-        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(arm_linux.admitted && arm_linux.failed_stage == |driver|::STAGE_NONE);
     require_ok(arm_linux.text_byte_length > 0u64 && arm_linux.text_byte_length <= 4096u64);
@@ -246,19 +250,23 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm_linux.text_byte_length, 1409286211u32, 0u64));
     require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm_linux.text_byte_length, 3558866944u32, 0u64));
 
-    let arm_macos: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let arm_macos: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         bytes,
-        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_MACOS_ARM64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(arm_macos.admitted && arm_macos.failed_stage == |driver|::STAGE_NONE && arm_macos.image_byte_length > 0u64);
 
-    let arm_win: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let arm_win: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         bytes,
-        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WINDOWS_ARM64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(arm_win.admitted && arm_win.failed_stage == |driver|::STAGE_NONE && arm_win.image_byte_length > 0u64);
 }
@@ -279,11 +287,13 @@ public machine test_trapping_left_shift_aarch64_narrow_and_wide_five_stage_nativ
         |scalar_body|::CRASH_MASK_TRAP
     );
     require_ok(narrow_len > 0 && narrow_len <= 16384);
-    let narrow_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let narrow_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..narrow_len],
-        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(narrow_res.admitted && narrow_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(narrow_res.text_byte_length > 0u64 && narrow_res.text_byte_length <= 4096u64);
@@ -304,11 +314,13 @@ public machine test_trapping_left_shift_aarch64_narrow_and_wide_five_stage_nativ
         |scalar_body|::CRASH_MASK_TRAP
     );
     require_ok(wide_len > 0 && wide_len <= 16384);
-    let wide_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let wide_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..wide_len],
-        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(wide_res.admitted && wide_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(wide_res.text_byte_length > 0u64 && wide_res.text_byte_length <= 4096u64);
@@ -327,25 +339,31 @@ public machine test_unrouted_trapping_shift_is_not_admitted(
     crashes? Trap {
     let length: u64 = publish_trapping(bufs, |structural|::TRAPPING_SHIFT_RIGHT, |scalar_body|::signed_type(16), |scalar_body|::unsigned_type(64), 2, 16, 0);
     require_ok(length > 0 && length <= 16384);
-    let x64_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let x64_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..length],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!x64_res.admitted && x64_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && x64_res.image_byte_length == 0);
-    let arm_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let arm_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..length],
-        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!arm_res.admitted && arm_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && arm_res.image_byte_length == 0);
-    let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..length],
-        |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WASM32_FREESTANDING),
         @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
     require_ok(!wasm.admitted && wasm.image_byte_length == 0);
 }
@@ -385,11 +403,13 @@ public machine test_wasm_guards_trapping_operands_before_narrowing(
         crashes? Trap {
         let length: u64 = publish_trapping(bufs, primitive, result, operand, value, other, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
-        let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
             @bufs.psiart_bytes[..length],
-            |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+            |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WASM32_FREESTANDING),
             @mutable bufs.bridge_workspace,
-            @mutable bufs.image_output[..]
+            @mutable bufs.image_output[..],
+            @mutable bufs.ids[..],
+            @mutable bufs.inspection
         );
         require_ok(wasm.admitted && wasm.image_byte_length > 0 && wasm.image_byte_length <= 4096);
         require_ok(text_has_u32(@bufs.image_output[..], wasm.image_byte_length, guard, 0));
@@ -418,21 +438,25 @@ public machine test_binary_traps_reach_checked_native_forms(
         crashes? Trap {
         let length: u64 = publish_trapping(bufs, primitive, ty, ty, 2, 16, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
-        let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
             @bufs.psiart_bytes[..length],
-            |target_profile_mod|::PROFILE_LINUX_X64,
+            |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
             @mutable bufs.bridge_workspace,
-            @mutable bufs.image_output[..]
+            @mutable bufs.image_output[..],
+            @mutable bufs.ids[..],
+            @mutable bufs.inspection
         );
         require_ok(result.admitted && result.image_byte_length > 0 && result.failed_stage == |driver|::STAGE_NONE);
         let op: |selected_ir|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[2];
         require_ok(op.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && op.writes_flags && op.trapping.psi_operation == 3);
         require_ok(op.trapping.form.operation == expected && op.trapping.form.carrier == carrier && op.trapping.operand_carrier == carrier);
-        let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
             @bufs.psiart_bytes[..length],
-            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
             @mutable bufs.bridge_workspace,
-            @mutable bufs.image_output[..]
+            @mutable bufs.image_output[..],
+            @mutable bufs.ids[..],
+            @mutable bufs.inspection
         );
         require_ok(arm.admitted && arm.image_byte_length > 0 && arm.failed_stage == |driver|::STAGE_NONE);
         require_ok(arm.text_byte_length > 0 && arm.text_byte_length <= 4096);
@@ -473,22 +497,26 @@ public machine test_trapping_conversion_preserves_the_input_carrier(
         crashes? Trap {
         let length: u64 = publish_trapping(bufs, |structural|::TRAPPING_CONVERT, result, source, 5, 0, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
-        let x86: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        let x86: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
             @bufs.psiart_bytes[..length],
-            |target_profile_mod|::PROFILE_LINUX_X64,
+            |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
             @mutable bufs.bridge_workspace,
-            @mutable bufs.image_output[..]
+            @mutable bufs.image_output[..],
+            @mutable bufs.ids[..],
+            @mutable bufs.inspection
         );
         require_ok(x86.admitted && x86.image_byte_length > 0);
         let inst: |selected_ir|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[1];
         require_ok(inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && inst.trapping.psi_operation == 2);
         require_ok(inst.source_left_vreg != 0 && inst.source_right_vreg == 0);
         require_ok(inst.trapping.form.operation == expected && inst.trapping.form.carrier == carrier && inst.trapping.operand_carrier == operand);
-        let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
             @bufs.psiart_bytes[..length],
-            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
             @mutable bufs.bridge_workspace,
-            @mutable bufs.image_output[..]
+            @mutable bufs.image_output[..],
+            @mutable bufs.ids[..],
+            @mutable bufs.inspection
         );
         require_ok(arm.admitted && arm.image_byte_length > 0 && arm.text_byte_length <= 4096);
         require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm.text_byte_length, 3558866944u32, 0));

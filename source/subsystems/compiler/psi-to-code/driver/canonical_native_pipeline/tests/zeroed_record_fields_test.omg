@@ -1,3 +1,4 @@
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
@@ -18,6 +19,8 @@ public data RecordFieldTestBufs {
     publish_input: |canonical_publish|::CanonicalPublishInput;
     publish_scratch: |canonical_publish|::CanonicalPublishScratch;
     psiart_bytes: [u8; 16384];
+    ids: [|semantic_prefix|::IdentitySlot; 8192];
+    inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     image_output: [u8; 65536];
 }
@@ -2297,11 +2300,13 @@ machine admit_published(
     transition published {
         false -> false,
         true -> {
-            let compiled: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+            let compiled: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
                 @bufs.psiart_bytes[..wire.written],
-                |target_profile_mod|::PROFILE_LINUX_X64,
+                |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
                 @mutable bufs.bridge_workspace,
-                @mutable bufs.image_output[..]
+                @mutable bufs.image_output[..],
+                @mutable bufs.ids[..],
+                @mutable bufs.inspection
             );
             compiled.admitted && compiled.image_byte_length > 0
         }
