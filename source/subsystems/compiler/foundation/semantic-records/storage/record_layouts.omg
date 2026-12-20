@@ -70,3 +70,93 @@ public machine reset(
     plans.retired_count = 0;
     plans.placement_count = 0;
 }
+
+// The prepared module can be reused as soon as lowering returns. Copy
+// only the occupied prefixes, preserving all relative and absolute offsets.
+public machine copy_active(
+    source: @Plans,
+    output: @mutable Plans
+) -> bool {
+    reset(output);
+    transition {
+        source.count == 0 -> source.field_count == 0 && source.retired_count == 0 && source.placement_count == 0,
+        source.count > source.entries.length || source.field_count > source.fields.length || source.field_count > source.declaration_order.length -> false,
+        source.retired_count > source.retired.length || source.placement_count > source.placements.length -> false,
+        _ -> {
+            copy_plans(@source.entries[..source.count], @mutable output.entries[..], 0);
+            copy_fields(@source.fields[..source.field_count], @mutable output.fields[..], 0);
+            copy_indices(@source.declaration_order[..source.field_count], @mutable output.declaration_order[..], 0);
+            copy_indices(@source.retired[..source.retired_count], @mutable output.retired[..], 0);
+            copy_placements(@source.placements[..source.placement_count], @mutable output.placements[..], 0);
+            output.field_count = source.field_count;
+            output.retired_count = source.retired_count;
+            output.placement_count = source.placement_count;
+            output.count = source.count;
+            true
+        }
+    }
+}
+
+machine copy_plans(
+    source: @[Plan],
+    output: @mutable [Plan],
+    index: u64
+)
+    requires index <= source.length && source.length <= output.length
+    terminates by source.length - index {
+    transition index == source.length {
+        true -> {},
+        false -> {
+            output[index] = source[index];
+            copy_plans(source, output, index + 1)
+        }
+    }
+}
+
+machine copy_fields(
+    source: @[Field],
+    output: @mutable [Field],
+    index: u64
+)
+    requires index <= source.length && source.length <= output.length
+    terminates by source.length - index {
+    transition index == source.length {
+        true -> {},
+        false -> {
+            output[index] = source[index];
+            copy_fields(source, output, index + 1)
+        }
+    }
+}
+
+machine copy_indices(
+    source: @[u64],
+    output: @mutable [u64],
+    index: u64
+)
+    requires index <= source.length && source.length <= output.length
+    terminates by source.length - index {
+    transition index == source.length {
+        true -> {},
+        false -> {
+            output[index] = source[index];
+            copy_indices(source, output, index + 1)
+        }
+    }
+}
+
+machine copy_placements(
+    source: @[Placement],
+    output: @mutable [Placement],
+    index: u64
+)
+    requires index <= source.length && source.length <= output.length
+    terminates by source.length - index {
+    transition index == source.length {
+        true -> {},
+        false -> {
+            output[index] = source[index];
+            copy_placements(source, output, index + 1)
+        }
+    }
+}

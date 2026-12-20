@@ -5,6 +5,7 @@
 // never import each other (`check-boundary`).
 
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 
 // Keep symbol and expression IDs aligned through resolution, typing and preparation.
 public const MAX_PREPARED_SYMS: u64 = |symbols|::MAX_SYMBOLS;
@@ -295,6 +296,9 @@ public data BodyDemand [copy] {
 }
 
 public data PreparedSyntaxSideTable {
+    // Plans have module lifetime. Loading a different syntax page must
+    // not replace the targets selected for earlier declarations.
+    record_plans: |record_layouts|::Plans;
     bodies: [BodyDemand; MAX_PREPARED_SYMS];
     pending_bodies: u64;
     prepared_bodies: u64;
@@ -462,6 +466,7 @@ public machine init_prepared_side_table(
             prepared.initialized = true;
         }
     };
+    |record_layouts|::reset(@mutable prepared.record_plans);
     prepared.pending_bodies = 0;
     prepared.prepared_bodies = 0;
     prepared.open_count = 0;

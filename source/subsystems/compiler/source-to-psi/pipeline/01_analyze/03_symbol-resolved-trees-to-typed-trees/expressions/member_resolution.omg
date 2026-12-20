@@ -435,32 +435,12 @@ machine lookup_data_symbol_by_name(
     }
 }
 
-// A generic application can name a local declaration with the same
-// spelling. Only the installed declaration grants a carrier conversion.
-machine layout_argument(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
-    type_id: u32,
-    expected: u8
-) -> u32 {
-    let owner: u32 = |tside|::type_data_a(pool, type_id);
-    let start: u64 = |tside|::type_data_b(pool, type_id) as u64;
-    let count: u64 = |tside|::type_data_c(pool, type_id) as u64;
-    transition {
-        |tside|::type_kind(pool, type_id) != |tside|::TY_KIND_GENERIC_INSTANCE || |rside|::layout_type(resolved, owner) != expected -> |tside|::TYPE_NONE,
-        count == 0 || (expected == |rside|::LAYOUT_ACCESSOR && count != 1) -> |tside|::TYPE_NONE,
-        start >= pool.args.length || count > pool.args.length - start || start +| count >(pool.args_count as u64) -> |tside|::TYPE_NONE,
-        pool.args[start] > pool.count -> |tside|::TYPE_NONE,
-        _ -> pool.args[start]
-    }
-}
-
 machine layout_storage_carrier_type(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
     type_id: u32
 ) -> u32 {
-    layout_argument(resolved, pool, type_id, |rside|::LAYOUT_STORAGE)
+    |tside|::layout_argument(resolved, pool, type_id, |rside|::LAYOUT_STORAGE)
 }
 
 machine accessor_reference_compatible(
@@ -476,7 +456,7 @@ machine accessor_reference_compatible(
         true -> {
             let expected_inner: u32 = |tside|::type_data_a(pool, expected);
             let actual_inner: u32 = |tside|::type_data_a(pool, actual);
-            let element: u32 = layout_argument(resolved, pool, expected_inner, |rside|::LAYOUT_ACCESSOR);
+            let element: u32 = |tside|::layout_argument(resolved, pool, expected_inner, |rside|::LAYOUT_ACCESSOR);
             element != |tside|::TYPE_NONE && |tside|::types_compatible(pool, element, actual_inner)
         }
     }
