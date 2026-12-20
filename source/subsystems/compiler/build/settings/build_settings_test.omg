@@ -27,8 +27,7 @@ public trait BuildSettingsTests {
 public data BuildSettingsTestFn = machine(bufs: @mutable BuildSettingsBufs) crashes? Trap;
 
 public machine with_build_settings_bufs<const Test: BuildSettingsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: BuildSettingsBufs;
     Test(@mutable bufs);
 }
@@ -36,8 +35,7 @@ public machine with_build_settings_bufs<const Test: BuildSettingsTestFn>()
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -47,8 +45,7 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -68,8 +65,7 @@ machine slice_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= left.length && left.length == right.length
-        terminates by left.length - byte_index
-    {
+        terminates by left.length - byte_index {
         transition byte_index < left.length {
             true -> {
                 transition left[byte_index] != right[byte_index] {
@@ -86,14 +82,13 @@ public machine test_normalized_settings_and_x86_claim(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Default EvaluatedBuildSettings contract.
     let defaults: |ns|::EvaluatedBuildSettings = |ns|::evaluated_build_settings_default();
     assert_true(defaults.application_intent == |tp|::INTENT_CONSOLE);
     assert_true(!defaults.has_application_identifier);
     assert_true(defaults.subsystem == 3u16);
-    assert_true(|osel|::opt_selections_is_empty(defaults.optimizations));
+    assert_true(|osel|::opt_selections_eq(defaults.optimizations, |osel|::opt_selections_default_enabled()));
     assert_true(defaults.x86_deployment_claim == |ns|::X86_CLAIM_BASELINE);
     assert_true(|ns|::elf_selections_count(defaults.elf_interpreters) == 0u64);
     assert_true(!defaults.tests_disabled);
@@ -174,8 +169,7 @@ public machine test_optimization_rollback_and_display(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `exact_names_reject_aliases_and_duplicates`.
     let alias_pool: @[u8] = "control_flow_cleanup";
     let alias_s: [u64; 1] = [0u64];
@@ -308,8 +302,7 @@ public machine test_optimization_rollback_and_display(
     )
         requires tag >= 1u8 && tag <= |req|::PAST_RULES
         terminates by |req|::PAST_RULES - tag
-        crashes? Trap
-    {
+        crashes? Trap {
         transition tag <= |req|::LAST_RULE {
             true -> {
                 let one_tag: [u8; 1] = [tag];
@@ -337,8 +330,7 @@ public machine test_settings_extract_rules(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|se|::classify_plain_setting_field("subsystem") == |se|::SETTING_FIELD_SUBSYSTEM);
     assert_true(|se|::classify_plain_setting_field("identifier") == |se|::SETTING_FIELD_IDENTIFIER);
     assert_true(|se|::classify_plain_setting_field("optimizations") == |se|::SETTING_FIELD_OPTIMIZATIONS);
@@ -417,8 +409,7 @@ public machine test_wired_build_settings_entrypoints(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_elf: |ns|::ElfInterpreterSelections = |entrypoints|::elf_selections_empty();
     assert_true(|entrypoints|::elf_selections_count(empty_elf) == 0u64);
 

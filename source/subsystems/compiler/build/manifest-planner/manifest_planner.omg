@@ -80,7 +80,7 @@ public const PLAN_ERR_INVALID_IDENTIFIER: u8 = 13u8;
 public const PLAN_ERR_INVALID_X86_CLAIM: u8 = 14u8;
 public const PLAN_ERR_INVALID_PROOF_POLICY: u8 = 15u8;
 public const PLAN_ERR_INVALID_OPTIMIZATION: u8 = 16u8;
-public const PLAN_ERR_DUPLICATE_OPTIMIZATION: u8 = 17u8;
+public const PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT: u8 = 17u8;
 public const PLAN_ERR_INVALID_DEPENDENCY_SOURCE: u8 = 18u8;
 public const PLAN_ERR_DEPENDENCY_PATH_ESCAPE: u8 = 19u8;
 public const PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH: u8 = 20u8;
@@ -183,7 +183,7 @@ public data ParsedBuildManifest {
     authored_binding_count: u64;
     has_invalid_bound_target: bool;
     has_invalid_root_slot: bool;
-    optimization_counters: |build_opt|::OptimizationCounters;
+    optimization_slots: |build_opt|::OptimizationSlots;
     has_invalid_optimization: bool;
     has_malformed_statement: bool;
     has_invalid_product_kind: bool;
@@ -302,8 +302,8 @@ public machine plan_status_message(
         status == PLAN_ERR_INVALID_IDENTIFIER -> "invalid `builder.identifier` application identifier",
         status == PLAN_ERR_INVALID_X86_CLAIM -> "invalid `builder.x86_deployment_features` claim",
         status == PLAN_ERR_INVALID_PROOF_POLICY -> "invalid `builder.proof.index_expansion_terms` limit (must be positive)",
-        status == PLAN_ERR_INVALID_OPTIMIZATION -> "unknown optimization rule in `Optimizations::enable`",
-        status == PLAN_ERR_DUPLICATE_OPTIMIZATION -> "duplicate optimization rule or report request in build manifest",
+        status == PLAN_ERR_INVALID_OPTIMIZATION -> "invalid optimization rule or selection state in build manifest",
+        status == PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT -> "optimization human report is requested more than once",
         status == PLAN_ERR_INVALID_DEPENDENCY_SOURCE -> "invalid dependency source declaration (expected `Source::Path` or `Source::Bundled`)",
         status == PLAN_ERR_DEPENDENCY_PATH_ESCAPE -> "relative dependency path escapes above the workspace root",
         status == PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH -> "dependency path is not a valid portable relative path",
@@ -353,7 +353,7 @@ public machine manifest_init(
     manifest.authored_binding_count = 0;
     manifest.has_invalid_bound_target = false;
     manifest.has_invalid_root_slot = false;
-    manifest.optimization_counters = |build_opt|::initial_optimization_counters();
+    manifest.optimization_slots = |build_opt|::initial_optimization_slots();
     manifest.has_invalid_optimization = false;
     manifest.has_malformed_statement = false;
     manifest.has_invalid_product_kind = false;
@@ -372,8 +372,7 @@ machine copy_bytes_into(
     requires destination_offset <= destination.length
     requires source_bytes.length <= destination.length - destination_offset
     requires byte_index <= source_bytes.length
-    terminates by source_bytes.length - byte_index
-{
+    terminates by source_bytes.length - byte_index {
     transition byte_index < source_bytes.length {
         false -> {},
         true -> {
@@ -494,21 +493,15 @@ public machine manifest_enable_optimization(
     rule_name: @[u8]
 ) -> bool {
     let rule_tag: u8 = |opt_catalog|::opt_from_build_case_name(rule_name);
-    transition rule_tag >= 1u8 && (rule_tag as u64) <= manifest.optimization_counters.selected.length {
+    transition rule_tag >= 1u8 && (rule_tag as u64) <= manifest.optimization_slots.selected.length {
         false -> {
             manifest.has_invalid_optimization = true;
             false
         },
         true -> {
-            let counter_index: u64 = (rule_tag - 1u8) as u64;
-            let previous_count: i64 = manifest.optimization_counters.selected[counter_index];
-            transition previous_count < 1000i64 {
-                true -> {
-                    manifest.optimization_counters.selected[counter_index] = previous_count + 1i64;
-                    true
-                },
-                false -> true
-            }
+            let slot: u64 = (rule_tag - 1u8) as u64;
+            manifest.optimization_slots.selected[slot] = |build_opt|::OPT_ENABLE;
+            true
         }
     }
 }
@@ -516,10 +509,10 @@ public machine manifest_enable_optimization(
 public machine manifest_emit_optimization_report(
     manifest: @mutable ParsedBuildManifest
 ) {
-    let previous_count: i64 = manifest.optimization_counters.human_report;
+    let previous_count: i64 = manifest.optimization_slots.human_report;
     match previous_count < 1000i64 {
         true -> {
-            manifest.optimization_counters.human_report = previous_count + 1i64;
+            manifest.optimization_slots.human_report = previous_count + 1i64;
         },
         false -> {}
     };
@@ -585,8 +578,7 @@ machine select_binding_indices(
     index: u64
 ) -> bool
     requires index <= MAX_AUTHORED_BINDINGS
-    terminates by MAX_AUTHORED_BINDINGS - index
-{
+    terminates by MAX_AUTHORED_BINDINGS - index {
     transition index < manifest.authored_binding_count && index < MAX_AUTHORED_BINDINGS {
         false -> true,
         true -> {
@@ -611,8 +603,7 @@ machine span_is_valid(
     pool_length: u64,
     span: ManifestTextSpan
 ) -> bool
-    ensures !result || (span.offset <= pool_length && span.length <= pool_length - span.offset)
-{
+    ensures !result || (span.offset <= pool_length && span.length <= pool_length - span.offset) {
     transition span.offset <= pool_length {
         false -> false,
         true -> {
@@ -652,8 +643,7 @@ machine find_last_slash(
 ) -> u64
     requires byte_index <= path_bytes.length && last_slash <= path_bytes.length
     ensures result <= path_bytes.length
-    terminates by path_bytes.length - byte_index
-{
+    terminates by path_bytes.length - byte_index {
     transition byte_index < path_bytes.length {
         false -> last_slash,
         true -> {
@@ -690,8 +680,7 @@ machine find_next_slash(
 ) -> u64
     requires byte_index <= path_bytes.length
     ensures result >= byte_index && result <= path_bytes.length
-    terminates by path_bytes.length - byte_index
-{
+    terminates by path_bytes.length - byte_index {
     transition byte_index < path_bytes.length {
         false -> path_bytes.length,
         true ->
@@ -707,8 +696,7 @@ machine has_forbidden_path_prefix_or_sep(
     byte_index: u64
 ) -> bool
     requires byte_index <= path_bytes.length
-    terminates by path_bytes.length - byte_index
-{
+    terminates by path_bytes.length - byte_index {
     transition byte_index < path_bytes.length {
         false -> false,
         true -> {
@@ -739,8 +727,7 @@ machine apply_relative_segments(
     requires byte_offset <= relative_path.length
     requires depth <= MAX_PATH_COMPONENTS
     requires stack.length == MAX_PATH_COMPONENTS
-    terminates by relative_path.length - byte_offset
-{
+    terminates by relative_path.length - byte_offset {
     transition byte_offset == relative_path.length {
         true -> NormalizePathOutcome { status: PLAN_OK, normalized_len: depth, .. },
         false -> {
@@ -789,8 +776,7 @@ machine copy_segment_at(
     write_offset: u64
 ) -> NormalizePathOutcome
     requires start_offset <= source_buf.length && segment_length <= source_buf.length - start_offset
-    requires write_offset <= output_buffer.length
-{
+    requires write_offset <= output_buffer.length {
     transition segment_length <= output_buffer.length - write_offset {
         false -> NormalizePathOutcome {
                 status: PLAN_ERR_CAPACITY_EXCEEDED,
@@ -816,8 +802,7 @@ machine serialize_one_segment(
     output_buffer: @mutable [u8],
     write_offset: u64
 ) -> NormalizePathOutcome
-    requires write_offset <= output_buffer.length
-{
+    requires write_offset <= output_buffer.length {
     transition start_offset <= source_buf.length && segment_length <= source_buf.length - start_offset {
         false -> NormalizePathOutcome {
                 status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH,
@@ -856,8 +841,7 @@ machine serialize_stack_components(
 ) -> NormalizePathOutcome
     requires entry_count <= stack.length && entry_index <= entry_count
     requires write_offset <= output_buffer.length
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         false -> NormalizePathOutcome {
                 status: PLAN_OK,
@@ -965,8 +949,7 @@ machine sanitize_default_alias(
     ) -> u64
         requires read_index <= segment.length && write_index <= destination.length
         ensures result <= destination.length
-        terminates by segment.length - read_index
-    {
+        terminates by segment.length - read_index {
         transition read_index < segment.length {
             false -> write_index,
             true -> {
@@ -1025,8 +1008,7 @@ machine duplicate_alias(
     entry_index: u64
 ) -> bool
     requires count <= resolved.length && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     transition entry_index < count {
         false -> false,
         true -> {
@@ -1054,8 +1036,7 @@ machine resolve_manifest_dependencies(
 ) -> u8
     requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES
     requires manifest.dependency_count <= MAX_MANIFEST_DEPS && dependency_index <= manifest.dependency_count
-    terminates by manifest.dependency_count - dependency_index
-{
+    terminates by manifest.dependency_count - dependency_index {
     transition {
         first_service > manifest.service_count || manifest.service_count > manifest.services.length -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
         dependency_index == manifest.dependency_count && first_service != manifest.service_count -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
@@ -1104,8 +1085,7 @@ machine derive_dependency_identities(
     count: u64
 ) -> u8
     requires index <= count && count <= MAX_MANIFEST_DEPS
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> PLAN_OK,
         true -> {
@@ -1255,8 +1235,7 @@ machine copy_services(
     index: u64
 ) -> u8
     requires index <= services.length
-    terminates by services.length - index
-{
+    terminates by services.length - index {
     let slot: u64 = plan.service_count;
     transition {
         index == services.length -> PLAN_OK,
@@ -1288,8 +1267,7 @@ public machine insert_sorted_digest(
     candidate: |dep_graph|::PackageKeyDigest
 ) -> u64
     requires count < packages.length
-    ensures result <= count + 1u64
-{
+    ensures result <= count + 1u64 {
     let pos: u64 = find_insert_pos(packages, count, @candidate, 0u64, count);
     transition pos < count && |dep_graph|::digest_eq(@packages[pos], @candidate) {
         true -> count,
@@ -1309,8 +1287,7 @@ public machine insert_sorted_digest(
     ) -> u64
         requires limit <= items.length && scan_index <= limit
         ensures result <= limit
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> scan_index,
             true -> {
@@ -1343,8 +1320,7 @@ public machine insert_sorted_digest(
         cursor: u64
     )
         requires target_pos <= cursor && cursor < items.length
-        terminates by cursor - target_pos
-    {
+        terminates by cursor - target_pos {
         transition cursor > target_pos {
             false -> {},
             true -> {
@@ -1378,8 +1354,7 @@ public machine insert_sorted_edge(
     candidate: |dep_graph|::PackageDependencyEdge
 ) -> u64
     requires count < edges.length
-    ensures result == count + 1u64
-{
+    ensures result == count + 1u64 {
     let pos: u64 = find_edge_pos(edges, pool, count, candidate, 0u64, count);
     shift_edges_right(edges, pos, count);
     edges[pos] = candidate;
@@ -1395,8 +1370,7 @@ public machine insert_sorted_edge(
     ) -> u64
         requires limit <= items.length && scan_index <= limit
         ensures result <= limit
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> scan_index,
             true -> {
@@ -1429,8 +1403,7 @@ public machine insert_sorted_edge(
         cursor: u64
     )
         requires target_pos <= cursor && cursor < items.length
-        terminates by cursor - target_pos
-    {
+        terminates by cursor - target_pos {
         transition cursor > target_pos {
             false -> {},
             true -> {
@@ -1447,8 +1420,7 @@ machine sift_down_digests(
     root_index: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1484,8 +1456,7 @@ machine build_digest_heap(
     remaining: u64
 )
     requires count <= items.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -1501,8 +1472,7 @@ machine drain_digest_heap(
     heap_size: u64
 )
     requires heap_size <= items.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -1524,8 +1494,7 @@ machine dedup_sorted_digests(
 ) -> u64
     requires count <= items.length && 1u64 <= write_count && write_count <= read_index && read_index <= count
     ensures result <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     transition read_index < count {
         false -> write_count,
         true -> {
@@ -1546,8 +1515,7 @@ machine sort_dedup_digests_heapsort(
     count: u64
 ) -> u64
     requires count <= items.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -1565,8 +1533,7 @@ machine sift_down_edges(
     root_index: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1603,8 +1570,7 @@ machine build_edge_heap(
     remaining: u64
 )
     requires count <= items.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -1621,8 +1587,7 @@ machine drain_edge_heap(
     heap_size: u64
 )
     requires heap_size <= items.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -1641,8 +1606,7 @@ machine sort_edges_heapsort(
     pool: @[u8],
     count: u64
 )
-    requires count <= items.length
-{
+    requires count <= items.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -1702,8 +1666,7 @@ machine validate_plan_closure(
         requires limit <= deps.length && dep_index <= limit && pkg_count <= out_packages.length
         requires limit <= MAX_MANIFEST_DEPS && out_packages.length == MAX_DIRECT_PACKAGES && pkg_count <= dep_index + 1u64
         ensures result <= MAX_DIRECT_PACKAGES
-        terminates by limit - dep_index
-    {
+        terminates by limit - dep_index {
         transition dep_index < limit {
             false -> pkg_count,
             true -> {
@@ -1730,8 +1693,7 @@ machine validate_plan_closure(
         requires limit <= deps.length && dep_index <= limit && edge_count <= dep_index
         requires limit <= MAX_MANIFEST_DEPS && out_edges.length == MAX_MANIFEST_DEPS
         ensures result <= MAX_MANIFEST_DEPS
-        terminates by limit - dep_index
-    {
+        terminates by limit - dep_index {
         transition dep_index < limit {
             false -> edge_count,
             true -> {
@@ -1832,8 +1794,7 @@ public machine plan_package_graph_slices(
         scan_index: u64
     )
         requires input.length <= out_packages.length && scan_index <= input.length
-        terminates by input.length - scan_index
-    {
+        terminates by input.length - scan_index {
         transition scan_index < input.length {
             false -> {},
             true -> {
@@ -1850,8 +1811,7 @@ public machine plan_package_graph_slices(
         scan_index: u64
     ) -> bool
         requires edges.length <= out_edges.length && scan_index <= edges.length
-        terminates by edges.length - scan_index
-    {
+        terminates by edges.length - scan_index {
         transition scan_index < edges.length {
             false -> true,
             true -> {
@@ -2061,8 +2021,7 @@ public machine plan_build_manifest(
         request: BuildPlanRequest,
         out_plan: @mutable ValidatedBuildPlan
     )
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
-    {
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS {
         let stage: SelectedStage = select_stage(manifest_entries(manifest), manifest_relative_path, requested_target_name, request);
         out_plan.stage_selection = stage.stage_selection;
         out_plan.selected_target_profile = stage.selected_target_profile;
@@ -2104,8 +2063,7 @@ public machine plan_build_manifest(
         request: BuildPlanRequest,
         out_plan: @mutable ValidatedBuildPlan
     )
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
-    {
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS {
         // 3. Validate product name / interpreted-build entry and `package_root`.
         out_plan.product_kind = manifest.product_kind;
         out_plan.declaration_kind = match {
@@ -2198,8 +2156,7 @@ public machine plan_build_manifest(
         request: BuildPlanRequest,
         out_plan: @mutable ValidatedBuildPlan
     )
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
-    {
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS {
         // 4. Target profile validation & CheckedProduct target partitioning.
         let chosen_profile: u8 = out_plan.selected_target_profile;
         let default_slot: |target_prof|::EntrySlotInfo = out_plan.default_main_slot;
@@ -2295,26 +2252,27 @@ public machine plan_build_manifest(
                                             true -> fail_plan(out_plan, PLAN_ERR_INVALID_PROOF_POLICY),
                                             false -> {
                                                 settings.proof_index_expansion_terms = proof_res.index_expansion_terms;
-                                                let opt_res: |build_opt|::OptimizationExtractResult = |build_opt|::extract_optimization_counters(
-                                                    manifest.optimization_counters.human_report,
-                                                    @manifest.optimization_counters.selected[..]
+                                                let decoded_optimizations: |build_opt|::OptimizationExtractResult = |build_opt|::extract_optimization_slots(
+                                                    manifest.optimization_slots.human_report,
+                                                    @manifest.optimization_slots.selected[..]
                                                 );
                                                 transition {
-                                                    opt_res.status == |build_opt|::OPT_EXTRACT_ERR_DUPLICATE_RULE || opt_res.status == |build_opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT ->
-                                                        fail_plan(out_plan, PLAN_ERR_DUPLICATE_OPTIMIZATION),
-                                                    opt_res.status != |build_opt|::OPT_EXTRACT_OK -> fail_plan(out_plan, PLAN_ERR_INVALID_OPTIMIZATION),
+                                                    decoded_optimizations.status == |build_opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT ->
+                                                        fail_plan(out_plan, PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT),
+                                                    decoded_optimizations.status != |build_opt|::OPT_EXTRACT_OK ->
+                                                        fail_plan(out_plan, PLAN_ERR_INVALID_OPTIMIZATION),
                                                     _ -> {
                                                         let rollback: |settings_opt|::OptimizationRollback = match request.disable_all_optimizations {
                                                             true -> |settings_opt|::rollback_disable_all(),
                                                             false -> |settings_opt|::rollback_empty()
                                                         };
-                                                        let settled_opt: |settings_opt|::OptimizationRollbackSettlement = |settings_opt|::rollback_settle(
+                                                        let settlement: |settings_opt|::OptimizationRollbackSettlement = |settings_opt|::rollback_settle(
                                                             rollback,
-                                                            opt_res.selections
+                                                            decoded_optimizations.selections
                                                         );
-                                                        settings.optimizations = settled_opt.effective;
+                                                        settings.optimizations = settlement.effective;
                                                         out_plan.evaluated_settings = settings;
-                                                        out_plan.optimization_report_request = opt_res.report_request;
+                                                        out_plan.optimization_report_request = decoded_optimizations.report_request;
                                                         continue_dependencies_and_owner(manifest, manifest_relative_path, request, out_plan)
                                                     }
                                                 }
@@ -2336,8 +2294,7 @@ public machine plan_build_manifest(
         request: BuildPlanRequest,
         out_plan: @mutable ValidatedBuildPlan
     )
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS
-    {
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS {
         // 6. Derive root identity & anonymous owner digest, normalize dependencies, and check closure.
         let base_dir: @[u8] = manifest_directory_slice(manifest_relative_path);
         out_plan.root_package_digest = derive_package_identity("OMEGA-ROOT-PACKAGE-V1\0", manifest_relative_path);

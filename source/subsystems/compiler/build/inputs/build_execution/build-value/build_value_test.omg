@@ -19,8 +19,7 @@ public trait BuildValueTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> ok_branch(),
         _ -> fail_branch()
@@ -30,16 +29,14 @@ machine require_true(
     }
 
     machine fail_branch()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_cpu_features_preserves_legacy_presets()
     satisfies BuildValueTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `cpu_features.rs::build_decodes_per_profile_feature_policies_and_preserves_legacy_presets`.
     let s_avx2_g: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_X86_64, "Set", 2u64, "Avx2", false, "Guaranteed", false);
     let s_unset: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(
@@ -87,8 +84,7 @@ public machine test_cpu_features_preserves_legacy_presets()
 
 public machine test_cpu_features_refuses_mismatch_and_contradiction()
     satisfies BuildValueTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `cpu_features.rs::build_refuses_an_architecture_mismatch_and_a_contradiction`.
     let bad_arch: |cf|::DecodedCpuFeatureSetting = |cf|::decode_cpu_feature_setting(|cfp|::CPU_ARCH_AARCH64, "Set", 2u64, "Avx2", false, "Runtime", false);
     require_true(bad_arch.status == |cf|::CPU_EXTRACT_ERR_INVALID_FEATURE);
@@ -106,51 +102,50 @@ public machine test_cpu_features_refuses_mismatch_and_contradiction()
     require_true(unk_target.status == |cf|::CPU_EXTRACT_ERR_UNKNOWN_TARGET);
 }
 
-public machine test_optimization_counters_extract_and_reject()
+public machine test_optimization_slots_extract_and_reject()
     satisfies BuildValueTests::run
-    crashes? Trap
-{
-    mutable init: |opt|::OptimizationCounters = |opt|::initial_optimization_counters();
-    require_true(init.selected.length == |cat|::OPT_COUNT);
-    let empty_res: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(init.human_report, @init.selected[..]);
-    require_true(empty_res.status == |opt|::OPT_EXTRACT_OK);
-    require_true(|osel|::opt_selections_is_empty(empty_res.selections));
-    require_true(empty_res.report_request == |oreq|::OPT_REPORT_SUPPRESSED);
-
-    init.human_report = 1i64;
-    init.selected[(|cat|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1u64] = 1i64;
-    init.selected[(|cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS as u64) - 1u64] = 1i64;
-    let ok_res: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(init.human_report, @init.selected[..]);
-    require_true(ok_res.status == |opt|::OPT_EXTRACT_OK);
-    require_true(ok_res.report_request == |oreq|::OPT_REPORT_EMIT_HUMAN_TEXT);
-    require_true(|osel|::opt_selections_contains(ok_res.selections, |cat|::OPT_CONTROL_FLOW_CLEANUP));
-    require_true(|osel|::opt_selections_contains(ok_res.selections, |cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS));
-    require_true(!|osel|::opt_selections_contains(ok_res.selections, |cat|::OPT_COPY_PROPAGATION));
-
-    let dup_rep: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(2i64, @init.selected[..]);
-    require_true(dup_rep.status == |opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT);
-
-    let neg_rep: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(-1i64, @init.selected[..]);
-    require_true(neg_rep.status == |opt|::OPT_EXTRACT_ERR_NEGATIVE_REPORT);
+    crashes? Trap {
+    mutable slots: |opt|::OptimizationSlots = |opt|::initial_optimization_slots();
+    require_true(slots.selected.length == |cat|::OPT_COUNT);
+    let defaults: |opt|::OptimizationExtractResult = |opt|::extract_optimization_slots(slots.human_report, @slots.selected[..]);
+    require_true(defaults.status == |opt|::OPT_EXTRACT_OK);
+    require_true(|osel|::opt_selections_eq(defaults.selections, |osel|::opt_selections_default_enabled()));
+    require_true(defaults.report_request == |oreq|::OPT_REPORT_SUPPRESSED);
 
     let copy_index: u64 = (|cat|::OPT_COPY_PROPAGATION as u64) - 1u64;
-    init.selected[copy_index] = 2i64;
-    let dup_rule: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(0i64, @init.selected[..]);
-    require_true(dup_rule.status == |opt|::OPT_EXTRACT_ERR_DUPLICATE_RULE && dup_rule.bad_opt_tag == |cat|::OPT_COPY_PROPAGATION);
+    slots.selected[copy_index] = 2i64;
+    slots.human_report = 1i64;
+    slots.selected[(|cat|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1u64] = 1i64;
+    slots.selected[(|cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS as u64) - 1u64] = 1i64;
+    let overrides: |opt|::OptimizationExtractResult = |opt|::extract_optimization_slots(slots.human_report, @slots.selected[..]);
+    require_true(overrides.status == |opt|::OPT_EXTRACT_OK);
+    require_true(overrides.report_request == |oreq|::OPT_REPORT_EMIT_HUMAN_TEXT);
+    require_true(|osel|::opt_selections_contains(overrides.selections, |cat|::OPT_CONTROL_FLOW_CLEANUP));
+    require_true(|osel|::opt_selections_contains(overrides.selections, |cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS));
+    require_true(!|osel|::opt_selections_contains(overrides.selections, |cat|::OPT_COPY_PROPAGATION));
 
-    init.selected[copy_index] = -1i64;
-    let neg_rule: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(0i64, @init.selected[..]);
-    require_true(neg_rule.status == |opt|::OPT_EXTRACT_ERR_NEGATIVE_RULE && neg_rule.bad_opt_tag == |cat|::OPT_COPY_PROPAGATION);
+    let duplicate_report: |opt|::OptimizationExtractResult = |opt|::extract_optimization_slots(2i64, @slots.selected[..]);
+    require_true(duplicate_report.status == |opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT);
 
-    let short_arr: [i64; 3] = [0i64, 0i64, 0i64];
-    let bad_len: |opt|::OptimizationExtractResult = |opt|::extract_optimization_counters(0i64, @short_arr[..]);
-    require_true(bad_len.status == |opt|::OPT_EXTRACT_ERR_COUNTER_LEN);
+    let negative_report: |opt|::OptimizationExtractResult = |opt|::extract_optimization_slots(-1i64, @slots.selected[..]);
+    require_true(negative_report.status == |opt|::OPT_EXTRACT_ERR_NEGATIVE_REPORT);
+
+    slots.selected[copy_index] = 3i64;
+    let invalid_rule: |opt|::OptimizationExtractResult = |opt|::extract_optimization_slots(0i64, @slots.selected[..]);
+    require_true(invalid_rule.status == |opt|::OPT_EXTRACT_ERR_INVALID_STATE && invalid_rule.bad_opt_tag == |cat|::OPT_COPY_PROPAGATION);
+
+    slots.selected[copy_index] = -1i64;
+    let negative_rule: |opt|::OptimizationExtractResult = |opt|::extract_optimization_slots(0i64, @slots.selected[..]);
+    require_true(negative_rule.status == |opt|::OPT_EXTRACT_ERR_INVALID_STATE && negative_rule.bad_opt_tag == |cat|::OPT_COPY_PROPAGATION);
+
+    let short_slots: [i64; 3] = [0i64, 0i64, 0i64];
+    let wrong_length: |opt|::OptimizationExtractResult = |opt|::extract_optimization_slots(0i64, @short_slots[..]);
+    require_true(wrong_length.status == |opt|::OPT_EXTRACT_ERR_SLOT_COUNT);
 }
 
 public machine test_configuration_decodes_claims_subsystems_and_facets()
     satisfies BuildValueTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let full_admission: |cfg|::BuildValueAdmission = |cfg|::BuildValueAdmission {
         identifier: true,
         log: true,
@@ -235,8 +230,7 @@ public machine test_configuration_decodes_claims_subsystems_and_facets()
 
 public machine test_admit_build_value_from_summary_validates_plan_and_refuses_forgeries()
     satisfies BuildValueTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "x86_deployment_featuresX86DeploymentFeaturesoptimizationsOptimizationsproductBuildProductpackage_rootBuildPackageRootdirectoriesBuildDirectoriesBuildLogBuildTestsProofWorkPolicy";
     let fields: [|cfg|::BuildActivationFieldSummary; 5] = [
         |cfg|::BuildActivationFieldSummary {
@@ -348,8 +342,7 @@ public machine test_admit_build_value_from_summary_validates_plan_and_refuses_fo
 
 public machine test_wired_build_value_entrypoints()
     satisfies BuildValueTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unknown_claim: [u8; 2] = [120u8, 121u8];
     let dec_payload: |cfg|::X86ClaimDecodeResult = |entrypoints|::decode_x86_deployment_claim(@unknown_claim[..], true);
     let dec_unknown: |cfg|::X86ClaimDecodeResult = |entrypoints|::decode_x86_deployment_claim(@unknown_claim[..], false);
@@ -361,6 +354,6 @@ public machine test_wired_build_value_entrypoints()
     require_true(|entrypoints|::strip_case_qualifier(@qualified[..]) == 3u64);
     require_true(|entrypoints|::strip_case_qualifier(@bare[..]) == 0u64);
 
-    let counters: |opt|::OptimizationCounters = |entrypoints|::initial_optimization_counters();
-    require_true(counters.human_report == 0i64 && counters.selected[0u64] == 0i64);
+    let slots: |opt|::OptimizationSlots = |entrypoints|::initial_optimization_slots();
+    require_true(slots.human_report == 0i64 && slots.selected[0u64] == 0i64);
 }

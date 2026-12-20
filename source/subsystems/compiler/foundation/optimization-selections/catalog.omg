@@ -5,6 +5,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 
 public const OPT_COUNT: u64 = 77u64;
 public const OPT_ALL_MASK: u128 = 302231454903657293676542u128;
+public const OPT_DEFAULT_ENABLED_MASK: u128 = 141667249338430458429566u128;
 public const OPT_NONE: u8 = 0u8;
 
 public const OPT_PHASE_PSI: u8 = 0u8;

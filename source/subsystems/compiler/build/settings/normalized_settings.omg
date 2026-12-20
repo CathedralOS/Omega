@@ -85,8 +85,7 @@ public machine elf_selections_empty(
 public machine elf_selections_count(
     selections: ElfInterpreterSelections
 ) -> u64
-    ensures result <= 2u64
-{
+    ensures result <= 2u64 {
     let arm64_count: u64 = match selections.has_linux_arm64 {
         true -> 1u64,
         _ -> 0u64
@@ -171,7 +170,7 @@ public machine evaluated_build_settings_default(
         has_application_identifier: false,
         application_identifier_len: 0u64,
         subsystem: DEFAULT_PE_SUBSYSTEM,
-        optimizations: |osel|::opt_selections_empty(),
+        optimizations: |osel|::opt_selections_default_enabled(),
         x86_deployment_claim: X86_CLAIM_BASELINE,
         elf_interpreters: elf_selections_empty(),
         tests_disabled: false,
