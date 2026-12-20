@@ -1,0 +1,29 @@
+const LIMIT: i64 = 1073741824i64;
+
+machine clamp_symmetric(bytes: i64) -> i64
+    requires bytes >= 0i64 - LIMIT && bytes <= LIMIT
+    ensures result >= 0i64 - LIMIT && result <= LIMIT {
+    bytes
+}
+
+machine inc_below_max(value: i64) -> i64
+    requires value < 9223372036854775807i64 {
+    value + 1i64
+}
+
+machine guarded_inc(value: i64) -> i64 {
+    transition value < 9223372036854775807i64 {
+        true -> value + 1i64,
+        _ -> 0i64
+    }
+}
+
+public machine main() -> u8 {
+    let a: i64 = clamp_symmetric(-10i64);
+    let b: i64 = inc_below_max(20i64);
+    let c: i64 = guarded_inc(31i64);
+    transition (a == -10i64) && (b == 21i64) && (c == 32i64) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

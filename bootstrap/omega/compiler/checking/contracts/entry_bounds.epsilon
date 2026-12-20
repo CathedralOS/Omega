@@ -716,6 +716,18 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine binary_right(row: OmegaBinaryExpressionSyntax, kind: i32, op: OmegaBinaryExpressionSyntax) {
         transition (omega_unsigned_width(kind) > 0) && (self.bound_total < 16384) {
             true -> binary_right_const(row, kind, op)
+            _ -> binary_right_signed(row, kind)
+        }
+    }
+    machine binary_right_signed(row: OmegaBinaryExpressionSyntax, kind: i32) {
+        transition (omega_signed_width(kind) > 0) && (self.bound_total < 16384) {
+            true -> binary_right_signed_eval(row, kind)
+            _ -> self.decode_sum_bound(source, state_index, row)
+        }
+    }
+    machine binary_right_signed_eval(row: OmegaBinaryExpressionSyntax, kind: i32) {
+        transition self.eval_const_expr(source, row.right, kind) {
+            1 -> signed_checked(row, kind, self.const_eval_low, self.const_eval_high)
             _ -> self.decode_sum_bound(source, state_index, row)
         }
     }

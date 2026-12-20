@@ -1,0 +1,9 @@
+machine inc_le_max(value: i64) -> i64
+    requires value <= 9223372036854775807i64 {
+    value + 1i64
+}
+
+public machine main() -> u8 {
+    let value: i64 = inc_le_max(1i64);
+    transition value == 2i64 { true -> 42u8, _ -> 1u8 }
+}

@@ -2523,13 +2523,34 @@ machine OmegaScalarCompiler::signed_below_i64_max(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, guard: i32, truth: i32
 ) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
-    transition (self.cell_types[98304 + origin] == 65) {
-        true -> kind(origin)
-        _ -> 0
+    transition (origin != expression) && (self.cell_types[98304 + expression] == 65) {
+        true -> direct_or_origin(origin)
+        _ -> check_origin(origin)
     }
-    machine kind(origin: i32) {
-        transition self.value_kinds[origin] {
-            OmegaCheckedValueKind::ExactSignedArithmetic -> arith(self.parser.binary_expressions[self.value_payloads[origin]])
+    machine direct_or_origin(org: i32) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> try_direct_place(org)
+            _ -> check_origin(org)
+        }
+    }
+    machine try_direct_place(org: i32) {
+        transition self.prove_signed_i64_window(source, state_index, before, expression,
+            0, -2147483648, -2, 2147483647, guard, truth, 4) {
+            1 -> 1
+            _ -> check_origin(org)
+        }
+    }
+    machine check_origin(org: i32) {
+        transition (self.cell_types[98304 + org] == 65) {
+            true -> kind(org)
+            _ -> 0
+        }
+    }
+    machine kind(org: i32) {
+        transition self.value_kinds[org] {
+            OmegaCheckedValueKind::Place -> self.prove_signed_i64_window(source, state_index, before, org,
+                0, -2147483648, -2, 2147483647, guard, truth, 4)
+            OmegaCheckedValueKind::ExactSignedArithmetic -> arith(self.parser.binary_expressions[self.value_payloads[org]])
             _ -> 0
         }
     }
