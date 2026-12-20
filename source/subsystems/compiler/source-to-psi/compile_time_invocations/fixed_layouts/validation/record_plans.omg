@@ -1,0 +1,213 @@
+// Freeze a validated plain-record plan before the CTI scratch pages are
+// reused. The schema order is independent of the record's field order.
+use {compiler_compile_time_fixed_layouts_schema}/record_layouts.omg as layouts;
+use {compiler_compile_time_fixed_layouts_schema}/schema.omg as checked_schema;
+use validation.omg;
+
+public const OK: u8 = 0;
+public const INVALID: u8 = 1;
+public const FULL: u8 = 2;
+
+public machine retain(
+    plans: @mutable |layouts|::Plans,
+    application: |layouts|::Application,
+    target: |layouts|::Target,
+    header: |validation|::ReturnedRecordHeader,
+    checked: |validation|::RecordPlanOutcome,
+    schema: @[|checked_schema|::CheckedSchemaField],
+    positions: @[u32],
+    retired: @[u64],
+    scratch: @[|validation|::FieldEntryRow]
+) -> u8 {
+    let slot: u64 = plans.count;
+    let first: u64 = plans.field_count;
+    let start: u64 = plans.placement_count;
+    let count: u64 = checked.placement_count;
+    let removed: u64 = plans.retired_count;
+    transition {
+        checked.error != |validation|::VAL_ERR_NONE || checked.is_overlay || count != header.entry_count || count > scratch.length -> INVALID,
+        application.record_type == 0 || application.schema_type == 0 || application.record_type == application.schema_type -> INVALID,
+        application.record_name == 0 || application.policy_name == 0 || application.plan_name == 0 || target.name == 0 -> INVALID,
+        positions.length != schema.length -> INVALID,
+        slot >= plans.entries.length -> FULL,
+        plans.fields.length != plans.declaration_order.length || first > plans.fields.length || schema.length > plans.fields.length - first -> FULL,
+        start > plans.placements.length || count > plans.placements.length - start -> FULL,
+        removed > plans.retired.length || retired.length > plans.retired.length - removed -> FULL,
+        !compatible(@plans.entries[..slot], application, target.name, 0) -> INVALID,
+        _ -> {
+            let fields: bool = retain_fields(
+                schema,
+                positions,
+                @scratch[..count],
+                @mutable plans.fields[first..first + schema.length],
+                @mutable plans.placements[start..start + count],
+                @mutable plans.declaration_order[first..first + schema.length],
+                start,
+                0,
+                0
+            );
+            transition {
+                !fields || !complete_order(positions, @plans.declaration_order[first..first + schema.length], 0) -> INVALID,
+                !copy_retired(retired, @mutable plans.retired[removed..removed + retired.length], 0) -> INVALID,
+                _ -> {
+                    // Commit all prefixes together. Nothing written above is
+                    // reachable from a previously retained plan on failure.
+                    plans.entries[slot] = |layouts|::Plan {
+                        application: application,
+                        target: target,
+                        byte_size: header.size,
+                        byte_alignment: header.align,
+                        first_field: first,
+                        field_count: schema.length,
+                        first_retired: removed,
+                        retired_count: retired.length
+                    };
+                    plans.placement_count = start + count;
+                    plans.field_count = first + schema.length;
+                    plans.retired_count = removed + retired.length;
+                    plans.count = slot + 1;
+                    OK
+                }
+            }
+        }
+    }
+}
+
+machine compatible(
+    entries: @[|layouts|::Plan],
+    application: |layouts|::Application,
+    target: u32,
+    index: u64
+) -> bool
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition index == entries.length {
+        true -> true,
+        false -> {
+            let old: |layouts|::Application = entries[index].application;
+            transition old.record_type == application.record_type && (entries[index].target.name == target || old.schema_type != application.schema_type
+                    || old.record_name != application.record_name || old.policy_name != application.policy_name || old.plan_name != application.plan_name) {
+                true -> false,
+                false -> compatible(entries, application, target, index + 1)
+            }
+        }
+    }
+}
+
+machine copy_retired(
+    source: @[u64],
+    output: @mutable [u64],
+    index: u64
+) -> bool
+    requires index <= source.length
+    terminates by source.length - index {
+    transition {
+        index == source.length -> true,
+        index >= output.length || (index != 0 && source[index - 1] >= source[index]) -> false,
+        _ -> {
+            output[index] = source[index];
+            copy_retired(source, output, index + 1)
+        }
+    }
+}
+
+machine retain_fields(
+    schema: @[|checked_schema|::CheckedSchemaField],
+    positions: @[u32],
+    entries: @[|validation|::FieldEntryRow],
+    fields: @mutable [|layouts|::Field],
+    placements: @mutable [|layouts|::Placement],
+    order: @mutable [u64],
+    base: u64,
+    index: u64,
+    cursor: u64
+) -> bool
+    requires index <= schema.length
+    terminates by schema.length - index {
+    transition {
+        index == schema.length -> cursor == entries.length,
+        index >= positions.length || index >= fields.length || cursor >= entries.length || cursor > 18446744073709551615u64 - base -> false,
+        _ -> {
+            let field: |checked_schema|::CheckedSchemaField = schema[index];
+            let position: u64 = positions[index] as u64;
+            transition {
+                position >= order.length -> false,
+                field.key == 0 || field.kind > |checked_schema|::FIELD_KIND_REPEATED || field.layout_source > |checked_schema|::LAYOUT_SOURCE_EXPLICIT -> false,
+                !field.has_identity && position != index -> false,
+                _ -> {
+                    let end: u64 = copy_field(entries, placements, index, field.key, cursor);
+                    transition end > cursor && end <= entries.length {
+                        false -> false,
+                        true -> {
+                            order[position] = index;
+                            fields[index] = |layouts|::Field {
+                                declaration_position: positions[index],
+                                key: field.key,
+                                has_identity: field.has_identity,
+                                identity: field.identity,
+                                byte_size: field.size,
+                                byte_alignment: field.align,
+                                kind: field.kind,
+                                layout_source: field.layout_source,
+                                first_placement: base + cursor,
+                                placement_count: end - cursor
+                            };
+                            retain_fields(schema, positions, entries, fields, placements, order, base, index + 1, end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check the inverse permutation after the whole range has been written.
+// A missing position cannot be satisfied by a stale slot in the buffer.
+machine complete_order(
+    positions: @[u32],
+    order: @[u64],
+    index: u64
+) -> bool
+    requires index <= order.length
+    terminates by order.length - index {
+    transition {
+        index == order.length -> true,
+        order[index] >= positions.length || (positions[order[index]] as u64) != index -> false,
+        _ -> complete_order(positions, order, index + 1)
+    }
+}
+
+machine copy_field(
+    entries: @[|validation|::FieldEntryRow],
+    placements: @mutable [|layouts|::Placement],
+    field: u64,
+    key: u64,
+    index: u64
+) -> u64
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition {
+        index == entries.length || entries[index].field_index != field -> index,
+        index >= placements.length || entries[index].entry.key != key -> 0,
+        _ -> {
+            let entry: |validation|::ReturnedRecordEntry = entries[index].entry;
+            transition {
+                entry.kind == |validation|::ENTRY_AT -> {
+                    placements[index] = |layouts|::Placement::Direct { byte_offset: entry.offset_or_container };
+                    index + 1
+                },
+                entry.kind == |validation|::ENTRY_BITS -> {
+                    placements[index] = |layouts|::Placement::Bits {
+                        container: entry.offset_or_container,
+                        container_width: entry.container_width,
+                        destination_lsb: entry.destination_lsb,
+                        source_lsb: entry.source_lsb,
+                        width: entry.width
+                    };
+                    copy_field(entries, placements, field, key, index + 1)
+                },
+                _ -> 0
+            }
+        }
+    }
+}
