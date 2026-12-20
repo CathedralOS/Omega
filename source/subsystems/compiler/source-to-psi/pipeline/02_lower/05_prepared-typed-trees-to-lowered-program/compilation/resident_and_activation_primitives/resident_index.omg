@@ -154,3 +154,115 @@ public machine resident_index(
         }
     }
 }
+
+// #23827: Transparent non-generic `Item::TypeAlias` unwrapping for placement
+// and schema type references (e.g. `data WordPlacement = Word in Word::Placed;`).
+public data AliasRedirectRow [copy] {
+    alias_ref: u64;
+    target_ref: u64;
+}
+
+public data AliasRedirectTable [copy] {
+    rows: [AliasRedirectRow; 8];
+    count: u64;
+}
+
+public machine empty_alias_redirect_table(
+) -> AliasRedirectTable {
+    let empty_row: AliasRedirectRow = AliasRedirectRow { alias_ref: 0u64, target_ref: 0u64 };
+    AliasRedirectTable {
+        rows: [
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row,
+            empty_row
+        ],
+        count: 0u64
+    }
+}
+
+machine find_alias_redirect_loop(
+    aliases: @AliasRedirectTable,
+    alias_ref: u64,
+    row_index: u64
+) -> u64
+    requires row_index <= 8u64
+    terminates by 8u64 - row_index {
+    match (row_index < aliases.count) && (row_index < 8u64) {
+        false -> 8u64,
+        true ->
+            match aliases.rows[row_index].alias_ref == alias_ref {
+                true -> row_index,
+                false ->
+                    match row_index < 7u64 {
+                        true -> find_alias_redirect_loop(aliases, alias_ref, row_index + 1u64),
+                        false -> 8u64
+                    }
+            }
+    }
+}
+
+machine unwrap_alias_loop(
+    aliases: @AliasRedirectTable,
+    current_ref: u64,
+    remaining_steps: u64
+) -> u64
+    terminates by remaining_steps {
+    match current_ref == 0u64 {
+        true -> 0u64,
+        false -> {
+            let redirect_index: u64 = find_alias_redirect_loop(aliases, current_ref, 0u64);
+            match redirect_index < 8u64 {
+                false -> current_ref,
+                true ->
+                    match remaining_steps == 0u64 {
+                        true -> 0u64,
+                        false -> {
+                            let next_ref: u64 = aliases.rows[redirect_index].target_ref;
+                            match (next_ref == 0u64) || (next_ref == current_ref) {
+                                true -> 0u64,
+                                false -> unwrap_alias_loop(aliases, next_ref, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_transparent_alias(
+    aliases: @AliasRedirectTable,
+    start_ref: u64
+) -> u64 {
+    unwrap_alias_loop(aliases, start_ref, 8u64)
+}
+
+public machine qualified_storage_placement_with_aliases(
+    type_table: @TypeRefTable,
+    aliases: @AliasRedirectTable,
+    placement_ref: u64
+) -> ResidentIndexResult {
+    let resolved_placement: u64 = resolve_transparent_alias(aliases, placement_ref);
+    match resolved_placement == 0u64 {
+        true -> ResidentIndexResult { status: 3u64, domain_mask: 0u64, policy: 0u64 },
+        false -> qualified_storage_placement(type_table, resolved_placement)
+    }
+}
+
+public machine resident_index_with_aliases(
+    type_table: @TypeRefTable,
+    aliases: @AliasRedirectTable,
+    placement_ref: u64,
+    schema_ref: u64
+) -> ResidentIndexResult {
+    let resolved_placement: u64 = resolve_transparent_alias(aliases, placement_ref);
+    let resolved_schema: u64 = resolve_transparent_alias(aliases, schema_ref);
+    match (resolved_placement == 0u64) || (resolved_schema == 0u64) {
+        true -> ResidentIndexResult { status: 3u64, domain_mask: 0u64, policy: 0u64 },
+        false -> resident_index(type_table, resolved_placement, resolved_schema)
+    }
+}

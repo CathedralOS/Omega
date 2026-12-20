@@ -241,3 +241,75 @@ public machine test_resident_and_activation_primitives_entrypoints_wiring()
     let rstatus: u64 = |entry|::check_resident_storage(rcall, @tbl);
     assert_true(rstatus != 0u64);
 }
+
+// #23827: Transparent non-generic TypeAlias unwrapping preserves domain
+// qualifications and fails closed on unqualified, mismatched, or cyclic aliases.
+public machine test_resident_index_transparent_type_alias_unwrapping()
+    satisfies Stage05ResidentAndActivationPrimitivesTests::run
+    crashes? Trap {
+    mutable type_table: |ridx|::TypeRefTable = |ridx|::empty_type_ref_table();
+    // 1: Base carrier Word (unconstrained, identity 777, policy 1, domains 0b001)
+    type_table.rows[0u64] = |ridx|::TypeRefRow {
+        ref_id: 1u64,
+        is_rigid: false,
+        domain_mask: 1u64,
+        policy: 1u64,
+        unconstrained_ref: 1u64,
+        index_identity: 777u64
+    };
+    // 2: Qualified placement `Word in Word::Placed` (domains 0b011)
+    type_table.rows[1u64] = |ridx|::TypeRefRow {
+        ref_id: 2u64,
+        is_rigid: false,
+        domain_mask: 3u64,
+        policy: 1u64,
+        unconstrained_ref: 1u64,
+        index_identity: 0u64
+    };
+    // 3: Unqualified `Word` (domains 0)
+    type_table.rows[2u64] = |ridx|::TypeRefRow {
+        ref_id: 3u64,
+        is_rigid: false,
+        domain_mask: 0u64,
+        policy: 1u64,
+        unconstrained_ref: 1u64,
+        index_identity: 777u64
+    };
+    // 4: Mismatched carrier `Other in Other::Placed` (identity 888)
+    type_table.rows[3u64] = |ridx|::TypeRefRow {
+        ref_id: 4u64,
+        is_rigid: false,
+        domain_mask: 3u64,
+        policy: 1u64,
+        unconstrained_ref: 4u64,
+        index_identity: 888u64
+    };
+    type_table.len = 4u64;
+
+    mutable aliases: |ridx|::AliasRedirectTable = |ridx|::empty_alias_redirect_table();
+    // 10 -> 11 -> 2 (`OuterAlias` -> `WordPlacement` -> `Word in Word::Placed`)
+    aliases.rows[0u64] = |ridx|::AliasRedirectRow { alias_ref: 10u64, target_ref: 11u64 };
+    aliases.rows[1u64] = |ridx|::AliasRedirectRow { alias_ref: 11u64, target_ref: 2u64 };
+    // 12 -> 3 (alias to unqualified Word)
+    aliases.rows[2u64] = |ridx|::AliasRedirectRow { alias_ref: 12u64, target_ref: 3u64 };
+    // 13 -> 4 (alias to wrong carrier)
+    aliases.rows[3u64] = |ridx|::AliasRedirectRow { alias_ref: 13u64, target_ref: 4u64 };
+    // 14 -> 15 -> 14 (cyclic alias)
+    aliases.rows[4u64] = |ridx|::AliasRedirectRow { alias_ref: 14u64, target_ref: 15u64 };
+    aliases.rows[5u64] = |ridx|::AliasRedirectRow { alias_ref: 15u64, target_ref: 14u64 };
+    aliases.count = 6u64;
+
+    // Positive twin: multi-hop transparent alias preserves domain_mask and policy.
+    let placed_ok: |ridx|::ResidentIndexResult = |ridx|::resident_index_with_aliases(@type_table, @aliases, 10u64, 1u64);
+    assert_true((placed_ok.status == 0u64) && (placed_ok.domain_mask == 3u64) && (placed_ok.policy == 1u64));
+
+    // Negative twin 1: transparent alias expanding to unqualified carrier is refused (Violation = 2).
+    assert_true(|ridx|::resident_index_with_aliases(@type_table, @aliases, 12u64, 1u64).status == 2u64);
+
+    // Negative twin 2: transparent alias expanding to mismatched carrier is refused (Violation = 2).
+    assert_true(|ridx|::resident_index_with_aliases(@type_table, @aliases, 13u64, 1u64).status == 2u64);
+
+    // Negative twin 3: cyclic transparent alias fails closed (ForeignIdentity = 3).
+    assert_true(|ridx|::resident_index_with_aliases(@type_table, @aliases, 14u64, 1u64).status == 3u64);
+    assert_true(|ridx|::qualified_storage_placement_with_aliases(@type_table, @aliases, 14u64).status == 3u64);
+}
