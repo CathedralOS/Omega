@@ -9,6 +9,7 @@ public data Envelope {
 public data Result {
     token: Token in Ready;
 }
+
 public machine main(
     source: Envelope
 ) -> Result {
