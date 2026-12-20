@@ -1,6 +1,6 @@
 // Structured semantic verification outcomes and fail-closed refusal codes for
-// canonical Psi affine-ownership, lock-order deadlock-freedom, synchronization
-// admission, suspension loans, native borrows, and address-escape checks.
+// canonical Psi affine-ownership, linear-token synchronization, suspension
+// loans, native borrows, and address-escape checks.
 
 public const REFUSAL_NONE: u8 = 0u8;
 
@@ -16,22 +16,8 @@ public const REFUSAL_OWNED_CLAIM_CATALOG: u8 = 8u8;
 public const REFUSAL_NOMINAL_CLEANUP_INVALID: u8 = 9u8;
 public const REFUSAL_AFFINE_CLEANUP_SCHEDULE: u8 = 10u8;
 
-// Pillar 2: Lock-order deadlock-freedom refusals (11..18).
-public const REFUSAL_LOCK_RESOURCE_CONFLICT: u8 = 11u8;
-public const REFUSAL_LOCK_ACQUISITION_PROTOCOL: u8 = 12u8;
-public const REFUSAL_LOCK_TRANSFER_OWNERSHIP: u8 = 13u8;
-public const REFUSAL_LOCK_ANALYZER_DIVERGENCE: u8 = 14u8;
-public const REFUSAL_LOCK_CLEANUP_UNBALANCED: u8 = 15u8;
-public const REFUSAL_LOCK_WAIT_UNRESOLVED: u8 = 16u8;
-public const REFUSAL_LOCK_PREEMPTION_DEADLOCK: u8 = 17u8;
-public const REFUSAL_LOCK_ORDER_CYCLE: u8 = 18u8;
-
-// Pillar 3: Synchronization, suspension-loan, native-borrow & escape refusals (19..28).
+// Pillar 2: Linear-token synchronization, suspension-loan, native-borrow & escape refusals.
 public const REFUSAL_SYNC_KERNEL_FAILED: u8 = 19u8;
-public const REFUSAL_SYNC_WAIT_DISCHARGE: u8 = 20u8;
-public const REFUSAL_SYNC_BOUNDARY_UNADMITTED: u8 = 21u8;
-public const REFUSAL_SYNC_ASYNC_MUTATION: u8 = 22u8;
-public const REFUSAL_SYNC_FORWARDED_WAIT: u8 = 23u8;
 public const REFUSAL_SUSPENSION_LOAN_DANGLING: u8 = 24u8;
 public const REFUSAL_SUSPENSION_FRONTIER_UNSAFE: u8 = 25u8;
 public const REFUSAL_NATIVE_BORROW_UNADMITTED: u8 = 26u8;
@@ -49,19 +35,7 @@ public data SemanticVerifyRefusal [copy] {
     case OwnedClaimCatalogInvalid(status: u8);
     case NominalCleanupInvalid(status: u64);
     case AffineCleanupScheduleInvalid(status: u64);
-    case LockResourceConflict;
-    case LockAcquisitionProtocolFailed(status: u8);
-    case LockTransferOwnershipFailed;
-    case LockAnalyzerDivergenceDetected;
-    case LockCleanupUnbalanced(mode: u64);
-    case LockWaitResourceUnresolved;
-    case LockPreemptionOrWorkerDeadlock(status: u64);
-    case LockOrderCycleDetected(kind: u8, machine_id: u64, operation_id: u64);
     case SyncKernelCheckFailed(code: u32);
-    case SyncWaitDischargeFailed(cause: u64, machine_id: u64, operation_id: u64);
-    case SyncBoundaryUnadmitted(boundary_id: u64);
-    case SyncAsyncWorkerMutationUnreachable(reach_state: u64);
-    case SyncForwardedWaitInvalid(transfer_code: u64);
     case SuspensionLoanDangling(origin_kind: u8);
     case SuspensionFrontierUnsafe(suspension_kind: u32);
     case NativeBorrowUnadmitted(authority_kind: u64);
@@ -88,19 +62,7 @@ public machine refusal_code(
         SemanticVerifyRefusal::OwnedClaimCatalogInvalid { .. } -> REFUSAL_OWNED_CLAIM_CATALOG,
         SemanticVerifyRefusal::NominalCleanupInvalid { .. } -> REFUSAL_NOMINAL_CLEANUP_INVALID,
         SemanticVerifyRefusal::AffineCleanupScheduleInvalid { .. } -> REFUSAL_AFFINE_CLEANUP_SCHEDULE,
-        SemanticVerifyRefusal::LockResourceConflict -> REFUSAL_LOCK_RESOURCE_CONFLICT,
-        SemanticVerifyRefusal::LockAcquisitionProtocolFailed { .. } -> REFUSAL_LOCK_ACQUISITION_PROTOCOL,
-        SemanticVerifyRefusal::LockTransferOwnershipFailed -> REFUSAL_LOCK_TRANSFER_OWNERSHIP,
-        SemanticVerifyRefusal::LockAnalyzerDivergenceDetected -> REFUSAL_LOCK_ANALYZER_DIVERGENCE,
-        SemanticVerifyRefusal::LockCleanupUnbalanced { .. } -> REFUSAL_LOCK_CLEANUP_UNBALANCED,
-        SemanticVerifyRefusal::LockWaitResourceUnresolved -> REFUSAL_LOCK_WAIT_UNRESOLVED,
-        SemanticVerifyRefusal::LockPreemptionOrWorkerDeadlock { .. } -> REFUSAL_LOCK_PREEMPTION_DEADLOCK,
-        SemanticVerifyRefusal::LockOrderCycleDetected { .. } -> REFUSAL_LOCK_ORDER_CYCLE,
         SemanticVerifyRefusal::SyncKernelCheckFailed { .. } -> REFUSAL_SYNC_KERNEL_FAILED,
-        SemanticVerifyRefusal::SyncWaitDischargeFailed { .. } -> REFUSAL_SYNC_WAIT_DISCHARGE,
-        SemanticVerifyRefusal::SyncBoundaryUnadmitted { .. } -> REFUSAL_SYNC_BOUNDARY_UNADMITTED,
-        SemanticVerifyRefusal::SyncAsyncWorkerMutationUnreachable { .. } -> REFUSAL_SYNC_ASYNC_MUTATION,
-        SemanticVerifyRefusal::SyncForwardedWaitInvalid { .. } -> REFUSAL_SYNC_FORWARDED_WAIT,
         SemanticVerifyRefusal::SuspensionLoanDangling { .. } -> REFUSAL_SUSPENSION_LOAN_DANGLING,
         SemanticVerifyRefusal::SuspensionFrontierUnsafe { .. } -> REFUSAL_SUSPENSION_FRONTIER_UNSAFE,
         SemanticVerifyRefusal::NativeBorrowUnadmitted { .. } -> REFUSAL_NATIVE_BORROW_UNADMITTED,

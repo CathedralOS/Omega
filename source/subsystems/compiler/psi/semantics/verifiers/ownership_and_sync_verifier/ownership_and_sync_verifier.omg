@@ -1,9 +1,5 @@
-// Ownership, lock order and synchronization checks consume resolved rows
+// Ownership and linear-token synchronization checks consume resolved rows
 // and caller-provided scratch for the domain under review.
-use {lock_order_checks}/lock_order_checks.omg;
-use {lock_order_orchestration}/lock_order_orchestration.omg as lock_orchestration;
-use {lock_order_transfer}/lock_order_transfer.omg;
-use {lock_order_types}/lock_order_types.omg;
 use {native_borrows}/native_borrows.omg;
 use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
 use {partial_affine}/partial_affine.omg as partial_core;
@@ -15,16 +11,10 @@ use {partial_affine}/return_claims.omg as claim_catalog;
 use {psi_semantics_returned_addresses}/returned_addresses.omg;
 use {psi_semantics_shared_mutation}/inline_carriers.omg;
 use {psi_semantics_shared_mutation}/shared_mutation.omg;
-use {psi_semantics_sync_component_and_owned_steps}/selected_forwarding_and_owned_steps.omg as sync_forwarding;
-use {psi_semantics_sync_facts_and_async_workers}/async_worker_mutations.omg as async_mutations;
-use {psi_semantics_sync_progress_and_reachability}/spin_reachability_and_boundaries.omg as sync_reach;
+use {psi_semantics_sync_linear}/linear.omg as sync_linear;
 use {suspension_loans}/suspension_loans.omg;
-use {sync_model}/sync_model.omg;
 use {sync_model}/token_wait.omg;
-use {synchronization}/kernel.omg as sync_kernel;
-use {synchronization}/masked_cycles.omg as sync_masked;
 use pillars/affine_verifier.omg;
-use pillars/lock_order_verifier.omg;
 use pillars/sync_and_borrows_verifier.omg;
 use refusals.omg;
 
@@ -102,169 +92,15 @@ public machine verifier_verify_affine_cleanup_and_schedule_slices(
     |affine_verifier|::verify_affine_cleanup_and_schedule_slices(config, schedule_actions, schedule_expected)
 }
 
-public machine verifier_verify_lock_resources_slices(
-    config: @|lock_order_verifier|::LockResourceScalarConfig,
-    base_path: @[|lock_order_types|::PathSeg],
-    suffix_path: @[|lock_order_types|::PathSeg],
-    extended_buffer: @mutable [|lock_order_types|::PathSeg],
-    resource_regions: @[|lock_order_types|::LockResourceSpec],
-    resource_segs: @[|lock_order_types|::PathSeg]
-) -> |refusals|::PillarVerifyOutcome {
-    |lock_order_verifier|::verify_lock_resources_slices(config, base_path, suffix_path, extended_buffer, resource_regions, resource_segs)
-}
-
-public machine verifier_verify_lock_acquisition_and_transfer_slices(
-    config: @|lock_order_verifier|::LockAcquisitionAndTransferScalarConfig,
-    protocol_events: @[|lock_order_checks|::ProtocolEventRow],
-    initial_stores: @[|lock_order_checks|::InitialStoreRow],
-    signals_scratch: @mutable [|lock_order_checks|::ResourceEntry],
-    locks_scratch: @mutable [|lock_order_checks|::ResourceEntry],
-    signal_flags_scratch: @mutable [u8],
-    lock_owner_scratch: @mutable [u64],
-    held_locks_scratch: @mutable [bool],
-    cursors_scratch: @mutable [u64],
-    owned_types: @[|lock_order_transfer|::OwnedType],
-    owned_fields: @[|lock_order_transfer|::OwnedField],
-    owned_seen_scratch: @mutable [bool],
-    owned_work_stack_scratch: @mutable [u64],
-    existing_held_locks: @[|lock_order_transfer|::HeldLock],
-    incoming_held_locks: @[|lock_order_transfer|::HeldLock],
-    merged_held_locks_out: @mutable [|lock_order_transfer|::HeldLock]
-) -> |refusals|::PillarVerifyOutcome {
-    |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
-        config,
-        protocol_events,
-        initial_stores,
-        signals_scratch,
-        locks_scratch,
-        signal_flags_scratch,
-        lock_owner_scratch,
-        held_locks_scratch,
-        cursors_scratch,
-        owned_types,
-        owned_fields,
-        owned_seen_scratch,
-        owned_work_stack_scratch,
-        existing_held_locks,
-        incoming_held_locks,
-        merged_held_locks_out
-    )
-}
-
-public machine verifier_verify_lock_analyzer_and_preemption(
-    config: @|lock_order_verifier|::LockAnalyzerAndPreemptionScalarConfig
-) -> |refusals|::PillarVerifyOutcome {
-    |lock_order_verifier|::verify_lock_analyzer_and_preemption(config)
-}
-
-public machine verifier_verify_global_lock_order_slices(
-    config: @|lock_order_verifier|::LockOrchestrationScalarConfig,
-    order_edges: @[|lock_orchestration|::OrderEdge],
-    reached_edges_scratch: @mutable [bool],
-    waiter_events: @[|lock_orchestration|::ProtoEvent],
-    writer_events: @[|lock_orchestration|::ProtoEvent]
-) -> |refusals|::PillarVerifyOutcome {
-    |lock_order_verifier|::verify_global_lock_order_slices(config, order_edges, reached_edges_scratch, waiter_events, writer_events)
-}
-
-public machine verifier_verify_sync_kernel_slices(
-    config: @|sync_and_borrows_verifier|::SyncKernelScalarConfig,
+public machine verifier_verify_linear_sync_slices(
     live_tokens: @[|token_wait|::LiveToken],
+    sites: @[|sync_linear|::TokenSiteMeta],
     projections: @[|token_wait|::Projection],
     interrupt_locks: @[|token_wait|::PlacePath],
-    wait_edges: @mutable [|token_wait|::WaitEdge],
-    kernel_conflict_offsets: @[u64],
-    kernel_conflict_nodes: @[u64],
-    kernel_edges: @[|sync_kernel|::LockEdge],
-    masked_reachable: @[bool],
-    masked_edges: @[|sync_masked|::MaskedCfgEdge],
-    protocol_pool_caps: @mutable [u64],
-    protocol_steps: @[|sync_kernel|::ProtocolStep],
-    protocol_participants: @[|sync_kernel|::ParticipantSlice],
-    graph_offsets_scratch: @mutable [u64],
-    graph_targets_scratch: @mutable [u64],
-    graph_color_scratch: @mutable [u8],
-    graph_stack_node_scratch: @mutable [u64],
-    graph_stack_cursor_scratch: @mutable [u64],
-    graph_active_scratch: @mutable [bool],
-    proto_rows_scratch: @mutable [|sync_model|::ProtocolStepRow],
-    proto_slices_scratch: @mutable [|sync_model|::ParticipantProtocolRow],
-    proto_pc_scratch: @mutable [u64],
-    proto_enabled_scratch: @mutable [bool],
-    proto_caps_scratch: @mutable [u64]
-) -> |refusals|::PillarVerifyOutcome {
-    |sync_and_borrows_verifier|::verify_sync_kernel_slices(
-        config,
-        live_tokens,
-        projections,
-        interrupt_locks,
-        wait_edges,
-        kernel_conflict_offsets,
-        kernel_conflict_nodes,
-        kernel_edges,
-        masked_reachable,
-        masked_edges,
-        protocol_pool_caps,
-        protocol_steps,
-        protocol_participants,
-        graph_offsets_scratch,
-        graph_targets_scratch,
-        graph_color_scratch,
-        graph_stack_node_scratch,
-        graph_stack_cursor_scratch,
-        graph_active_scratch,
-        proto_rows_scratch,
-        proto_slices_scratch,
-        proto_pc_scratch,
-        proto_enabled_scratch,
-        proto_caps_scratch
-    )
-}
-
-public machine verifier_verify_wait_discharge_and_boundaries_slices(
-    config: @|sync_and_borrows_verifier|::SyncWaitAndBoundaryScalarConfig,
-    initial_writes: @[|sync_model|::MustWriteRow],
-    wait_participants: @[|sync_model|::WaitParticipantRow],
-    wait_obligations: @[|sync_model|::WaitObligationRow],
-    participant_writes: @[|sync_model|::MustWriteRow],
-    unblocked_participants_scratch: @mutable [bool],
-    sync_types: @[|sync_reach|::TypeNode],
-    sync_boundaries: @[|sync_reach|::BoundarySliceDecl],
-    sync_param_types_pool: @[u64],
-    reach_seen_scratch: @mutable [bool],
-    reach_queue_scratch: @mutable [u64]
-) -> |refusals|::PillarVerifyOutcome {
-    |sync_and_borrows_verifier|::verify_wait_discharge_and_boundaries_slices(
-        config,
-        initial_writes,
-        wait_participants,
-        wait_obligations,
-        participant_writes,
-        unblocked_participants_scratch,
-        sync_types,
-        sync_boundaries,
-        sync_param_types_pool,
-        reach_seen_scratch,
-        reach_queue_scratch
-    )
-}
-
-public machine verifier_verify_async_and_forwarding_slices(
-    config: @|sync_and_borrows_verifier|::SyncAsyncAndForwardingScalarConfig,
-    async_path_segs: @[|async_mutations|::PathSeg],
-    async_blocks: @[|async_mutations|::BlockDesc],
-    async_reach_states_scratch: @mutable [u8],
-    async_stack_scratch: @mutable [u64],
-    forward_nodes: @[|sync_forwarding|::ForwardNode]
-) -> |refusals|::PillarVerifyOutcome {
-    |sync_and_borrows_verifier|::verify_async_and_forwarding_slices(
-        config,
-        async_path_segs,
-        async_blocks,
-        async_reach_states_scratch,
-        async_stack_scratch,
-        forward_nodes
-    )
+    wait_edges: @mutable [|token_wait|::WaitEdge]
+) -> |refusals|::PillarVerifyOutcome
+    requires live_tokens.length == sites.length {
+    |sync_and_borrows_verifier|::verify_linear_sync_slices(live_tokens, sites, projections, interrupt_locks, wait_edges)
 }
 
 public machine verifier_verify_suspension_loans_and_frontier_slices(
