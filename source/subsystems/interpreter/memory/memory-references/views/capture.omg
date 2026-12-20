@@ -1055,6 +1055,7 @@ public machine validate_aggregate_storage_view(
                                                                 false -> {
                                                                     transition (!projected_backing_matches || !original_layout_matches_view || combined_offset > CAPTURE_U64_MAX - referent_byte_length
                                                                             || combined_offset + referent_byte_length > projected_view_length
+                                                                            || projected_view_offset > CAPTURE_U64_MAX - projected_view_length
                                                                             || projected_view_offset > CAPTURE_U64_MAX - combined_offset) {
                                                                         true ->
                                                                             AggregateStorageViewCheck {

@@ -171,7 +171,7 @@ public machine plan_placed_scalar_execution_slice(
                                                                             let width_bytes: u64 = (transfer_width_bits / 8u16) as u64;
                                                                             let geometry_bad: bool = width_bytes == 0u64 || transfer_width_bits % 8u16 != 0u16
                                                                                 || selected_offset > |placed|::PLACED_U64_MAX - width_bytes || selected_offset + width_bytes > reference.source_byte_length
-                                                                                || reference.byte_offset > |placed|::PLACED_U64_MAX - selected_offset
+                                                                                || reference.byte_offset > |placed|::PLACED_U64_MAX - (selected_offset + width_bytes)
                                                                                 || !source_is_record || !source_field_exists;
                                                                             transition (geometry_bad) {
                                                                                 true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
