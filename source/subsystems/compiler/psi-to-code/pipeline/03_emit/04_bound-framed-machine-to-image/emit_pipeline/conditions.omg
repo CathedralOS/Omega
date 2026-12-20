@@ -1,0 +1,57 @@
+// Canonical `branch_condition_kind` codes matching Stage 01 `boolean_branch_fusion`
+// and Stage 02 `rewrite_pipeline`:
+//   2 = NE/NONZERO, 3 = EQ/ZERO, 4 = U64_LT, 5 = I64_LT,
+//   6 = U64_GE, 7 = I64_GE, 8 = U64_LE, 9 = U64_GT.
+machine invert_branch_cond_kind(
+    branch_cond_kind: u64
+) -> u64 {
+    match branch_cond_kind {
+        2u64 -> 3u64, // NE <-> EQ
+        3u64 -> 2u64, // EQ <-> NE
+        4u64 -> 6u64, // U64_LT <-> U64_GE
+        5u64 -> 7u64, // I64_LT <-> I64_GE
+        6u64 -> 4u64, // U64_GE <-> U64_LT
+        7u64 -> 5u64, // I64_GE <-> I64_LT
+        8u64 -> 9u64, // U64_LE <-> U64_GT
+        9u64 -> 8u64, // U64_GT <-> U64_LE
+        10u64 -> 11u64, // I64_LE <-> I64_GT
+        11u64 -> 10u64, // I64_GT <-> I64_LE
+        _ -> 2u64
+    }
+}
+
+machine x86_jcc_opcode(
+    branch_cond_kind: u64
+) -> u8 {
+    match branch_cond_kind {
+        2u64 -> 133u8, // 0x85 JNE
+        3u64 -> 132u8, // 0x84 JE
+        4u64 -> 130u8, // 0x82 JB (unsigned <)
+        5u64 -> 140u8, // 0x8C JL (signed <)
+        6u64 -> 131u8, // 0x83 JAE (unsigned >=)
+        7u64 -> 141u8, // 0x8D JGE (signed >=)
+        8u64 -> 134u8, // 0x86 JBE (unsigned <=)
+        9u64 -> 135u8, // 0x87 JA (unsigned >)
+        10u64 -> 142u8, // 0x8E JLE (signed <=)
+        11u64 -> 143u8, // 0x8F JG (signed >)
+        _ -> 133u8
+    }
+}
+
+machine arm64_bcond_code(
+    branch_cond_kind: u64
+) -> u8 {
+    match branch_cond_kind {
+        2u64 -> 1u8, // NE
+        3u64 -> 0u8, // EQ
+        4u64 -> 3u8, // LO/CC (unsigned <)
+        5u64 -> 11u8, // LT (signed <)
+        6u64 -> 2u8, // HS/CS (unsigned >=)
+        7u64 -> 10u8, // GE (signed >=)
+        8u64 -> 9u8, // LS (unsigned <=)
+        9u64 -> 8u8, // HI (unsigned >)
+        10u64 -> 13u8, // LE (signed <=)
+        11u64 -> 12u8, // GT (signed >)
+        _ -> 1u8
+    }
+}

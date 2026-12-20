@@ -1,0 +1,88 @@
+use emit_pipeline.omg as pipeline;
+
+// A rel32 can reach every byte of a span this long. The actual
+// allocation is supplied by the caller. Reserve a distinct failure offset.
+const REL32_SPAN: u64 = 2147483647u64;
+const INVALID_OFFSET: u64 = 2147483648u64;
+
+data EncodeCursor [copy] {
+    status: u32;
+    site: u64;
+    text_len: u64;
+    encoded_count: u64;
+}
+
+machine append_text_slice(
+    src: @[u8],
+    count: u64,
+    text_len: u64,
+    dst: @mutable [u8]
+) -> u64
+    requires count <= src.length {
+    let cap: u64 = dst.length;
+    transition text_len > cap || count > cap - text_len {
+        true -> INVALID_OFFSET,
+        false -> {
+            copy_loop(src, 0u64, count, text_len, text_len + count, dst);
+            text_len + count
+        }
+    }
+
+    machine copy_loop(
+        from: @[u8],
+        offset: u64,
+        limit: u64,
+        dst_pos: u64,
+        dst_end: u64,
+        to: @mutable [u8]
+    )
+        requires offset <= limit && limit <= from.length && dst_pos <= dst_end && dst_end <= to.length
+        terminates by limit - offset {
+        transition offset < limit && dst_pos < dst_end {
+            true -> {
+                to[dst_pos] = from[offset];
+                copy_loop(from, offset + 1u64, limit, dst_pos + 1u64, dst_end, to)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine append_u32_le_text(
+    word: u32,
+    text_len: u64,
+    dst: @mutable [u8]
+) -> u64 {
+    let cap: u64 = dst.length;
+    transition cap < 4u64 || text_len > cap - 4u64 {
+        true -> INVALID_OFFSET,
+        false -> {
+            dst[text_len] = (word & 255u32) as u8;
+            dst[text_len + 1u64] = ((word >> 8u32) & 255u32) as u8;
+            dst[text_len + 2u64] = ((word >> 16u32) & 255u32) as u8;
+            dst[text_len + 3u64] = ((word >> 24u32) & 255u32) as u8;
+            text_len + 4u64
+        }
+    }
+}
+
+machine finish_instruction(
+    end: u64,
+    cursor: EncodeCursor,
+    site: u64
+) -> EncodeCursor {
+    transition end <= REL32_SPAN {
+        true -> EncodeCursor {
+                status: |pipeline|::EMIT_OK,
+                site: 0,
+                text_len: end,
+                encoded_count: cursor.encoded_count +% 1
+            },
+        false -> EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                site: site,
+                text_len: 0,
+                encoded_count: cursor.encoded_count
+            }
+    }
+}
