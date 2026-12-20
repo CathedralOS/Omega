@@ -1,0 +1,93 @@
+use {system}/console_process/console_process.omg as pipes;
+use {omega}/language/core/process/process_exit.omg as exit;
+use {omega}/language/core/process/program_launch.omg as authority;
+
+// Fill only through the nonblocking path. A timeout must not enqueue a
+// delayed byte that appears once the consumer starts draining.
+machine fill(writer: @|pipes|::PipeWriter, remaining: u64) -> bool
+    terminates by remaining
+    blocks?
+    reaches |authority|::ProgramLaunch {
+    mutable bytes: [u8; 4096];
+    transition remaining > 0 {
+        true -> match blocks? |pipes|::ConsoleProcessService::write_pipe_nonblocking(writer, @bytes[..]) {
+            |pipes|::PipeTransferOutcome::Ok { count } -> match count == 0 {
+                true -> true,
+                false -> blocks? fill(writer, remaining - 1)
+            },
+            _ -> false
+        },
+        false -> false
+    }
+}
+
+machine exercise(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter) -> bool
+    blocks?
+    reaches |authority|::ProgramLaunch {
+    let child: |pipes|::ChildProcess = |pipes|::ChildProcess { handle: 0, job_handle: 0 };
+    let absent: |pipes|::PipeReader = |pipes|::PipeReader { handle: 0 };
+    blocks? |pipes|::PipeProbe::wait_activity(@child, reader, @absent, 0);
+    let sent: bool = blocks? |pipes|::PipeProbe::wait_or_write(@child, @absent, writer, 65, 50);
+    blocks? |pipes|::PipeProbe::wait_activity(@child, @absent, reader, 50);
+    let ready: bool = match blocks? |pipes|::PipeProbe::available(reader) {
+        |pipes|::PipeTransferOutcome::Ok { count } -> count == 1,
+        _ -> false
+    };
+    transition sent && ready {
+        true -> blocks? check(reader, writer, @child, @absent),
+        false -> false
+    }
+
+    machine check(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter, child: @|pipes|::ChildProcess, absent: @|pipes|::PipeReader) -> bool
+        blocks?
+        reaches |authority|::ProgramLaunch {
+        mutable data: [u8; 4096];
+        let received: bool = match blocks? |pipes|::ConsoleProcessService::read_pipe(reader, @mutable data[..], 1) {
+            |pipes|::PipeTransferOutcome::Ok { count } -> count == 1 && data[0] == 65,
+            _ -> false
+        };
+        let full: bool = blocks? fill(writer, 128);
+        let overflow: bool = blocks? |pipes|::PipeProbe::wait_or_write(child, absent, writer, 66, 1);
+        let before: u64 = blocks? queued(reader);
+        let removed: u64 = match before > 0 {
+            true -> match blocks? |pipes|::ConsoleProcessService::read_pipe(reader, @mutable data[..], 4096) {
+                |pipes|::PipeTransferOutcome::Ok { count } -> count,
+                _ -> 0
+            },
+            false -> 0
+        };
+        let after: u64 = blocks? queued(reader);
+        received && full && !overflow && removed > 0 && before >= removed && before - removed == after
+    }
+
+    machine queued(reader: @|pipes|::PipeReader) -> u64
+        blocks?
+        reaches none {
+        match blocks? |pipes|::PipeProbe::available(reader) {
+            |pipes|::PipeTransferOutcome::Ok { count } -> count,
+            _ -> 0
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    reaches |exit|::ProcessExit + |authority|::ProgramLaunch {
+    let passed: bool = match blocks? |pipes|::ConsoleProcessService::create_pipe() {
+        |pipes|::PipePairOutcome::Ok { reader, writer } -> {
+            let mode: |pipes|::ProcessUnitOutcome = |pipes|::ConsoleProcessService::set_writer_nonblocking(@writer);
+            let ok: bool = match mode {
+                |pipes|::ProcessUnitOutcome::Ok -> blocks? exercise(@reader, @writer),
+                _ -> false
+            };
+            _ = |pipes|::ConsoleProcessService::close_writer(writer);
+            _ = |pipes|::ConsoleProcessService::close_reader(reader);
+            ok
+        },
+        _ -> false
+    };
+    transition passed {
+        true -> |exit|::ProcessExit::exit_process(0),
+        false -> |exit|::ProcessExit::exit_process(1)
+    }
+}

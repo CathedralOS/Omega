@@ -82,7 +82,7 @@ reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch
 terminates? {
     let args: [@[u8]; 2] = ["/c", cmd_expr];
     let cfg: |cp|::StdioConfig = |cp|::StdioConfig {
-        stdin: |cp|::StreamMode::Null,
+        stdin: |cp|::StreamMode::Pipe,
         stdout: |cp|::StreamMode::Pipe,
         stderr: |cp|::StreamMode::Null,
     };
@@ -94,9 +94,18 @@ terminates? {
 
     machine capture(child: |cp|::SpawnedChild) -> bool
     blocks?
-    reaches |proc_auth|::StandardOutput
+    reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch
     terminates? {
+        let configured: |cp|::ProcessUnitOutcome = |cp|::ConsoleProcessService::set_writer_nonblocking(@child.stdin);
+        let sent: bool = match configured {
+            |cp|::ProcessUnitOutcome::Ok -> match blocks? |cp|::ConsoleProcessService::write_pipe_nonblocking(@child.stdin, "ok\r\n") {
+                |cp|::PipeTransferOutcome::Ok { count } -> count == 4,
+                _ -> false
+            },
+            _ -> false
+        };
         _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+        blocks? |cp|::PipeProbe::wait_activity(@child.process, @child.stdout, @child.stderr, 100);
         mutable buf: [u8; 512];
         let n: u64 = blocks? read_all_pipe(@child.stdout, @mutable buf[..]);
         _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
@@ -109,7 +118,7 @@ terminates? {
             },
             _ -> false
         };
-        match ok_exit && n <= 512 {
+        match sent && ok_exit && n <= 512 {
             true -> {
                 |console|::Console::write(@buf[0..n]);
                 true
@@ -124,9 +133,9 @@ blocks?
 reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch
 terminates? {
     let env_custom: [@[u8]; 1] = ["CATHEDRAL_TEST_VAR=omega-42"];
-    let ok1: bool = blocks? run_cmd_echo("echo %CATHEDRAL_TEST_VAR%^|%TEMP%", @env_custom[..]);
+    let ok1: bool = blocks? run_cmd_echo("set /p input= && echo %CATHEDRAL_TEST_VAR%^|%TEMP%", @env_custom[..]);
     let env_override: [@[u8]; 1] = ["TEMP=omega-custom-temp"];
-    let ok2: bool = blocks? run_cmd_echo("echo %TEMP%", @env_override[..]);
+    let ok2: bool = blocks? run_cmd_echo("set /p input= && echo %TEMP%", @env_override[..]);
     transition ok1 && ok2 {
         true -> {
             |proc_exit|::ProcessExit::exit_process(0);

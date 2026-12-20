@@ -41,9 +41,9 @@ public data WindowsWaitRaw [copy] {
 
 public boundary trait WindowsConsoleProcessHost {
     machine create_pipe_raw(
-        reader: @mutable u64,
-        writer: @mutable u64
+        handles: @mutable [u64; 2]
     ) -> u32
+        blocks?
         reaches none;
 
     machine spawn_raw(

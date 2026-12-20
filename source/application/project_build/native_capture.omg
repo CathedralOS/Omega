@@ -109,8 +109,7 @@ machine poll(
                 _ -> {
                     match out.length == out_len && err.length == err_len {
                         true -> {
-                            let absent: |cp|::PipeWriter = |cp|::PipeWriter { handle: 0 };
-                            blocks? |cp|::PipeProbe::wait_activity(@live, out_pipe, err_pipe, @absent, |limits|::INSTALLED_POLL_MILLIS as u32);
+                            blocks? |cp|::PipeProbe::wait_activity(@live, out_pipe, err_pipe, |limits|::INSTALLED_POLL_MILLIS as u32);
                         },
                         false -> {}
                     };

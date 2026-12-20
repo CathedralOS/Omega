@@ -274,11 +274,23 @@ public boundary trait PipeProbe {
         child: @ChildProcess,
         first: @PipeReader,
         second: @PipeReader,
-        writer: @PipeWriter,
         timeout_ms: u32
     )
         blocks?
         reaches none;
+
+    // Single-owner nonblocking writer. Wait for child exit, readable output,
+    // or space to send the next input byte. Advance input only on true;
+    // false means retry the ordinary probes, including their error checks.
+    machine wait_or_write(
+        child: @ChildProcess,
+        reader: @PipeReader,
+        writer: @PipeWriter,
+        byte: u8,
+        timeout_ms: u32
+    ) -> bool
+        blocks?
+        reaches |authority|::ProgramLaunch;
 
     machine available(
         pipe: @PipeReader

@@ -777,20 +777,24 @@ machine run_evaluator(
                         EvaluatorRunOutcome::TimedOut { output: move out_buf }
                     },
                     false -> {
-                        let absent: |cp|::PipeReader = |cp|::PipeReader { handle: 0 };
-                        blocks? |cp|::PipeProbe::wait_activity(
-                            @still_running,
-                            @stdout_pipe,
-                            @absent,
-                            @active_stdin,
-                            |execution|::capture_wait_ms(now_ticks, deadline_ticks, |time_host|::TimeHost::monotonic_ticks_per_second(), true)
-                        );
+                        let interval: u32 = |execution|::capture_wait_ms(now_ticks, deadline_ticks, |time_host|::TimeHost::monotonic_ticks_per_second(), true);
+                        let resumed_offset: u64 = match |cp|::pipe_writer_is_open(@active_stdin) && next_request_offset < request.length {
+                            true -> {
+                                let sent: bool = blocks? |cp|::PipeProbe::wait_or_write(@still_running, @stdout_pipe, @active_stdin, request[next_request_offset], interval);
+                                match sent { true -> next_request_offset + 1, false -> next_request_offset }
+                            },
+                            false -> {
+                                let absent: |cp|::PipeReader = |cp|::PipeReader { handle: 0 };
+                                blocks? |cp|::PipeProbe::wait_activity(@still_running, @stdout_pipe, @absent, interval);
+                                next_request_offset
+                            }
+                        };
                         blocks? drive_loop(
                             move still_running,
                             move active_stdin,
                             move stdout_pipe,
                             request,
-                            next_request_offset,
+                            resumed_offset,
                             broken_now,
                             err_now,
                             move out_buf,
