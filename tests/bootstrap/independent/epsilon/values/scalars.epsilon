@@ -32,3 +32,9 @@ machine ep_test_remainder_zero() -> i32 { return 1 % 0; }
 machine ep_test_shift_negative() -> i32 { return 1 >> -1; }
 machine ep_test_subtract_overflow() -> i32 { return -2147483648 - 1; }
 machine ep_test_bit_or() -> i32 { return 16 | 3; }
+machine ep_test_negative_or() -> i32 { return -2147483648 | -1431655766; }
+machine ep_test_negative_and() -> i32 { return -1431655766 & -858993460; }
+machine ep_test_negative_xor() -> i32 { return -1431655766 ^ -858993460; }
+machine ep_test_shift_odd() -> i32 { return -9 >> 2; }
+machine ep_test_shift_min() -> i32 { return -2147483648 >> 0; }
+machine ep_test_shift_wrap() -> i32 { return -1 << 31; }

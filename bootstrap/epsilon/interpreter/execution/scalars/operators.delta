@@ -12,44 +12,37 @@
 (def epsilon_evaluator_signed_i32 ((value Int)) Int
   (if (lt 2147483647 value) (- value 4294967296) value))
 
-(def epsilon_evaluator_bit_digit ((left Int) (right Int) (kind Int)) Int
-  (if (eq kind 1)
-    (if (eq left 1) right 0)
-    (if (eq kind 2)
-      (if (eq left 1) 1 right)
-      (if (eq left right) 0 1))))
+; Both inputs are unsigned words. Only positions with a bit on both
+; sides contribute, so the shorter operand bounds the scan.
+(def epsilon_evaluator_intersection ((left Int) (right Int)
+  (place Int) (result Int)) Int
+  (if (eq left 0) result
+    (if (eq right 0) result
+      (epsilon_evaluator_intersection (/ left 2) (/ right 2) (* place 2)
+        (+ result (* place (* (% left 2) (% right 2))))))))
 
-(def epsilon_evaluator_bitwise_unsigned ((left Int) (right Int) (kind Int)
-  (remaining Int) (place Int) (result Int)) Int
-  (if (eq remaining 0)
-    result
-    (epsilon_evaluator_bitwise_unsigned (/ left 2) (/ right 2) kind
-      (- remaining 1) (* place 2)
-      (+ result
-        (* place (epsilon_evaluator_bit_digit (% left 2) (% right 2) kind))))))
-
+; On nonnegative words the sum counts every shared bit twice.
 (def epsilon_evaluator_bitwise ((left Int) (right Int) (kind Int)) Int
-  (epsilon_evaluator_signed_i32
-    (epsilon_evaluator_bitwise_unsigned
-      (epsilon_evaluator_unsigned_i32 left)
-      (epsilon_evaluator_unsigned_i32 right) kind 32 1 0)))
+  (let a Int (epsilon_evaluator_unsigned_i32 left)
+    (let b Int (epsilon_evaluator_unsigned_i32 right)
+      (let shared Int (epsilon_evaluator_intersection a b 1 0)
+        (epsilon_evaluator_signed_i32
+          (if (eq kind 1) shared
+            (if (eq kind 2) (- (+ a b) shared)
+              (- (+ a b) (* 2 shared)))))))))
 
-(def epsilon_evaluator_shift_power ((count Int) (value Int)) Int
-  (if (eq count 0)
-    value
-    (epsilon_evaluator_shift_power (- count 1) (* value 2))))
+(def epsilon_evaluator_shift_power ((count Int)) Int
+  (if (eq count 0) 1
+    (let half Int (epsilon_evaluator_shift_power (/ count 2))
+      (if (eq (% count 2) 0) (* half half) (* 2 (* half half))))))
 
-(def epsilon_evaluator_shift_right_one ((value Int)) Int
-  (if (lt value 0)
-    (let quotient Int (/ value 2)
-      (if (eq (% value 2) 0) quotient (- quotient 1)))
-    (/ value 2)))
-
+; Delta division truncates towards zero. Mirror negative values about
+; -1/2 so the quotient rounds down, including the i32 minimum.
 (def epsilon_evaluator_shift_right ((value Int) (count Int)) Int
-  (if (eq count 0)
-    value
-    (epsilon_evaluator_shift_right
-      (epsilon_evaluator_shift_right_one value) (- count 1))))
+  (let scale Int (epsilon_evaluator_shift_power count)
+    (if (lt value 0)
+      (- -1 (/ (- -1 value) scale))
+      (/ value scale))))
 
 (def epsilon_evaluate_core_binary_values ((operator EpsilonBinaryOperator)
   (left Int) (right Int)) EpsilonEvaluatorScalarOutcome
@@ -80,7 +73,7 @@
         (EpsilonEvaluatorScalarValue
           (epsilon_evaluator_signed_i32
             (% (* (epsilon_evaluator_unsigned_i32 left)
-                 (epsilon_evaluator_shift_power right 1))
+                 (epsilon_evaluator_shift_power right))
               4294967296)))))
     (EpsilonShiftRight
       (if (if (lt right 0) 1 (lt 31 right))

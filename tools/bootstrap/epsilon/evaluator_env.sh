@@ -18,17 +18,17 @@
 # not a proof that the evaluator implements Epsilon. Changing a member or the
 # manifest invalidates the dependent evidence and must update every record.
 EPSILON_EVALUATOR_MANIFEST_SIZE=16915
-EPSILON_EVALUATOR_MANIFEST_SHA256=9f2b3fe34b018a72b50b62e5e9d80ab2bad90c1667877c18d87d3716a1268815
-EPSILON_EVALUATOR_PACKED_SIZE=647998
-EPSILON_EVALUATOR_PACKED_SHA256=8f2bee6d063bc4a3acd3cb2f4019d674c0617d0ab97ca569cea12092c312cff5
+EPSILON_EVALUATOR_MANIFEST_SHA256=12cd39d7031c0f2324998dea4d6de804be05bc46e5f28dd9cbbb18f949ac97e8
+EPSILON_EVALUATOR_PACKED_SIZE=648065
+EPSILON_EVALUATOR_PACKED_SHA256=e264686391338b8208e8225161b9442f1c7acd2f4f1d97c44aabc4d340f62869
 
 # The interpreted Omega executable gate appends its private driver to the
 # evaluator closure. These pins bind that diagnostic entry and its reconstructed
 # Gamma receipt. The canonical EEREQ entry below has a different contract.
 EPSILON_EXECUTION_DRIVER_SIZE=2150
 EPSILON_EXECUTION_DRIVER_SHA256=ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa
-EPSILON_EVALUATOR_RECEIPT_SIZE=734729
-EPSILON_EVALUATOR_RECEIPT_SHA256=4aef7a7c4bc39631dc9fbecc7646681ea848895a0482c2d3238741b4f29afd88
+EPSILON_EVALUATOR_RECEIPT_SIZE=735549
+EPSILON_EVALUATOR_RECEIPT_SHA256=7524db8629c98485ca8eb89de33e5684700e11ab334615da8ea8801c366fa912
 # The executable gate checks its profile 2 construction receipt directly
 # in tests/bootstrap/interpreted/gate_lib.py (require_receipt_identity).
 
@@ -39,9 +39,9 @@ EPSILON_EVALUATOR_RECEIPT_SHA256=4aef7a7c4bc39631dc9fbecc7646681ea848895a0482c2d
 # interpreter manifest can each be checked independently.
 # See bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md.
 EPSILON_EVALUATOR_ENTRY_SIZE=6359
-EPSILON_EVALUATOR_ENTRY_SHA256=b389a1e2f2539742c9eabb6f0dd254d65172ddccf295c90ec8f09713acf291a1
-EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE=742131
-EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256=a49aa51a536083c36bffb7eebd955fb72035fb9445ef597a0f9593e6d74f07c5
+EPSILON_EVALUATOR_ENTRY_SHA256=3e2199ba6b9c18073e2132816ba17d3990e41df6b44fcbc6dc6543a6f4be8d93
+EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE=742949
+EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256=bceb29d634e611fc3e9ddf78caa3b636395e7b88ef75a19e4bf4da6ca7212c41
 
 # Bound gate-local driver entries packed on top of the bound Epsilon member
 # closure. checking's checking_driver.delta and array-storage's

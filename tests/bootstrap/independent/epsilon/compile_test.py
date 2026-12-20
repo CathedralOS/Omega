@@ -43,6 +43,9 @@ CONTROLS = [
     ('bad_guard', '', ('trap', 7)), ('bad_right_guard', '', ('trap', 7)),
     ('no_arm', '', ('trap', 9)), ('bitwise', '', -2147483393),
     ('bit_or', '', 19), ('compare', '', 4),
+    ('negative_or', '', -1431655766), ('negative_and', '', -2004318072),
+    ('negative_xor', '', 1717986918), ('shift_odd', '', -3),
+    ('shift_min', '', -2147483648), ('shift_wrap', '', -2147483648),
 ]
 
 
