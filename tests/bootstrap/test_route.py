@@ -71,6 +71,20 @@ class FixedPointTests(unittest.TestCase):
                 self.assertEqual(failed.call_count, 1)
             self.assertEqual(list(Path(directory).iterdir()), [])
 
+    @unittest.skipUnless(os.name == "posix", "requires process groups")
+    def test_gate_timeout_reaps_compiled_producer_in_its_own_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid = Path(directory) / "producer.pid"
+            producer = ("import os, sys, time; from pathlib import Path; "
+                        "Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(15)")
+            route = ("import sys; sys.path.insert(0, sys.argv[1]); from compiled import invoke; "
+                     "invoke([sys.executable, '-c', sys.argv[2], sys.argv[3]], b'', None)")
+            command = [sys.executable, "-c", route, ROOT / "tests/bootstrap", producer, pid]
+            with self.assertRaisesRegex(SystemExit, "timed out.*no compiler judgment"):
+                self.gate.run(command, b"", 2, "compiled route", "no compiler judgment")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pid.read_text()), 0)
+
     def test_compiled_route_binds_inputs_rungs_and_observation(self):
         customer, stdin, observation = b"compiler", b"request and core", b"observation"
         pins = {"delta.gamma": "delta_compiler.gamma", "support.bin": "support.bin",
