@@ -7377,14 +7377,10 @@ machine check_widths(
             let slot: u32 = (parameters.start.arena_index - 1) +| (remaining - 1);
             let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot, |rside|::KIND_GENERIC_PARAM);
             let id: u64 = binder as u64;
-            transition id > 0 && id <= resolved.width_parameter.length && resolved.width_parameter[id - 1] && !positive(
-                    tables,
-                    resolved,
-                    clauses,
-                    contract,
-                    binder,
-                    contract.count
-                ) {
+            // An entry requirement can constrain a runtime value as well.
+            // Widths also need a static parameter at the declaration.
+            let width: bool = id > 0 && id <= resolved.width_parameter.length && resolved.width_parameter[id - 1];
+            transition width && (!const_parameter(@tables.generics, resolved, binder) || !positive(tables, resolved, clauses, contract, binder, contract.count)) {
                 true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, owner, binder),
                 false -> check_widths(tables, resolved, clauses, contract, owner, parameters, remaining - 1, typed)
             }
