@@ -498,6 +498,12 @@ public machine test_check_multiblock_cfg_positive_and_negative()
     require_ok(|checker|::is_admitted(@verdict) && verdict.checked_block_count == 4u32);
 
     require_ok(verdict.ranges[3].known && verdict.ranges[3].minimum == 11 && verdict.ranges[3].maximum == 22);
+    // A materialized guard still permits either incoming value.
+    let flag: u32 = |tside|::intern_boolean(@mutable typed.pool, 8);
+    prog_ok.locals[0].type_id = flag;
+    prog_ok.insts[0].type_id = flag;
+    |checker|::check_lowered_program(@prog_ok, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.ranges[3].known && verdict.ranges[3].minimum == 11 && verdict.ranges[3].maximum == 22);
     // Every arrival must carry a bounded value in the parameter's own type.
     prog_ok.insts[1].type_id = |tside|::TYPE_U8;
     |checker|::check_lowered_program(@prog_ok, @typed, @mutable verdict);
@@ -1135,12 +1141,16 @@ public machine test_length_guard_is_retained_at_the_index_read()
     require_ok(|checker|::is_admitted(@verdict));
     require_ok(guard == 4 && read == 6 && verdict.index_minimum_length[5] == 4);
     require_ok(verdict.index_minimum_length[1] == 0 && verdict.index_minimum_length[2] == 0 && verdict.index_minimum_length[4] == 0);
+    program.insts[3].type_id = |tside|::intern_boolean(@mutable typed.pool, 8);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.index_minimum_length[5] == 4);
     program.insts[3].op = |lpir|::OP_GE;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(verdict.refusal.inst_index == read && verdict.index_minimum_length[5] == 0);
     require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
 
+    program.insts[3].type_id = |tside|::TYPE_BOOL;
     // A suffix permits its start at the end, unlike the index above.
     // Return the guard itself to keep the projection in its defining block.
     program.insts[5].op = |lpir|::OP_COLLECTION_WINDOW;
@@ -1653,6 +1663,9 @@ public machine test_only_disjoint_integer_ranges_exclude_an_equality_crash()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted && verdict.checked_block_count == 3 && guard == 5);
+    program.insts[4].type_id = |tside|::intern_boolean(@mutable typed.pool, 8);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.checked_block_count == 3);
     program.insts[1].imm_u64 = 3;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.related_id == |lpir|::CRASH_TRAP);
@@ -2022,6 +2035,34 @@ public machine test_signed_exact_arithmetic_boundaries()
     program.insts[2].op = |lpir|::OP_MUL;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && !verdict.exact_arithmetic_proved[2]);
+}
+
+public machine test_sized_boolean_literal_preserves_the_compared_carrier()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let byte: u32 = |tside|::intern_boolean(@mutable typed.pool, 8);
+    let bit: u32 = |tside|::intern_boolean(@mutable typed.pool, 1);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let yes: u32 = |lpir|::append_block(@mutable program);
+    let no: u32 = |lpir|::append_block(@mutable program);
+    let left: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 4);
+    let right: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 7);
+    let less: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LT, byte, left, right, 0);
+    let literal: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_BOOL, byte, 0, 0, 0);
+    let guard: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_EQ, bit, less, literal, 0);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, guard, 0, yes, no);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    // The equality result can have its own width. Comparing with false reverses the edges.
+    let inverted: |bounds|::Branch = |bounds|::read(@program, @typed, @verdict, program.blocks[0], 0);
+    require_ok(inverted.op == |lpir|::OP_LT && inverted.positive == (no as u64) && inverted.negative == (yes as u64));
+    // A different operand width cannot justify stripping the outer comparison.
+    program.insts[3].type_id = |tside|::intern_boolean(@mutable typed.pool, 4294967304u64);
+    let mixed: |bounds|::Branch = |bounds|::read(@program, @typed, @verdict, program.blocks[0], 0);
+    require_ok(mixed.op != |lpir|::OP_LT);
 }
 
 public machine test_comparison_bounds_belong_to_edges_and_merge_at_the_join()
