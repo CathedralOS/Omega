@@ -16,6 +16,21 @@ from replay_hosted_build import check_deployment, missing_import, selected_produ
 
 
 class ConstructionInputTests(unittest.TestCase):
+    def test_standalone_toolchain_matches_the_installed_core(self):
+        library = construct.installed_library(construct.ROOT, None)
+        rows = {}
+        for path, data in construct.installed_core(library, b'core'):
+            construct.add_snapshot_file(rows, path, data)
+        pins = (construct.ROOT / 'source/application/execution/alpha_entry/installed_core.omg').read_text()
+        for name, digest in (
+            ('snapshot', construct.snapshot_identity(rows)),
+            ('default_build', hashlib.sha256(rows[b'defaults/build.omg'][1]).digest()),
+        ):
+            with self.subTest(name=name):
+                body = pins.split('public machine ' + name + '(', 1)[1].split('{', 1)[1].split('}', 1)[0]
+                self.assertEqual(bytes(map(int, re.findall(r'(\d+)u8', body))), digest,
+                                 f'Refresh the installed {name} revision to {list(digest)}')
+
     def test_alpha_and_hosted_deployments_request_the_bound_entry_file(self):
         alpha, manifest = construct.compiler_input(True, target='alpha_bootstrap')
         hosted, hosted_manifest = construct.compiler_input(True, target='linux_x86_64')

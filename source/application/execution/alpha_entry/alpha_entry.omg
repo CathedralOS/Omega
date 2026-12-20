@@ -9,6 +9,7 @@
 
 use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
 use {pm_bundled_build_store}/member.omg;
+use installed_core.omg as installed;
 use {standalone_request}/standalone_request.omg as standalone;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -371,6 +372,7 @@ machine collect_all_packages(
         false -> {
             let header: |standalone|::PackageHeader = |standalone|::read_package_header(bytes, current.cursor, limit);
             let is_root: bool = package_index == root_package;
+            let revision: |installed|::Check = |installed|::check(bytes, header);
             let expected_role: u32 = match is_root {
                 true -> expected_root_role,
                 false -> |standalone|::ROLE_PACKAGE
@@ -379,6 +381,7 @@ machine collect_all_packages(
                 !header.complete -> snapshot_failure(current, EXTRACT_MALFORMED, header.malformed_offset),
                 header.owner_kind == |standalone|::OWNER_ANONYMOUS && (!is_root || package_index + 1u32 != package_count) ->
                     snapshot_failure(current, EXTRACT_REJECT_SUBJECT, current.cursor),
+                !revision.current -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, revision.offset),
                 header.role != expected_role -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, header.role_offset),
                 _ -> {
                     mutable initial: SnapshotCollectResult = current;

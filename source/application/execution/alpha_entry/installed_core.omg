@@ -1,0 +1,117 @@
+// The standalone compiler has no host library directory. These revisions
+// belong to its installed toolchain, never to the request. The independent
+// construction test recomputes both from the captured core source bytes.
+use {standalone_request}/standalone_request.omg as request;
+
+public machine snapshot(
+) -> [u8; 32] {
+    [
+        82u8,
+        222u8,
+        154u8,
+        70u8,
+        75u8,
+        235u8,
+        18u8,
+        251u8,
+        84u8,
+        45u8,
+        48u8,
+        8u8,
+        190u8,
+        104u8,
+        215u8,
+        76u8,
+        28u8,
+        2u8,
+        230u8,
+        27u8,
+        229u8,
+        109u8,
+        135u8,
+        63u8,
+        77u8,
+        18u8,
+        253u8,
+        110u8,
+        86u8,
+        67u8,
+        43u8,
+        208u8
+    ]
+}
+
+public machine default_build(
+) -> [u8; 32] {
+    [
+        241u8,
+        50u8,
+        122u8,
+        214u8,
+        248u8,
+        178u8,
+        26u8,
+        239u8,
+        109u8,
+        2u8,
+        157u8,
+        32u8,
+        137u8,
+        45u8,
+        82u8,
+        248u8,
+        14u8,
+        220u8,
+        76u8,
+        5u8,
+        140u8,
+        208u8,
+        57u8,
+        169u8,
+        128u8,
+        238u8,
+        131u8,
+        135u8,
+        4u8,
+        153u8,
+        245u8,
+        239u8
+    ]
+}
+
+public data Check [copy] {
+    current: bool;
+    offset: u64;
+}
+
+public machine check(
+    bytes: @[u8],
+    header: |request|::PackageHeader
+) -> Check {
+    let start: u64 = header.build_offset +| 4;
+    let core: [u8; 32] = snapshot();
+    let result: Check = compare(bytes, start, @core, 0);
+    transition result.current && header.build_kind == |request|::BUILD_DEFAULT {
+        false -> result,
+        true -> {
+            let expected: [u8; 32] = default_build();
+            compare(bytes, start +| |request|::OCREQ_COMMITMENT_BYTES, @expected, 0)
+        }
+    }
+}
+
+machine compare(
+    bytes: @[u8],
+    start: u64,
+    expected: @[u8; 32],
+    index: u64
+) -> Check
+    requires index <= 32
+    terminates by 32 - index {
+    let position: u64 = start +| index;
+    transition {
+        index == 32 -> Check { current: true, .. },
+        position >= bytes.length || bytes[position] != expected[index] -> Check { current: false, offset: position },
+        _ -> compare(bytes, start, expected, index + 1)
+    }
+}
