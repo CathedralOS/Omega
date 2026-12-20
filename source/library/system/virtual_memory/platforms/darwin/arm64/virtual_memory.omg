@@ -217,7 +217,23 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
     }
 }
 
+boundary trait PageGeometry {
+    machine query(
+    ) -> i32
+        reaches |vm|::OsPageMemory;
+}
+
 public DarwinPages satisfies |pages|::NativePages {
+    machine page_size(
+    ) -> u64
+        reaches |vm|::OsPageMemory {
+        let size: i32 = PageGeometry::query();
+        match size > 0 {
+            true -> size as u64,
+            false -> 0
+        }
+    }
+
     machine reserve(
         length: u64
     ) -> u64

@@ -54,4 +54,15 @@ machine configure(
         linux_arm64,
         |native|::ForeignBinding::Syscall { number: 233 }
     );
+    Build::bind_native::<|linux_arm64_virtual_memory_impl|::PageGeometry::query>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "getpagesize",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
 }

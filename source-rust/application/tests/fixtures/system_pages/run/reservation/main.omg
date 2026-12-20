@@ -76,11 +76,89 @@ machine check() -> bool
     }
 }
 
+
+machine ranges(reservation: |pages|::Reservation, unit: u64, stage: u32) -> bool
+    requires unit >= 4096 && unit <= 65536
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage {
+    let origin: u64 = reservation.region.base;
+    let offset: u64 = match stage {
+        5 -> 1,
+        4 -> unit * 4,
+        _ -> unit
+    };
+    let length: u64 = match stage {
+        3 -> 0,
+        2 -> unit + 1,
+        _ -> unit * 2
+    };
+    transition |pages|::commit_range(reservation, offset, length) {
+        |pages|::CommitResult::Failed { reservation as returned } -> match stage > 1 {
+            true -> ranges(returned, unit, stage - 1),
+            false -> {
+                _ = |pages|::release(returned);
+                false
+            }
+        },
+        |pages|::CommitResult::Ok { pages as granted } -> {
+            mutable active: |pages|::Writable = move granted;
+            mutable run: |runs|::Run<TestCell in TestCell::TestStorage, TestCell> in |runs|::Run::Live<TestCell in TestCell::TestStorage, TestCell> = |runs|::Run::initialize_zeroed::<TestCell in TestCell::TestStorage, TestCell>(move active.storage);
+            let bytes: @mutable [TestCell] = |runs|::Run::as_mut_slice::<TestCell in TestCell::TestStorage, TestCell>(@mutable run);
+            let touched: bool = match bytes.length > 0 {
+                true -> {
+                    bytes[0].first = 73;
+                    bytes[0].second = 41;
+                    bytes[0].first == 73 && bytes[0].second == 41
+                },
+                false -> false
+            };
+            active.storage = |runs|::Run::retire_plain::<TestCell in TestCell::TestStorage, TestCell>(move run);
+            let selected: u64 = active.storage.base as u64;
+            let valid: bool = touched && stage <= 1 && selected >= origin && selected - origin == unit && active.storage.length == unit * 2;
+            let mode: |pages|::Protection = match stage == 1 {
+                true -> |pages|::Protection::ReadOnly,
+                false -> |pages|::Protection::Decommit
+            };
+            transition |pages|::retire(active, mode) {
+                |pages|::RetireResult::Mismatch { .. } -> {
+                    crash Trap;
+                },
+                |pages|::RetireResult::Returned { reservation as retained, applied } -> {
+                    let whole: bool = retained.region.base == origin && retained.region.length == unit * 4;
+                    match valid && applied && whole && stage == 1 {
+                        true -> ranges(retained, unit, 0),
+                        false -> {
+                            let released: bool = |pages|::release(retained);
+                            valid && applied && whole && released && stage == 0
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_ranges() -> bool
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let unit: u64 = |pages|::page_size();
+    transition unit >= 4096 && unit <= 65536 {
+        true -> match |pages|::reserve(unit * 4) {
+            |pages|::ReserveResult::Ok { reservation } -> ranges(reservation, unit, 5),
+            _ -> false
+        },
+        false -> false
+    }
+}
+
 public machine main()
     reaches |vm|::OsPageMemory + |proc_exit|::ProcessExit
     crashes? Trap
     crashes? Abort {
-    transition check() {
+    transition check() && check_ranges() {
         true -> |proc_exit|::ProcessExit::exit_process(0),
         false -> |proc_exit|::ProcessExit::exit_process(1)
     }

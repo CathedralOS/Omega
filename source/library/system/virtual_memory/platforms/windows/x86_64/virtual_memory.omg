@@ -206,7 +206,22 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
     }
 }
 
+boundary trait PageGeometry {
+    machine query(
+        info: @mutable [u64; 6]
+    )
+        reaches |vm|::OsPageMemory;
+}
+
 public WindowsPages satisfies |pages|::NativePages {
+    machine page_size(
+    ) -> u64
+        reaches |vm|::OsPageMemory {
+        mutable info: [u64; 6];
+        PageGeometry::query(@mutable info);
+        info[0] >> 32
+    }
+
     machine reserve(
         length: u64
     ) -> u64
