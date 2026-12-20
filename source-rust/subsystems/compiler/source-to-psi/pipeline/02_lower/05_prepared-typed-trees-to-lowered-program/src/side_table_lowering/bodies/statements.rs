@@ -1586,12 +1586,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         && matches!(first.guard, TransitionGuardNode::Always)
                         && matches!(second.guard, TransitionGuardNode::Always)
                         && let [first_pattern] = first.patterns.as_ref()
-                        && let [second_pattern] = second.patterns.as_ref()
+                        && !first_pattern.capture.is_valid()
                     {
-                        self.complementary_boolean_patterns(
-                            first_pattern.pattern,
-                            second_pattern.pattern,
-                        )
+                        match second.patterns.as_ref() {
+                            [second_pattern] if !second_pattern.capture.is_valid() => self
+                                .complementary_boolean_patterns(
+                                    first_pattern.pattern,
+                                    second_pattern.pattern,
+                                ),
+                            [] => self.complementary_boolean_patterns(
+                                first_pattern.pattern,
+                                MatchPattern::Wildcard,
+                            ),
+                            _ => false,
+                        }
                     } else {
                         false
                     };

@@ -711,7 +711,19 @@ impl Denotation {
                             .apply_arguments(clamp_le, &[diff1, target2, d1_le_c2, c2_nonneg])
                     }
                     (true, false) => {
-                        let (_, l_nonneg) = self.carrier_bound(before.result, true, &integer)?;
+                        let l_nonneg = if let ScalarTerm::Integer { value, .. } = before.result {
+                            let value_big = match value {
+                                IntegerValue::Signed(signed) => BigInt::from_i128(*signed),
+                                IntegerValue::Unsigned(unsigned) => BigInt::from_u128(*unsigned),
+                            };
+                            self.big_le_numeral(&BigInt::zero(), &value_big)?.ok_or(
+                                BoundedDenotationError::Unsupported(
+                                    "unsigned saturating subtraction order requires a non-negative literal",
+                                ),
+                            )?
+                        } else {
+                            self.carrier_bound(before.result, true, &integer)?.1
+                        };
                         let l_eq_d2 = self.symmetry(int, target2, l, eq2);
                         let d2_nonneg =
                             self.ord_subst(false, false, l, target2, zero, l_eq_d2, l_nonneg)?;
