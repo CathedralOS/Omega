@@ -8,6 +8,8 @@ use {build_inputs}/dependency_graph.omg as graph;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {backend_target}/target_profile.omg as targets;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {checked_program_to_psi}/production/storage_types.omg as storage;
@@ -31,9 +33,16 @@ data Walk {
     owners: [|symbols|::FileOwner; |ir|::MAX_LOWERED_MACHINES];
 }
 
+// Installed service edges and sealed operations both depend on the selected
+// Product. A call with intrinsic backing still has to satisfy every grant.
+public data Selection [copy] {
+    registered: bool;
+    target: u8;
+}
+
 public machine check(
     closure: @|packages|::Closure,
-    registered: bool,
+    product: Selection,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
@@ -45,14 +54,15 @@ public machine check(
     let length: u64 = verdict.calls.count;
     mutable walk: Walk;
     transition {
-        !verdict.admitted || verdict.checked_machine_count != program.machine_count || (registered && !|packages|::readable(closure)) -> Result::Unresolved,
+        !verdict.admitted || verdict.checked_machine_count != program.machine_count || (product.registered && !|packages|::readable(closure)) ->
+            Result::Unresolved,
         entry == 0 || entry > count || count > walk.queue.length || length > verdict.calls.edges.length -> Result::Unresolved,
-        registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > closure.ceilings.names.length) ->
+        product.registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > closure.ceilings.names.length) ->
             Result::Unresolved,
         program.boundary_provider_selection_count > program.boundary_provider_selections.length || program.native_binding_count > program.native_bindings.length || program.requirement_count > program.requirement_members.length ->
             Result::Unresolved,
-        registered && !resolved_ceilings(closure, 0) -> Result::Unresolved,
-        !registered && typed.boundary_count == 0 -> Result::Admitted,
+        product.registered && !resolved_ceilings(closure, 0) -> Result::Unresolved,
+        !product.registered && typed.boundary_count == 0 -> Result::Admitted,
         !index_calls(@verdict.calls.edges[..length], count, @mutable walk, length) -> Result::Unresolved,
         _ -> {
             walk.seen[entry - 1] = true;
@@ -61,12 +71,12 @@ public machine check(
             transition !visit(program, resolved, @verdict.calls.edges[..length], @mutable walk, scratch, 0) {
                 true -> Result::Unresolved,
                 false -> {
-                    let uses: Result = match registered {
+                    let uses: Result = match product.registered {
                         true -> crossings(closure, program, resolved, @verdict.calls.edges[..length], @walk, scratch, 0),
                         false -> Result::Admitted
                     };
                     transition uses in Result::Admitted && typed.boundary_count != 0 {
-                        true -> bindings(closure, registered, resolved, typed, program, @walk, scratch, 0),
+                        true -> bindings(closure, product, resolved, typed, program, @walk, scratch, 0),
                         false -> uses
                     }
                 }
@@ -251,7 +261,7 @@ machine check_use(
 // Native bindings discharge a site without adding a machine edge.
 machine bindings(
     closure: @|packages|::Closure,
-    registered: bool,
+    product: Selection,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
@@ -272,9 +282,9 @@ machine bindings(
             transition {
                 slot >= walk.owners.length || first > end || end > program.blocks.length || end >(program.block_count as u64) -> Result::Unresolved,
                 _ -> {
-                    let result: Result = blocks_in_body(closure, registered, resolved, typed, program, scratch, slot, walk.owners[slot], first, end);
+                    let result: Result = blocks_in_body(closure, product, resolved, typed, program, scratch, slot, walk.owners[slot], first, end);
                     transition result in Result::Admitted {
-                        true -> bindings(closure, registered, resolved, typed, program, walk, scratch, index + 1),
+                        true -> bindings(closure, product, resolved, typed, program, walk, scratch, index + 1),
                         false -> result
                     }
                 }
@@ -284,7 +294,7 @@ machine bindings(
 
     machine blocks_in_body(
         closure: @|packages|::Closure,
-        registered: bool,
+        product: Selection,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
@@ -305,9 +315,9 @@ machine bindings(
                 transition {
                     first > limit || limit > program.insts.length || limit >(program.inst_count as u64) -> Result::Unresolved,
                     _ -> {
-                        let result: Result = sites(closure, registered, resolved, typed, program, scratch, caller, owner, first, limit);
+                        let result: Result = sites(closure, product, resolved, typed, program, scratch, caller, owner, first, limit);
                         transition result in Result::Admitted {
-                            true -> blocks_in_body(closure, registered, resolved, typed, program, scratch, caller, owner, index + 1, end),
+                            true -> blocks_in_body(closure, product, resolved, typed, program, scratch, caller, owner, index + 1, end),
                             false -> result
                         }
                     }
@@ -318,7 +328,7 @@ machine bindings(
 
     machine sites(
         closure: @|packages|::Closure,
-        registered: bool,
+        product: Selection,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
@@ -343,11 +353,16 @@ machine bindings(
                         let member: u32 = typed.boundary_applications[slot].symbol;
                         let id: u64 = |ir|::requirement_id(program, member);
                         let position: u64 = (member as u64) -| 1;
+                        let service: u32 = |primitives|::owner(@resolved.primitives, member);
+                        let stream: bool = member == resolved.primitives.read_byte.primitive || member == resolved.primitives.write_byte.primitive;
+                        let supplied: bool = |ir|::has_native_binding(program, member) || selected(program, member, 0);
                         match {
                             member == 0 || member > resolved.symbol_count -> Result::Unresolved,
-                            member != resolved.primitives.process_exit.primitive && !|ir|::has_native_binding(program, member) && !selected(program, member, 0) ->
-                                Result::Unbacked { member: member },
-                            !registered || id == 0 -> Result::Admitted,
+                            stream && (service == 0 || position >= typed.boundary_owner.length || typed.boundary_owner[position] != service) ->
+                                Result::Unresolved,
+                            stream && (product.target != |targets|::PROFILE_ALPHA_BOOTSTRAP || supplied) -> Result::Unbacked { member: member },
+                            !stream && member != resolved.primitives.process_exit.primitive && !supplied -> Result::Unbacked { member: member },
+                            !product.registered || id == 0 -> Result::Admitted,
                             position >= typed.boundary_owner.length -> Result::Unresolved,
                             _ -> {
                                 scratch.name_len = 0;
@@ -374,7 +389,7 @@ machine bindings(
                 };
                 transition result in Result::Admitted {
                     false -> result,
-                    true -> sites(closure, registered, resolved, typed, program, scratch, caller, owner, index + 1, end)
+                    true -> sites(closure, product, resolved, typed, program, scratch, caller, owner, index + 1, end)
                 }
             }
         }
