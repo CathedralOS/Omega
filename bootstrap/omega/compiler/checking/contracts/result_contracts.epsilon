@@ -9877,11 +9877,13 @@ machine OmegaScalarCompiler::place_cond_guard_discharged(
     }
     machine check_one(goal: OmegaGuardGoal) {
         return ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.active_scope_goal(-1, goal, 0) == 1) ||
             (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, goal) == 1);
     }
     machine check_ne_direct() {
         let g1: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqual(lroot, off, val);
         transition ((guard >= 0) && (self.guard_implies(g1, guard, truth) == 1)) ||
+            (self.active_scope_goal(-1, g1, 0) == 1) ||
             (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, g1) == 1) {
             true -> 1
             _ -> check_ne_word()
@@ -9890,6 +9892,7 @@ machine OmegaScalarCompiler::place_cond_guard_discharged(
     machine check_ne_word() {
         let g2: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqualWord(lroot, off, val, 0);
         transition ((guard >= 0) && (self.guard_implies(g2, guard, truth) == 1)) ||
+            (self.active_scope_goal(-1, g2, 0) == 1) ||
             (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, g2) == 1) {
             true -> 1
             _ -> check_ne_pos()
@@ -9903,6 +9906,7 @@ machine OmegaScalarCompiler::place_cond_guard_discharged(
     }
     machine check_ne_pos_guard(goal: OmegaGuardGoal) {
         transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.active_scope_goal(-1, goal, 0) == 1) ||
             (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, goal) == 1) {
             true -> 1
             _ -> check_ne_pos_entry()

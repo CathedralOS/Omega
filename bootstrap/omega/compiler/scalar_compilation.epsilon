@@ -13787,6 +13787,45 @@ machine OmegaScalarCompiler::prove_place_bound(
             (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
                 gkind, is_ne, gval, guard, truth) == 1)) {
             true -> 1
+            _ -> cond_pair_ceiling(index, bound, flag_slot, goff, gfield, gkind, is_ne, gval, bound_strict)
+        }
+    }
+    machine cond_pair_ceiling(index: i32, bound: OmegaEntryBound, flag_slot: i32,
+        goff: i32, gfield: i32, gkind: i32, is_ne: i32, gval: i32, bound_strict: i32) {
+        transition ((bound_strict == 0) || (bound_strict == 1) || (bound_strict == 2)) &&
+            (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) &&
+            (bound.root == root) && (bound.offset == offset) && (bound.field == field) &&
+            (bound.right >= 0) && (bound.right_field < 0) &&
+            ((bound.right != root) || (bound.right_offset != offset)) &&
+            (self.derived_order_depth < 4) &&
+            (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
+            (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
+                gkind, is_ne, gval, guard, truth) == 1) &&
+            (self.preserve_entry_place(state_index, before, bound.right, bound.right_offset) == 1) {
+            true -> cond_pair_limit(index, bound, bound_strict,
+                ((bound.right_offset == 8) * 64) + ((bound.right_offset != 8) * self.parameter_types[bound.right]))
+            _ -> contract(index + 1)
+        }
+    }
+    machine cond_pair_limit(index: i32, bound: OmegaEntryBound, bound_strict: i32, rkind: i32) {
+        transition bound_strict == 1 {
+            true -> cond_pair_strict(index, bound, rkind)
+            _ -> cond_pair_check(index, bound, rkind, maximum)
+        }
+    }
+    machine cond_pair_strict(index: i32, bound: OmegaEntryBound, rkind: i32) {
+        transition maximum < 2147483647 {
+            true -> cond_pair_check(index, bound, rkind, maximum + 1)
+            _ -> contract(index + 1)
+        }
+    }
+    machine cond_pair_check(index: i32, bound: OmegaEntryBound, rkind: i32, rhs_max: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_place_bound(source, state_index, before,
+            bound.right, bound.right_offset, -1, rkind, 0, rhs_max, guard, truth);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
             _ -> contract(index + 1)
         }
     }

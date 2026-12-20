@@ -1948,3 +1948,6 @@ widened-difference-overrun	refuse	2	0	take(23u32, 42u32)
 widened-difference-strict	refuse	2	0	take(22u32, 42u8)
 widened-difference-narrowing	refuse	2	0	<= 64u64 - (start as u64)
 widened-difference-sibling	refuse	2	0	<= 64u64 - (start as u64)
+pr310_cond_pair_match_arm_ok	exit	42
+pr310_cond_pair_wrong_arm_bad	refuse	2	0	ensures result <= 17u64
+pr310_cond_pair_too_tight_bad	refuse	2	0	ensures result <= 15u64
