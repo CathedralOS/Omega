@@ -63,6 +63,91 @@ public machine test_operation_prefix_and_opcode_catalog()
     assert_true(|bw|::encode_operation_prefix(@mutable buf[..], 24u64, bad_pref).code == |bw|::ERR_INVALID_TAG);
 }
 
+// Match the OperationRow fixture in block_wire/operation_row_tests.rs.
+public machine test_operation_prefix_preserves_present_zero_binding()
+    satisfies BlockWireTests::run
+    crashes? Trap {
+    mutable expected: [u8; 23];
+    expected[0] = 9; // operation id
+    expected[8] = 1; // binding 0 is present
+    expected[13] = 1; // contract is present
+    expected[14] = 77; // contract id
+    let prefix: |bw|::OperationPrefix = |bw|::OperationPrefix {
+        operation_id: 9,
+        has_static_reach_binding: true,
+        has_required_contract: true,
+        required_contract: 77,
+        ..
+    };
+    mutable bytes: [u8; 24];
+    let written: |bw|::WireCursor = |bw|::encode_operation_prefix(@mutable bytes[..], 1, prefix);
+    assert_true(written.code == |bw|::OK && written.offset == bytes.length);
+    check_bytes_and_truncations(@bytes[..], @expected[..], 0);
+    let decoded: |bw|::DecodeOperationPrefix = |bw|::decode_operation_prefix(@bytes[..], 1);
+    assert_true(decoded.code == |bw|::OK && decoded.offset == bytes.length);
+    assert_true(decoded.value.operation_id == 9 && decoded.value.has_static_reach_binding && decoded.value.static_reach_binding == 0);
+    assert_true(decoded.value.has_required_contract && decoded.value.required_contract == 77 && decoded.value.result_tag == |bw|::TAG_OP_RESULT_UNIT);
+    let short_write: |bw|::WireCursor = |bw|::encode_operation_prefix(@mutable bytes[..22], 1, prefix);
+    assert_true(short_write.code == |bw|::ERR_BUFFER_TOO_SMALL && short_write.offset == 15);
+
+    // With no binding, the two presence flags are adjacent.
+    let absent: |bw|::OperationPrefix = |bw|::OperationPrefix {
+        operation_id: 9,
+        has_required_contract: true,
+        required_contract: 77,
+        ..
+    };
+    let shorter: |bw|::WireCursor = |bw|::encode_operation_prefix(@mutable bytes[..], 1, absent);
+    assert_true(shorter.code == |bw|::OK && shorter.offset == 20 && bytes[9] == 0 && bytes[10] == 1);
+    mutable without_binding: [u8; 19];
+    without_binding[0] = 9;
+    without_binding[9] = 1;
+    without_binding[10] = 77;
+    check_bytes_and_truncations(@bytes[..20], @without_binding[..], 0);
+    let unbound: |bw|::DecodeOperationPrefix = |bw|::decode_operation_prefix(@bytes[..20], 1);
+    assert_true(unbound.code == |bw|::OK && unbound.offset == 20 && !unbound.value.has_static_reach_binding && unbound.value.required_contract == 77);
+
+    machine check_bytes_and_truncations(
+        bytes: @[u8],
+        expected: @[u8],
+        index: u64
+    )
+        requires expected.length < bytes.length
+        requires index <= expected.length
+        terminates by expected.length - index
+        crashes? Trap {
+        transition index == expected.length {
+            true -> {},
+            false -> {
+                assert_true(bytes[index + 1] == expected[index]);
+                let partial: |bw|::DecodeOperationPrefix = |bw|::decode_operation_prefix(@bytes[..index + 1], 1);
+                assert_true(partial.code == |bw|::ERR_UNEXPECTED_END && partial.offset == 1 && partial.value.operation_id == 0);
+                check_bytes_and_truncations(bytes, expected, index + 1)
+            }
+        }
+    }
+}
+
+public machine test_operation_prefix_rejects_bad_fields_in_order()
+    satisfies BlockWireTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 19];
+    bytes[8] = 2;
+    bytes[9] = 2;
+    bytes[18] = 3;
+    assert_true(|bw|::decode_operation_prefix(@bytes[..], 0).code == |bw|::ERR_ZERO_IDENTITY);
+    bytes[0] = 9;
+    assert_true(|bw|::decode_operation_prefix(@bytes[..9], 0).code == |bw|::ERR_INVALID_BOOLEAN);
+    bytes[8] = 0;
+    assert_true(|bw|::decode_operation_prefix(@bytes[..10], 0).code == |bw|::ERR_INVALID_BOOLEAN);
+    bytes[9] = 1;
+    assert_true(|bw|::decode_operation_prefix(@bytes[..], 0).code == |bw|::ERR_ZERO_IDENTITY);
+    bytes[10] = 77;
+    assert_true(|bw|::decode_operation_prefix(@bytes[..], 0).code == |bw|::ERR_INVALID_TAG);
+    let invalid: |bw|::OperationPrefix = |bw|::OperationPrefix { operation_id: 7, has_required_contract: true, .. };
+    assert_true(|bw|::encode_operation_prefix(@mutable bytes[..], 0, invalid).code == |bw|::ERR_ZERO_IDENTITY && bytes[0] == 9);
+}
+
 public machine test_paired_opcodes_transform_payload_and_block_header()
     satisfies BlockWireTests::run
     crashes? Trap {
