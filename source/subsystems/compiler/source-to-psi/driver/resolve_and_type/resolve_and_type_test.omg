@@ -268,3 +268,35 @@ public machine test_resolve_and_type_slices_exceed_legacy_root_and_package_caps(
     mutable empty_pkgs: [u64; 0];
     require_true(!|rte|::rt_classify_base_partition_with_scratch(@entries25[..], @mutable empty_pkgs[..]).ok);
 }
+
+public machine test_resolve_and_type_entrypoints_complete_policy_surface()
+    satisfies CompilerDriverResolveAndTypeTests::run
+    crashes? Trap {
+    require_true(|rte|::rt_eager_body_scope(|resolve_mod|::PURPOSE_PRODUCT) == |resolve_mod|::BODY_SCOPE_ALL);
+    require_true(|rte|::rt_eager_body_scope(|resolve_mod|::PURPOSE_BUILD) == |resolve_mod|::BODY_SCOPE_BUILD_AND_TOOLCHAIN);
+
+    require_true(|rte|::rt_decide_loaded_core_transition(true, true, true) == |resolve_mod|::LOADED_CORE_RETURN_FINALIZED);
+    require_true(|rte|::rt_decide_loaded_core_transition(false, true, true) == |resolve_mod|::LOADED_CORE_RETAIN_AND_RETURN_SEEDED);
+    require_true(|rte|::rt_decide_loaded_core_transition(false, false, true) == |resolve_mod|::LOADED_CORE_RETURN_SEEDED);
+
+    require_true(|rte|::rt_should_retain_prechecked_projection(false, false));
+    require_true(!|rte|::rt_should_retain_prechecked_projection(false, true));
+    require_true(|rte|::rt_should_retain_prechecked_projection(true, true));
+
+    require_true(|rte|::rt_compute_typed_node_delta(10u64, 17u64) == 7u64);
+    require_true(|rte|::rt_compute_typed_node_delta(17u64, 10u64) == 0u64);
+
+    let parent: |resolve_mod|::SourcePreparationState = |resolve_mod|::SourcePreparationState {
+        catalogue_identity: 1u64,
+        admitted_source_count: 12u64,
+        shared_parsed_table_identity: 3u64,
+        shared_frontend_pool_identity: 4u64,
+        catalogue_locked: false
+    };
+    let forked_ok: |resolve_mod|::ForkCatalogueOutcome = |rte|::rt_fork_source_preparation_catalogue(parent, 2u64);
+    require_true(forked_ok.ok && forked_ok.forked.catalogue_identity == 2u64 && forked_ok.forked.shared_parsed_table_identity == 3u64);
+    require_true(!|rte|::rt_fork_source_preparation_catalogue(parent, 1u64).ok);
+
+    require_true(|rte|::rt_can_compute_selected_declaration_key(true, true, true, true, true));
+    require_true(!|rte|::rt_can_compute_selected_declaration_key(true, true, false, true, true));
+}
