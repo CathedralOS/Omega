@@ -459,6 +459,7 @@ impl Analysis<'_> {
                     value,
                     destination,
                     path,
+                    field,
                     ..
                 } = &operation.kind
                 {
@@ -472,6 +473,21 @@ impl Analysis<'_> {
                         summary
                             .sites
                             .push(state.snapshot(machine.id, at, Action::Store));
+                    } else if path.is_empty()
+                        && field.is_none()
+                        && value.access == StructuralAccess::Owned
+                    {
+                        // Initializing a local moves the debt from the temporary.
+                        let resource = self.project(machine, &state, value.place, &value.path);
+                        state.consume(self.module, machine, value);
+                        state.bind(*destination, resource.clone());
+                        if let Some(kind) = machine
+                            .structural_place_type(*destination)
+                            .and_then(|identity| kind(self.module, identity))
+                        {
+                            state.live.retain(|(place, _)| place != destination);
+                            state.live.push((*destination, Held { kind, resource }));
+                        }
                     }
                 } else if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
                     summary
@@ -484,7 +500,9 @@ impl Analysis<'_> {
                         .push(state.snapshot(machine.id, at, Action::Suspend));
                 }
                 if let Some(result) = result {
-                    if let Some(kind) = kind(self.module, result.structural_type) {
+                    if !matches!(operation.kind, OperationKind::EstablishStructuralLocal {})
+                        && let Some(kind) = kind(self.module, result.structural_type)
+                    {
                         let resource = origin.clone().unwrap_or_else(unknown);
                         state.live.push((result.place, Held { kind, resource }));
                         summary
