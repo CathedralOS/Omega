@@ -268,23 +268,38 @@ public machine ledger_establish(
                                 id_b: 0u64
                             },
                         false -> {
-                            let assigned: u64 = next_id + 1u64;
-                            live[live_len] = ActivationClaim {
-                                id: assigned,
-                                site_id: site_id,
-                                branch_id: branch_id,
-                                bound: bound,
-                                alignment: alignment,
-                                committed: committed,
-                                lineage_root: assigned,
-                                lineage_path: |ext|::empty_split_path()
+                            let monotonic_ok: bool = match live_len == 0u64 {
+                                true -> true,
+                                false -> next_id >= live[live_len - 1u64].id
                             };
-                            ClaimLedgerOpResult {
-                                status: LC_OK,
-                                new_len: live_len + 1u64,
-                                next_id: assigned,
-                                id_a: assigned,
-                                id_b: 0u64
+                            transition (!monotonic_ok) {
+                                true -> ClaimLedgerOpResult {
+                                        status: LC_ERR_MISMATCH,
+                                        new_len: live_len,
+                                        next_id: next_id,
+                                        id_a: 0u64,
+                                        id_b: 0u64
+                                    },
+                                false -> {
+                                    let assigned: u64 = next_id + 1u64;
+                                    live[live_len] = ActivationClaim {
+                                        id: assigned,
+                                        site_id: site_id,
+                                        branch_id: branch_id,
+                                        bound: bound,
+                                        alignment: alignment,
+                                        committed: committed,
+                                        lineage_root: assigned,
+                                        lineage_path: |ext|::empty_split_path()
+                                    };
+                                    ClaimLedgerOpResult {
+                                        status: LC_OK,
+                                        new_len: live_len + 1u64,
+                                        next_id: assigned,
+                                        id_a: assigned,
+                                        id_b: 0u64
+                                    }
+                                }
                             }
                         }
                     }
@@ -396,35 +411,47 @@ public machine ledger_split_claim(
                                                 id_b: 0u64
                                             },
                                         false -> {
-                                            let lower_id: u64 = next_id + 1u64;
-                                            let upper_id: u64 = next_id + 2u64;
-                                            let lower_idx: u64 = live_len - 1u64;
-                                            live[lower_idx] = ActivationClaim {
-                                                id: lower_id,
-                                                site_id: claim.site_id,
-                                                branch_id: claim.branch_id,
-                                                bound: bound_at,
-                                                alignment: claim.alignment,
-                                                committed: committed_at,
-                                                lineage_root: claim.lineage_root,
-                                                lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_LOWER)
-                                            };
-                                            live[live_len] = ActivationClaim {
-                                                id: upper_id,
-                                                site_id: claim.site_id,
-                                                branch_id: claim.branch_id,
-                                                bound: rem_bound,
-                                                alignment: claim.alignment,
-                                                committed: rem_comm,
-                                                lineage_root: claim.lineage_root,
-                                                lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_UPPER)
-                                            };
-                                            ClaimLedgerOpResult {
-                                                status: LC_OK,
-                                                new_len: live_len + 1u64,
-                                                next_id: upper_id,
-                                                id_a: lower_id,
-                                                id_b: upper_id
+                                            transition (next_id < claim.id) {
+                                                true ->
+                                                    ClaimLedgerOpResult {
+                                                        status: LC_ERR_MISMATCH,
+                                                        new_len: live_len,
+                                                        next_id: next_id,
+                                                        id_a: 0u64,
+                                                        id_b: 0u64
+                                                    },
+                                                false -> {
+                                                    let lower_id: u64 = next_id + 1u64;
+                                                    let upper_id: u64 = next_id + 2u64;
+                                                    let lower_idx: u64 = live_len - 1u64;
+                                                    live[lower_idx] = ActivationClaim {
+                                                        id: lower_id,
+                                                        site_id: claim.site_id,
+                                                        branch_id: claim.branch_id,
+                                                        bound: bound_at,
+                                                        alignment: claim.alignment,
+                                                        committed: committed_at,
+                                                        lineage_root: claim.lineage_root,
+                                                        lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_LOWER)
+                                                    };
+                                                    live[live_len] = ActivationClaim {
+                                                        id: upper_id,
+                                                        site_id: claim.site_id,
+                                                        branch_id: claim.branch_id,
+                                                        bound: rem_bound,
+                                                        alignment: claim.alignment,
+                                                        committed: rem_comm,
+                                                        lineage_root: claim.lineage_root,
+                                                        lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_UPPER)
+                                                    };
+                                                    ClaimLedgerOpResult {
+                                                        status: LC_OK,
+                                                        new_len: live_len + 1u64,
+                                                        next_id: upper_id,
+                                                        id_a: lower_id,
+                                                        id_b: upper_id
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -536,23 +563,35 @@ public machine ledger_merge_claims(
                                                                 id_b: 0u64
                                                             },
                                                         false -> {
-                                                            let merged_id: u64 = next_id + 1u64;
-                                                            live[l_idx] = ActivationClaim {
-                                                                id: merged_id,
-                                                                site_id: lower.site_id,
-                                                                branch_id: lower.branch_id,
-                                                                bound: lb + ub,
-                                                                alignment: lower.alignment,
-                                                                committed: lc + uc,
-                                                                lineage_root: lower.lineage_root,
-                                                                lineage_path: |ext|::split_path_pop(lower.lineage_path)
-                                                            };
-                                                            ClaimLedgerOpResult {
-                                                                status: LC_OK,
-                                                                new_len: l_idx + 1u64,
-                                                                next_id: merged_id,
-                                                                id_a: merged_id,
-                                                                id_b: 0u64
+                                                            transition (next_id < upper.id) {
+                                                                true ->
+                                                                    ClaimLedgerOpResult {
+                                                                        status: LC_ERR_MISMATCH,
+                                                                        new_len: live_len,
+                                                                        next_id: next_id,
+                                                                        id_a: 0u64,
+                                                                        id_b: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    let merged_id: u64 = next_id + 1u64;
+                                                                    live[l_idx] = ActivationClaim {
+                                                                        id: merged_id,
+                                                                        site_id: lower.site_id,
+                                                                        branch_id: lower.branch_id,
+                                                                        bound: lb + ub,
+                                                                        alignment: lower.alignment,
+                                                                        committed: lc + uc,
+                                                                        lineage_root: lower.lineage_root,
+                                                                        lineage_path: |ext|::split_path_pop(lower.lineage_path)
+                                                                    };
+                                                                    ClaimLedgerOpResult {
+                                                                        status: LC_OK,
+                                                                        new_len: l_idx + 1u64,
+                                                                        next_id: merged_id,
+                                                                        id_a: merged_id,
+                                                                        id_b: 0u64
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -625,10 +664,13 @@ public machine validate_complete_external_loan(
     transition (!pol_ok) {
         true -> LC_ERR_POLARITY,
         false -> {
-            let snap_ok: bool = |ext|::validate_range(loan.base, loan.length) && receipt.loan_id == loan_id && receipt.borrower == grant.borrower
-                && receipt.direction == grant.direction && receipt.reach_receipt == reach_receipt_id && receipt.address_space == loan.address_space
-                && receipt.provenance == loan.provenance && receipt.era == loan.era && receipt.lineage_root == loan.lineage_root && receipt.rights_mask == loan.rights_mask
-                && receipt.base == loan.base && receipt.length == loan.length;
+            let snap_ok: bool = loan.address_space == grant.address_space && loan.provenance == grant.provenance && |ext|::rights_contains(
+                loan.rights_mask,
+                grant.required_rights
+            ) && |ext|::validate_range(loan.base, loan.length) && receipt.loan_id == loan_id && receipt.borrower == grant.borrower && receipt.direction == grant.direction
+                && receipt.reach_receipt == reach_receipt_id && receipt.address_space == loan.address_space && receipt.provenance == loan.provenance
+                && receipt.era == loan.era && receipt.lineage_root == loan.lineage_root && receipt.rights_mask == loan.rights_mask && receipt.base == loan.base
+                && receipt.length == loan.length;
             transition (!snap_ok) {
                 true -> LC_ERR_MISMATCH,
                 false -> {
