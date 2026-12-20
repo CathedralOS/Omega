@@ -654,28 +654,34 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::TrailingZerosU64,
             0,
             &["rsi", "rax"],
-            &[0xf3, 0x48, 0x0f, 0xbc, 0xc6],
+            &[
+                0x48, 0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 0x40, 0x00, 0x00, 0x00,
+            ],
         ),
         (
             Kind::TrailingZerosU32,
             Family::TrailingZerosU32,
             0,
             &["rsi", "rax"],
-            &[0xf3, 0x0f, 0xbc, 0xc6],
+            &[0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 0x20, 0x00, 0x00, 0x00],
         ),
         (
             Kind::LeadingZerosU64,
             Family::LeadingZerosU64,
             0,
             &["rsi", "rax"],
-            &[0xf3, 0x48, 0x0f, 0xbd, 0xc6],
+            &[
+                0x48, 0x0f, 0xbd, 0xc6, 0x75, 0x05, 0xb8, 0x7f, 0x00, 0x00, 0x00, 0x83, 0xf0, 0x3f,
+            ],
         ),
         (
             Kind::LeadingZerosU32,
             Family::LeadingZerosU32,
             0,
             &["rsi", "rax"],
-            &[0xf3, 0x0f, 0xbd, 0xc6],
+            &[
+                0x0f, 0xbd, 0xc6, 0x75, 0x05, 0xb8, 0x3f, 0x00, 0x00, 0x00, 0x83, 0xf0, 0x1f,
+            ],
         ),
         (
             Kind::SwapBytesU64,
@@ -4981,6 +4987,165 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
                 assert_eq!(
                     actual, expected,
                     "f64 {op:?} ({src_name}->{dst_name}) bits={bits:#018x}"
+                );
+            }
+        }
+    }
+}
+
+/// Executes the four-opcode subset (`BSF`/`BSR`/`JNZ rel8`/`MOV r32,imm32`/`XOR r32,imm8`) that the
+/// baseline bit-count sequences use, with the architectural semantics available on every x86-64
+/// CPU. A leading `F3` is rejected: it would be `LZCNT`/`TZCNT`, which decodes as `BSR`/`BSF`
+/// without ABM/BMI1.
+fn run_baseline_bit_count(
+    bytes: &[u8],
+    source: u64,
+    source_register: usize,
+    dest_register: usize,
+) -> u64 {
+    let mut registers = [0xdead_beef_dead_beef_u64; 16];
+    registers[source_register] = source;
+    let mut zero_flag = false;
+    let mut position = 0;
+    while position < bytes.len() {
+        assert_ne!(
+            bytes[position], 0xf3,
+            "no LZCNT/TZCNT encodings on a baseline target"
+        );
+        let rex = if bytes[position] & 0xf0 == 0x40 {
+            position += 1;
+            bytes[position - 1]
+        } else {
+            0
+        };
+        let wide = rex & 8 != 0;
+        let opcode = bytes[position];
+        position += 1;
+        match opcode {
+            0x0f => {
+                let scan = bytes[position];
+                let modrm = bytes[position + 1];
+                position += 2;
+                let reg = usize::from((modrm >> 3) & 7) | usize::from((rex >> 2) & 1) << 3;
+                let rm = usize::from(modrm & 7) | usize::from(rex & 1) << 3;
+                let value = if wide {
+                    registers[rm]
+                } else {
+                    registers[rm] & 0xffff_ffff
+                };
+                zero_flag = value == 0;
+                if !zero_flag {
+                    let index = if scan == 0xbc {
+                        value.trailing_zeros()
+                    } else {
+                        assert_eq!(scan, 0xbd);
+                        63 - value.leading_zeros()
+                    };
+                    registers[reg] = u64::from(index);
+                }
+            }
+            0x75 => {
+                let displacement = usize::from(bytes[position]);
+                position += 1;
+                if !zero_flag {
+                    position += displacement;
+                }
+            }
+            0xb8..=0xbf => {
+                let reg = usize::from(opcode & 7) | usize::from(rex & 1) << 3;
+                let immediate =
+                    u32::from_le_bytes(bytes[position..position + 4].try_into().unwrap());
+                position += 4;
+                registers[reg] = u64::from(immediate);
+            }
+            0x83 => {
+                let modrm = bytes[position];
+                assert_eq!((modrm >> 3) & 7, 6, "XOR /6");
+                let reg = usize::from(modrm & 7) | usize::from(rex & 1) << 3;
+                let immediate = u32::from(bytes[position + 1]);
+                position += 2;
+                registers[reg] = u64::from((registers[reg] as u32) ^ immediate);
+            }
+            other => panic!("unexpected opcode {other:#x}"),
+        }
+    }
+    assert_eq!(position, bytes.len(), "jump must land on the sequence end");
+    registers[dest_register]
+}
+
+#[test]
+fn baseline_bit_counts_match_rust_for_every_one_hot_and_edge_input() {
+    let p = phys();
+    let constraints = crate::validate_x86_64_register_constraint_catalog(
+        crate::x86_64_register_constraint_catalog(p),
+        p,
+    )
+    .unwrap();
+    let catalog =
+        crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
+    let mut inputs = vec![
+        0,
+        1,
+        1 << 63,
+        1 << 31,
+        u64::MAX,
+        0xffff_ffff,
+        0xaaaa_aaaa_aaaa_aaaa,
+        0x5555_5555_5555_5555,
+        0xffff_ffff_0000_0000,
+        0x0000_0001_0000_0000,
+    ];
+    inputs.extend((0..64).map(|bit| 1_u64 << bit));
+    for (kind, family, is_64, leading) in [
+        (
+            Kind::TrailingZerosU64,
+            Family::TrailingZerosU64,
+            true,
+            false,
+        ),
+        (
+            Kind::TrailingZerosU32,
+            Family::TrailingZerosU32,
+            false,
+            false,
+        ),
+        (Kind::LeadingZerosU64, Family::LeadingZerosU64, true, true),
+        (Kind::LeadingZerosU32, Family::LeadingZerosU32, false, true),
+    ] {
+        let key = Key { family, variant: 0 };
+        let planned = catalog
+            .declarations
+            .iter()
+            .flat_map(|declaration| declaration.alternatives.iter())
+            .find(|alternative| alternative.key == key)
+            .unwrap();
+        let _ = planned;
+        for (source_name, source_register, dest_name, dest_register) in [
+            ("rsi", 6, "rax", 0),
+            ("rax", 0, "rax", 0),
+            ("r9", 9, "r9", 9),
+            ("r12", 12, "r10", 10),
+            ("rdi", 7, "r15", 15),
+            ("r8", 8, "rcx", 1),
+        ] {
+            let ops = views(p, &[source_name, dest_name]);
+            let encoded = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            let bytes = encoded.bytes();
+            assert!(
+                !bytes.contains(&0xf3),
+                "{kind:?} {source_name}->{dest_name}"
+            );
+            for &input in &inputs {
+                let expected = match (is_64, leading) {
+                    (true, true) => input.leading_zeros(),
+                    (true, false) => input.trailing_zeros(),
+                    (false, true) => (input as u32).leading_zeros(),
+                    (false, false) => (input as u32).trailing_zeros(),
+                };
+                assert_eq!(
+                    run_baseline_bit_count(bytes, input, source_register, dest_register),
+                    u64::from(expected),
+                    "{kind:?} {source_name}->{dest_name} input {input:#x}"
                 );
             }
         }
