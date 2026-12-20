@@ -1,11 +1,11 @@
 # Parsing
 
-Start at [src/parser.rs](src/parser.rs). `parse_into` and `parse_with_origin` read one
+Start at [src/parser.rs](src/parser.rs). `parse_into` and `parse_with_shared_source` read one
 5-byte/token SoA [`tokens::TokenStream`](../../../representations/tokens/token_stream.rs)
 into a syntax page and return its declaration roots. It dispatches declarations
 through [declarations/items.rs](src/declarations/items.rs). The
 [streaming caller](../../../driver/parse_source_batch/parse_source_batch.rs) calls
-`parse_with_origin` as it lexes each file, recycling each token buffer after parsing.
+`parse_with_shared_source` as it lexes each file, recycling each token buffer after parsing.
 
 The binary expression in a compound assignment carries the span of its operator
 token. For example, the addition in `count += step` points to `+=`, so typing

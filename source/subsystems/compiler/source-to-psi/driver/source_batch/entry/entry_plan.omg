@@ -615,7 +615,7 @@ public machine bind_shapes(
             // prepare_with_entry visits additional sources in increasing
             // generation order. The provider owns the first page.
             let next: u32 = generation + 1;
-            transition |syntax|::parse_page(source, id, next, true, @mutable page.parsed) in |syntax|::ParseResult::Complete {
+            transition |syntax|::parse_page(source, id, next, @mutable page.parsed) in |syntax|::ParseResult::Complete {
                 false -> false,
                 true -> {
                     let entry_source: @[u8] = @input[pos..pos + size];

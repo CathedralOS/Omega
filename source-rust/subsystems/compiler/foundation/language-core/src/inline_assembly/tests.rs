@@ -505,6 +505,7 @@ fn catalog_names_semantic_refusal_classes() {
         asm_catalog_entry("int"),
         Some(AsmCatalogEntry::Contract(AsmInstructionContract {
             shape: AsmInstructionShape::SoftwareInterrupt,
+            required_authority: AsmAuthorityRequirement::MachineAndInterruptControl,
             ..
         }))
     ));

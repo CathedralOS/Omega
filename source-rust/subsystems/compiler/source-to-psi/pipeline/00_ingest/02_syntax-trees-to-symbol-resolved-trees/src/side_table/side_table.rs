@@ -537,7 +537,6 @@ fn resolve_member_dependencies(
             | Item::Machine(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Trait(_)
             | Item::Use(_) => continue,
         };

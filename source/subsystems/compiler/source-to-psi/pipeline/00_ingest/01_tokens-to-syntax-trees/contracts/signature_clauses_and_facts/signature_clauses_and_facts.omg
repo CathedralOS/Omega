@@ -34,7 +34,6 @@ public const TOKEN_WORD_CRASHES: u32 = 29u32;
 public const TOKEN_WORD_STACK: u32 = 30u32;
 public const TOKEN_WORD_BYTES: u32 = 31u32;
 public const TOKEN_WORD_NONE: u32 = 32u32;
-public const TOKEN_WORD_PROPOSITION: u32 = 33u32;
 public const TOKEN_WORD_SATISFIES: u32 = 34u32;
 public const TOKEN_WORD_VIA: u32 = 35u32;
 public const TOKEN_WORD_TRAP: u32 = 36u32;
@@ -764,61 +763,32 @@ machine parse_signature_clauses_loop(
                                 false -> error_signature_summary(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, after_keyword),
                                 true -> {
                                     let peek: ClauseToken = tokens[after_keyword];
-                                    match peek.kind == TOKEN_WORD_PROPOSITION {
-                                        true -> {
-                                            let reaches_axis: u32 = match has_reaches_clause {
-                                                true -> REACH_AXIS_CLOSED,
-                                                false -> REACH_AXIS_OPEN
-                                            };
-                                            let crashes_axis: u32 = match has_crash_routes {
-                                                true -> CRASH_AXIS_CLOSED_ROUTES,
-                                                false -> CRASH_AXIS_CLOSED_NONE
-                                            };
-                                            SignatureClausesSummary {
-                                                status: SIGNATURE_STATUS_OK,
-                                                end_index: token_index,
-                                                service_reach_count: service_reach_count,
-                                                service_reach_is_installation_bound: service_reach_is_installation_bound,
-                                                invokes_count: invokes_count,
-                                                suspend_modality: suspend_modality,
-                                                block_modality: block_modality,
-                                                admitted_same_stack_bytes: admitted_same_stack_bytes,
-                                                contract_count: contract_count,
-                                                has_crash_routes: has_crash_routes,
-                                                terminates_guarantee: terminates_guarantee,
-                                                reaches_axis: reaches_axis,
-                                                crashes_axis: crashes_axis
-                                            }
-                                        },
+                                    let has_label: bool = peek.kind == TOKEN_LABEL;
+                                    let fact_start: u64 = contract_fact_start_index(after_keyword, has_label, token_count);
+                                    let scan: FactScanResult = scan_clause_facts_loop(tokens, fact_start, 0u64);
+                                    match has_label && scan.fact_count != 1u64 {
+                                        true -> error_signature_summary(SIGNATURE_STATUS_ERR_NAMED_MULTI_FACT, fact_start),
                                         false -> {
-                                            let has_label: bool = peek.kind == TOKEN_LABEL;
-                                            let fact_start: u64 = contract_fact_start_index(after_keyword, has_label, token_count);
-                                            let scan: FactScanResult = scan_clause_facts_loop(tokens, fact_start, 0u64);
-                                            match has_label && scan.fact_count != 1u64 {
-                                                true -> error_signature_summary(SIGNATURE_STATUS_ERR_NAMED_MULTI_FACT, fact_start),
-                                                false -> {
-                                                    transition (tokens.length - scan.next_index) < (tokens.length - token_index) {
-                                                        false -> error_signature_summary(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, token_count),
-                                                        true ->
-                                                            parse_signature_clauses_loop(
-                                                                tokens,
-                                                                scan.next_index,
-                                                                service_reach_count,
-                                                                has_reaches_clause,
-                                                                service_reach_is_installation_bound,
-                                                                invokes_count,
-                                                                has_suspends_clause,
-                                                                suspend_modality,
-                                                                has_blocks_clause,
-                                                                block_modality,
-                                                                admitted_same_stack_bytes,
-                                                                contract_count + 1u64,
-                                                                has_crash_routes,
-                                                                terminates_guarantee,
-                                                                terminates_question_declared
-                                                            )
-                                                    }
-                                                }
+                                            transition (tokens.length - scan.next_index) < (tokens.length - token_index) {
+                                                false -> error_signature_summary(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, token_count),
+                                                true ->
+                                                    parse_signature_clauses_loop(
+                                                        tokens,
+                                                        scan.next_index,
+                                                        service_reach_count,
+                                                        has_reaches_clause,
+                                                        service_reach_is_installation_bound,
+                                                        invokes_count,
+                                                        has_suspends_clause,
+                                                        suspend_modality,
+                                                        has_blocks_clause,
+                                                        block_modality,
+                                                        admitted_same_stack_bytes,
+                                                        contract_count + 1u64,
+                                                        has_crash_routes,
+                                                        terminates_guarantee,
+                                                        terminates_question_declared
+                                                    )
                                             }
                                         }
                                     }

@@ -198,19 +198,11 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
             Some(clause_word @ ("requires" | "ensures")) => {
                 let keyword_source_span = Some(input.current_source_span());
                 let after_keyword = input.take_contextual(clause_word)?;
-                if clause_word == "requires" {
-                    if after_keyword.at_keyword(KeywordKind::Machine) {
-                        let ((), rest) = parse_machine_parameter_contracts(
-                            syntax_trees,
-                            type_parameters,
-                            input,
-                        )?;
-                        input = rest;
-                        continue;
-                    }
-                    if after_keyword.at_contextual("proposition") {
-                        break;
-                    }
+                if clause_word == "requires" && after_keyword.at_keyword(KeywordKind::Machine) {
+                    let ((), rest) =
+                        parse_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
+                    input = rest;
+                    continue;
                 }
                 let kind = if clause_word == "requires" {
                     CapabilityContractKind::Requires

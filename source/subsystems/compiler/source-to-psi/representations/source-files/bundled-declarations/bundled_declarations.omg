@@ -61,6 +61,11 @@ machine digest_eq(
     }
 }
 
+public machine assembly_model_bytes(
+) -> @[u8] {
+    "// Import this file to use port_written, model_specific_written, and atomic_release_written.\n// The compiler supplies these checked instruction effects. They grant no permissions\n// and a release store alone does not prove synchronization with a reader.\n"
+}
+
 // The bundled CoreFoundation bytes from source/library/core/proof/foundation.omg.
 public machine foundation_bytes(
 ) -> @[u8] {

@@ -2430,34 +2430,6 @@ machine check_overload(
     }
 }
 
-// declarations/items/proposition.rs retains binder and parameter symbols.
-// Only a callable needs a contiguous range in the type argument pool.
-public machine type_proposition(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    parameters: @|machines|::ParameterPage,
-    declaration: |math|::PrimitiveProposition,
-    owner: u32,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    transition {
-        !|tside|::is_ok(typed) -> {},
-        lookup_symbol_kind(resolved, owner) != |rside|::KIND_PROPOSITION ->
-            |tside|::record_refusal(
-                typed,
-                |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL,
-                declaration.name.source_span.span.start,
-                declaration.name.source_span.span.end,
-                0,
-                0
-            ),
-        _ -> {
-            bind_const_parameters(tables, resolved, owner, declaration.type_parameters, 0, typed);
-            lower_state_parameters(tables, resolved, parameters, declaration.parameters, owner, ParameterDestination::Symbols, typed)
-        }
-    }
-}
-
 public machine binder_of(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32,

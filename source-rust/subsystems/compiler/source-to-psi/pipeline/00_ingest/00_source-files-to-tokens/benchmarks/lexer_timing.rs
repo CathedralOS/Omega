@@ -122,11 +122,10 @@ fn measure() -> Result<(), String> {
             black_box(tokens.starts());
             if parse {
                 let mut syntax = SyntaxTrees::new(SourceId(1));
-                let parsed = source_compiler::test_support::parsing::parse_with_origin(
+                let parsed = source_compiler::test_support::parsing::parse_with_shared_source(
                     &mut syntax,
                     SourceId(1),
                     source.clone(),
-                    None,
                     &tokens,
                 )
                 .map_err(|error| error.message)?;

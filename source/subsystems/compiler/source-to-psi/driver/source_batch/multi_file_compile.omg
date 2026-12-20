@@ -412,7 +412,6 @@ machine demand_load_imports_for_page(
                                                         @source_arena[src_start..src_end],
                                                         loaded_count as u32,
                                                         (loaded_count + 1u64) as u32,
-                                                        false,
                                                         @mutable additional[next_additional_index].parsed
                                                     );
                                                     transition parse_res in |syntax|::ParseResult::Complete {
@@ -754,7 +753,6 @@ machine demand_load_page_at_slot(
                                                             @source_arena[target_src_start..target_src_end],
                                                             loaded_count as u32,
                                                             (loaded_count + 1u64) as u32,
-                                                            false,
                                                             @mutable additional[next_additional_index].parsed
                                                         );
                                                         transition parse_res in |syntax|::ParseResult::Complete {
@@ -1181,7 +1179,7 @@ public machine compile_multi_file_with_slices(
                 true -> {
                     let entry_source: @[u8] = @source_arena[entry_src_start..entry_src_end];
                     let entry_file: |custody|::SourceFile = make_source_file(entry_item, 0u64);
-                    let entry_parse: |syntax|::ParseResult = |syntax|::parse_page(entry_source, 0u32, 1u32, false, entry_parsed);
+                    let entry_parse: |syntax|::ParseResult = |syntax|::parse_page(entry_source, 0u32, 1u32, entry_parsed);
                     transition {
                         !(entry_parse in |syntax|::ParseResult::Complete) -> failed_result(MULTI_FILE_ERR_PARSE),
                         entry_parsed.roots.import_count > entry_parsed.roots.imports.length -> failed_result(MULTI_FILE_ERR_CAPACITY),

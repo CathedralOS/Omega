@@ -935,7 +935,6 @@ fn record_boundary_trait_for_symbol(
             | syntax_trees::item::Item::Const(_)
             | syntax_trees::item::Item::Capability(_)
             | syntax_trees::item::Item::Measure(_)
-            | syntax_trees::item::Item::Proposition(_)
             | syntax_trees::item::Item::Use(_)
             | syntax_trees::item::Item::Package(_) => {}
         }
@@ -1600,7 +1599,6 @@ fn resolve_synthesized_data(
             | syntax_trees::item::Item::Domain(_)
             | syntax_trees::item::Item::Measure(_)
             | syntax_trees::item::Item::Package(_)
-            | syntax_trees::item::Item::Proposition(_)
             | syntax_trees::item::Item::Use(_)
             | syntax_trees::item::Item::Machine(_)
             | syntax_trees::item::Item::Trait(_) => return None,
@@ -2541,7 +2539,6 @@ pub(super) fn declared_type(
                     | Item::Domain(_)
                     | Item::Measure(_)
                     | Item::Package(_)
-                    | Item::Proposition(_)
                     | Item::Use(_)
                     | Item::Trait(_)
                     | Item::TypeAlias(_) => None,
@@ -2618,7 +2615,6 @@ pub(super) fn declared_type(
                 | Item::Domain(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Use(_)
                 | Item::Machine(_)
                 | Item::Trait(_) => return Err(unavailable("the applied signature type")),
@@ -2765,7 +2761,6 @@ pub(super) fn declared_type(
                 | Item::Machine(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Trait(_)
                 | Item::Use(_) => {}
             }

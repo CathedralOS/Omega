@@ -2810,7 +2810,7 @@ machine retain_leaf(
                             transition {
                                 file.directory || file.body > file.limit || file.limit > snapshot.length -> |leaf|::Result::Invalid,
                                 |src|::validate_source_encoding(@snapshot[file.body..file.limit]) in |src|::SourceEncoding::Invalid -> |leaf|::Result::Invalid,
-                                !(|syntax|::parse_page(@snapshot[file.body..file.limit], 0, 1, false, @mutable child.inputs.successor_page) in |syntax|::ParseResult::Complete) ->
+                                !(|syntax|::parse_page(@snapshot[file.body..file.limit], 0, 1, @mutable child.inputs.successor_page) in |syntax|::ParseResult::Complete) ->
                                     |leaf|::Result::Invalid,
                                 child.inputs.successor_page.roots.count != 0 || child.inputs.successor_page.roots.import_count != 0 -> |leaf|::Result::Pending,
                                 _ -> {
@@ -4406,7 +4406,7 @@ machine prepare_bound_member<'stage, 'library>(
                         product.checked.verdict.admitted && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
                             |bound|::Preparation::Ready,
                         !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> |bound|::Preparation::InvalidEncoding,
-                        !(|syntax|::parse_page(source, 0, 1, false, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
+                        !(|syntax|::parse_page(source, 0, 1, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
                             |bound|::Preparation::ParseFailed,
                         _ -> |bound|::Preparation::InvalidSources
                     };
@@ -4919,7 +4919,7 @@ machine prepare_registered_test_product(
                                             source_error(command, "", display_path, "", ": ", "invalid UTF-8 in registered test Product source");
                                             false
                                         },
-                                        !(|syntax|::parse_page(source, 0, 1, false, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) -> {
+                                        !(|syntax|::parse_page(source, 0, 1, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) -> {
                                             source_error(command, "", display_path, "", ": ", "could not parse registered test Product source");
                                             false
                                         },

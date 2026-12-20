@@ -98,7 +98,7 @@ public machine project_parent(
     transition {
         !file.found || file.file != |bundled|::BF_CORE_EXTENT -> false,
         generation == 0 || parent.reference.generation != generation -> false,
-        !(|syntax|::parse_page(source, source_id, generation, true, @mutable page.parsed) in |syntax|::ParseResult::Complete) -> false,
+        !(|syntax|::parse_page(source, source_id, generation, @mutable page.parsed) in |syntax|::ParseResult::Complete) -> false,
         _ -> {
             |resolve|::init_side_table(@mutable page.symbols);
             let symbol: u32 = index_declarations(source, file.file, @page.parsed.roots, @mutable page.symbols, 0, 0);

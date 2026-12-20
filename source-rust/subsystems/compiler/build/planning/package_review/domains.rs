@@ -1268,7 +1268,6 @@ pub(super) fn populate_domain_uses(
             | Item::Data(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_) => {}
@@ -1712,7 +1711,6 @@ pub(super) fn populate_domain_uses(
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::TypeAlias(_) => {}
         }

@@ -152,7 +152,6 @@ pub(crate) fn resolve_all_bodies(
             | Item::Machine(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_) => {}
         }
     }
@@ -1035,30 +1034,6 @@ fn resolve_item_body_inner(
                 resolve_expression(ast, sink, symbols, measure_scope, source_id, expr, false);
             }
         }
-        Item::Proposition(proposition) => {
-            let source_id = proposition.name.source_span().source_id;
-            resolve_type_parameter_types(
-                ast,
-                sink,
-                symbols,
-                item_scope,
-                source_id,
-                proposition.type_parameters,
-            );
-            for &param_handle in ast.items.state_parameters(proposition.parameters) {
-                let param = ast.items.state_parameter(param_handle);
-                if param.type_reference.is_valid() {
-                    resolve_type_reference(
-                        ast,
-                        sink,
-                        symbols,
-                        item_scope,
-                        source_id,
-                        param.type_reference,
-                    );
-                }
-            }
-        }
         Item::Use(_) | Item::Package(_) => {}
     }
 }
@@ -1091,7 +1066,6 @@ fn check_interface_type(
             | Item::Machine(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_) => false,
         };
         if exposes_private {
@@ -2587,7 +2561,6 @@ fn validate_package_type_application(
         | Item::Domain(_)
         | Item::Measure(_)
         | Item::Package(_)
-        | Item::Proposition(_)
         | Item::Use(_)
         | Item::Machine(_)
         | Item::Trait(_) => return,

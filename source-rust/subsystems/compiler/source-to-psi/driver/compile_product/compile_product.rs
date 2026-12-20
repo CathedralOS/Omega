@@ -1427,7 +1427,6 @@ fn compile_product_for_extent_target(
                         Item::TypeAlias(item) => item.name.source_span(),
                         Item::Domain(item) => item.name.source_span(),
                         Item::Capability(item) => item.name.source_span(),
-                        Item::Proposition(item) => item.name.source_span(),
                         Item::Measure(item) => syntax
                             .items
                             .identifier_path_members(item.name)
@@ -2435,7 +2434,6 @@ fn compile_product_for_extent_target(
             | syntax_trees::item::Item::TypeAlias(_)
             | syntax_trees::item::Item::Domain(_)
             | syntax_trees::item::Item::Capability(_)
-            | syntax_trees::item::Item::Proposition(_)
             | syntax_trees::item::Item::Measure(_)
             | syntax_trees::item::Item::Package(_)
             | syntax_trees::item::Item::Use(_) => continue,
@@ -4681,7 +4679,6 @@ fn collect_demanded_layout_storage_types_for_scope(
                         Item::Use(_)
                         | Item::Measure(_)
                         | Item::Package(_)
-                        | Item::Proposition(_)
                         | Item::Data(_)
                         | Item::TypeAlias(_)
                         | Item::Const(_)
@@ -5124,7 +5121,6 @@ fn collect_demanded_layout_storage_types_for_scope(
                     Item::Use(_)
                     | Item::Measure(_)
                     | Item::Package(_)
-                    | Item::Proposition(_)
                     | Item::Data(_)
                     | Item::TypeAlias(_)
                     | Item::Trait(_)
@@ -5309,7 +5305,6 @@ fn collect_demanded_layout_storage_types_for_scope(
                 Item::Use(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Machine(_)
                 | Item::Const(_)
                 | Item::Trait(_)
@@ -6104,11 +6099,6 @@ fn validate_side_table_declaration_scope(
                 alias.name.source_span().source_id,
                 alias.is_public,
                 alias.name.as_str(&resolved.ast),
-            ),
-            Item::Proposition(proposition) => (
-                proposition.name.source_span().source_id,
-                proposition.is_public,
-                proposition.name.as_str(&resolved.ast),
             ),
             Item::Capability(capability) => (
                 capability.name.source_span().source_id,
@@ -7242,11 +7232,10 @@ machine main() { }
         ] {
             let lexed =
                 source_lexer::lex_unit_reusing(text, &mut scratch).expect("lex product source");
-            source_parser::parse_with_origin(
+            source_parser::parse_with_shared_source(
                 &mut syntax,
                 source_id,
                 Arc::from(text),
-                Some(true),
                 &lexed,
             )
             .expect("parse product source");

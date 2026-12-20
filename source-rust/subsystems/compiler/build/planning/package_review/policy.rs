@@ -263,7 +263,6 @@ pub(super) fn project(
             Item::Conformance(definition) => {
                 definition.alias.as_ref().unwrap_or(&definition.trait_name)
             }
-            Item::Proposition(definition) => &definition.name,
             Item::Capability(definition) => &definition.name,
             Item::TypeAlias(definition) => &definition.name,
             Item::Measure(definition) => ast
@@ -300,7 +299,6 @@ pub(super) fn project(
             | Item::Data(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_)
@@ -565,7 +563,6 @@ pub(super) fn project(
                 if !machine.is_public && machine.boundary && machine.bodyless => {}
             Item::Capability(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_) => {
@@ -2615,7 +2612,6 @@ fn mathematical_type_canonical(
                 | Item::Domain(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Use(_)
                 | Item::Machine(_)
                 | Item::Trait(_) => return Err(incomplete()),

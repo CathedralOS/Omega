@@ -3067,7 +3067,6 @@ impl<'input> SideTableTyper<'input> {
                 | Item::Domain(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Use(_)
                 | Item::Machine(_)
                 | Item::Trait(_)

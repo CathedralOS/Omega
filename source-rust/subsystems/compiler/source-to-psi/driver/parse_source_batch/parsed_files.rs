@@ -867,7 +867,6 @@ impl RetainedSourceParse {
                 Item::Domain(item) => (4, vec![id_tuple(&item.name)]),
                 Item::Measure(item) => (5, path_tuples(item.name)),
                 Item::Package(item) => (6, path_tuples(item.path)),
-                Item::Proposition(item) => (7, vec![id_tuple(&item.name)]),
                 Item::Use(item) => (8, vec![id_tuple(&item.alias)]),
                 Item::Machine(item) => (9, vec![id_tuple(&item.name)]),
                 Item::Trait(item) => (10, vec![id_tuple(&item.name)]),

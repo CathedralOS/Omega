@@ -86,7 +86,7 @@ public machine parse_signature_with_stack(
 }
 
 // parameters/callable.rs::parse_optional_parameters stops before the
-// return type. A primitive proposition ends at the parameter list.
+// return type.
 public machine parse_optional_parameters(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,

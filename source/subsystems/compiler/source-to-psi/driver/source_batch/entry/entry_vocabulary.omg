@@ -65,13 +65,7 @@ public machine bind(
                 |calling|::Policy::Named { ordinal,.. } -> ordinal == parent.ordinal && parent.reference.generation == generation,
                 _ -> false
             };
-            transition selected && |syntax|::parse_page(
-                    source,
-                    file.source_id as u32,
-                    generation,
-                    |custody|::source_origin_is_toolchain(file.origin_kind),
-                    page
-                ) in |syntax|::ParseResult::Complete {
+            transition selected && |syntax|::parse_page(source, file.source_id as u32, generation, page) in |syntax|::ParseResult::Complete {
                 false -> Binding::Refused,
                 true -> {
                     let bound: Binding = pair(source, file.source_id, generation, @page.roots, parent, policy);

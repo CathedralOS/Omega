@@ -19,7 +19,6 @@ fn data<'p>(parsed: &'p SyntaxTrees, name: &str) -> &'p DataDefinition {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_)
@@ -39,7 +38,6 @@ fn root_data_names(parsed: &SyntaxTrees) -> Vec<&str> {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_)
@@ -241,7 +239,6 @@ fn a_nested_declaration_keeps_its_own_parameters() {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_) => None,

@@ -89,17 +89,42 @@ impl<'input> SideTableTyper<'input> {
                             self.eval_const_u64(constant.value(), 0);
                     }
                 }
-                Item::Const(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Proposition(_)
-                | Item::Use(_) => {}
+                Item::Const(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {}
             }
         }
     }
 
     pub(super) fn type_declarations(&mut self) {
         self.register_declaration_types(None);
+        for &(symbol, effect) in &self.resolved.assembly_effects {
+            use symbol_resolved_trees::side_table::AssemblyEffect;
+            let pool = &mut self.typed.type_pool;
+            let arguments = match effect {
+                AssemblyEffect::PortWritten => [TypeId::U16, TypeId::U8],
+                AssemblyEffect::ModelSpecificWritten => [TypeId::U32, TypeId::U64],
+                AssemblyEffect::AtomicReleaseWritten { cell, value } => {
+                    let mut parameter =
+                        |param_symbol: SymbolId, param_name: &str, param_index: u32| {
+                            self.generic_params.push(GenericParamEntry {
+                                owner_symbol: symbol.raw(),
+                                param_index,
+                                param_name: param_name.to_owned(),
+                                param_symbol: Some(param_symbol),
+                                is_const: false,
+                                is_value_param: false,
+                                is_existential: false,
+                                const_type: None,
+                            });
+                            pool.intern(TypeKind::GenericParam, param_symbol.raw(), param_index, 0)
+                        };
+                    let cell = parameter(cell, "Cell", 0);
+                    let value = parameter(value, "Value", 1);
+                    [pool.intern_reference(cell, REFERENCE_ACCESS_SHARED), value]
+                }
+            };
+            let signature = pool.intern_machine(&arguments, TypeId::BOOL);
+            self.bind_symbol_type(symbol, signature);
+        }
         // Fixed-point passes over constants so multi-hop derived constants
         // (`const A = 16; const B = A * 2; const C = (B as u64) * 3;`) fold across files.
         for _ in 0..8 {
@@ -147,7 +172,6 @@ impl<'input> SideTableTyper<'input> {
                 | Item::Domain(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Use(_)
                 | Item::Machine(_)
                 | Item::Trait(_) => {}
@@ -207,9 +231,6 @@ impl<'input> SideTableTyper<'input> {
                 }
                 Item::Capability(capability) => self.type_capability_declaration(capability),
                 Item::Domain(domain) => self.type_domain_declaration(domain, symbol),
-                Item::Proposition(proposition) => {
-                    self.type_proposition_declaration(proposition, symbol)
-                }
                 Item::Measure(measure) => self.type_measure_declaration(measure, symbol, item_slot),
                 Item::Conformance(_) | Item::Package(_) | Item::Use(_) | Item::Machine(_) => {}
             }
@@ -396,7 +417,6 @@ impl<'input> SideTableTyper<'input> {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Trait(_)
             | Item::TypeAlias(_) => None,
@@ -1522,34 +1542,6 @@ impl<'input> SideTableTyper<'input> {
                     self.collect_case_type_equations_from_expression(domain_sym.raw(), *expr, 0);
                 }
             }
-        }
-        self.active_generic_params.truncate(saved_generics);
-    }
-
-    pub(super) fn type_proposition_declaration(
-        &mut self,
-        proposition: &PropositionDefinition,
-        symbol: Option<SymbolId>,
-    ) {
-        let owner_sym = symbol.map_or(0, SymbolId::raw);
-        let saved_generics = self.push_generic_parameters(owner_sym, proposition.type_parameters);
-        let mut param_types = Vec::new();
-        for &param_handle in self.ast.items.state_parameters(proposition.parameters) {
-            let param = self.ast.items.state_parameter(param_handle);
-            let param_ty = if param.type_reference.is_valid() {
-                self.lower_type_reference(param.type_reference, param.name.source_span())
-                    .unwrap_or(TypeId::UNIT)
-            } else {
-                TypeId::UNIT
-            };
-            param_types.push(param_ty);
-        }
-        if let Some(sym) = symbol {
-            let sig = self
-                .typed
-                .type_pool
-                .intern_machine(&param_types, TypeId::BOOL);
-            self.bind_symbol_type(sym, sig);
         }
         self.active_generic_params.truncate(saved_generics);
     }

@@ -264,11 +264,10 @@ mod tests {
         let mut scratch = tokens::TokenScratch::default();
         let lexed = source_lexer::lex_unit_reusing(contract_source, &mut scratch)
             .expect("lex contract source");
-        source_parser::parse_with_origin(
+        source_parser::parse_with_shared_source(
             &mut syntax,
             source_id,
             Arc::from(contract_source),
-            Some(true),
             &lexed,
         )
         .expect("parse contract source");

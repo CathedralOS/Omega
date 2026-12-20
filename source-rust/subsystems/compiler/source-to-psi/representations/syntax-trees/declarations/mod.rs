@@ -55,7 +55,6 @@ pub enum Item {
     Domain(DomainDefinition),
     Measure(MeasureDefinition),
     Package(PackageDeclaration),
-    Proposition(PropositionDefinition),
     Use(UseItem),
     Machine(Machine),
     Trait(TraitDefinition),

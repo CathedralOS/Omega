@@ -118,7 +118,6 @@ impl DeclarationUsageAdvisories {
                 | Item::Trait(_)
                 | Item::Capability(_)
                 | Item::TypeAlias(_)
-                | Item::Proposition(_)
                 | Item::Measure(_)
                 | Item::Package(_)
                 | Item::Use(_) => return None,
@@ -442,7 +441,6 @@ fn root_item_start_span(
             .identifier_path_members(item.path)
             .first()
             .map(|id| id.source_span()),
-        Item::Proposition(item) => Some(item.name.source_span()),
         Item::Use(item) => Some(item.span),
         Item::Machine(item) => Some(item.name.source_span()),
         Item::Trait(item) => Some(item.name.source_span()),
@@ -623,7 +621,7 @@ mod tests {
             .tokenize()
             .unwrap();
         let mut syntax = syntax_trees::SyntaxTrees::new(id);
-        source_parser::parse_with_origin(&mut syntax, id, Arc::from(text), None, &tokens).unwrap();
+        source_parser::parse_with_shared_source(&mut syntax, id, Arc::from(text), &tokens).unwrap();
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
             syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
         );
@@ -696,11 +694,10 @@ machine main() -> u64 {
             .tokenize()
             .expect("lex declaration usage fixture");
         let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
-        source_parser::parse_with_origin(
+        source_parser::parse_with_shared_source(
             &mut syntax,
             source_id,
             Arc::from(source_text),
-            None,
             &tokens,
         )
         .expect("parse declaration usage fixture");

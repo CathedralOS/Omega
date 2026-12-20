@@ -1284,40 +1284,20 @@ fn parses_relevance_on_ordinary_numbered_fields() {
 }
 
 #[test]
-fn rejects_transparent_proposition_declarations_with_let_guidance() {
+fn proposition_is_an_identifier_and_never_introduces_a_declaration() {
+    crate::tests::parse_source(
+        "machine proposition<proposition>(value: proposition) -> proposition { value }",
+    );
     for source in [
         "public proposition reflexive(value: i32) = value == value;",
-        "public proposition port_written(port: u16, byte: u8) = true;",
+        "public proposition port_written(port: u16, byte: u8);",
+        "public proposition model_specific_written(index: u32, value: u64);",
+        "public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value);",
+        "proposition related(left: i32, right: i32);",
+        "proposition related(value: i32) evidence Evidence;",
+        "proposition old(value: i32) { Evidence; }",
     ] {
-        let error = crate::tests::parse_error(source);
-        crate::tests::expect_error(&error, "`proposition` declarations are retired");
-        assert!(
-            error
-                .message
-                .contains("`let name(...): |proof|::Strict<0> = formula;`")
-        );
-    }
-}
-
-/// mathematical_bindings.md#scope retires transparent, formula-less and
-/// `evidence`-carrying propositions. Only the core library's compiler-known
-/// assembly effects keep their formula-less declarations.
-#[test]
-fn rejects_formula_less_and_evidence_propositions() {
-    let core = crate::tests::parse_source("public proposition port_written(port: u16, byte: u8);");
-    assert_eq!(crate::tests::root_propositions(&core).len(), 1);
-    for (source, expected) in [
-        (
-            "public proposition related(left: i32, right: i32);",
-            "`proposition` declarations are retired",
-        ),
-        (
-            "proposition converges_together<machine Left, machine Right>(left: Stream<Left>, right: Stream<Right>) evidence ConvergenceEvidence<Left, Right>;",
-            "`proposition` evidence is retired",
-        ),
-    ] {
-        let error = crate::tests::parse_error(source);
-        crate::tests::expect_error(&error, expected);
+        crate::tests::parse_error(source);
     }
 }
 
@@ -1414,18 +1394,6 @@ fn proposition_declarations_reject_runtime_or_ambiguous_body_shapes() {
 }
 
 #[test]
-fn proposition_declarations_reject_retired_brace_evidence_with_migration_guidance() {
-    let error = crate::tests::parse_error("proposition old(value: i32) { Evidence; }");
-
-    assert!(error.message.contains("`proposition` evidence is retired"));
-    assert!(
-        error
-            .message
-            .contains("ordinary constrained data or a theorem parameter")
-    );
-}
-
-#[test]
 fn parses_a_trait_relation_family_from_its_mathematical_type() {
     let source = r#"
         use {omega}/language/core/proof/foundation.omg as proof;
@@ -1509,23 +1477,12 @@ fn relation_family_failure_leaves_parameter_slots_available() {
 
 #[test]
 fn the_former_proposition_parameter_spelling_is_refused() {
-    for (source, message) in [
-        (
-            "trait Reflexive<C, proposition Relation> {}",
-            "`<proposition Relation>` is retired",
-        ),
-        (
-            "trait Reflexive<C, R: C -> C -> |proof|::Type>\nrequires proposition R(left: C, right: C);\n{}",
-            "`requires proposition Relation(...);` was removed",
-        ),
-        (
-            "trait Reflexive<C, R: |proof|::Type> {}",
-            "needs at least one domain",
-        ),
-    ] {
-        let error = crate::tests::parse_error(source);
-        crate::tests::expect_error(&error, message);
-    }
+    crate::tests::parse_error("trait Reflexive<C, proposition Relation> {}");
+    crate::tests::parse_error(
+        "trait Reflexive<C, R: C -> C -> |proof|::Type> requires proposition R(left: C, right: C); {}",
+    );
+    let error = crate::tests::parse_error("trait Reflexive<C, R: |proof|::Type> {}");
+    crate::tests::expect_error(&error, "needs at least one domain");
 }
 
 #[test]

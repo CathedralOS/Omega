@@ -1361,7 +1361,6 @@ public machine is_decl_with_block(
     let kw_boundary: [u8; 8] = "boundary";
     let kw_trait: [u8; 5] = "trait";
     let kw_namespace: [u8; 9] = "namespace";
-    let kw_proposition: [u8; 11] = "proposition";
     let kw_proof: [u8; 5] = "proof";
     let kw_lemma: [u8; 5] = "lemma";
     let kw_satisfies: [u8; 9] = "satisfies";
@@ -1382,8 +1381,12 @@ public machine is_decl_with_block(
                 tokens,
                 after_boundary,
                 @kw_trait[..]
-            ) || is_ident(source, tokens, after_boundary, @kw_namespace[..]) || is_ident(source, tokens, after_boundary, @kw_proposition[..])
-                || is_ident(source, tokens, after_boundary, @kw_proof[..]) || is_ident(source, tokens, after_boundary, @kw_lemma[..]);
+            ) || is_ident(source, tokens, after_boundary, @kw_namespace[..]) || is_ident(source, tokens, after_boundary, @kw_proof[..]) || is_ident(
+                source,
+                tokens,
+                after_boundary,
+                @kw_lemma[..]
+            );
             let delim_pos: u64 = find_decl_body_or_semi(tokens, delim_match, pos, end);
             let opens_brace: bool = delim_pos > 0 && tok_kind(tokens, delim_pos - 1) == |stream|::FK_LBRACE;
             match {

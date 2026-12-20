@@ -419,7 +419,7 @@ machine verify_pages(
     pages[0].file.resolution_stratum = |custody|::STRATUM_BASE;
     pages[0].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     check(|syntax|::parse_text(entry, @mutable main) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_page(@bytes[start..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_page(@bytes[start..], 1, 2, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
     mutable selection: |sources|::SourceRoots = |sources|::SourceRoots {
         shared_count: 1,
         deferred_bodies: |sources|::DeferredBodies::Imported,
@@ -437,7 +437,7 @@ machine verify_pages(
             };
             pages[1].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
             pages[1].file.resolution_stratum = |custody|::STRATUM_BASE;
-            check(|syntax|::parse_page(@bytes[29..start], 2, 3, true, @mutable pages[1].parsed) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_page(@bytes[29..start], 2, 3, @mutable pages[1].parsed) in |syntax|::ParseResult::Complete);
             selection.namespace_count = 1;
             selection.namespaces[0] = |sources|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
             2

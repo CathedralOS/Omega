@@ -522,11 +522,10 @@ mod tests {
         let mut scratch = tokens::TokenScratch::default();
         let lexed = source_lexer::lex_unit_reusing(source_text, &mut scratch)
             .expect("upstream lex succeeds");
-        source_parser::parse_with_origin(
+        source_parser::parse_with_shared_source(
             &mut syntax,
             source_id,
             Arc::from(source_text),
-            None,
             &lexed,
         )
         .expect("upstream parse succeeds");

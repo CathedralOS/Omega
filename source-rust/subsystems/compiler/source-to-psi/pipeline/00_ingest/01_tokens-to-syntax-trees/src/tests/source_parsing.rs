@@ -1,7 +1,7 @@
 // Tests multi-file `SyntaxTrees` page adoption, source-text custody, import and package path parsing, and `|alias|::` file-qualifier role classification.
 
 use crate::frontend_fixture::Lexer;
-use crate::{parse_into as parse, parse_with_origin};
+use crate::{parse_into as parse, parse_with_shared_source};
 use source_text::{SourceId, SourcePosition};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,14 +29,8 @@ fn appending_sources_preserves_root_handles_and_source_identity() {
     let (backing, second_tokens) = lex_owned("data Second {} data Third {}");
     assert!(Arc::ptr_eq(second_tokens.source_owner().unwrap(), &backing));
     let mut page = SyntaxTrees::new_with_generation(SourceId(22), 2);
-    let appended = parse_with_origin(
-        &mut page,
-        SourceId(22),
-        backing.clone(),
-        Some(false),
-        &second_tokens,
-    )
-    .unwrap();
+    let appended =
+        parse_with_shared_source(&mut page, SourceId(22), backing.clone(), &second_tokens).unwrap();
     trees.adopt_page(page);
     let second = &appended.items;
 
@@ -130,11 +124,10 @@ fn parse_file_error_reports_source_location_without_affecting_adopted_trees() {
 
     let mut page = SyntaxTrees::new_with_generation(SourceId(33), 2);
     let (failing_source, failing_tokens) = lex_owned("data Another {}\n  ;");
-    let parse_error = parse_with_origin(
+    let parse_error = parse_with_shared_source(
         &mut page,
         SourceId(33),
         failing_source.clone(),
-        Some(false),
         &failing_tokens,
     )
     .unwrap_err();
@@ -168,7 +161,7 @@ fn import_bounds_preserve_interleaved_root_ordinals() {
         let mut trees = SyntaxTrees::default();
         let (source_arc, tokens) = lex_owned(text);
         let roots =
-            parse_with_origin(&mut trees, SourceId(27), source_arc, Some(false), &tokens).unwrap();
+            parse_with_shared_source(&mut trees, SourceId(27), source_arc, &tokens).unwrap();
         assert_eq!(roots.import_range, expected_range);
         let actual = roots.items[roots.import_range.clone()]
             .iter()
@@ -186,8 +179,7 @@ fn import_bounds_preserve_interleaved_root_ordinals() {
 fn syntax_names_remain_valid_after_all_token_and_source_rows_are_released() {
     let (source_arc, tokens) = lex_owned("data Retained {}");
     let mut syntax = SyntaxTrees::default();
-    let parsed =
-        parse_with_origin(&mut syntax, SourceId(55), source_arc, Some(false), &tokens).unwrap();
+    let parsed = parse_with_shared_source(&mut syntax, SourceId(55), source_arc, &tokens).unwrap();
     let root = parsed.items[0];
     drop(tokens);
     drop(parsed);
@@ -301,7 +293,6 @@ machine build(builder: @mutable Build) {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Machine(_)
             | Item::Trait(_)
             | Item::TypeAlias(_) => None,
@@ -359,7 +350,6 @@ machine build(builder: @mutable BuildPlan) {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Machine(_)
             | Item::Trait(_)
             | Item::TypeAlias(_) => None,
@@ -758,7 +748,6 @@ fn root_operand_file_roles_follow_the_declared_build_record() {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Machine(_)
             | Item::Trait(_)
             | Item::TypeAlias(_) => None,
@@ -790,7 +779,6 @@ fn product_operand_nested_type_arguments_keep_product_file_qualifier_role() {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Machine(_)
             | Item::Trait(_)
             | Item::TypeAlias(_) => None,
@@ -837,7 +825,6 @@ fn applied_reflection_records_each_file_qualified_type_in_its_operand() {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_)

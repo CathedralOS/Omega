@@ -116,7 +116,8 @@ fn read_manifest(directory: &Path) -> Option<Manifest> {
     let mut syntax = SyntaxTrees::new(source_id);
     let mut scratch = tokens::TokenScratch::default();
     let tokens = source_lexer::lex_unit_reusing(&source, &mut scratch).ok()?;
-    source_parser::parse_with_origin(&mut syntax, source_id, source.clone(), None, &tokens).ok()?;
+    source_parser::parse_with_shared_source(&mut syntax, source_id, source.clone(), &tokens)
+        .ok()?;
     let mut resolution = SideTablePipelineRequest::from_syntax_trees(syntax).resolution;
     resolution.sources = Some(Arc::new(sources));
     let program = resolve_to_side_table(resolution);

@@ -290,64 +290,6 @@ public machine test_mathematical_names_and_handles_fail_closed()
     check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
 }
 
-public machine test_primitive_proposition_parameters_use_their_own_scope()
-    satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
-    let source: @[u8] = "public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value); proposition port_written<machine F>(value: u16);";
-    mutable file: |syntax|::ParsedText;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
-    check(|side|::is_ok(@symbols));
-    let name: u32 = |side|::lookup_name_id(@symbols.names, "atomic_release_written");
-    let first: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_MATHEMATICAL);
-    let second: u32 = |side|::find_child_by_decl_and_kind(@symbols, |side|::ROOT_SYMBOL, 1, |side|::KIND_PROPOSITION);
-    check(first != 0 && second != 0 && first != second);
-    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) == 0);
-    let value: u32 = |side|::lookup_name_id(@symbols.names, "value");
-    let a: u32 = |side|::find_child_by_name_and_kind(@symbols, first, value, |side|::KIND_PARAMETER);
-    let b: u32 = |side|::find_child_by_name_and_kind(@symbols, second, value, |side|::KIND_PARAMETER);
-    check(a != 0 && b != 0 && a != b);
-    let generic: u32 = |side|::lookup_lexical(@symbols, first, |side|::lookup_name_id(@symbols.names, "Value"), |side|::NS_TYPE);
-    check(generic != 0 && symbols.type_syms[2] == generic);
-    let binder: u32 = |side|::lookup_name_id(@symbols.names, "F");
-    check(|side|::find_child_by_name_and_kind(@symbols, second, binder, |side|::KIND_PROPOSITION_MACHINE_PARAMETER) != 0);
-    check(|side|::lookup_lexical(@symbols, second, binder, |side|::NS_TYPE) == 0);
-
-    mutable typed: |typed_side|::TypedSyntaxSideTable;
-    |envelope|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
-    check(|typed_side|::is_ok(@typed));
-    check(a > 0 && (a as u64) <= |typed_side|::MAX_TYPED_SYMBOLS && b > 0 && (b as u64) <= |typed_side|::MAX_TYPED_SYMBOLS);
-    check(first > 0 && (first as u64) <= |typed_side|::MAX_TYPED_SYMBOLS && second > 0 && (second as u64) <= |typed_side|::MAX_TYPED_SYMBOLS);
-    let ty: u32 = typed.sym_types[(a - 1) as u64];
-    check(|typed_side|::type_kind(@typed.pool, ty) == |typed_side|::TY_KIND_GENERIC_PARAM && |typed_side|::type_data_a(@typed.pool, ty) == generic);
-    check(typed.sym_types[(b - 1) as u64] == |typed_side|::TYPE_U16);
-    check(typed.sym_types[(first - 1) as u64] == |typed_side|::TYPE_NONE && typed.sym_types[(second - 1) as u64] == |typed_side|::TYPE_NONE);
-    check(typed.pool.args_count == 0);
-}
-
-public machine test_primitive_proposition_refuses_invalid_signatures()
-    satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
-    mutable file: |syntax|::ParsedText;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    let duplicate: @[u8] = "proposition port_written(x: u16, x: u8);";
-    check(|syntax|::parse_text(duplicate, @mutable file) in |syntax|::ParseResult::Complete);
-    |resolve_batch|::resolve_parsed_file(duplicate, @file.roots, @mutable symbols);
-    check(symbols.refusal.kind == |side|::REFUSAL_DUPLICATE_PARAMETER);
-    file.roots.parameters.used = 1;
-    |resolve_batch|::resolve_parsed_file(duplicate, @file.roots, @mutable symbols);
-    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
-    let missing: @[u8] = "proposition model_specific_written(index: Missing);";
-    check(|syntax|::parse_text(missing, @mutable file) in |syntax|::ParseResult::Complete);
-    |resolve_batch|::resolve_parsed_file(missing, @file.roots, @mutable symbols);
-    check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
-    let missing_const: @[u8] = "proposition port_written<const N: Missing>();";
-    check(|syntax|::parse_text(missing_const, @mutable file) in |syntax|::ParseResult::Complete);
-    |resolve_batch|::resolve_parsed_file(missing_const, @file.roots, @mutable symbols);
-    check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
-}
-
 public machine test_field_names_belong_to_their_record_or_case_payload()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
@@ -441,7 +383,7 @@ public machine test_invalid_computed_measures_point_at_the_final_name()
         mutable bindings: [|resolve_batch|::ResolvedPage; 1];
         mutable symbols: |side|::ResolvedSyntaxSideTable;
         pages[0].file = file(7, 0, bytes.length);
-        check(|syntax|::parse_page(bytes, 7u32, 1u32, false, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+        check(|syntax|::parse_page(bytes, 7u32, 1u32, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(bytes, @pages[0].parsed.roots, @mutable symbols);
         check(symbols.refusal.kind == |side|::REFUSAL_INVALID_COMPUTED_MEASURE);
         check(symbols.refusal.span_start == 17 && symbols.refusal.span_end == 21);
@@ -822,7 +764,7 @@ public machine test_natural_ranking_signatures_require_the_installed_page()
         mutable pages: [|batch|::ParsedSource; 1];
         mutable bindings: [|resolve_batch|::ResolvedPage; 1];
         mutable symbols: |side|::ResolvedSyntaxSideTable;
-        check(|syntax|::parse_page(bytes, 7, 1, false, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+        check(|syntax|::parse_page(bytes, 7, 1, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(bytes, @pages[0].parsed.roots, @mutable symbols);
         check(symbols.refusal.kind == |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION);
         check(symbols.refusal.span_start == start && symbols.refusal.span_end == end);

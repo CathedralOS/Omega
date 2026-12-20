@@ -960,7 +960,6 @@ fn type_fixture(source: &str, layout_fixture: bool) -> TypedSyntaxProgram {
                 | Item::Domain(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Use(_)
                 | Item::Machine(_)
                 | Item::Trait(_)
@@ -1762,6 +1761,14 @@ fn parse_resolve_and_type_with_bundled_core(
     user_source: &str,
     core_files: &[&str],
 ) -> TypedSyntaxProgram {
+    parse_resolve_and_type_with_core_text(user_source, core_files, std::convert::identity)
+}
+
+fn parse_resolve_and_type_with_core_text(
+    user_source: &str,
+    core_files: &[&str],
+    transform: impl Fn(String) -> String,
+) -> TypedSyntaxProgram {
     let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../../../../source/library/core");
     let mut sources = crate::source_inputs::SourceMap::default();
@@ -1786,6 +1793,7 @@ fn parse_resolve_and_type_with_bundled_core(
         let path = core_root.join(relative);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("read core file {relative}: {error}"));
+        let text = transform(text);
         let source_id = sources
             .add_checked_instance(
                 path,
@@ -1812,6 +1820,26 @@ fn parse_resolve_and_type_with_bundled_core(
         },
     );
     type_resolved_syntax_program(resolved)
+}
+
+#[test]
+fn assembly_effects_require_the_authenticated_module() {
+    let source = "
+        use {omega}/language/core/hardware/assembly_model.omg as assembly_model;
+        machine check<Cell, Value>(cell: @Cell, value: Value)
+            requires |assembly_model|::port_written(1u16, 2u8)
+            requires |assembly_model|::model_specific_written(3u32, 4u64)
+            requires |assembly_model|::atomic_release_written(cell, value)
+        {}
+    ";
+    let valid = parse_resolve_and_type_with_bundled_core(source, &["hardware/assembly_model.omg"]);
+    assert!(valid.resolved.is_ok(), "{:?}", valid.resolved.refusals());
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let altered =
+        parse_resolve_and_type_with_core_text(source, &["hardware/assembly_model.omg"], |_| {
+            "// modified".to_owned()
+        });
+    assert!(!altered.resolved.is_ok());
 }
 
 #[test]

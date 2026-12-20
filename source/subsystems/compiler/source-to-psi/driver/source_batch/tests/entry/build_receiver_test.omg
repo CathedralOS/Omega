@@ -176,7 +176,7 @@ machine exercise(
         ..
     };
     check(|syntax|::parse_text(source, @mutable work.parsed) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_page(@bytes[15..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_page(@bytes[15..], 1, 2, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
     let selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
     let imports: [|sources|::SourceImportBinding; 0] = [];
     mutable first: |resolve|::ResolvedPage;

@@ -406,11 +406,10 @@ machine test_beta() -> u64 {
             .tokenize()
             .expect("lex test fixture");
         let mut syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(0));
-        source_parser::parse_with_origin(
+        source_parser::parse_with_shared_source(
             &mut syntax,
             source_text::SourceId(0),
             std::sync::Arc::from(source_text),
-            None,
             &tokens,
         )
         .expect("parse test fixture");

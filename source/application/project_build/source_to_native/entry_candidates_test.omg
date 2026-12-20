@@ -238,8 +238,7 @@ public machine physical_slot_and_storage_parent(
     let added: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, "use {omega}/language/core/memory/extent.omg as storage;\n");
     let complete: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], added.next_pos, source);
     match added.ok && complete.ok && complete.next_pos <= duplicate.length {
-        true ->
-            require_true(|syntax|::parse_page(@duplicate[..complete.next_pos], 37, 7, true, @mutable storage.workspace.page) in |syntax|::ParseResult::Parse),
+        true -> require_true(|syntax|::parse_page(@duplicate[..complete.next_pos], 37, 7, @mutable storage.workspace.page) in |syntax|::ParseResult::Parse),
         false -> {
             crash Trap;
         }
@@ -1256,7 +1255,7 @@ public machine installed_byte_domain_observes_the_whole_subject()
         expected: u8
     )
         crashes? Trap {
-        require_true(|syntax|::parse_page(source, 37, 7, true, page) in |syntax|::ParseResult::Complete);
+        require_true(|syntax|::parse_page(source, 37, 7, page) in |syntax|::ParseResult::Complete);
         let count: u64 = page.roots.count;
         match count > 0 && count <= page.roots.items.length {
             true ->

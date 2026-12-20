@@ -28,22 +28,13 @@ pub(super) fn push_flattened_proposition(prop: &mut Proposition, out: &mut Vec<P
 fn assembly_effect(
     context: &SideTableContext<'_>,
     expression: ExpressionHandle,
-) -> Option<language_core::core_vocabulary::AssemblyEffect> {
-    use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
+) -> Option<symbol_resolved_trees::side_table::AssemblyEffect> {
     let symbol = context.effective_expression_symbol(None, expression)?;
-    let item = context.item_for_symbol(symbol.raw())?;
-    let syntax_trees::item::Item::Proposition(declaration) = context.syntax.items.item(item) else {
-        return None;
-    };
-    let file = context
-        .sources?
-        .bundled_core_file(declaration.name.source_span().source_id)?;
-    let CoreVocabulary::AssemblyEffect(effect) =
-        CoreVocabularyCatalog::classify_bundled(file, declaration.name.as_str(context.syntax))?
-    else {
-        return None;
-    };
-    Some(effect)
+    context
+        .resolved
+        .assembly_effects
+        .iter()
+        .find_map(|&(candidate, effect)| (candidate == symbol).then_some(effect))
 }
 
 pub(super) fn lower_proposition(
@@ -327,7 +318,7 @@ pub(super) fn lower_proposition(
         }
         ExpressionNode::Call(call) => {
             if let Some(effect) = assembly_effect(context, expr_handle) {
-                use language_core::core_vocabulary::AssemblyEffect;
+                use symbol_resolved_trees::side_table::AssemblyEffect;
                 let invalid = || {
                     refuse(
                         scope.machine_id,
@@ -361,7 +352,7 @@ pub(super) fn lower_proposition(
                         index: unsigned(*first, 32)?,
                         value: unsigned(*second, 64)?,
                     }),
-                    AssemblyEffect::AtomicReleaseWritten => Err(refuse(
+                    AssemblyEffect::AtomicReleaseWritten { .. } => Err(refuse(
                         scope.machine_id,
                         Construct::Machine,
                         Unserved::Expression("atomic release effect in contract proposition"),

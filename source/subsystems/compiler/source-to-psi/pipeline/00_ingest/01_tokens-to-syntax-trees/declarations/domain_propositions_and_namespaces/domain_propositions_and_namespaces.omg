@@ -1,8 +1,8 @@
 // Package entry point for Stage 01 `declarations/domain_propositions_and_namespaces`.
-// Domain proposition declarations, trait header requires rules, and package namespaces.
+// Domain declarations, trait header requires rules, and package namespaces.
 //
 // Directory map:
-// - `domain_propositions_and_namespaces.omg`: package entry point for proposition and trait-header validation.
+// - `domain_propositions_and_namespaces.omg`: package entry point for domain and trait-header validation.
 // - `namespaces.omg`: package declaration parsing.
 // - `domain_propositions_and_namespaces_test.omg`: Psi + native verification suite.
 
@@ -33,11 +33,6 @@ public const DOMAIN_BODY_RIGHT_BRACE: u32 = 0u32;
 public const DOMAIN_BODY_LEGACY_ROUTE: u32 = 1u32;
 public const DOMAIN_BODY_OPERATOR_OR_BOUNDARY: u32 = 2u32;
 public const DOMAIN_BODY_OTHER: u32 = 3u32;
-
-public const PROPOSITION_STATUS_OK_PRIMITIVE: u32 = 0u32;
-public const PROPOSITION_STATUS_ERR_LIFETIMES: u32 = 1u32;
-public const PROPOSITION_STATUS_ERR_RETIRED_EVIDENCE: u32 = 2u32;
-public const PROPOSITION_STATUS_ERR_RETIRED_DECLARATION: u32 = 3u32;
 
 public const DOMAIN_CLASSIFICATION_UNKNOWN: u32 = 0u32;
 public const DOMAIN_CLASSIFICATION_PROGRESS_PROFILE: u32 = 1u32;
@@ -134,31 +129,6 @@ public machine is_legacy_authored_route(
                 transition |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, member)) && rest.pos <= rest.end && rest.end - rest.pos < cursor.end - cursor.pos {
                     true -> tail(stream, rest, true),
                     false -> false
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `propositions.rs::parse_proposition_definition` check order:
-// lifetimes -> retired evidence/`{` -> semicolon & toolchain & compiler-known vocabulary.
-public machine validate_proposition_declaration(
-    has_lifetime_parameters: bool,
-    at_evidence_or_left_brace: bool,
-    at_semicolon: bool,
-    is_toolchain_file: bool,
-    is_compiler_known_vocabulary: bool
-) -> u32 {
-    match has_lifetime_parameters {
-        true -> PROPOSITION_STATUS_ERR_LIFETIMES,
-        false -> {
-            match at_evidence_or_left_brace {
-                true -> PROPOSITION_STATUS_ERR_RETIRED_EVIDENCE,
-                false -> {
-                    match at_semicolon && is_toolchain_file && is_compiler_known_vocabulary {
-                        true -> PROPOSITION_STATUS_OK_PRIMITIVE,
-                        false -> PROPOSITION_STATUS_ERR_RETIRED_DECLARATION
-                    }
                 }
             }
         }

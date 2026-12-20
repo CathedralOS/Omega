@@ -68,7 +68,6 @@ public machine parse_selected(
                             @bytes[start..start + len],
                             index as u32,
                             generation as u32,
-                            |custody|::source_origin_is_toolchain(file.origin),
                             @mutable pages[used].parsed
                         );
                         let failure: BatchResult = BatchResult::Refused { source_id: index, error: result };

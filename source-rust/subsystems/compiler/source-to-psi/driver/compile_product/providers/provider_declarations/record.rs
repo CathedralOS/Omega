@@ -221,7 +221,6 @@ pub(crate) fn item_in_scope(
             Item::TypeAlias(alias) => alias.name.source_span(),
             Item::Domain(domain) => domain.name.source_span(),
             Item::Capability(capability) => capability.name.source_span(),
-            Item::Proposition(proposition) => proposition.name.source_span(),
             Item::Measure(_) | Item::Package(_) | Item::Use(_) => return None,
         };
         let file = sources.get(span.source_id)?;

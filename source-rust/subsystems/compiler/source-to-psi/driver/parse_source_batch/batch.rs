@@ -342,12 +342,10 @@ fn parse_page(
             };
             if page.error.is_none() {
                 let path = std::mem::take(&mut source.path);
-                let toolchain = source.origin.map(|origin| origin != Default::default());
-                match source_parser::parse_with_origin(
+                match source_parser::parse_with_shared_source(
                     syntax,
                     source.source_id,
                     source.source.clone(),
-                    toolchain,
                     &tokens,
                 ) {
                     Ok(root_items) => page.sources.push(ParsedSource {
@@ -397,12 +395,10 @@ fn parse_page(
             let nodes_before = syntax.syntax_node_count() as u64;
             let parse_start = Instant::now();
             let path = std::mem::take(&mut source.path);
-            let toolchain = source.origin.map(|origin| origin != Default::default());
-            let parsed = source_parser::parse_with_origin(
+            let parsed = source_parser::parse_with_shared_source(
                 syntax,
                 source.source_id,
                 source.source.clone(),
-                toolchain,
                 &tokens,
             );
             page.timings.parse_us = page

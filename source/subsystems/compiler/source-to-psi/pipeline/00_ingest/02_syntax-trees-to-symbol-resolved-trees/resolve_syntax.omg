@@ -621,14 +621,7 @@ machine index_generic_parameters(
                 };
                 transition name_id != 0u32 && is_ok(resolved) {
                     true -> {
-                        // names/symbol_table/children/propositions.rs gives callable
-                        // binders their own symbol kind, outside the type namespace.
-                        let callable: bool = (param.kind in |decl|::TypeParameterKind::Machine || param.kind in |decl|::TypeParameterKind::InferredMachine)
-                            && owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(owner_symbol - 1) as u64] == |rside|::KIND_PROPOSITION;
-                        let kind: u8 = match callable {
-                            true -> |rside|::KIND_PROPOSITION_MACHINE_PARAMETER,
-                            false -> KIND_GENERIC_PARAM
-                        };
+                        let kind: u8 = KIND_GENERIC_PARAM;
                         let binder: u32 = insert_unique_symbol(
                             resolved,
                             kind,
@@ -1195,8 +1188,6 @@ public machine index_domain_declaration(
     }
 }
 
-// Both mathematical declarations and primitive propositions own their
-// binders. Their parameter annotations live on different syntax pages.
 machine valid_span(
     span: |rel|::PageHandleSpan,
     used: u32,
@@ -1367,25 +1358,6 @@ machine resolve_ranking_list(
             }
         }
     }
-}
-
-public machine index_proposition(
-    source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    declaration: |math|::PrimitiveProposition,
-    decl_index: u32,
-    resolved: @mutable ResolvedSyntaxSideTable
-) -> u32 {
-    index_mathematical_owner(
-        source,
-        tables,
-        |rside|::KIND_PROPOSITION,
-        declaration.name,
-        declaration.is_public,
-        declaration.type_parameters,
-        decl_index,
-        resolved
-    )
 }
 
 public machine index_mathematical_definition(
@@ -6370,23 +6342,6 @@ machine resolve_preconditions(
             resolve_preconditions(source, tables, signatures, parameters, clauses, span, owner, offset + 1, stack, resolved)
         }
     }
-}
-
-public machine resolve_proposition(
-    source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    signatures: @|machines|::MachinePage,
-    parameters: @|machines|::ParameterPage,
-    declaration: |math|::PrimitiveProposition,
-    owner: u32,
-    resolved: @mutable ResolvedSyntaxSideTable
-) {
-    mutable stack: WorkStack;
-    stack.len = 0;
-    enqueue_parameters(source, tables, parameters, declaration.parameters, owner, @mutable stack, resolved);
-    let binders: |rel|::PageHandleSpan = declaration.type_parameters;
-    enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
-    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
 }
 
 // selections/service_reaches.rs resolves the authored ceiling in module

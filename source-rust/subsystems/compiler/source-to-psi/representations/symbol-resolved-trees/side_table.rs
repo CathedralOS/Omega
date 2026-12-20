@@ -578,6 +578,14 @@ pub enum StaticDescriptor {
     },
 }
 
+/// Resolved instruction effects. Atomic stores bind two independent type parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub enum AssemblyEffect {
+    PortWritten,
+    ModelSpecificWritten,
+    AtomicReleaseWritten { cell: SymbolId, value: SymbolId },
+}
+
 /// Operations supplied by authenticated core declarations. The bit width
 /// belongs to the declaration, even for an unsuffixed literal operand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
@@ -774,6 +782,8 @@ pub struct ResolvedSideTable {
     pub nominal_contracts: Vec<(SymbolId, SymbolId)>,
     /// Boundary members in the installed Build prelude, in declaration order.
     pub build_prelude_members: Vec<(StateSignatureHandle, SymbolId)>,
+    /// Public instruction effects seeded only for authenticated assembly model modules.
+    pub assembly_effects: Vec<(SymbolId, AssemblyEffect)>,
     /// At most one row per selected core observation, in declaration order.
     pub core_observations: Vec<(SymbolId, CoreObservation)>,
     /// At most one row per selected sealed boundary intrinsic, in declaration order.
@@ -848,6 +858,7 @@ impl PartialEq for ResolvedSideTable {
             && self.parameter_bounds == other.parameter_bounds
             && self.nominal_contracts == other.nominal_contracts
             && self.build_prelude_members == other.build_prelude_members
+            && self.assembly_effects == other.assembly_effects
             && self.core_observations == other.core_observations
             && self.sealed_boundary_intrinsics == other.sealed_boundary_intrinsics
             && self.imported_interfaces == other.imported_interfaces
@@ -899,6 +910,7 @@ impl ResolvedSideTable {
             parameter_bounds: Vec::new(),
             nominal_contracts: Vec::new(),
             build_prelude_members: Vec::new(),
+            assembly_effects: Vec::new(),
             core_observations: Vec::new(),
             sealed_boundary_intrinsics: Vec::new(),
             imported_interfaces: Vec::new(),
@@ -1677,7 +1689,6 @@ impl ResolvedSyntaxProgram {
                     | Item::Domain(_)
                     | Item::Measure(_)
                     | Item::Package(_)
-                    | Item::Proposition(_)
                     | Item::Use(_)
                     | Item::Machine(_) => return None,
                 };
@@ -1742,7 +1753,6 @@ impl ResolvedSyntaxProgram {
                     | Item::Domain(_)
                     | Item::Measure(_)
                     | Item::Package(_)
-                    | Item::Proposition(_)
                     | Item::Use(_)
                     | Item::Machine(_) => return None,
                 };
@@ -1813,7 +1823,6 @@ impl ResolvedSyntaxProgram {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_) => return None,
         };
         let label = label.as_str(&self.ast);

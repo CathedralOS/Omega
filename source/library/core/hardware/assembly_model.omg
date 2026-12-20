@@ -1,9 +1,3 @@
-// Proof propositions recording completed effects of checked assembly
-// instructions. They describe what an instruction did without granting extra
-// permissions or changing ownership.
-public proposition port_written(port: u16, byte: u8);
-public proposition model_specific_written(index: u32, value: u64);
-
-// Records a release (or stronger) atomic store of `value` to `cell`; does
-// not by itself prove synchronization with any reader.
-public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value);
+// Import this file to use port_written, model_specific_written, and atomic_release_written.
+// The compiler supplies these checked instruction effects. They grant no permissions
+// and a release store alone does not prove synchronization with a reader.

@@ -24,9 +24,6 @@ pub(crate) struct ParsedGenericParameters {
 pub(crate) enum GenericParameterSyntax {
     TypeAndConst,
     StaticBinders,
-    /// Proof-family `proposition` declarations, which keep `<machine F>` binders
-    /// pending the separate theorem parameter migration.
-    PropositionDeclaration,
     /// A structural callable signature's own binders. A proof binder such as
     /// `Inner: NonzeroIsPositive` belongs to that signature's header.
     CallableSignature,
@@ -160,31 +157,21 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             Some("machine") => {
                 let machine_span = input.current_source_span();
                 let after_machine = input.take_keyword(tokens::KeywordKind::Machine, "machine")?;
-                let (name, rest) = after_machine.take_identifier()?;
-                if matches!(syntax, GenericParameterSyntax::PropositionDeclaration) {
-                    (name, TypeParameterKind::Machine { contract: None }, rest)
+                let (name, _) = after_machine.take_identifier()?;
+                let rendered = name.as_str(syntax_trees);
+                let message = if matches!(syntax, GenericParameterSyntax::TraitRequirements) {
+                    format!(
+                        "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, or `const {rendered}: |reflect|::CallableInfo`"
+                    )
                 } else {
-                    let rendered = name.as_str(syntax_trees);
-                    let message = if matches!(syntax, GenericParameterSyntax::TraitRequirements) {
-                        format!(
-                            "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, or `const {rendered}: |reflect|::CallableInfo`"
-                        )
-                    } else {
-                        format!(
-                            "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, `const {rendered}: |reflect|::CallableInfo`, or `const {rendered}: machine`"
-                        )
-                    };
-                    return Err(crate::errors::parse_error::ParseError::with_kind(
-                        diagnostics::ParseRefusalKind::RetiredSyntax,
-                        message,
-                        machine_span,
-                    ));
-                }
-            }
-            Some("proposition") => {
-                return Err(input.error_here(
-                    "`<proposition Relation>` is retired; declare a relation family with its \
-                     mathematical type, like `<C, R: C -> C -> |proof|::Type>`",
+                    format!(
+                        "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, `const {rendered}: |reflect|::CallableInfo`, or `const {rendered}: machine`"
+                    )
+                };
+                return Err(crate::errors::parse_error::ParseError::with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    message,
+                    machine_span,
                 ));
             }
             _ => {

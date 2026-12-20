@@ -12,10 +12,9 @@ use crate::item::{
     GenericConformanceBound, Item, Machine, MachineParameterContract, MathematicalDefinition,
     MathematicalDefinitionBody, MathematicalParameterNode, MathematicalTypeHandle,
     MathematicalTypeNode, MeasureDefinition, PackageDeclaration, ProofFact, ProofMembershipFact,
-    PropositionDefinition, PropositionParameterSignature, QuotientDefinition,
-    QuotientEquivalenceSelection, SatisfiesClause, StateParameterHandle, StateParameterNode,
-    StateSignature, TraitDefinition, TraitRefinementClause, TypeParameter, TypeParameterKind,
-    UseItem,
+    PropositionParameterSignature, QuotientDefinition, QuotientEquivalenceSelection,
+    SatisfiesClause, StateParameterHandle, StateParameterNode, StateSignature, TraitDefinition,
+    TraitRefinementClause, TypeParameter, TypeParameterKind, UseItem,
 };
 use crate::types::TypeReferenceHandle;
 use arena::{Handle, HandleSpan};
@@ -546,12 +545,6 @@ impl SyntaxCopy<'_> {
             Item::Measure(measure) => Item::Measure(self.copy_measure_definition(other, measure)),
             Item::Package(package) => Item::Package(PackageDeclaration {
                 path: self.copy_item_identifier_span(other, package.path),
-            }),
-            Item::Proposition(proposition) => Item::Proposition(PropositionDefinition {
-                name: proposition.name.clone(),
-                is_public: proposition.is_public,
-                type_parameters: self.copy_type_parameter_span(other, proposition.type_parameters),
-                parameters: self.copy_state_parameter_handle_span(other, proposition.parameters),
             }),
             Item::Use(import) => Item::Use(UseItem {
                 root: import.root.clone(),

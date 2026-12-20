@@ -505,7 +505,6 @@ fn parse_nested_data<'tokens, 'source>(
         | Item::Domain(_)
         | Item::Measure(_)
         | Item::Package(_)
-        | Item::Proposition(_)
         | Item::Use(_)
         | Item::Machine(_)
         | Item::Trait(_) => unreachable!("a data declaration parses to data or a type alias"),

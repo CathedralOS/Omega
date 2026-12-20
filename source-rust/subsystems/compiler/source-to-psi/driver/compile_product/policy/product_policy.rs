@@ -248,11 +248,10 @@ data RawHandle { raw: u64; }
         ] {
             let lexed =
                 source_lexer::lex_unit_reusing(text, &mut scratch).expect("lex policy source");
-            source_parser::parse_with_origin(
+            source_parser::parse_with_shared_source(
                 &mut syntax,
                 source_id,
                 Arc::from(text),
-                Some(true),
                 &lexed,
             )
             .expect("parse policy source");

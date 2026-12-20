@@ -1424,7 +1424,6 @@ pub(super) fn collect_array_extent_machine_symbols_in_root_items(
             Item::Use(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Machine(_)
             | Item::Const(_)
             | Item::Trait(_)

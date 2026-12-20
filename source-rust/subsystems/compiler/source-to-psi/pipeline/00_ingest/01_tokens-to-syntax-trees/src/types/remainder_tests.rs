@@ -41,7 +41,6 @@ fn division_and_remainder_const_arguments_retain_operations_before_semantic_admi
                     | Item::Domain(_)
                     | Item::Measure(_)
                     | Item::Package(_)
-                    | Item::Proposition(_)
                     | Item::Use(_)
                     | Item::Machine(_)
                     | Item::Trait(_)

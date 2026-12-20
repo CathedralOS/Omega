@@ -189,7 +189,7 @@ fn conformance_and_value_binders_keep_distinct_admission() {
 }
 
 #[test]
-fn retired_static_parameter_spellings_report_replacements_and_propositions_keep_machine_binders() {
+fn retired_static_parameter_spellings_report_replacements() {
     for syntax in SYNTAX_CHOICES {
         let error = parse_parameters("<machine Selected>", syntax)
             .err()
@@ -205,16 +205,6 @@ fn retired_static_parameter_spellings_report_replacements_and_propositions_keep_
             error.message
         );
     }
-
-    let (trees, parameters) = parse_parameters(
-        "<machine Generator>",
-        GenericParameterSyntax::PropositionDeclaration,
-    )
-    .expect("proposition declarations keep <machine Generator>");
-    assert!(matches!(
-        trees.items.type_parameters(parameters.type_parameters)[0].kind,
-        TypeParameterKind::Machine { contract: None }
-    ));
 
     for (source, expected) in [
         (

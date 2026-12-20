@@ -62,8 +62,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 "a transparent refinement takes no `requires` clauses; bounds on its parameters belong to the base trait",
             ));
         }
-        let ((), next) = reject_proposition_parameter_contracts(input)?;
-        let ((), next) = parse_machine_parameter_contracts(syntax_trees, type_parameters, next)?;
+        let ((), next) = parse_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
         input = next;
         while input.at_contextual("requires") {
             input = input.take_contextual("requires")?;
@@ -485,23 +484,6 @@ fn refinement_reaches_clause_boundary(input: Input<'_, '_>) -> bool {
         ) => !input.clause_word_is_an_operand(),
         _ => false,
     }
-}
-
-/// A relation family declares its signature as its binder's mathematical
-/// type; the former `requires proposition Relation(...);` clause is retired.
-fn reject_proposition_parameter_contracts<'tokens, 'source>(
-    input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, ()> {
-    if input.at_contextual("requires")
-        && input
-            .take_contextual("requires")
-            .is_ok_and(|rest| rest.at_contextual("proposition"))
-    {
-        return Err(input.error_here(
-            "`requires proposition Relation(...);` was removed; declare the relation as a parameter such as `<C, R: C -> C -> |proof|::Type>`",
-        ));
-    }
-    Ok(((), input))
 }
 
 fn parse_trait_parents<'tokens, 'source>(
