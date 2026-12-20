@@ -41,7 +41,10 @@ owns both records. Only the fields listed for the current event are meaningful.
 | `FOCUS` | `focused` reports keyboard focus. Clear application-held keys and buttons on focus loss. |
 
 Key, button, motion and scroll events also report a `modifiers` mask
-(`SHIFT`, `CONTROL`, `ALT`, `SUPER`). The library does not maintain a game
+(`SHIFT`, `CONTROL`, `ALT`, `SUPER`). On Windows, motion, button and scroll
+events take Shift and Control from the individual mouse message. Alt and
+the Windows keys come from the thread's key state.
+The library does not maintain a game
 key-state table. A single key can produce no text or multiple text events.
 Keep polling even on ticks without a redraw.
 
