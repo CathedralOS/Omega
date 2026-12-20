@@ -9,13 +9,6 @@
 //   - target-lowering/src/target_lowering/control_flow/calls/call_signature.rs
 //   - target-lowering/src/target_lowering/control_flow/calls/owned_arguments.rs
 //   - target-lowering/src/target_lowering/control_flow/storage/access_lifecycles.rs
-
-public const MAX_BLOCKS: u64 = 16u64;
-public const MAX_EDGES_PER_BLOCK: u64 = 8u64;
-public const MAX_PARAMS: u64 = 16u64;
-public const MAX_QUALS: u64 = 16u64;
-public const MAX_ACCESS_VIEWS: u64 = 16u64;
-
 // StructuralAccess tags
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;
@@ -70,35 +63,19 @@ public const ERR_OWNED_CAPACITY_EXCEEDED: u8 = 15u8;
 
 public data BlockTermSpec [copy] {
     block_id: u64;
-    term_kind: u8;
-    targets: [u64; 8];
-    target_count: u64;
-}
-
-public data FlatBlockTermSpec [copy] {
-    block_id: u64;
     target_start: u64;
     target_count: u64;
     term_kind: u8;
 }
 
 public data CfgAdjacency [copy] {
-    error: u8;
-    entry_position: u64;
-    outgoing: [[u64; 8]; 16];
-    out_counts: [u64; 16];
-    incoming: [[u64; 8]; 16];
-    in_counts: [u64; 16];
-}
-
-public data CfgAdjacencyCsrSummary [copy] {
     entry_position: u64;
     edge_count: u64;
     error: u8;
 }
 
-machine check_strictly_sorted_flat_blocks_loop(
-    blocks: @[FlatBlockTermSpec],
+machine check_strictly_sorted_blocks_loop(
+    blocks: @[BlockTermSpec],
     idx: u64
 ) -> bool
     requires idx <=
@@ -114,15 +91,15 @@ machine check_strictly_sorted_flat_blocks_loop(
                 true ->
                     match blocks[idx].block_id >= blocks[next].block_id {
                         true -> false,
-                        false -> check_strictly_sorted_flat_blocks_loop(blocks, next)
+                        false -> check_strictly_sorted_blocks_loop(blocks, next)
                     }
             }
         }
     }
 }
 
-machine bsearch_flat_block_loop(
-    blocks: @[FlatBlockTermSpec],
+machine bsearch_block_loop(
+    blocks: @[BlockTermSpec],
     target_id: u64,
     lo: u64,
     span: u64
@@ -148,8 +125,8 @@ machine bsearch_flat_block_loop(
                         true -> mid,
                         false ->
                             match mid_id < target_id {
-                                true -> bsearch_flat_block_loop(blocks, target_id, mid + 1u64, span_m1 - half),
-                                false -> bsearch_flat_block_loop(blocks, target_id, lo, half)
+                                true -> bsearch_block_loop(blocks, target_id, mid + 1u64, span_m1 - half),
+                                false -> bsearch_block_loop(blocks, target_id, lo, half)
                             }
                     }
                 }
@@ -174,62 +151,47 @@ machine zero_u64_slice_loop(
     }
 }
 
-machine contains_edge_range_loop(
-    edges: @[u64],
-    cur: u64,
-    end: u64,
-    target_pos: u64
-) -> bool
-    requires cur <= end && end <= edges.length
-    terminates by end - cur {
-    transition cur < end {
-        false -> false,
-        true ->
-            match edges[cur] == target_pos {
-                true -> true,
-                false -> contains_edge_range_loop(edges, cur + 1u64, end, target_pos)
-            }
-    }
-}
-
 data AddBlockEdgesCsrOut [copy] {
     out_cursor: u64;
     error: u8;
 }
 
 machine add_block_edges_csr_loop(
-    blocks: @[FlatBlockTermSpec],
+    blocks: @[BlockTermSpec],
     targets: @[u64],
     tidx: u64,
-    out_start: u64,
+    source_tag: u64,
     out_cursor: u64,
     outgoing: @mutable [u64],
-    in_offsets: @mutable [u64]
+    in_offsets: @mutable [u64],
+    last_source: @mutable [u64]
 ) -> AddBlockEdgesCsrOut
     requires
-    blocks.length < in_offsets.length
+    blocks.length < in_offsets.length &&
+    blocks.length <= last_source.length
     requires tidx <= targets.length
-    requires out_start <= out_cursor && out_cursor <= outgoing.length
+    requires out_cursor <= outgoing.length
     ensures result.out_cursor <= outgoing.length
     terminates by targets.length - tidx {
     transition tidx < targets.length {
         false -> AddBlockEdgesCsrOut { out_cursor: out_cursor, error: ERR_OK },
         true -> {
             let tid: u64 = targets[tidx];
-            let tpos: u64 = bsearch_flat_block_loop(blocks, tid, 0u64, blocks.length);
+            let tpos: u64 = bsearch_block_loop(blocks, tid, 0u64, blocks.length);
             transition tpos < blocks.length {
                 false -> AddBlockEdgesCsrOut { out_cursor: out_cursor, error: ERR_UNKNOWN_TARGET },
                 true ->
-                    match contains_edge_range_loop(outgoing, out_start, out_cursor, tpos) {
-                        true -> add_block_edges_csr_loop(blocks, targets, tidx + 1u64, out_start, out_cursor, outgoing, in_offsets),
+                    match last_source[tpos] == source_tag {
+                        true -> add_block_edges_csr_loop(blocks, targets, tidx + 1u64, source_tag, out_cursor, outgoing, in_offsets, last_source),
                         false -> {
                             let deg: u64 = in_offsets[tpos + 1u64];
                             transition out_cursor < outgoing.length && deg < 18446744073709551615u64 {
                                 false -> AddBlockEdgesCsrOut { out_cursor: out_cursor, error: ERR_EDGE_CAPACITY_EXCEEDED },
                                 true -> {
+                                    last_source[tpos] = source_tag;
                                     outgoing[out_cursor] = tpos;
                                     in_offsets[tpos + 1u64] = deg + 1u64;
-                                    add_block_edges_csr_loop(blocks, targets, tidx + 1u64, out_start, out_cursor + 1u64, outgoing, in_offsets)
+                                    add_block_edges_csr_loop(blocks, targets, tidx + 1u64, source_tag, out_cursor + 1u64, outgoing, in_offsets, last_source)
                                 }
                             }
                         }
@@ -240,7 +202,7 @@ machine add_block_edges_csr_loop(
 }
 
 machine build_csr_outgoing_pass_loop(
-    blocks: @[FlatBlockTermSpec],
+    blocks: @[BlockTermSpec],
     target_ids: @[u64],
     entry_block_id: u64,
     pos: u64,
@@ -248,11 +210,13 @@ machine build_csr_outgoing_pass_loop(
     out_cursor: u64,
     out_offsets: @mutable [u64],
     outgoing: @mutable [u64],
-    in_offsets: @mutable [u64]
-) -> CfgAdjacencyCsrSummary
+    in_offsets: @mutable [u64],
+    last_source: @mutable [u64]
+) -> CfgAdjacency
     requires
     blocks.length < out_offsets.length &&
-    blocks.length < in_offsets.length
+    blocks.length < in_offsets.length &&
+    blocks.length <= last_source.length
     requires pos <=
     blocks.length && out_cursor <= outgoing.length
     ensures result.edge_count <= outgoing.length
@@ -262,19 +226,19 @@ machine build_csr_outgoing_pass_loop(
         false -> {
             out_offsets[blocks.length] = out_cursor;
             transition found_entry < blocks.length {
-                false -> CfgAdjacencyCsrSummary {
+                false -> CfgAdjacency {
                         entry_position: 0u64,
                         edge_count: 0u64,
                         error: ERR_MISSING_ENTRY
                     },
                 true ->
                     match in_offsets[found_entry + 1u64] != 0u64 {
-                        true -> CfgAdjacencyCsrSummary {
+                        true -> CfgAdjacency {
                                 entry_position: found_entry,
                                 edge_count: 0u64,
                                 error: ERR_ENTRY_HAS_PREDECESSOR
                             },
-                        false -> CfgAdjacencyCsrSummary {
+                        false -> CfgAdjacency {
                                 entry_position: found_entry,
                                 edge_count: out_cursor,
                                 error: ERR_OK
@@ -284,7 +248,7 @@ machine build_csr_outgoing_pass_loop(
         },
         true -> {
             out_offsets[pos] = out_cursor;
-            let b: FlatBlockTermSpec = blocks[pos];
+            let b: BlockTermSpec = blocks[pos];
             let next_entry: u64 = match b.block_id == entry_block_id {
                 true -> pos,
                 false -> found_entry
@@ -296,7 +260,7 @@ machine build_csr_outgoing_pass_loop(
                 _ -> true
             };
             transition b.term_kind < TERM_INVALID && expected_ok && b.target_start <= target_ids.length && b.target_count <= target_ids.length - b.target_start {
-                false -> CfgAdjacencyCsrSummary {
+                false -> CfgAdjacency {
                         entry_position: 0u64,
                         edge_count: 0u64,
                         error: ERR_INVALID_TERMINATOR
@@ -306,13 +270,14 @@ machine build_csr_outgoing_pass_loop(
                         blocks,
                         @target_ids[b.target_start..b.target_start + b.target_count],
                         0u64,
-                        out_cursor,
+                        pos + 1u64,
                         out_cursor,
                         outgoing,
-                        in_offsets
+                        in_offsets,
+                        last_source
                     );
                     match added.error != ERR_OK {
-                        true -> CfgAdjacencyCsrSummary { entry_position: 0u64, edge_count: 0u64, error: added.error },
+                        true -> CfgAdjacency { entry_position: 0u64, edge_count: 0u64, error: added.error },
                         false ->
                             build_csr_outgoing_pass_loop(
                                 blocks,
@@ -323,7 +288,8 @@ machine build_csr_outgoing_pass_loop(
                                 added.out_cursor,
                                 out_offsets,
                                 outgoing,
-                                in_offsets
+                                in_offsets,
+                                last_source
                             )
                     }
                 }
@@ -421,8 +387,8 @@ machine scatter_all_incoming_csr_loop(
     }
 }
 
-public machine build_cfg_adjacency_csr_into(
-    blocks: @[FlatBlockTermSpec],
+public machine build_cfg_adjacency(
+    blocks: @[BlockTermSpec],
     target_ids: @[u64],
     entry_block_id: u64,
     out_offsets: @mutable [u64],
@@ -430,30 +396,34 @@ public machine build_cfg_adjacency_csr_into(
     in_offsets: @mutable [u64],
     in_cursors: @mutable [u64],
     incoming: @mutable [u64]
-) -> CfgAdjacencyCsrSummary {
+) -> CfgAdjacency {
     transition blocks.length > 0u64 {
-        false -> CfgAdjacencyCsrSummary {
+        false -> CfgAdjacency {
                 entry_position: 0u64,
                 edge_count: 0u64,
                 error: ERR_EMPTY_BLOCKS
             },
         true -> {
             transition blocks.length < out_offsets.length && blocks.length < in_offsets.length && blocks.length <= in_cursors.length {
-                false -> CfgAdjacencyCsrSummary {
+                false -> CfgAdjacency {
                         entry_position: 0u64,
                         edge_count: 0u64,
                         error: ERR_EDGE_CAPACITY_EXCEEDED
                     },
                 true ->
-                    match !check_strictly_sorted_flat_blocks_loop(blocks, 0u64) {
-                        true -> CfgAdjacencyCsrSummary {
+                    match !check_strictly_sorted_blocks_loop(blocks, 0u64) {
+                        true -> CfgAdjacency {
                                 entry_position: 0u64,
                                 edge_count: 0u64,
                                 error: ERR_UNSORTED_BLOCKS
                             },
                         false -> {
                             zero_u64_slice_loop(in_offsets, blocks.length + 1u64, 0u64);
-                            let pass1: CfgAdjacencyCsrSummary = build_csr_outgoing_pass_loop(
+                            // Before scattering, use the incoming cursors to mark the last source
+                            // of each destination. A repeated arm costs one lookup and keeps the
+                            // first occurrence in source order. Prefix sums overwrite all marks.
+                            zero_u64_slice_loop(in_cursors, blocks.length, 0u64);
+                            let pass1: CfgAdjacency = build_csr_outgoing_pass_loop(
                                 blocks,
                                 target_ids,
                                 entry_block_id,
@@ -462,28 +432,28 @@ public machine build_cfg_adjacency_csr_into(
                                 0u64,
                                 out_offsets,
                                 outgoing,
-                                in_offsets
+                                in_offsets,
+                                in_cursors
                             );
                             match pass1.error != ERR_OK {
                                 true -> pass1,
                                 false -> {
                                     transition pass1.edge_count <= incoming.length {
-                                        false -> CfgAdjacencyCsrSummary {
+                                        false -> CfgAdjacency {
                                                 entry_position: 0u64,
                                                 edge_count: 0u64,
                                                 error: ERR_EDGE_CAPACITY_EXCEEDED
                                             },
                                         true ->
                                             match !build_csr_in_prefix_sums_loop(in_offsets, in_cursors, blocks.length, pass1.edge_count, 0u64, 0u64) {
-                                                true -> CfgAdjacencyCsrSummary {
+                                                true -> CfgAdjacency {
                                                         entry_position: 0u64,
                                                         edge_count: 0u64,
                                                         error: ERR_EDGE_CAPACITY_EXCEEDED
                                                     },
                                                 false ->
                                                     match !scatter_all_incoming_csr_loop(out_offsets, outgoing, blocks.length, 0u64, in_cursors, incoming) {
-                                                        true ->
-                                                            CfgAdjacencyCsrSummary {
+                                                        true -> CfgAdjacency {
                                                                 entry_position: 0u64,
                                                                 edge_count: 0u64,
                                                                 error: ERR_EDGE_CAPACITY_EXCEEDED
@@ -501,149 +471,6 @@ public machine build_cfg_adjacency_csr_into(
     }
 }
 
-machine unpack_legacy_blocks_loop(
-    blocks: @[BlockTermSpec],
-    flat_blocks: @mutable [FlatBlockTermSpec],
-    flat_targets: @mutable [u64],
-    idx: u64,
-    t_cursor: u64
-) -> u64
-    requires
-    blocks.length <= MAX_BLOCKS &&
-    blocks.length <= flat_blocks.length && idx <=
-    blocks.length && t_cursor <= flat_targets.length
-    ensures result <= flat_targets.length
-    terminates by
-    blocks.length - idx {
-    transition idx < blocks.length {
-        false -> t_cursor,
-        true -> {
-            let b: BlockTermSpec = blocks[idx];
-            match b.target_count <= MAX_EDGES_PER_BLOCK && b.target_count <= flat_targets.length - t_cursor {
-                false -> {
-                    flat_blocks[idx] = FlatBlockTermSpec {
-                        block_id: b.block_id,
-                        target_start: t_cursor,
-                        target_count: 0u64,
-                        term_kind: TERM_INVALID
-                    };
-                    unpack_legacy_blocks_loop(blocks, flat_blocks, flat_targets, idx + 1u64, t_cursor)
-                },
-                true -> {
-                    _ = copy_u64_loop(@b.targets[0u64..b.target_count], flat_targets, t_cursor, 0u64);
-                    flat_blocks[idx] = FlatBlockTermSpec {
-                        block_id: b.block_id,
-                        target_start: t_cursor,
-                        target_count: b.target_count,
-                        term_kind: b.term_kind
-                    };
-                    unpack_legacy_blocks_loop(blocks, flat_blocks, flat_targets, idx + 1u64, t_cursor + b.target_count)
-                }
-            }
-        }
-    }
-}
-
-machine pack_legacy_cfg_rows_loop(
-    block_count: u64,
-    out_offsets: @[u64],
-    outgoing: @[u64],
-    in_offsets: @[u64],
-    incoming: @[u64],
-    out: @mutable CfgAdjacency,
-    pos: u64
-) -> u8
-    requires block_count <= MAX_BLOCKS && block_count < out_offsets.length && block_count < in_offsets.length && pos <= block_count
-    terminates by block_count - pos {
-    transition pos < block_count {
-        false -> ERR_OK,
-        true -> {
-            let os: u64 = out_offsets[pos];
-            let oe: u64 = out_offsets[pos + 1u64];
-            let is_: u64 = in_offsets[pos];
-            let ie: u64 = in_offsets[pos + 1u64];
-            transition os <= oe && oe <= outgoing.length && is_ <= ie && ie <= incoming.length {
-                false -> ERR_EDGE_CAPACITY_EXCEEDED,
-                true -> {
-                    let oc: u64 = oe - os;
-                    let ic: u64 = ie - is_;
-                    transition oc <= MAX_EDGES_PER_BLOCK && ic <= MAX_EDGES_PER_BLOCK {
-                        false -> ERR_EDGE_CAPACITY_EXCEEDED,
-                        true -> {
-                            _ = copy_u64_loop(@outgoing[os..oe], @mutable out.outgoing[pos][..], 0u64, 0u64);
-                            out.out_counts[pos] = oc;
-                            _ = copy_u64_loop(@incoming[is_..ie], @mutable out.incoming[pos][..], 0u64, 0u64);
-                            out.in_counts[pos] = ic;
-                            pack_legacy_cfg_rows_loop(block_count, out_offsets, outgoing, in_offsets, incoming, out, pos + 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine build_cfg_adjacency(
-    blocks: @[BlockTermSpec],
-    entry_block_id: u64
-) -> CfgAdjacency {
-    mutable out: CfgAdjacency;
-    match blocks.length == 0u64 {
-        true -> {
-            out.error = ERR_EMPTY_BLOCKS;
-            out
-        },
-        false -> {
-            transition blocks.length <= MAX_BLOCKS {
-                false -> {
-                    out.error = ERR_EDGE_CAPACITY_EXCEEDED;
-                    out
-                },
-                true -> {
-                    mutable flat_blocks: [FlatBlockTermSpec; 16];
-                    mutable flat_targets: [u64; 128];
-                    let target_total: u64 = unpack_legacy_blocks_loop(blocks, @mutable flat_blocks[..], @mutable flat_targets[..], 0u64, 0u64);
-                    mutable out_offsets: [u64; 17];
-                    mutable outgoing: [u64; 128];
-                    mutable in_offsets: [u64; 17];
-                    mutable in_cursors: [u64; 16];
-                    mutable incoming: [u64; 128];
-                    let sum: CfgAdjacencyCsrSummary = build_cfg_adjacency_csr_into(
-                        @flat_blocks[0u64..blocks.length],
-                        @flat_targets[0u64..target_total],
-                        entry_block_id,
-                        @mutable out_offsets[..],
-                        @mutable outgoing[..],
-                        @mutable in_offsets[..],
-                        @mutable in_cursors[..],
-                        @mutable incoming[..]
-                    );
-                    match sum.error != ERR_OK {
-                        true -> {
-                            out.error = sum.error;
-                            out.entry_position = sum.entry_position;
-                            out
-                        },
-                        false -> {
-                            out.entry_position = sum.entry_position;
-                            out.error = pack_legacy_cfg_rows_loop(
-                                blocks.length,
-                                @out_offsets[..],
-                                @outgoing[..],
-                                @in_offsets[..],
-                                @incoming[..],
-                                @mutable out,
-                                0u64
-                            );
-                            out
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 // Single-pass block structural-parameter classification (`control_flow.rs`).
 public data BlockParamSpec [copy] {
     place: u64;
@@ -652,14 +479,6 @@ public data BlockParamSpec [copy] {
 }
 
 public data ClassifiedBlockParams [copy] {
-    error: u8;
-    join_count: u64;
-    view_count: u64;
-    owned_places: [u64; 16];
-    owned_count: u64;
-}
-
-public data ClassifiedBlockParamsSummary [copy] {
     error: u8;
     join_count: u64;
     view_count: u64;
@@ -692,7 +511,7 @@ machine classify_params_into_loop(
     views: u64,
     owned_places: @mutable [u64],
     owned_count: u64
-) -> ClassifiedBlockParamsSummary
+) -> ClassifiedBlockParams
     requires idx <= params.length
     requires joins <= idx
     requires views <= idx
@@ -700,7 +519,7 @@ machine classify_params_into_loop(
     ensures result.owned_count <= owned_places.length
     terminates by params.length - idx {
     transition idx < params.length {
-        false -> ClassifiedBlockParamsSummary {
+        false -> ClassifiedBlockParams {
                 error: ERR_OK,
                 join_count: joins,
                 view_count: views,
@@ -709,7 +528,7 @@ machine classify_params_into_loop(
         true -> {
             let p: BlockParamSpec = params[idx];
             match p.access > ACCESS_WRITE_ONLY_BORROW {
-                true -> ClassifiedBlockParamsSummary {
+                true -> ClassifiedBlockParams {
                         error: ERR_INVALID_ACCESS,
                         join_count: joins,
                         view_count: views,
@@ -721,7 +540,7 @@ machine classify_params_into_loop(
                             let owned_cap: u64 = owned_places.length;
                             match contains_u64_loop(owned_places, owned_count, p.place, 0u64) {
                                 true ->
-                                    ClassifiedBlockParamsSummary {
+                                    ClassifiedBlockParams {
                                         error: ERR_DUPLICATE_OWNED_HOME,
                                         join_count: joins,
                                         view_count: views,
@@ -730,7 +549,7 @@ machine classify_params_into_loop(
                                 _ ->
                                     match owned_count >= owned_cap {
                                         true ->
-                                            ClassifiedBlockParamsSummary {
+                                            ClassifiedBlockParams {
                                                 error: ERR_OWNED_CAPACITY_EXCEEDED,
                                                 join_count: joins,
                                                 view_count: views,
@@ -754,24 +573,12 @@ machine classify_params_into_loop(
     }
 }
 
-public machine classify_block_structural_params_into(
+public machine classify_block_structural_params(
     params: @[BlockParamSpec],
     owned_places: @mutable [u64]
-) -> ClassifiedBlockParamsSummary
+) -> ClassifiedBlockParams
     ensures result.owned_count <= owned_places.length {
     classify_params_into_loop(params, 0u64, 0u64, 0u64, owned_places, 0u64)
-}
-
-public machine classify_block_structural_params(
-    params: @[BlockParamSpec]
-) -> ClassifiedBlockParams {
-    mutable out: ClassifiedBlockParams;
-    let summary: ClassifiedBlockParamsSummary = classify_block_structural_params_into(params, @mutable out.owned_places[..]);
-    out.error = summary.error;
-    out.join_count = summary.join_count;
-    out.view_count = summary.view_count;
-    out.owned_count = summary.owned_count;
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -979,7 +786,7 @@ machine copy_u64_loop(
 
 // Mirrors `calls.rs::result_qualifications_match` with O(1) empty fast path,
 // zero-sort fast path when strictly sorted and equal, and caller-provided scratch.
-public machine result_qualifications_match_with_scratch(
+public machine result_qualifications_match(
     callee_quals: @[u64],
     minted: @[u64],
     actual: @[u64],
@@ -1029,16 +836,6 @@ public machine result_qualifications_match_with_scratch(
                     }
             }
     }
-}
-
-public machine result_qualifications_match(
-    callee_quals: @[u64],
-    minted: @[u64],
-    actual: @[u64]
-) -> bool {
-    mutable exp_buf: [u64; 16];
-    mutable act_buf: [u64; 16];
-    result_qualifications_match_with_scratch(callee_quals, minted, actual, @mutable exp_buf[..], @mutable act_buf[..])
 }
 
 machine dynamic_access_scan_loop(
@@ -1342,7 +1139,7 @@ machine verify_schedule_single_pass_csr_loop(
     }
 }
 
-public machine schedule_is_single_pass_topological_csr(
+public machine schedule_is_single_pass_topological(
     entry_position: u64,
     in_offsets: @[u64],
     incoming: @[u64],
@@ -1350,68 +1147,12 @@ public machine schedule_is_single_pass_topological_csr(
     block_count: u64,
     seen_scratch: @mutable [bool]
 ) -> bool {
-    transition block_count > 0u64 && entry_position < block_count && block_count < in_offsets.length && schedule_order.length == block_count && block_count <= seen_scratch.length {
+    transition block_count > 0u64 && entry_position < block_count && block_count < in_offsets.length && schedule_order.length == block_count && block_count <= seen_scratch.length
+            && in_offsets[0] == 0 && in_offsets[entry_position] == in_offsets[entry_position + 1u64] {
         false -> false,
         true -> {
             zero_bool_slice_loop(seen_scratch, block_count, 0u64);
             verify_schedule_single_pass_csr_loop(entry_position, in_offsets, incoming, schedule_order, seen_scratch, block_count, 0u64)
-        }
-    }
-}
-
-machine unpack_legacy_incoming_loop(
-    adjacency: @CfgAdjacency,
-    block_count: u64,
-    in_offsets: @mutable [u64],
-    incoming: @mutable [u64],
-    pos: u64,
-    cursor: u64
-) -> bool
-    requires block_count <= MAX_BLOCKS && block_count < in_offsets.length && pos <= block_count && cursor <= incoming.length
-    terminates by block_count - pos {
-    transition pos < block_count {
-        false -> {
-            in_offsets[block_count] = cursor;
-            true
-        },
-        true -> {
-            in_offsets[pos] = cursor;
-            let ic: u64 = adjacency.in_counts[pos];
-            transition ic <= MAX_EDGES_PER_BLOCK && ic <= incoming.length - cursor {
-                false -> false,
-                true -> {
-                    let row: [u64; 8] = adjacency.incoming[pos];
-                    _ = copy_u64_loop(@row[0u64..ic], incoming, cursor, 0u64);
-                    unpack_legacy_incoming_loop(adjacency, block_count, in_offsets, incoming, pos + 1u64, cursor + ic)
-                }
-            }
-        }
-    }
-}
-
-public machine schedule_is_single_pass_topological(
-    adjacency: @CfgAdjacency,
-    schedule_order: @[u64],
-    block_count: u64
-) -> bool {
-    transition adjacency.error == ERR_OK && block_count > 0u64 && block_count <= MAX_BLOCKS && schedule_order.length == block_count {
-        false -> false,
-        true -> {
-            mutable in_offsets: [u64; 17];
-            mutable incoming: [u64; 128];
-            mutable seen_scratch: [bool; 16];
-            match unpack_legacy_incoming_loop(adjacency, block_count, @mutable in_offsets[..], @mutable incoming[..], 0u64, 0u64) {
-                false -> false,
-                true ->
-                    schedule_is_single_pass_topological_csr(
-                        adjacency.entry_position,
-                        @in_offsets[..],
-                        @incoming[..],
-                        schedule_order,
-                        block_count,
-                        @mutable seen_scratch[..]
-                    )
-            }
         }
     }
 }
