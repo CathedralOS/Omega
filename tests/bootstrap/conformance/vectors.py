@@ -984,6 +984,43 @@ def ocreq_multifile_cases():
         }])
         yield label, payload, expected
 
+    # Service callers see the requirement's published blocking effect
+    # even when this implementation can return immediately.
+    requirement = b'public boundary trait Reader{machine read()->u8 reaches none blocks?;}'
+    implementation = b'public Local satisfies Reader{machine read()->u8 reaches none{42}}'
+    select = b'Build::select_provider::<|env|::Reader,|env|::Local>(builder,alpha_bootstrap);'
+    config = (b'use env.omg;use run.omg;machine build(builder:@mutable BuildPlan){'
+              b'builder.product=BuildProduct::Application{name:"app"};' + select
+              + b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}')
+    caller = b'use env.omg;public machine start()->u8 reaches none blocks?{blocks? |env|::Reader::read()}'
+    announced = implementation.replace(b'none{', b'none blocks?{')
+    strict = implementation.replace(b'none{', b'none blocks false{')
+    via_helper = (b'use env.omg;machine relay()->u8 reaches none blocks?{blocks? |env|::Reader::read()}'
+                  b'public machine start()->u8 reaches none blocks?{blocks? relay()}')
+    for label, interface, body, run, expected in (
+        ("provider-blocks", requirement, announced, caller, 42),
+        ("provider-blocks-narrow", requirement, implementation, caller, 42),
+        ("provider-blocks-false", requirement, strict, caller, 42),
+        ("provider-blocks-transitive", requirement, strict, via_helper, 42),
+        ("provider-blocks-never", requirement.replace(b' blocks?', b' blocks false'), strict,
+         caller.replace(b'blocks?', b''), 42),
+        ("refuse-provider-blocks-transitive", requirement, strict, via_helper.replace(b'blocks? relay', b'relay'), None),
+        ("refuse-provider-blocks-guaranteed", requirement.replace(b'blocks?', b'blocks'), strict, caller, None),
+        ("refuse-provider-blocks-duplicate", requirement.replace(b'blocks?', b'blocks false blocks?'), strict, caller, None),
+        ("refuse-provider-blocks-body", requirement, announced.replace(b'blocks?', b'blocks'), caller, None),
+        ("refuse-provider-blocks-unmarked", requirement, implementation, caller.replace(b'{blocks?', b'{'), None),
+        ("refuse-provider-blocks-bound", requirement, implementation,
+         caller.replace(b'none blocks?', b'none blocks false'), None),
+        ("refuse-provider-blocks-wider", requirement.replace(b' blocks?', b''), announced, caller, None),
+        ("refuse-provider-blocks-fast", requirement.replace(b' blocks?', b' blocks false'), announced, caller, None),
+    ):
+        payload, _ = ocreq_multi_package_request([{
+            "name": b"app", "lineage_payload": ws_lineage(b"app"), "build": 1,
+            "snapshots": [(2, b"build.omg", (0, config)), (2, b"env.omg", (0, interface + body)),
+                          (2, b"run.omg", (0, run))],
+        }])
+        yield label, payload, expected
+
     def prepare(path, extra=b""):
         return (b"machine build(builder:@mutable BuildPlan){" + extra
                 + b' builder.product=BuildProduct::InterpretedBuild{entry:"' + path + b'"};}')

@@ -301,9 +301,8 @@ machine OmegaScalarCompiler::check_provider_operation(@mutable self, source: @[u
     machine unsupported() { self.record_incomplete(4, item.start); return 0; }
 }
 
-// Only the closed, nonblocking scalar and borrow profile is executable.
-// Record the operation's ceiling separately from the body's own authored
-// or inferred reach. Both use the same resolved service identities.
+// A call publishes the requirement's reach and blocking effect. Keep them
+// separate from the selected body's own, possibly narrower, bounds.
 machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
     item: OmegaMachineSyntax, required: OmegaCallableSignatureSyntax) -> i32 {
     transition (required.static_parameter_count == 0) && (required.callback_count == 0) &&
@@ -322,8 +321,22 @@ machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
         transition row.kind {
             OmegaMachineClauseKind::EventualTermination -> clause(offset + 1, effects | 2)
             OmegaMachineClauseKind::Reaches -> reach(offset, effects)
+            OmegaMachineClauseKind::Blocks -> blocking(offset, effects, row.start, 1, self.optional_effect(source, row))
+            OmegaMachineClauseKind::BlocksFalse -> blocking(offset, effects, row.start, 0, 1)
             _ -> unsupported(row.start)
         }
+    }
+    // Guaranteed blocking needs a proof on every normal path. Admit only
+    // the optional and explicitly nonblocking forms here.
+    machine blocking(offset: i32, effects: i32, site: i32, bound: i32, supported: i32) {
+        transition (supported == 1) && (self.provider_blocks[item.first_state] < 0) {
+            true -> retain_block(offset, effects, bound)
+            _ -> unsupported(site)
+        }
+    }
+    machine retain_block(offset: i32, effects: i32, bound: i32) {
+        self.provider_blocks[item.first_state] = bound;
+        transition true { true -> clause(offset + 1, effects) }
     }
     machine reach(offset: i32, effects: i32) {
         transition self.check_reach_clause(source, item.first_state, 0, required.first_clause + offset) {
@@ -424,7 +437,7 @@ machine OmegaScalarCompiler::supported_ordinary_trait(@mutable self, source: @[u
 
 // The syntax table retains the question mark in the clause member span.
 // A bare termination clause is retired. Absence promises termination.
-machine OmegaScalarCompiler::optional_termination(@mutable self, source: @[u8], row: OmegaMachineClauseSyntax) -> i32 {
+machine OmegaScalarCompiler::optional_effect(@mutable self, source: @[u8], row: OmegaMachineClauseSyntax) -> i32 {
     transition row.member_count {
         1 -> marker(self.parser.members[row.first_member])
         _ -> 0
@@ -488,7 +501,7 @@ machine OmegaScalarCompiler::read_requirement_effects(@mutable self, source: @[u
         }
     }
     machine termination(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
-        transition self.optional_termination(source, row) {
+        transition self.optional_effect(source, row) {
             1 -> add(index, flags, 2)
             _ -> -1
         }
@@ -645,7 +658,17 @@ machine OmegaScalarCompiler::check_signature_implementation(@mutable self, sourc
             OmegaMachineClauseKind::Reaches -> reach(at, effects, seen, row.start)
             OmegaMachineClauseKind::MayCrash -> crash(at, effects, seen, row)
             OmegaMachineClauseKind::EventualTermination -> allowed(at, effects, seen, 2)
+            OmegaMachineClauseKind::Blocks -> blocking(at, effects, seen, self.optional_effect(source, row))
+            OmegaMachineClauseKind::BlocksFalse -> blocking(at, effects, seen, 1)
             _ -> unsupported(row.start)
+        }
+    }
+    // The state graph checks both the implementation annotation and
+    // contributions from its callees against the requirement.
+    machine blocking(at: i32, effects: i32, seen: i32, supported: i32) {
+        transition (index == -3) && (supported == 1) {
+            true -> unique(at, effects, seen, 8)
+            _ -> unsupported(self.parser.machine_clauses[at].start)
         }
     }
     machine reach(at: i32, effects: i32, seen: i32, start: i32) {
