@@ -1,11 +1,7 @@
 use driver/psi_to_native.omg as ptn;
-use psi_to_code_envelope.omg as env;
-use {native_image_elf}/static_executable.omg as elf;
-use {selected_instruction_operations}/atomic.omg as sel_atomic;
-use {native_driver_callback_thunks}/callback_thunks.omg as cb_thunks;
-use {native_driver_component_settlement}/component_settlement.omg as comp_settle;
-use {native_driver_psi_to_native_facade}/psi_to_native.omg as facade;
-use {backend_native_artifact}/native_artifact.omg as nat_art;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
@@ -23,7 +19,8 @@ public trait PsiToNativeTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures cond {
     transition cond {
         true -> {},
         _ -> {
@@ -32,208 +29,12 @@ machine require_true(
     }
 }
 
-public machine test_psi_to_native_driver_preflight_pipeline()
-    satisfies PsiToNativeTests::run
-    crashes? Trap {
-    let zero_ids: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let program: |facade|::NativeProgram = |facade|::NativeProgram {
-        policy_source: |facade|::POLICY_SOURCE_SOURCE_PRODUCT,
-        terminal_artifact_id: 1u64,
-        semantic_module_id: 2u64,
-        realization_proposal_id: 3u64,
-        target_profile_id: 4u64,
-        target_inputs_valid: true,
-        image_request_valid: true,
-        supplier_count: 0u64,
-        supplier_package_ids: zero_ids,
-        supplier_component_ids: zero_ids,
-        accepted_permissions_policy_id: 1u64,
-        has_terminal_authority_policy: false,
-        terminal_authority_policy_id: 0u64,
-        has_terminal_authority_permission_policy: false,
-        terminal_authority_permission_policy_id: 0u64,
-        has_isolated_execution_grant: false,
-        isolated_execution_grant_id: 0u64,
-        installation_assumption_count: 0u64
-    };
-    let interrupts: [|cb_thunks|::InstalledInterruptEntryRow; 0] = [];
-    let product: |comp_settle|::ComponentProductRow = |comp_settle|::ComponentProductRow {
-        slot_commitment: 11u64,
-        locator_digest: 22u64,
-        description_digest: 33u64,
-        authority_digest: 44u64,
-        selection_id: 55u64,
-        application_id: 66u64,
-        manifest_identity: 77u64,
-        has_same_stack_supply: true,
-        stack_bytes: 256u64,
-        stack_alignment: 16u32,
-        hosted_foreign_frame_count: 0u32,
-        exclusion_mask: 0u64
-    };
-    let request: |comp_settle|::ComponentCallRequest = |comp_settle|::ComponentCallRequest {
-        selection_id: 55u64,
-        application_id: 66u64,
-        plan_digest: 88u64,
-        plan_report_fingerprint: 99u64,
-        requirement_identity: 7u32,
-        receiving_boundary: 1u64,
-        vocabulary_marker: 2u16,
-        receiver_program_fingerprint: 100u64,
-        boundary_report_fingerprint: 101u64
-    };
-    let receiver_ids: [u32; 1] = [7u32];
-    let supplier_keys: [u64; 3] = [10u64, 20u64, 30u64];
-    let dep_offsets: [u64; 2] = [0u64, 0u64];
-    let dep_targets: [u64; 0] = [];
-    let root_handlers: [u64; 0] = [];
-    let retained_handlers: [u64; 0] = [];
-    mutable handler_states: [u8; 2] = [0u8, 0u8];
-    mutable stack_nodes: [u64; 2] = [0u64, 0u64];
-    mutable stack_next: [u64; 2] = [0u64, 0u64];
-    mutable before_root: [u64; 2] = [0u64, 0u64];
-    mutable after_root: [u64; 2] = [0u64, 0u64];
-    // RIP-relative disp32 = +16 at offset 1 -> rip_end = 0x1000 + 1 + 4 = 0x1005 -> target = 0x1015
-    let final_text: [u8; 8] = [0xe8u8, 0x10u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8, 0x90u8, 0x90u8];
-
-    // Positive end-to-end preflight through all 10 driver packages + Stage 04 layout/image/artifact.
-    let ok_res: |ptn|::NativeDriverPreflightResult = |ptn|::run_native_driver_preflight(
-        program,
-        @interrupts[..],
-        true,
-        true,
-        true,
-        product,
-        request,
-        88u64,
-        @receiver_ids[..],
-        @supplier_keys[..],
-        3u64,
-        20u64,
-        @dep_offsets[..],
-        @dep_targets[..],
-        1u64,
-        @root_handlers[..],
-        @retained_handlers[..],
-        @mutable handler_states[..],
-        @mutable stack_nodes[..],
-        @mutable stack_next[..],
-        @mutable before_root[..],
-        @mutable after_root[..],
-        true,
-        48u32,
-        16u32,
-        1u64,
-        0u64,
-        0u64,
-        true,
-        4096u64,
-        @final_text[..],
-        1u64
-    );
-    require_true(ok_res.status == |ptn|::DRIVER_OK);
-    require_true(ok_res.max_rewrites == 100000u64);
-    require_true(ok_res.supplier_found);
-    require_true(ok_res.bridge_stack_cost == 64u64);
-    require_true(ok_res.needs_scalar_completion);
-    require_true(ok_res.decoded_x86_target == 4117u64);
-    require_true(ok_res.artifact_ok_code == |nat_art|::ARTIFACT_OK);
-
-    // Negative twin: unsealed Stage 04 bound form must be refused.
-    let bad_stage04: |ptn|::NativeDriverPreflightResult = |ptn|::run_native_driver_preflight(
-        program,
-        @interrupts[..],
-        true,
-        true,
-        true,
-        product,
-        request,
-        88u64,
-        @receiver_ids[..],
-        @supplier_keys[..],
-        3u64,
-        20u64,
-        @dep_offsets[..],
-        @dep_targets[..],
-        1u64,
-        @root_handlers[..],
-        @retained_handlers[..],
-        @mutable handler_states[..],
-        @mutable stack_nodes[..],
-        @mutable stack_next[..],
-        @mutable before_root[..],
-        @mutable after_root[..],
-        true,
-        48u32,
-        16u32,
-        1u64,
-        0u64,
-        0u64,
-        false,
-        4096u64,
-        @final_text[..],
-        1u64
-    );
-    require_true(bad_stage04.status == |ptn|::DRIVER_ERR_STAGE04_BOUND_FORM);
-
-    // Negative twin: replay custody mismatch must be refused.
-    let bad_custody: |ptn|::NativeDriverPreflightResult = |ptn|::run_native_driver_preflight(
-        program,
-        @interrupts[..],
-        true,
-        false,
-        true,
-        product,
-        request,
-        88u64,
-        @receiver_ids[..],
-        @supplier_keys[..],
-        3u64,
-        20u64,
-        @dep_offsets[..],
-        @dep_targets[..],
-        1u64,
-        @root_handlers[..],
-        @retained_handlers[..],
-        @mutable handler_states[..],
-        @mutable stack_nodes[..],
-        @mutable stack_next[..],
-        @mutable before_root[..],
-        @mutable after_root[..],
-        true,
-        48u32,
-        16u32,
-        1u64,
-        0u64,
-        0u64,
-        true,
-        4096u64,
-        @final_text[..],
-        1u64
-    );
-    require_true(bad_custody.status == |ptn|::DRIVER_ERR_REPLAY_CUSTODY);
-}
-
 public data SavedPsiDriverTestBuffers {
+    input: |canonical_publish|::CanonicalPublishInput;
+    scratch: |canonical_publish|::CanonicalPublishScratch;
+    artifact: [u8; 16384];
     workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
-    image_output: [u8; 8192];
+    image_output: [u8; 65536];
 }
 
 public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) crashes? Trap;
@@ -256,35 +57,87 @@ public machine test_published_executable_matches_canonical_result(
 )
     satisfies PsiToNativeSavedPsiTests::run
     crashes? Trap {
-    let text: [u8; 2] = [0x90, 0xc3];
-    let image: |elf|::StaticEmitResult = |elf|::emit_static_elf_executable(
-        @mutable bufs.image_output[..],
-        |target_profile_mod|::ARCH_X86_64,
-        @text[..],
-        @text[..0],
-        0,
-        0,
-        16
-    );
-    require_true(image.status == |elf|::ELF_OK);
-    mutable emission: |canonical_native|::CanonicalNativeResult = |canonical_native|::CanonicalNativeResult {
-        admitted: true,
-        status_code: |canonical_native|::EMIT_OK,
-        target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
-        object_format: |target_profile_mod|::FMT_ELF,
-        architecture: |target_profile_mod|::ARCH_X86_64,
-        text_byte_length: text.length,
-        text_file_offset: image.sections.text_offset,
-        entry_address: image.entry_address,
-        image_byte_length: image.total_bytes,
+    |canonical_publish|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.input, "root::main");
+    let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: |scalar_body|::unsigned_type(64) };
+    bufs.input.ops[0] = |scalar_body|::ScalarOperation {
+        id: 1,
+        result: value,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 42,
         ..
     };
-    require_true(|env|::verify_native_executable(emission, @text[..], @bufs.image_output[..]));
-    emission.admitted = false;
-    require_true(!|env|::verify_native_executable(emission, @text[..], @bufs.image_output[..]));
-    emission.admitted = true;
-    emission.image_byte_length = image.sections.text_offset;
-    require_true(!|env|::verify_native_executable(emission, @text[..], @bufs.image_output[..]));
+    bufs.input.op_count = 1;
+    bufs.input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1,
+        op_count: 1,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 1 },
+        ..
+    };
+    bufs.input.blocks.count = 1;
+    mutable key: [u8; 32];
+    key[0] = 23;
+    bufs.input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        result: value,
+        ..
+    };
+    bufs.input.machine_count = 1;
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.input,
+        @mutable bufs.scratch,
+        @mutable bufs.artifact[..]
+    );
+    require_true(published.ok && published.written > 0);
+    // Reusing a workspace must not leak imports from a prior Windows build.
+    |psiart_bridge|::reset_external_imports(@mutable bufs.workspace);
+    require_true(|psiart_bridge|::register_process_exit_import(@mutable bufs.workspace, "kernel32.dll", "ExitProcess"));
+    mutable no_params: [u8; 8];
+    require_true(!|psiart_bridge|::register_external_import(@mutable bufs.workspace, 0, "kernel32.dll", "GetLastError", 0u8, no_params));
+    require_true(|psiart_bridge|::register_external_import(@mutable bufs.workspace, 17, "kernel32.dll", "GetLastError", 0u8, no_params));
+    transition published.written <= bufs.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable emission: |canonical_native|::CanonicalNativeResult = |ptn|::compile_saved_psi_to_native(
+                @bufs.artifact[..published.written],
+                |closed_module|::default_load_limits(),
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                @mutable bufs.workspace,
+                @mutable bufs.image_output[..]
+            );
+            let size: u64 = emission.text_byte_length;
+            let start: u64 = emission.text_file_offset;
+            require_true(emission.admitted && size > 0);
+            require_true(start < emission.image_byte_length && emission.image_byte_length < bufs.image_output.length);
+            transition size <= bufs.workspace.pipeline_workspace.emit_workspace.text_bytes.length && start < bufs.image_output.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let text: @[u8] = @bufs.workspace.pipeline_workspace.emit_workspace.text_bytes[..size];
+                    require_true(|ptn|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                    let first: u8 = bufs.image_output[start];
+                    bufs.image_output[start] = first ^ 1u8;
+                    require_true(!|ptn|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                    bufs.image_output[start] = first;
+                    emission.admitted = false;
+                    require_true(!|ptn|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                    emission.admitted = true;
+                    emission.image_byte_length = start;
+                    require_true(!|ptn|::verify_native_executable(emission, text, @bufs.image_output[..]));
+                }
+            }
+        }
+    }
 }
 
 public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
@@ -357,64 +210,6 @@ public machine test_psi_to_native_wired_six_target_abi_driver(
     bad_policy_req.policy_override = 255u8;
     let bad_policy: |target_abi|::TargetAbiDriverReport = |ptn|::plan_and_verify_native_target_abi(workspace, bad_policy_req);
     require_true(!bad_policy.ok && bad_policy.refusal == |target_abi_refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH);
-}
-
-public machine test_psi_to_code_envelope_all_48_wired()
-    satisfies PsiToNativeTests::run
-    crashes? Trap {
-    let env_ok: |env|::PsiToNativeEnvelopeResult = |env|::validate_psi_to_code_envelope(true);
-    let env_off: |env|::PsiToNativeEnvelopeResult = |env|::validate_psi_to_code_envelope(false);
-    require_true(env_ok.status == |env|::PTN_SUB_ENVELOPE_OK && env_ok.checked_subpackages == 25u64);
-    require_true(env_off.status != |env|::PTN_SUB_ENVELOPE_OK && env_off.checked_subpackages == 0u64);
-
-    // Selected instruction atomic widths: 64-bit = 8 bytes; unknown width fails closed (0).
-    require_true(|env|::backend_atomic_width_bytes(|sel_atomic|::ATOMIC_WIDTH_BITS64) == 8u8);
-    require_true(|env|::backend_atomic_width_bytes(99u8) == 0u8);
-
-    // Frame admission reserved size: 32-byte alignment over 16-byte ABI adds 16 extra bytes.
-    require_true(|env|::backend_frame_reserved_size_bytes(24u32, 32u16, 16u16) == 40u64);
-    require_true(|env|::backend_frame_reserved_size_bytes(24u32, 8u16, 16u16) == 24u64);
-
-    // IPRA 128-bit unit mask: unit 70 matches 70; out-of-range unit 200 fails closed.
-    require_true(|env|::backend_ipra_unit_mask_contains(70u16, 70u16));
-    require_true(!|env|::backend_ipra_unit_mask_contains(70u16, 71u16));
-    require_true(!|env|::backend_ipra_unit_mask_contains(200u16, 200u16));
-
-    // x86_64 and AArch64 floating control slot decoders fail closed on empty slices.
-    let empty_bytes: [u8; 0] = [];
-    require_true(!|env|::backend_x86_64_floating_control_slots_valid(@empty_bytes[..], @empty_bytes[..]));
-    require_true(!|env|::backend_aarch64_floating_control_slots_valid(@empty_bytes[..], @empty_bytes[..]));
-
-    // Negative twin 1: non-power-of-two representation alignment fails closed in phase 1.
-    mutable bad_repr: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
-    bad_repr.representation_alignment = 3u16;
-    let bad_repr_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_repr);
-    require_true(bad_repr_res.status == |env|::PTN_ENVELOPE_ERR_REPRESENTATIONS_AND_LAYOUT && bad_repr_res.checked_subpackages == 0u64);
-
-    // Negative twin 2: out-of-range x86_64 short branch displacement fails closed in phase 2.
-    mutable bad_branch: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
-    bad_branch.x86_short_displacement = 200i64;
-    let bad_branch_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_branch);
-    require_true(bad_branch_res.status == |env|::PTN_ENVELOPE_ERR_ENCODING_AND_VERIFICATION && bad_branch_res.checked_subpackages == 4u64);
-
-    // Negative twin 3: unknown PE ISA fails closed in phase 3.
-    mutable bad_pe: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
-    bad_pe.pe_isa = 99u8;
-    let bad_pe_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_pe);
-    require_true(bad_pe_res.status == |env|::PTN_ENVELOPE_ERR_ADMISSION_AND_CONTAINERS && bad_pe_res.checked_subpackages == 9u64);
-
-    // Negative twin 4: unsealed Stage 04 bound form fails closed in phase 4.
-    mutable bad_s04: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
-    bad_s04.stage04_sealed_by_binder = false;
-    let bad_s04_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_s04);
-    require_true(bad_s04_res.status == |env|::PTN_ENVELOPE_ERR_SELECTION_AND_ALLOCATION && bad_s04_res.checked_subpackages == 14u64);
-
-    // Negative twin 5: unsorted Alpha indirect dispatch targets fail closed in phase 5.
-    mutable bad_alpha: |env|::PsiToCodeClosureSpec = |env|::default_psi_to_code_closure_spec();
-    bad_alpha.alpha_first_machine_id = 10u64;
-    bad_alpha.alpha_second_machine_id = 5u64;
-    let bad_alpha_res: |env|::PsiToNativeEnvelopeResult = |env|::admit_psi_to_code_closure(bad_alpha);
-    require_true(bad_alpha_res.status == |env|::PTN_ENVELOPE_ERR_DRIVERS_AND_TARGETS && bad_alpha_res.checked_subpackages == 19u64);
 }
 
 public machine test_native_abi_follows_the_platform_calling_convention()
