@@ -703,8 +703,129 @@ machine populate_all(
         true,
         42i32
     );
-    encode_core_pair(
+    let s31: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s30,
+        "store-u64-unaligned",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u64_le(@mutable frame[..9],1u64,9801809734754566657u64); match frame[0u64] == 7u8 && frame[1u64] == 1u8 && frame[2u64] == 2u8 && frame[3u64] == 3u8 && frame[4u64] == 132u8 && frame[5u64] == 5u8 && frame[6u64] == 6u8 && frame[7u64] == 7u8 && frame[8u64] == 136u8 && frame[9u64] == 255u8 {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        true,
+        42i32
+    );
+    let s32: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s31,
+        "store-u32-subview",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u32_le(@mutable frame[1..5],0u64,2214789633u32); match frame[0u64] == 7u8 && frame[1u64] == 1u8 && frame[2u64] == 2u8 && frame[3u64] == 3u8 && frame[4u64] == 132u8 && frame[5u64] == 95u8 && frame[6u64] == 96u8 && frame[7u64] == 97u8 && frame[8u64] == 98u8 && frame[9u64] == 255u8 {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        true,
+        42i32
+    );
+    // Exercise the cursor write_packed_span guard, including its no-op arm.
+    let s33: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s32,
+        "store-packed-span",
+        "use {omega}/language/core/collections/byte_observation.omg as bytes;    machine write_packed_span(\n        packed_spans: @mutable [u8],\n        idx: u64,\n        span: u64\n    )\n        requires idx < 1073741824u64\n        reaches none {\n        let off: u64 = idx * 8u64;\n        transition packed_spans.length >= 8u64 && off <= packed_spans.length - 8u64 {\n            true -> |bytes|::store_u64_le(packed_spans, off, span),\n            _ -> noop()\n        }\n\n        machine noop()\n            reaches none {\n        }\n    }\nmachine main()->u8{\n mutable frame:[u8;17]=[7,1,2,3,4,5,6,7,0,0,0,0,0,0,0,0,255];\n write_packed_span(@mutable frame[..],1u64,9801809734754566657u64);\n write_packed_span(@mutable frame[..],2u64,0u64);\n match frame[7u64]==7u8 && frame[8u64]==1u8 && frame[15u64]==136u8 && frame[16u64]==255u8 {true->42,_->7}\n}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        true,
+        42i32
+    );
+    let s34: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s33,
+        "store-fresh-observation",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine send(path:@mutable [u8])->u8 requires path.length >= 4u64 {\n transition |obs|::no_nul(path) {true->{|obs|::store_u32_le(path,0u64,0u32);match |obs|::no_nul(path) {false->42,_->7}},_->9}\n}\nmachine main()->u8{mutable a:[u8;4]=[1,2,3,4];send(@mutable a[..])}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        true,
+        42i32
+    );
+    let s35: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s34,
+        "store-through-shared-slice",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u64_le(@frame[..9],1u64,9801809734754566657u64); 42}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    let s36: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s35,
+        "store-past-view",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u64_le(@mutable frame[..8],1u64,9801809734754566657u64); 42}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    let s37: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s36,
+        "store-u32-past-end",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u32_le(@mutable frame[1..5],1u64,2214789633u32); 42}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    let s38: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s37,
+        "store-offset-overflow",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u64_le(@mutable frame[..],18446744073709551615u64,9801809734754566657u64); 42}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    let s39: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s38,
+        "store-offset-unproved",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine put(dst:@mutable [u8],off:u64,v:u64) reaches none {|obs|::store_u64_le(dst,off,v)}machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; put(@mutable frame[..],1u64,9801809734754566657u64); 42}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    let s40: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s39,
+        "store-stale-observation",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine consume(path:@[u8])->u8 requires |obs|::no_nul(path){42}\nmachine send(path:@mutable [u8])->u8 requires path.length >= 4u64 {\n transition |obs|::no_nul(path) {true->{|obs|::store_u32_le(path,0u64,0u32);consume(path)},_->9}\n}\nmachine main()->u8{mutable a:[u8;4]=[1,2,3,4];send(@mutable a[..])}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    encode_core_pair(
+        move s40,
         "integer-primitive-wrong-signature",
         "use {omega}/language/core/numeric/integer.omg as ints;machine main()->u8 { match |ints|::trailing_zeros_u32(1u8) == 0u8 { true -> 42, _ -> 7 } }",
         "public machine trailing_zeros_u32(value: u8) -> u8 reaches none;\n",

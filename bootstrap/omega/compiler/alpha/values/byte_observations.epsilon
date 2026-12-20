@@ -40,6 +40,48 @@ machine OmegaScalarCompiler::emit_word_load(@mutable self, parameter: i32, width
     }
 }
 
+// The offset proof applies to the mutable view. Alpha store writes exactly
+// eight bytes. For four bytes, copy the low half of the LE argument cell.
+machine OmegaScalarCompiler::emit_word_store(@mutable self, parameter: i32, width: i32) -> i32 {
+    transition self.emit_word_address(parameter) {
+        1 -> store()
+        _ -> 0
+    }
+    machine store() {
+        transition width {
+            8 -> (self.emit_value_load(parameter + 2) == 1) && (self.tape.emit_rr(11, 2, 0) == 1) &&
+                (self.emit_unit_return() == 1)
+            4 -> narrow()
+            _ -> 0
+        }
+    }
+    machine narrow() {
+        transition (self.emit_cell_address(3, self.cell_address(parameter + 2)) == 1) &&
+            (self.tape.emit_imm(1, 1, 0) == 1) {
+            true -> write_byte(4)
+            _ -> 0
+        }
+    }
+    machine write_byte(count: i32) {
+        transition (self.tape.emit_rr(8, 0, 3) == 1) && (self.tape.emit_rr(9, 2, 0) == 1) {
+            true -> remaining(count - 1)
+            _ -> 0
+        }
+    }
+    machine remaining(count: i32) {
+        transition count {
+            0 -> self.emit_unit_return()
+            _ -> advance(count)
+        }
+    }
+    machine advance(count: i32) {
+        transition (self.tape.emit_rr(3, 2, 1) == 1) && (self.tape.emit_rr(3, 3, 1) == 1) {
+            true -> write_byte(count)
+            _ -> 0
+        }
+    }
+}
+
 // The ordinary parameter cell contains the shared descriptor (address, length).
 // No byte is read until the remaining length has been checked.
 machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByteObservation, parameter: i32) -> i32 {
@@ -52,6 +94,8 @@ machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByt
         OmegaByteObservation::SwapBytesU32 -> self.emit_integer_bit_primitive(kind, parameter)
         OmegaByteObservation::LoadU32Le -> self.emit_word_load(parameter, 4)
         OmegaByteObservation::LoadU64Le -> self.emit_word_load(parameter, 8)
+        OmegaByteObservation::StoreU32Le -> self.emit_word_store(parameter, 4)
+        OmegaByteObservation::StoreU64Le -> self.emit_word_store(parameter, 8)
         _ -> slice_observation()
     }
     machine slice_observation() {

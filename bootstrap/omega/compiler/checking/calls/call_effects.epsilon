@@ -318,9 +318,13 @@ machine OmegaScalarCompiler::union_param_write(@mutable self, param: i32, off: i
     }
 }
 
+// A sealed store has no statements to scan. Mark its destination in both
+// passes so callers cannot retain facts about potentially overwritten bytes.
 machine OmegaScalarCompiler::summarize_machine_writes(@mutable self, machine_index: i32, first_invocation: i32) {
     let item: OmegaMachineSyntax = self.parser.machine_items[machine_index];
     transition self.byte_observations[machine_index] {
+        OmegaByteObservation::StoreU32Le -> self.mark_all_mutable_params_full(item.first_state)
+        OmegaByteObservation::StoreU64Le -> self.mark_all_mutable_params_full(item.first_state)
         OmegaByteObservation::Absent -> init_state(item.first_state, item.first_state, item.first_state + item.state_count)
         _ -> {}
     }
@@ -672,6 +676,8 @@ machine OmegaScalarCompiler::pre_summarize_machine_writes(@mutable self, source:
 machine OmegaScalarCompiler::pre_summarize_one_machine(@mutable self, source: @[u8], machine_index: i32) {
     let item: OmegaMachineSyntax = self.parser.machine_items[machine_index];
     transition self.byte_observations[machine_index] {
+        OmegaByteObservation::StoreU32Le -> self.mark_all_mutable_params_full(item.first_state)
+        OmegaByteObservation::StoreU64Le -> self.mark_all_mutable_params_full(item.first_state)
         OmegaByteObservation::Absent -> next_state(item.first_state, item.first_state, item.first_state + item.state_count)
         _ -> {}
     }

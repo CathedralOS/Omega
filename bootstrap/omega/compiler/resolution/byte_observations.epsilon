@@ -8,6 +8,8 @@ data OmegaByteObservation {
     case NonEmpty;
     case LoadU32Le;
     case LoadU64Le;
+    case StoreU32Le;
+    case StoreU64Le;
     case TrailingZerosU64;
     case TrailingZerosU32;
     case LeadingZerosU64;
@@ -107,24 +109,36 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
     machine non_empty(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "non_empty") {
             1 -> OmegaByteObservation::NonEmpty
-            _ -> word_load(name)
+            _ -> word_operation(name)
         }
     }
-    machine word_load(name: OmegaRelativeSpan) {
+    machine word_operation(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "load_u32_le") {
-            1 -> word_signature(OmegaByteObservation::LoadU32Le)
-            _ -> wide_word(name)
+            1 -> word_signature(OmegaByteObservation::LoadU32Le, 2)
+            _ -> load_wide(name)
         }
     }
-    machine wide_word(name: OmegaRelativeSpan) {
+    machine load_wide(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "load_u64_le") {
-            1 -> word_signature(OmegaByteObservation::LoadU64Le)
+            1 -> word_signature(OmegaByteObservation::LoadU64Le, 2)
+            _ -> store_word(name)
+        }
+    }
+    machine store_word(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "store_u32_le") {
+            1 -> word_signature(OmegaByteObservation::StoreU32Le, 3)
+            _ -> store_wide(name)
+        }
+    }
+    machine store_wide(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "store_u64_le") {
+            1 -> word_signature(OmegaByteObservation::StoreU64Le, 3)
             _ -> OmegaByteObservation::Absent
         }
     }
-    machine word_signature(kind: OmegaByteObservation) {
+    machine word_signature(kind: OmegaByteObservation, parameters: i32) {
         let state: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(item.first_state)];
-        transition (item.state_count == 1) && (state.parameter_count == 2) && (state.requirement_count == 1) {
+        transition (item.state_count == 1) && (state.parameter_count == parameters) && (state.requirement_count == 1) {
             true -> word_requirement(kind, self.parser.requirements[state.first_requirement])
             _ -> OmegaByteObservation::Absent
         }
