@@ -1568,17 +1568,18 @@ public machine build_core_deployment(
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as catalog_buffer } -> {
                                         let img_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@image_buffer.run);
                                         let cat_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@catalog_buffer.run);
-                                        match image_buffer.length <= img_raw.length && catalog_buffer.length <= cat_raw.length {
+                                        match image_buffer.length <= img_raw.length && image_buffer.length <= 2147483647u64 && catalog_buffer.length <= cat_raw.length {
                                             false -> {
                                                 |byte_buffer|::buffer_close(move catalog_buffer);
                                                 |byte_buffer|::buffer_close(move image_buffer);
                                                 CoreDeploymentOutcome::Failed
                                             },
                                             true -> {
+                                                let pin: [u8; 36] = |literal_mod|::deployment_record(@img_raw[0..image_buffer.length]);
                                                 let patched: |byte_buffer|::BufferGrowOutcome = patch_entry_hook(
                                                     entry_bytes,
                                                     hook,
-                                                    @img_raw[0..image_buffer.length],
+                                                    @pin[..],
                                                     @cat_raw[0..catalog_buffer.length]
                                                 );
                                                 |byte_buffer|::buffer_close(move catalog_buffer);
@@ -1871,15 +1872,9 @@ public machine build_core_deployment(
                                                     },
                                                     true -> {
                                                         let row_slice: @[u8] = @row_raw[0..row_buffer.length];
-                                                        let row_hash: [u8; 32] = |blake3_hash|::hash_slice(row_slice);
-                                                        let len_u32: u32 = row_buffer.length as u32;
+                                                        let record: [u8; 36] = |literal_mod|::deployment_record(row_slice);
                                                         |byte_buffer|::buffer_close(move row_buffer);
-                                                        match |byte_buffer|::buffer_push_u32_le(move catalog, len_u32) {
-                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_len } ->
-                                                                |byte_buffer|::buffer_push_slice(move after_len, @row_hash[..])
-                                                        }
+                                                        |byte_buffer|::buffer_push_slice(move catalog, @record[..])
                                                     }
                                                 }
                                             }
@@ -2049,7 +2044,7 @@ public machine build_core_deployment(
     machine patch_entry_hook(
         entry_bytes: @[u8],
         hook: @[u8],
-        image_bytes: @[u8],
+        core_record: @[u8],
         catalog_bytes: @[u8]
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
@@ -2061,7 +2056,7 @@ public machine build_core_deployment(
                 match |byte_buffer|::buffer_push_slice(move call_init, "self.run(self.console.remaining_input, ") {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } ->
-                        match |literal_mod|::push_epsilon_literal(image_bytes, move after_head) {
+                        match |literal_mod|::push_epsilon_literal(core_record, move after_head) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_img } ->

@@ -5,8 +5,8 @@
 ENTRY_IDENTITIES = {
     "main.epsilon": (1769,
                      "bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f"),
-    "main_ocreq.epsilon": (19366,
-                           "8c4029b516b5a0e2917f34ee2090d1c4dddcc93e6c74ed90a98303721d9f39d2"),
+    "main_ocreq.epsilon": (19821,
+                           "e8c81706a88efe0070f20cea0f655b007461a6d17451a27a87b14de008edb1a8"),
     "matrix/controls.epsilon": (3561,
                            "34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8"),
     "matrix/controls_b.epsilon": (3415,
@@ -52,6 +52,10 @@ from vectors import (OCREQ_SUBJECT_LIMIT, OCREQ_INVOCATION_LIMIT, alpha_invocati
                      blake3_digest, ocreq_package_row, ocreq_request, ocreq_snapshot)
 
 
+def deployment_record(data):
+    return struct.pack("<I", len(data)) + blake3_digest(data)
+
+
 def core_deployment(entry, root):
     """Bind installed sources independently of the submitted compiler request."""
     original = sys.path.copy()
@@ -87,9 +91,8 @@ def core_deployment(entry, root):
         package = construct.bundled_package(name, directory, member, library_id,
                                             core_id, default_id, blake3_digest)
         row = ocreq_package_row(package)
-        catalog.extend(struct.pack("<I", len(row)))
-        catalog.extend(blake3_digest(row))
-    call = (b"self.run(self.console.remaining_input, " + epsilon_literal(image)
+        catalog.extend(deployment_record(row))
+    call = (b"self.run(self.console.remaining_input, " + epsilon_literal(deployment_record(image))
             + b", " + epsilon_literal(catalog) + b");")
     return entry.replace(hook, call), image
 

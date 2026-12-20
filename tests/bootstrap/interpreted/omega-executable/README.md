@@ -228,7 +228,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 19,366 | `8c4029b516b5a0e2917f34ee2090d1c4dddcc93e6c74ed90a98303721d9f39d2` |
+| `main_ocreq.epsilon` | 19,821 | `e8c81706a88efe0070f20cea0f655b007461a6d17451a27a87b14de008edb1a8` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
@@ -321,9 +321,10 @@ bytes does the gate publish `fixed-point/` with `compiler.ocreq`,
 By default, the Epsilon evaluator receives a four-byte
 length, the D compiler source with its entry, the entire OCREQ request and
 a copy of the installed core image. The gate captures the core sources in
-`source/library/core` independently and embeds the exact image in the
-pinned entry before evaluation. D checks the copy byte for byte before
-using its file spans. It checks every owner’s core revision and each
+`source/library/core` independently and pins the image in the entry
+with its little-endian u32 length and 32-byte BLAKE3 digest. D checks
+the complete suffix before using any of its revision or source bytes.
+The generated Gamma program therefore needs only the 36-byte record. It checks every owner’s core revision and each
 applicable default revision before running any Build. Only this private
 image supplies the implicit core role. The public frame still ends at
 the invocation, and the bare entry rejects trailing bytes. The manifest

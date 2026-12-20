@@ -1,5 +1,40 @@
+use {omega}/language/core/cryptography/blake3.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// D authenticates each complete deployment span by length and BLAKE3.
+// The core and every catalog row have the same fixed-size record.
+public machine deployment_record(
+    bytes: @[u8]
+) -> [u8; 36]
+    requires bytes.length <= 4294967295u64
+    reaches none {
+    mutable record: [u8; 36];
+    record[0] = (bytes.length & 255u64) as u8;
+    record[1] = ((bytes.length >> 8u64) & 255u64) as u8;
+    record[2] = ((bytes.length >> 16u64) & 255u64) as u8;
+    record[3] = ((bytes.length >> 24u64) & 255u64) as u8;
+    let digest: [u8; 32] = |blake3|::hash_slice(bytes);
+    fill(@mutable record[..], @digest[..], 0u64);
+    record
+
+    machine fill(
+        target: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires target.length == 36u64 && source.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches none {
+        transition index < 32u64 {
+            true -> {
+                target [index + 4u64] = source[index];
+                fill(target, source, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
 
 // Escaped Epsilon literal formatter shared between the `omega_executable` package
 // tests and the native CLI core deployment builder.
