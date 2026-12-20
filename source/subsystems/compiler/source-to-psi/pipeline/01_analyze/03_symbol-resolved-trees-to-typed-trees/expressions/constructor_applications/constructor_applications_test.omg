@@ -623,6 +623,42 @@ public machine test_call_overload_selection_and_ambiguity()
         false
     );
     assert_equal_u32(ambig.status, |call_selection|::OVERLOAD_STATUS_AMBIGUOUS_ERROR);
+
+    // With identical parameters, an empty expectation selects the plain result.
+    mutable by_result: [|call_selection|::OverloadCandidateRow; 2] = candidates;
+    by_result[1].result_dispatch_set = 0u32;
+    let plain: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @by_result[..],
+        @dup_formals[..],
+        @exact_arg[..],
+        0u32,
+        false,
+        0u32,
+        false
+    );
+    assert_equal_u32(plain.status, |call_selection|::OVERLOAD_STATUS_SELECTED);
+    assert_equal_u32(plain.selected_symbol, 102u32);
+    let marked: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @by_result[..],
+        @dup_formals[..],
+        @exact_arg[..],
+        7u32,
+        false,
+        0u32,
+        false
+    );
+    assert_equal_u32(marked.status, |call_selection|::OVERLOAD_STATUS_SELECTED);
+    assert_equal_u32(marked.selected_symbol, 101u32);
+    let missing: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @by_result[..],
+        @dup_formals[..],
+        @exact_arg[..],
+        9u32,
+        false,
+        0u32,
+        false
+    );
+    assert_equal_u32(missing.status, |call_selection|::OVERLOAD_STATUS_NONE);
 }
 
 // 10. Duplicate result-domain overload check finds earliest colliding ordinal, and visible trait closure handles cycles.
