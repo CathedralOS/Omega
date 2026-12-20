@@ -3499,16 +3499,17 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::ShiftRight => {
                 let left_type = self.type_expression(left_handle, None)?;
                 let right_type = self.type_expression(right_handle, None)?;
-                if self.needs_declared_operator(operator, left_handle, right_handle)
-                    && self
-                        .lookup_operator_machine_return(
-                            operator,
-                            left_type,
-                            right_type,
-                            [left_handle, right_handle],
-                        )
-                        .is_none()
-                {
+                if self.needs_declared_operator(operator, left_handle, right_handle) {
+                    // Built-in operand unification and shift rules do not
+                    // determine the result of a selected operator machine.
+                    if let Some(result) = self.lookup_operator_machine_return(
+                        operator,
+                        left_type,
+                        right_type,
+                        [left_handle, right_handle],
+                    ) {
+                        return Some(result);
+                    }
                     let op_text = match operator {
                         BinaryOperator::Add => "+",
                         BinaryOperator::Subtract => "-",
