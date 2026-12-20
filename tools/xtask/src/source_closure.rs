@@ -5,7 +5,9 @@ Checks and concatenates an ordered bootstrap source closure manifest
 A manifest begins with a recognized header (`GammaSourceClosureV1`,
 `DeltaSourceClosureV1`, or `EpsilonSourceClosureV1`) that fixes the required
 member file suffix, followed by `member <64-hex-id> <decimal-len> <sha256> <posix-rel-path>`
-rows. We enforce:
+rows. Omega D requires a `# packed <decimal-len> <sha256>` row immediately
+after the header, binding the concatenated members before any prefix.
+We enforce:
 - Printable ASCII, tab, LF, or CR bytes only in both manifest and sources.
 - Strictly increasing member identities and unique canonical POSIX relative
   paths with no symlinks along any path component.
@@ -105,14 +107,33 @@ fn materialize(manifest: &Path) -> Result<(Vec<u8>, String), String> {
             .join(", ");
         return Err(refuse(format!("manifest header must be one of: {names}")));
     };
-    if lines.len() == 1 {
+    let requires_pin = manifest
+        .file_name()
+        .is_some_and(|name| name == "omega_compiler.epsilon.sources");
+    let pin = if requires_pin || lines.get(1).is_some_and(|row| row.starts_with("# packed")) {
+        if header != "EpsilonSourceClosureV1" {
+            return Err(refuse("packed identity requires an Epsilon manifest"));
+        }
+        let row = lines.get(1).and_then(|row| row.strip_prefix("# packed "));
+        let (length, digest) = row
+            .and_then(|fields| fields.split_once(' '))
+            .ok_or_else(|| refuse("missing or malformed packed identity"))?;
+        if !is_decimal(length) || length == "0" || !is_identity(digest) {
+            return Err(refuse("invalid packed length or digest"));
+        }
+        Some((length, digest))
+    } else {
+        None
+    };
+    let first_member = 1 + usize::from(pin.is_some());
+    if lines.len() == first_member {
         return Err(refuse("manifest has no members"));
     }
 
     let mut packed = Vec::new();
     let mut prior_identity: Option<&str> = None;
     let mut paths = BTreeSet::new();
-    for (line_number, line) in lines.iter().copied().enumerate().skip(1) {
+    for (line_number, line) in lines.iter().copied().enumerate().skip(first_member) {
         let line_number = line_number + 1;
         let fields: Vec<&str> = line.split(' ').collect();
         if fields.len() != 5 || fields[0] != "member" || fields.iter().any(|field| field.is_empty())
@@ -168,6 +189,15 @@ fn materialize(manifest: &Path) -> Result<(Vec<u8>, String), String> {
         packed.extend(data);
     }
     check_inventory(parent_dir(manifest), &paths)?;
+    if let Some((length, digest)) = pin {
+        let actual = sha256_hex(&packed);
+        if packed.len().to_string() != length || actual != digest {
+            return Err(refuse(format!(
+                "packed identity changed: {} bytes, SHA-256 {actual}",
+                packed.len()
+            )));
+        }
+    }
     Ok((packed, suffix))
 }
 
@@ -728,19 +758,52 @@ mod tests {
     }
 
     #[test]
+    fn omega_compiler_requires_one_matching_packed_pin_before_publication() {
+        let fixture = Fixture::new();
+        let sample = write_sample(&fixture.0, "EpsilonSourceClosureV1");
+        let manifest = sample
+            .manifest
+            .with_file_name("omega_compiler.epsilon.sources");
+        let output = fixture.0.join("output");
+        let text = fs::read_to_string(sample.manifest).unwrap();
+        let (header, members) = text.split_once('\n').unwrap();
+        let bytes = [sample.first_bytes, sample.second_bytes].concat();
+        let length = bytes.len();
+        let digest = sha256_hex(&bytes);
+        let pin = format!("# packed {length} {digest}\n");
+        fs::write(&output, b"original").unwrap();
+        for invalid in [
+            String::new(),
+            pin.repeat(2),
+            format!("# packed 0{length} {digest}\n"),
+            format!("# packed {length} BAD\n"),
+            format!("# packed 1 {digest}\n"),
+            format!("# packed {length} {}\n", "0".repeat(64)),
+        ] {
+            fs::write(&manifest, format!("{header}\n{invalid}{members}")).unwrap();
+            assert!(publish(&manifest, &output, None).is_err(), "{invalid}");
+            assert_eq!(fs::read(&output).unwrap(), b"original");
+        }
+        fs::write(&manifest, format!("{header}\n{pin}{members}")).unwrap();
+        publish(&manifest, &output, None).unwrap();
+        assert_eq!(fs::read(output).unwrap(), bytes);
+    }
+
+    #[test]
     fn selected_compiler_closures_match_their_pinned_bytes() {
         let root = crate::repo_root().expect("test runs in the Omega workspace");
+        let fixture = Fixture::new();
+        publish(
+            &root.join("bootstrap/omega/compiler/omega_compiler.epsilon.sources"),
+            &fixture.0.join("compiler.epsilon"),
+            None,
+        )
+        .unwrap();
         let cases = [
             (
                 "tests/bootstrap/interpreted/epsilon-source-closure/fixture.sources",
                 93usize,
                 "932820af5066acf3cfe9bacefe759b63c55d8c389b12743ce7e08e34442727aa",
-                None,
-            ),
-            (
-                "bootstrap/omega/compiler/omega_compiler.epsilon.sources",
-                6186769,
-                "fee99008bdef7e09bdc95db74f03e80d85f062742f0fcbeabc72f359c00d4db5",
                 None,
             ),
             (

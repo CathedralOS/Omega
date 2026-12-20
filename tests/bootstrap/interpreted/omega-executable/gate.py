@@ -43,7 +43,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from gate_lib import (env_seconds, evaluate, require_identity,  # noqa: E402
-                    require_receipt_identity, run)
+                    require_receipt_identity, require_rung_identities, run)
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "conformance"))
@@ -170,16 +170,10 @@ def main():
     source = b"" if controls or fixed else (options.source or gate / "program.omg").read_bytes()
     limit = env_seconds("OMEGA_EXECUTABLE_OBSERVATION_SECONDS", "14400")
     adapter = options.adapter.read_bytes()
-    require_identity("execution adapter", adapter, 2150,
-                     "ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa")
-    epsilon = (directory / "epsilon_compiler.delta").read_bytes()
-    require_identity("Epsilon", epsilon, 647998,
-                     "8f2bee6d063bc4a3acd3cb2f4019d674c0617d0ab97ca569cea12092c312cff5")
+    compiler, epsilon = require_rung_identities(directory, adapter)
     delta_compiler = (directory / "delta_compiler.gamma").read_bytes()
     require_identity("Delta compiler", delta_compiler, 153076,
                      "44e0b1624e481806d63ce11566e52e884bee9ff78341d701aaf958c915e6eb51")
-    compiler = (directory / "omega_compiler.epsilon").read_bytes()
-    require_identity("D", compiler, 6186769, "fee99008bdef7e09bdc95db74f03e80d85f062742f0fcbeabc72f359c00d4db5")
     subject = epsilon + adapter
     support = (directory / "support.bin").read_bytes()
     request = (b"DCREQ\x01\x00\x00" + struct.pack("<II", 2, len(subject))
