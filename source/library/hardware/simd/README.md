@@ -11,6 +11,16 @@ under `{hardware}/simd/`. Lane zero corresponds to the first element in memory.
 - For specialized operations, follow [bit manipulation](bit_manipulation.omg),
   [CRC32C](crc32c.omg), [AES](aes.omg) or [SHA-256](sha256.omg).
 
+## 32-byte signed vectors
+
+Use [i8x32](i8x32.omg) for signed byte arithmetic. Saturating operations
+clip each lane to -128 through 127. `wrapping_abs` leaves -128 unchanged.
+Comparisons return [byte masks](mask.omg) with 255 for true and 0 for false.
+`to_u8x32` and `from_u8x32` preserve all bits, including the sign bit.
+
+On x86-64 the packed operations require AVX2, as in [u8x32](u8x32.omg).
+AArch64 processes the low and high halves independently with NEON.
+
 ## 64-byte integer vectors
 
 Use [u8x64](u8x64.omg), [i16x32](i16x32.omg) and [i32x16](i32x16.omg)

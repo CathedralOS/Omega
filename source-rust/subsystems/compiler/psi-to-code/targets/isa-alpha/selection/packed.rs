@@ -219,6 +219,9 @@ impl Selector<'_> {
             | UnaryOp::BitcastI32x8ToU8x32
             | UnaryOp::ShiftLeftI16x16 { .. }
             | UnaryOp::BitcastI16x16ToU8x32
+            | UnaryOp::AbsI8x32
+            | UnaryOp::BitcastI8x32ToU8x32
+            | UnaryOp::BitcastU8x32ToI8x32
             | UnaryOp::LoadLeI32x8
             | UnaryOp::CastU64x2ToU8x16
             | UnaryOp::CastU8x16ToU64x2 => Err(format!(
@@ -366,6 +369,12 @@ impl Selector<'_> {
                     | BinaryOp::WrappingAddU8x32
                     | BinaryOp::WrappingSubU8x32
                     | BinaryOp::SaturatingAddU8x32
+                    | BinaryOp::SaturatingAddI8x32
+                    | BinaryOp::SaturatingSubI8x32
+                    | BinaryOp::MinI8x32
+                    | BinaryOp::MaxI8x32
+                    | BinaryOp::CmpGtI8x32
+                    | BinaryOp::BitAndNotU8x32
                     | BinaryOp::SaturatingSubU8x32
                     | BinaryOp::BitXorU8x32
                     | BinaryOp::BitAndU8x32
@@ -660,6 +669,12 @@ impl Selector<'_> {
             | BinaryOp::WrappingAddU8x32
             | BinaryOp::WrappingSubU8x32
             | BinaryOp::SaturatingAddU8x32
+            | BinaryOp::SaturatingAddI8x32
+            | BinaryOp::SaturatingSubI8x32
+            | BinaryOp::MinI8x32
+            | BinaryOp::MaxI8x32
+            | BinaryOp::CmpGtI8x32
+            | BinaryOp::BitAndNotU8x32
             | BinaryOp::SaturatingSubU8x32
             | BinaryOp::BitXorU8x32
             | BinaryOp::BitAndU8x32

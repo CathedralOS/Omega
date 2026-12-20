@@ -532,6 +532,11 @@ impl SelectedInstructionKind {
             | Self::PackedXorU8x32Reg
             | Self::PackedAndU8x32Reg
             | Self::PackedOrU8x32Reg
+            | Self::PackedSaturatingAddI8x32Reg
+            | Self::PackedSaturatingSubI8x32Reg
+            | Self::PackedMinI8x32Reg
+            | Self::PackedMaxI8x32Reg
+            | Self::PackedCmpGtI8x32Reg
             | Self::PackedMinU8x32Reg
             | Self::PackedShuffleBytesU8x32Reg
             | Self::PackedMaxU8x32Reg
@@ -585,6 +590,7 @@ impl SelectedInstructionKind {
             | Self::PackedSseUnary128Reg { .. }
             | Self::PackedSseMaterializeZero
             | Self::PackedSadU8x32Reg
+            | Self::PackedAbsI8x32Reg
             | Self::PackedAbsI16x16Reg
             | Self::PackedAbsI32x8Reg
             | Self::PackedMinU16x16Reg
@@ -1657,6 +1663,11 @@ impl SelectedInstructionKind {
             | Self::PackedXorU8x32Reg
             | Self::PackedAndU8x32Reg
             | Self::PackedOrU8x32Reg
+            | Self::PackedSaturatingAddI8x32Reg
+            | Self::PackedSaturatingSubI8x32Reg
+            | Self::PackedMinI8x32Reg
+            | Self::PackedMaxI8x32Reg
+            | Self::PackedCmpGtI8x32Reg
             | Self::PackedMinU8x32Reg
             | Self::PackedShuffleBytesU8x32Reg
             | Self::PackedMaxU8x32Reg
@@ -1710,6 +1721,7 @@ impl SelectedInstructionKind {
             | Self::PackedSseUnary128Reg { .. }
             | Self::PackedSseMaterializeZero
             | Self::PackedSadU8x32Reg
+            | Self::PackedAbsI8x32Reg
             | Self::PackedAbsI16x16Reg
             | Self::PackedAbsI32x8Reg
             | Self::PackedMinU16x16Reg

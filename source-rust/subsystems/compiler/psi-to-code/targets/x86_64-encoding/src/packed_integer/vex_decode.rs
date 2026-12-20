@@ -228,6 +228,38 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 1, false, 0xec) => (
+                        Self::VpaddsbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xe8) => (
+                        Self::VpsubsbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x38) => (
+                        Self::VpminsbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x3c) => (
+                        Self::VpmaxsbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xdc) => (
                         Self::VpaddusbYmm {
                             destination_ymm: reg,
@@ -773,6 +805,13 @@ impl Instruction {
                             destination_ymm: reg,
                             left_ymm: vvvv,
                             right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x1c) if vvvv == 0 => (
+                        Self::VpabsbYmm {
+                            destination_ymm: reg,
+                            source_ymm: rm,
                         },
                         after_modrm,
                     ),

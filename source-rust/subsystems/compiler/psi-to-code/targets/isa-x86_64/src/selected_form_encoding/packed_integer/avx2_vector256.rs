@@ -157,6 +157,7 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedMinU32x8Reg
             | Kind::PackedMaxU32x8Reg
             | Kind::PackedSadU8x32Reg
+            | Kind::PackedAbsI8x32Reg
             | Kind::PackedAbsI16x16Reg
             | Kind::PackedAbsI32x8Reg
             | Kind::PackedSllI16x16Reg { .. }
@@ -176,6 +177,11 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedXorU8x32Reg
             | Kind::PackedAndU8x32Reg
             | Kind::PackedOrU8x32Reg
+            | Kind::PackedSaturatingAddI8x32Reg
+            | Kind::PackedSaturatingSubI8x32Reg
+            | Kind::PackedMinI8x32Reg
+            | Kind::PackedMaxI8x32Reg
+            | Kind::PackedCmpGtI8x32Reg
             | Kind::PackedMinU8x32Reg
             | Kind::PackedShuffleBytesU8x32Reg
             | Kind::PackedMaxU8x32Reg
@@ -926,6 +932,11 @@ fn spec(
         | Kind::PackedXorU8x32Reg
         | Kind::PackedAndU8x32Reg
         | Kind::PackedOrU8x32Reg
+        | Kind::PackedSaturatingAddI8x32Reg
+        | Kind::PackedSaturatingSubI8x32Reg
+        | Kind::PackedMinI8x32Reg
+        | Kind::PackedMaxI8x32Reg
+        | Kind::PackedCmpGtI8x32Reg
         | Kind::PackedMinU8x32Reg
         | Kind::PackedShuffleBytesU8x32Reg
         | Kind::PackedMaxU8x32Reg
@@ -982,6 +993,11 @@ fn spec(
                 Kind::PackedXorU8x32Reg => Family::PackedXorU8x32Reg,
                 Kind::PackedAndU8x32Reg => Family::PackedAndU8x32Reg,
                 Kind::PackedOrU8x32Reg => Family::PackedOrU8x32Reg,
+                Kind::PackedSaturatingAddI8x32Reg => Family::PackedSaturatingAddI8x32Reg,
+                Kind::PackedSaturatingSubI8x32Reg => Family::PackedSaturatingSubI8x32Reg,
+                Kind::PackedMinI8x32Reg => Family::PackedMinI8x32Reg,
+                Kind::PackedMaxI8x32Reg => Family::PackedMaxI8x32Reg,
+                Kind::PackedCmpGtI8x32Reg => Family::PackedCmpGtI8x32Reg,
                 Kind::PackedMinU8x32Reg => Family::PackedMinU8x32Reg,
                 Kind::PackedShuffleBytesU8x32Reg => Family::PackedShuffleBytesU8x32Reg,
                 Kind::PackedMaxU8x32Reg => Family::PackedMaxU8x32Reg,
@@ -1197,6 +1213,31 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedOrU8x32Reg => Insn::VporYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSaturatingAddI8x32Reg => Insn::VpaddsbYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSaturatingSubI8x32Reg => Insn::VpsubsbYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMinI8x32Reg => Insn::VpminsbYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMaxI8x32Reg => Insn::VpmaxsbYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedCmpGtI8x32Reg => Insn::VpcmpgtbYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,
@@ -1429,29 +1470,41 @@ fn spec(
                 vec![2],
             ))
         }
-        Kind::PackedAbsI16x16Reg | Kind::PackedAbsI32x8Reg => {
-            let family = if kind == Kind::PackedAbsI16x16Reg {
-                Family::PackedAbsI16x16Reg
-            } else {
-                Family::PackedAbsI32x8Reg
-            };
-            check_alt(physical, alternative, family)?;
+        Kind::PackedAbsI8x32Reg | Kind::PackedAbsI16x16Reg | Kind::PackedAbsI32x8Reg => {
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             let source_ymm = resolve_ymm(physical, src_id)?;
             let destination_ymm = resolve_ymm(physical, dst_id)?;
-            let insn = if kind == Kind::PackedAbsI16x16Reg {
-                Insn::VpabswYmm {
-                    destination_ymm,
-                    source_ymm,
-                }
-            } else {
-                Insn::VpabsdYmm {
-                    destination_ymm,
-                    source_ymm,
-                }
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "the outer match selects the three packed absolute value widths"
+            )]
+            let (family, insn) = match kind {
+                Kind::PackedAbsI8x32Reg => (
+                    Family::PackedAbsI8x32Reg,
+                    Insn::VpabsbYmm {
+                        destination_ymm,
+                        source_ymm,
+                    },
+                ),
+                Kind::PackedAbsI16x16Reg => (
+                    Family::PackedAbsI16x16Reg,
+                    Insn::VpabswYmm {
+                        destination_ymm,
+                        source_ymm,
+                    },
+                ),
+                Kind::PackedAbsI32x8Reg => (
+                    Family::PackedAbsI32x8Reg,
+                    Insn::VpabsdYmm {
+                        destination_ymm,
+                        source_ymm,
+                    },
+                ),
+                _ => return Err(Error::EncodedFormMismatch),
             };
+            check_alt(physical, alternative, family)?;
             Ok(pure(
                 vec![insn],
                 vec![src_id],

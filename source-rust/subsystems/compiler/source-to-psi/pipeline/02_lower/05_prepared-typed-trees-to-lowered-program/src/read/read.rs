@@ -396,6 +396,51 @@ impl Program {
                     PackedIntegerBinaryOperation::WrappingSubU8x32,
                 )
             }
+            PackedIntegerPrimitive::SaturatingAddI8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingAddI8x32,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingSubI8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingSubI8x32,
+                )
+            }
+            PackedIntegerPrimitive::MinI8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MinI8x32,
+                )
+            }
+            PackedIntegerPrimitive::MaxI8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MaxI8x32,
+                )
+            }
+            PackedIntegerPrimitive::CmpGtI8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::CmpGtI8x32,
+                )
+            }
+            PackedIntegerPrimitive::BitAndNotU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BitAndNotU8x32,
+                )
+            }
+            PackedIntegerPrimitive::AbsI8x32 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::AbsI8x32,
+                )
+            }
+            PackedIntegerPrimitive::BitcastI8x32ToU8x32 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::BitcastI8x32ToU8x32,
+                )
+            }
+            PackedIntegerPrimitive::BitcastU8x32ToI8x32 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::BitcastU8x32ToI8x32,
+                )
+            }
             PackedIntegerPrimitive::SaturatingAddU8x32 => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::SaturatingAddU8x32,

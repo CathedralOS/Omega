@@ -2191,3 +2191,55 @@ public machine vpunpckhqdq_u8x16<'left, 'right>(
     right: @'right [u8; 16]
 ) -> [u8; 16]
     reaches none;
+
+// Signed byte operations use the same raw byte representation as vpaddsb.
+public machine vpaddsb_i8x32<'left, 'right>(
+    left: @'left [u8; 32],
+    right: @'right [u8; 32]
+) -> [u8; 32]
+    reaches none;
+
+public machine vpsubsb_i8x32<'left, 'right>(
+    left: @'left [u8; 32],
+    right: @'right [u8; 32]
+) -> [u8; 32]
+    reaches none;
+
+public machine vpminsb_i8x32<'left, 'right>(
+    left: @'left [u8; 32],
+    right: @'right [u8; 32]
+) -> [u8; 32]
+    reaches none;
+
+public machine vpmaxsb_i8x32<'left, 'right>(
+    left: @'left [u8; 32],
+    right: @'right [u8; 32]
+) -> [u8; 32]
+    reaches none;
+
+public machine vpcmpgtb_i8x32<'left, 'right>(
+    left: @'left [u8; 32],
+    right: @'right [u8; 32]
+) -> [u8; 32]
+    reaches none;
+
+public machine vpandn_u8x32<'left, 'right>(
+    left: @'left [u8; 32],
+    right: @'right [u8; 32]
+) -> [u8; 32]
+    reaches none;
+
+public machine vpabsb_i8x32<'source>(
+    source: @'source [u8; 32]
+) -> [u8; 32]
+    reaches none;
+
+public machine bitcast_i8x32_to_u8x32<'source>(
+    source: @'source [i8; 32]
+) -> [u8; 32]
+    reaches none;
+
+public machine bitcast_u8x32_to_i8x32<'source>(
+    source: @'source [u8; 32]
+) -> [i8; 32]
+    reaches none;

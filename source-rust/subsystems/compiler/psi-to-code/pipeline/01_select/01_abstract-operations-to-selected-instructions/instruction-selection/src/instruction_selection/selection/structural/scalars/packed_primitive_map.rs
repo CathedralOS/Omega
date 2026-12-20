@@ -164,6 +164,12 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::WrappingAddU8x32 => P::WrappingAddU8x32,
                 PackedIntegerBinaryOperation::WrappingSubU8x32 => P::WrappingSubU8x32,
                 PackedIntegerBinaryOperation::SaturatingAddU8x32 => P::SaturatingAddU8x32,
+                PackedIntegerBinaryOperation::SaturatingAddI8x32 => P::SaturatingAddI8x32,
+                PackedIntegerBinaryOperation::SaturatingSubI8x32 => P::SaturatingSubI8x32,
+                PackedIntegerBinaryOperation::MinI8x32 => P::MinI8x32,
+                PackedIntegerBinaryOperation::MaxI8x32 => P::MaxI8x32,
+                PackedIntegerBinaryOperation::CmpGtI8x32 => P::CmpGtI8x32,
+                PackedIntegerBinaryOperation::BitAndNotU8x32 => P::BitAndNotU8x32,
                 PackedIntegerBinaryOperation::SaturatingSubU8x32 => P::SaturatingSubU8x32,
                 PackedIntegerBinaryOperation::BitXorU8x32 => P::BitXorU8x32,
                 PackedIntegerBinaryOperation::BitAndU8x32 => P::BitAndU8x32,
@@ -364,6 +370,9 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerUnaryOperation::BitcastI32x8ToU8x32 => P::BitcastI32x8ToU8x32,
                 PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. } => P::ShiftLeftI16x16,
                 PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => P::BitcastI16x16ToU8x32,
+                PackedIntegerUnaryOperation::AbsI8x32 => P::AbsI8x32,
+                PackedIntegerUnaryOperation::BitcastI8x32ToU8x32 => P::BitcastI8x32ToU8x32,
+                PackedIntegerUnaryOperation::BitcastU8x32ToI8x32 => P::BitcastU8x32ToI8x32,
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
@@ -1184,6 +1193,12 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::WrappingAddU8x32
                 | PackedIntegerBinaryOperation::WrappingSubU8x32
                 | PackedIntegerBinaryOperation::SaturatingAddU8x32
+                | PackedIntegerBinaryOperation::SaturatingAddI8x32
+                | PackedIntegerBinaryOperation::SaturatingSubI8x32
+                | PackedIntegerBinaryOperation::MinI8x32
+                | PackedIntegerBinaryOperation::MaxI8x32
+                | PackedIntegerBinaryOperation::CmpGtI8x32
+                | PackedIntegerBinaryOperation::BitAndNotU8x32
                 | PackedIntegerBinaryOperation::SaturatingSubU8x32
                 | PackedIntegerBinaryOperation::BitXorU8x32
                 | PackedIntegerBinaryOperation::BitAndU8x32
@@ -1413,7 +1428,10 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerUnaryOperation::LoadLeI32x8
                 | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
                 | PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. }
-                | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => return false,
+                | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32
+                | PackedIntegerUnaryOperation::AbsI8x32
+                | PackedIntegerUnaryOperation::BitcastI8x32ToU8x32
+                | PackedIntegerUnaryOperation::BitcastU8x32ToI8x32 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some() && check_arg(source, ib)
         }

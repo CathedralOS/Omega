@@ -243,6 +243,12 @@ pub fn packed_integer_array_type<'types>(
             WrappingAddU8x32
             | WrappingSubU8x32
             | SaturatingAddU8x32
+            | SaturatingAddI8x32
+            | SaturatingSubI8x32
+            | MinI8x32
+            | MaxI8x32
+            | CmpGtI8x32
+            | BitAndNotU8x32
             | SaturatingSubU8x32
             | BitXorU8x32
             | BitAndU8x32
@@ -462,10 +468,15 @@ pub fn packed_integer_unary_array_type<'types>(
             | HighHalfU8x32,
             PackedArrayRole::Input,
         )
+        | (AbsI8x32, PackedArrayRole::Input | PackedArrayRole::Result)
+        | (BitcastU8x32ToI8x32, PackedArrayRole::Input)
+        | (BitcastI8x32ToU8x32, PackedArrayRole::Result)
         | (LoadLeI32x8, PackedArrayRole::Input)
         | (BitcastI32x8ToU8x32 | BitcastI16x16ToU8x32, PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 8, 32)
         }
+        (BitcastI8x32ToU8x32, PackedArrayRole::Input)
+        | (BitcastU8x32ToI8x32, PackedArrayRole::Result) => (IntegerSign::Signed, 8, 32),
         (LowHalfU8x32 | HighHalfU8x32, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 16),
         (LowHalfI16x16 | HighHalfI16x16, PackedArrayRole::Result) => (IntegerSign::Signed, 16, 8),
         (LowHalfI32x8 | HighHalfI32x8, PackedArrayRole::Result) => (IntegerSign::Signed, 32, 4),

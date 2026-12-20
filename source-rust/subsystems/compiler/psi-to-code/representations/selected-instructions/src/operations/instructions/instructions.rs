@@ -1044,6 +1044,11 @@ pub enum SelectedInstructionKind {
     PackedXorU8x32Reg,
     PackedAndU8x32Reg,
     PackedOrU8x32Reg,
+    PackedSaturatingAddI8x32Reg,
+    PackedSaturatingSubI8x32Reg,
+    PackedMinI8x32Reg,
+    PackedMaxI8x32Reg,
+    PackedCmpGtI8x32Reg,
     PackedMinU8x32Reg,
     PackedShuffleBytesU8x32Reg,
     PackedMaxU8x32Reg,
@@ -1108,6 +1113,7 @@ pub enum SelectedInstructionKind {
     },
     PackedSseMaterializeZero,
     PackedSadU8x32Reg,
+    PackedAbsI8x32Reg,
     PackedAbsI16x16Reg,
     PackedAbsI32x8Reg,
     PackedMinU16x16Reg,
@@ -2019,6 +2025,11 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedXorU8x32Reg
             | $crate::SelectedInstructionKind::PackedAndU8x32Reg
             | $crate::SelectedInstructionKind::PackedOrU8x32Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI8x32Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI8x32Reg
+            | $crate::SelectedInstructionKind::PackedMinI8x32Reg
+            | $crate::SelectedInstructionKind::PackedMaxI8x32Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI8x32Reg
             | $crate::SelectedInstructionKind::PackedMinU8x32Reg
             | $crate::SelectedInstructionKind::PackedShuffleBytesU8x32Reg
             | $crate::SelectedInstructionKind::PackedMaxU8x32Reg
@@ -2075,6 +2086,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSseUnary128Reg { .. }
             | $crate::SelectedInstructionKind::PackedSseMaterializeZero
             | $crate::SelectedInstructionKind::PackedSadU8x32Reg
+            | $crate::SelectedInstructionKind::PackedAbsI8x32Reg
             | $crate::SelectedInstructionKind::PackedAbsI16x16Reg
             | $crate::SelectedInstructionKind::PackedAbsI32x8Reg
             | $crate::SelectedInstructionKind::PackedMinU16x16Reg

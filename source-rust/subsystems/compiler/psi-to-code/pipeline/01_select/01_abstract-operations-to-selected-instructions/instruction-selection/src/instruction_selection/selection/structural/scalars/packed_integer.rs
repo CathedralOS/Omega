@@ -967,6 +967,12 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::WrappingAddU8x32
                 | PackedIntegerBinaryOperation::WrappingSubU8x32
                 | PackedIntegerBinaryOperation::SaturatingAddU8x32
+                | PackedIntegerBinaryOperation::SaturatingAddI8x32
+                | PackedIntegerBinaryOperation::SaturatingSubI8x32
+                | PackedIntegerBinaryOperation::MinI8x32
+                | PackedIntegerBinaryOperation::MaxI8x32
+                | PackedIntegerBinaryOperation::CmpGtI8x32
+                | PackedIntegerBinaryOperation::BitAndNotU8x32
                 | PackedIntegerBinaryOperation::SaturatingSubU8x32
                 | PackedIntegerBinaryOperation::BitXorU8x32
                 | PackedIntegerBinaryOperation::BitAndU8x32
@@ -1442,7 +1448,10 @@ pub(crate) fn emit(
                 | PackedIntegerUnaryOperation::LoadLeI32x8
                 | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
                 | PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. }
-                | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => {
+                | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32
+                | PackedIntegerUnaryOperation::AbsI8x32
+                | PackedIntegerUnaryOperation::BitcastI8x32ToU8x32
+                | PackedIntegerUnaryOperation::BitcastU8x32ToI8x32 => {
                     unreachable!("handled by emit_int256")
                 }
             };

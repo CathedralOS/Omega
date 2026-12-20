@@ -340,6 +340,15 @@ pub const fn packed_primitive_features(
         | P::WrappingAddU8x32
         | P::WrappingSubU8x32
         | P::SaturatingAddU8x32
+        | P::SaturatingAddI8x32
+        | P::SaturatingSubI8x32
+        | P::MinI8x32
+        | P::MaxI8x32
+        | P::CmpGtI8x32
+        | P::BitAndNotU8x32
+        | P::AbsI8x32
+        | P::BitcastI8x32ToU8x32
+        | P::BitcastU8x32ToI8x32
         | P::SaturatingSubU8x32
         | P::BitXorU8x32
         | P::BitAndU8x32
