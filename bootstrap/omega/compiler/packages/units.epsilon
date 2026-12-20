@@ -1876,7 +1876,6 @@ machine OmegaScalarCompiler::evaluate_request_build(
     machine product() {
         self.build.group_provider_count = 0;
         self.build.test_group_count = 0;
-        self.build.product_target = target;
         transition graph.owners[pkg].product_reached {
             1 -> retain()
             _ -> private_choices()

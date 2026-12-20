@@ -760,9 +760,9 @@ machine OmegaScalarCompiler::build_files_pending(@mutable self) -> i32 {
 // registrations. Every further pass has at least one new file to parse.
 machine OmegaScalarCompiler::resolve_build_scope(@mutable self, source: @[u8], config: i32,
     application: i32, target: i32) -> i32 {
-    // Replaying a Build may replace its own suffix, never a completed
-    // supplier's selections. The standalone and deployment scopes start fresh.
-    self.build.checkpoint.providers = self.provider_prefix();
+    // Replay may replace the current owner's suffix, never a completed
+    // owner's selections. The two inventories visit their roots in opposite order.
+    self.build.checkpoint.providers = self.provider_prefix(application);
     self.build.checkpoint.external = self.build.external_test_trait;
     self.build.checkpoint.formations = self.dependency_reach.formation_count;
     self.build.checkpoint.status = self.status;
@@ -795,11 +795,14 @@ machine OmegaScalarCompiler::resolve_build_scope(@mutable self, source: @[u8], c
     }
 }
 
-machine OmegaScalarCompiler::provider_prefix(@mutable self) -> i32 {
+machine OmegaScalarCompiler::provider_prefix(@mutable self, application: i32) -> i32 {
     transition self.build.scope {
         OmegaBuildScope::RequestOwner{package} -> self.build.selected_provider_count
         OmegaBuildScope::Standalone{unit, name} -> 0
-        OmegaBuildScope::CheckedProduct{unit, name} -> 0
+        OmegaBuildScope::CheckedProduct{unit, name} -> deployment()
+    }
+    machine deployment() {
+        transition application { 1 -> 0 _ -> self.build.selected_provider_count }
     }
 }
 
@@ -967,6 +970,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         }
     }
     machine role() {
+        self.build.product_target = selected_target;
         // Every formation was joined in its original helper while validating
         // the Build. Only activated events occupy the typed registration rows.
         transition application { 1 -> application_root() _ -> self.build.bound_entries[selected_target].end == 0 }
@@ -999,7 +1003,6 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     }
     machine bound(name: OmegaRelativeSpan) {
         self.build.entry_definition = name;
-        self.build.product_target = selected_target;
         return 1;
     }
 }
