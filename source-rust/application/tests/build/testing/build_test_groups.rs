@@ -1117,3 +1117,138 @@ machine main() {}
         "{report}"
     );
 }
+
+#[test]
+fn registered_test_group_admits_os_page_memory_on_windows_psi() {
+    let app_build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "os_page_memory_tests" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|vm|::OsPageMemory>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    _ = builder.tests.group::<|app|::Tests::memory>();
+}"#;
+    let app_main = r#"use {system}/virtual_memory/virtual_memory.omg as vm;
+
+trait Tests {
+    machine memory()
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine allocates_and_frees_page()
+satisfies Tests::memory
+reaches |vm|::OsPageMemory
+crashes? Trap
+crashes? Abort
+{
+    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+        |vm|::VirtualMemoryResult::Ok { extent } -> {
+            |vm|::VirtualMemoryHost::deallocate(move extent);
+        },
+        |vm|::VirtualMemoryResult::Failed { code } -> {
+            let _ignored: i32 = code;
+            crash Trap;
+        }
+    }
+}
+"#;
+    let scratch = project::stage(
+        "registered-test-os-page-memory-win64",
+        &[("build.omg", app_build), ("main.omg", app_main)],
+    );
+    let output = project::omega(
+        scratch.path(),
+        &["run", "--tests", "--target", "windows_x86_64", "build.omg"],
+    );
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("test `allocates_and_frees_page` in group `Tests::memory`"),
+        "{report}"
+    );
+}
+
+#[test]
+fn application_with_external_process_exit_entry_runs_registered_test_group() {
+    let app_build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app_with_exit_and_tests" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::Tests::unit>();
+}"#;
+    let app_main = r#"use {omega}/language/core/process/process_exit.omg;
+
+trait Tests {
+    machine unit()
+        crashes? Trap;
+}
+
+machine first_unit_test()
+satisfies Tests::unit
+crashes? Trap
+{
+    transition 1u32 + 1u32 != 2u32 {
+        true -> fail(),
+        _ -> pass()
+    }
+
+    machine fail() crashes Trap { crash Trap; }
+    machine pass() {}
+}
+
+machine second_unit_test()
+satisfies Tests::unit
+crashes? Trap
+{
+    transition 3u32 * 4u32 != 12u32 {
+        true -> fail(),
+        _ -> pass()
+    }
+
+    machine fail() crashes Trap { crash Trap; }
+    machine pass() {}
+}
+
+machine main() reaches |process_exit|::ProcessExit {
+    |process_exit|::ProcessExit::exit_process(0);
+}
+"#;
+    let scratch = project::stage(
+        "app-external-process-exit-unit-tests",
+        &[("build.omg", app_build), ("main.omg", app_main)],
+    );
+    let output = project::omega(
+        scratch.path(),
+        &["run", "--tests", "--target", "windows_x86_64", "build.omg"],
+    );
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("test `first_unit_test` in group `Tests::unit`")
+            && report.contains("test `second_unit_test` in group `Tests::unit`"),
+        "{report}"
+    );
+}

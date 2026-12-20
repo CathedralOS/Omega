@@ -143,6 +143,7 @@ fn classify_synchronization_rows(
     program: &TerminalProgram<'_>,
     entry_machine: semantic_vocabulary::MachineId,
     required_imports: &[BoundaryMachineId],
+    required_external_completions: &[crate::engine::capabilities::TerminalExternalCompletionDemand],
     bindings: &BoundarySlots<TerminalImportBinding<'_>>,
     components: &component_binding::ComponentBindings<'_, '_>,
     boundary_supply: impl Fn(
@@ -221,16 +222,25 @@ fn classify_synchronization_rows(
                         id,
                     );
                     if matches!(callee, Ok(None))
-                        && row.exit_requirement(module).is_some_and(|boundary| {
-                            admits_external_completion(
-                                crate::engine::capabilities::TerminalExternalCompletionDemand {
-                                    boundary,
-                                    kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-                                },
-                            )
-                        })
+                        && let Some(boundary) = row.exit_requirement(module)
                     {
-                        5
+                        let demand =
+                            crate::engine::capabilities::TerminalExternalCompletionDemand {
+                                boundary,
+                                kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                            };
+                        if admits_external_completion(demand) {
+                            5
+                        } else if matches!(supply, None | Some(Supply::ExternalCompletion))
+                            && !external_bindings_contains(boundary)
+                            && lookup_external_demand(required_external_completions, boundary)
+                                .is_none()
+                        {
+                            // Unbound external completions remain legal only in dormant bodies.
+                            253
+                        } else {
+                            252
+                        }
                     } else {
                         252
                     }
@@ -381,6 +391,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             &self.program,
             self.entry,
             &self.required_imports,
+            &execution.external_demands,
             &self.bindings,
             &self.components,
             |boundary| execution.boundary_supplies.get(&boundary).copied(),
