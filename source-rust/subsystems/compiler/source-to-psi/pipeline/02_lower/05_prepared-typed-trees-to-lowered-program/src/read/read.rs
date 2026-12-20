@@ -838,6 +838,38 @@ impl Program {
                     semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8,
                 )
             }
+            PackedIntegerPrimitive::LowHalfF32x8 => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::LowHalfF32x8,
+                )
+            }
+            PackedIntegerPrimitive::HighHalfF32x8 => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::HighHalfF32x8,
+                )
+            }
+            PackedIntegerPrimitive::NegF32x8 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::NegF32x8,
+            ),
+            PackedIntegerPrimitive::ConcatPairF32x4ToF32x8 => {
+                crate::body::PackedIntegerOperation::FloatBinary(
+                    semantic_vocabulary::PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8,
+                )
+            }
+            PackedIntegerPrimitive::CmpEqF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x8,
+            ),
+            PackedIntegerPrimitive::CmpLtF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x8,
+            ),
+            PackedIntegerPrimitive::CmpLeF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x8,
+            ),
+            PackedIntegerPrimitive::BitSelectF32x8 => {
+                crate::body::PackedIntegerOperation::FloatTernary(
+                    semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x8,
+                )
+            }
             PackedIntegerPrimitive::FmaF32x8 => crate::body::PackedIntegerOperation::FloatTernary(
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8,
             ),

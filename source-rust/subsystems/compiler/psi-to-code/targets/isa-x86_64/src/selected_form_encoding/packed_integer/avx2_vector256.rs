@@ -173,6 +173,7 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedAbsI32x8Reg
             | Kind::PackedSllI16x16Reg { .. }
             | Kind::PackedCmpGtI16x16Reg
+            | Kind::PackedCmpF32x8Reg { .. }
             | Kind::PackedAndNotU8x32Reg
             | Kind::PackedAbsDiffI16x16Reg
             | Kind::PackedWidenU8x16ToI16x16Reg
@@ -737,6 +738,7 @@ fn spec(
         | Kind::PackedMaxU32x8Reg
         | Kind::PackedSadU8x32Reg
         | Kind::PackedCmpGtI16x16Reg
+        | Kind::PackedCmpF32x8Reg { .. }
         | Kind::PackedAndNotU8x32Reg
         | Kind::PackedAddU8x32Reg
         | Kind::PackedSubU8x32Reg
@@ -787,6 +789,7 @@ fn spec(
                 Kind::PackedMaxU32x8Reg => Family::PackedMaxU32x8Reg,
                 Kind::PackedSadU8x32Reg => Family::PackedSadU8x32Reg,
                 Kind::PackedCmpGtI16x16Reg => Family::PackedCmpGtI16x16Reg,
+                Kind::PackedCmpF32x8Reg { .. } => Family::PackedCmpF32x8Reg,
                 Kind::PackedAndNotU8x32Reg => Family::PackedAndNotU8x32Reg,
                 Kind::PackedAddU8x32Reg => Family::PackedAddU8x32Reg,
                 Kind::PackedSubU8x32Reg => Family::PackedSubU8x32Reg,
@@ -960,6 +963,12 @@ fn spec(
                     destination_ymm,
                     left_ymm,
                     right_ymm,
+                },
+                Kind::PackedCmpF32x8Reg { predicate } => Insn::VcmppsYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                    predicate,
                 },
                 Kind::PackedAndNotU8x32Reg => Insn::VpandnYmm {
                     destination_ymm,

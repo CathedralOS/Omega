@@ -414,6 +414,10 @@ pub(super) fn packed_instruction_primitive(
                 FB::MulF32x16 => P::MulF32x16,
                 FB::MinF32x8 => P::MinF32x8,
                 FB::MaxF32x8 => P::MaxF32x8,
+                FB::ConcatPairF32x4ToF32x8 => P::ConcatPairF32x4ToF32x8,
+                FB::CmpEqF32x8 => P::CmpEqF32x8,
+                FB::CmpLtF32x8 => P::CmpLtF32x8,
+                FB::CmpLeF32x8 => P::CmpLeF32x8,
             })
         }
         LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
@@ -445,6 +449,9 @@ pub(super) fn packed_instruction_primitive(
                 FU::StoreLeF64x2 => P::StoreLeF64x2,
                 FU::ConvertF32x8ToI32x8Saturating => P::ConvertF32x8ToI32x8Saturating,
                 FU::ConvertI32x8ToF32x8 => P::ConvertI32x8ToF32x8,
+                FU::LowHalfF32x8 => P::LowHalfF32x8,
+                FU::HighHalfF32x8 => P::HighHalfF32x8,
+                FU::NegF32x8 => P::NegF32x8,
             })
         }
         LegalizedScalarInstructionKind::PackedFloatTernary { operation, .. } => {
@@ -454,6 +461,7 @@ pub(super) fn packed_instruction_primitive(
                 FT::BitSelectF32x4 => P::BitSelectF32x4,
                 FT::FmaF32x8 => P::FmaF32x8,
                 FT::FmaF32x16 => P::FmaF32x16,
+                FT::BitSelectF32x8 => P::BitSelectF32x8,
             })
         }
         _ => None,
@@ -1473,7 +1481,11 @@ pub(super) fn packed_consumer_admits_vector(
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8
-                | semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8 => return false,
+                | semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x8 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
                 && check_arg(left, 16)
@@ -1544,7 +1556,10 @@ pub(super) fn packed_consumer_admits_vector(
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
                 | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8
                 | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating
-                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => {
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::LowHalfF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::HighHalfF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::NegF32x8 => {
                     return false;
                 }
             };
@@ -1626,7 +1641,8 @@ pub(super) fn packed_consumer_admits_vector(
                     SelectedInstructionKind::PackedBitSelectF32x4
                 }
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x16
-                | semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => return false,
+                | semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8
+                | semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x8 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
                 && check_arg(a, 16)
@@ -1695,6 +1711,9 @@ pub(super) fn packed_float_reduce_op(
         | F::LoadLeF64x2
         | F::StoreLeF64x2
         | F::ConvertF32x8ToI32x8Saturating
-        | F::ConvertI32x8ToF32x8 => return None,
+        | F::ConvertI32x8ToF32x8
+        | F::LowHalfF32x8
+        | F::HighHalfF32x8
+        | F::NegF32x8 => return None,
     })
 }

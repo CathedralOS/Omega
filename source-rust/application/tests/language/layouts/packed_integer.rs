@@ -9064,7 +9064,9 @@ fn packed_avx2_f32x8_min_max_and_converts_agree_psi_native_and_cross_targets() {
     let source = r#"
 use {omega}/language/core/float/float.omg as flt;
 use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/mask.omg as mask;
 use {hardware}/simd/f32x8.omg as f32x8;
+use {hardware}/simd/i16x8.omg as i16x8;
 use {hardware}/simd/i32x8.omg as i32x8;
 
 public machine main() crashes? Trap terminates? {
@@ -9127,7 +9129,103 @@ public machine main() crashes? Trap terminates? {
         && from_i32.values[6] == -2147483648.0f32
         && from_i32.values[7] == 256.0f32;
 
-    transition ok_minmax && ok_to_i32 && ok_from_i32 {
+    let low_half: |simd|::Lanes<f32, 4> = |f32x8|::low(@fa);
+    let high_half: |simd|::Lanes<f32, 4> = |f32x8|::high(@fa);
+    let rebuilt: |simd|::Lanes<f32, 8> = |f32x8|::from_halves(@low_half, @high_half);
+    let ok_halves: bool =
+        low_half.values[0] == -3.5f32
+        && low_half.values[1] == 2.25f32
+        && |flt|::to_bits(low_half.values[2]) == |flt|::to_bits(-0.0f32)
+        && high_half.values[0] == 5.0f32
+        && high_half.values[1] == pos_inf
+        && high_half.values[2] == neg_inf
+        && high_half.values[3] == 100.0f32
+        && rebuilt.values[0] == -3.5f32
+        && rebuilt.values[1] == 2.25f32
+        && |flt|::to_bits(rebuilt.values[2]) == |flt|::to_bits(-0.0f32)
+        && rebuilt.values[4] == 5.0f32
+        && rebuilt.values[5] == pos_inf
+        && rebuilt.values[6] == neg_inf
+        && rebuilt.values[7] == 100.0f32;
+
+    let neg_fa: |simd|::Lanes<f32, 8> = |f32x8|::neg(@fa);
+    let ok_neg: bool =
+        neg_fa.values[0] == 3.5f32
+        && neg_fa.values[1] == -2.25f32
+        && |flt|::to_bits(neg_fa.values[2]) == |flt|::to_bits(0.0f32)
+        && neg_fa.values[4] == -5.0f32
+        && neg_fa.values[5] == neg_inf
+        && neg_fa.values[6] == pos_inf
+        && neg_fa.values[7] == -100.0f32;
+
+    let ca: |simd|::Lanes<f32, 8> = |f32x8|::load(@[
+        1.0f32, 2.0f32, 3.0f32, -0.0f32, nan, 5.0f32, -4.0f32, 7.0f32
+    ]);
+    let cb: |simd|::Lanes<f32, 8> = |f32x8|::load(@[
+        1.0f32, 3.0f32, 2.0f32, 0.0f32, 5.0f32, nan, -4.0f32, 6.0f32
+    ]);
+    let m_eq: |mask|::Mask<u32, 8> = |f32x8|::cmp_eq(@ca, @cb);
+    let m_lt: |mask|::Mask<u32, 8> = |f32x8|::cmp_lt(@ca, @cb);
+    let m_le: |mask|::Mask<u32, 8> = |f32x8|::cmp_le(@ca, @cb);
+    let m_gt: |mask|::Mask<u32, 8> = |f32x8|::cmp_gt(@ca, @cb);
+    let m_ge: |mask|::Mask<u32, 8> = |f32x8|::cmp_ge(@ca, @cb);
+    let selected: |simd|::Lanes<f32, 8> = |f32x8|::select(@m_lt, @ca, @cb);
+    let ok_cmp_select: bool =
+        m_eq.lanes[0] == 0xffff_ffffu32
+        && m_eq.lanes[1] == 0u32
+        && m_eq.lanes[2] == 0u32
+        && m_eq.lanes[3] == 0xffff_ffffu32
+        && m_eq.lanes[4] == 0u32
+        && m_eq.lanes[5] == 0u32
+        && m_eq.lanes[6] == 0xffff_ffffu32
+        && m_eq.lanes[7] == 0u32
+        && m_lt.lanes[0] == 0u32
+        && m_lt.lanes[1] == 0xffff_ffffu32
+        && m_lt.lanes[2] == 0u32
+        && m_lt.lanes[3] == 0u32
+        && m_lt.lanes[4] == 0u32
+        && m_lt.lanes[5] == 0u32
+        && m_lt.lanes[6] == 0u32
+        && m_lt.lanes[7] == 0u32
+        && m_le.lanes[0] == 0xffff_ffffu32
+        && m_le.lanes[1] == 0xffff_ffffu32
+        && m_le.lanes[2] == 0u32
+        && m_le.lanes[3] == 0xffff_ffffu32
+        && m_le.lanes[4] == 0u32
+        && m_le.lanes[5] == 0u32
+        && m_le.lanes[6] == 0xffff_ffffu32
+        && m_le.lanes[7] == 0u32
+        && m_gt.lanes[0] == 0u32
+        && m_gt.lanes[1] == 0u32
+        && m_gt.lanes[2] == 0xffff_ffffu32
+        && m_gt.lanes[3] == 0u32
+        && m_gt.lanes[4] == 0u32
+        && m_gt.lanes[5] == 0u32
+        && m_gt.lanes[6] == 0u32
+        && m_gt.lanes[7] == 0xffff_ffffu32
+        && m_ge.lanes[0] == 0xffff_ffffu32
+        && m_ge.lanes[1] == 0u32
+        && m_ge.lanes[2] == 0xffff_ffffu32
+        && m_ge.lanes[3] == 0xffff_ffffu32
+        && m_ge.lanes[4] == 0u32
+        && m_ge.lanes[5] == 0u32
+        && m_ge.lanes[6] == 0xffff_ffffu32
+        && m_ge.lanes[7] == 0xffff_ffffu32
+        && selected.values[0] == 1.0f32
+        && selected.values[1] == 2.0f32
+        && selected.values[2] == 2.0f32
+        && selected.values[3] == 0.0f32
+        && selected.values[4] == 5.0f32
+        && selected.values[6] == -4.0f32
+        && selected.values[7] == 6.0f32;
+
+    let splat_i16: |simd|::Lanes<i16, 8> = |i16x8|::splat(-1234i16);
+    let ok_splat_i16: bool =
+        splat_i16.values[0] == -1234i16
+        && splat_i16.values[3] == -1234i16
+        && splat_i16.values[7] == -1234i16;
+
+    transition ok_minmax && ok_to_i32 && ok_from_i32 && ok_halves && ok_neg && ok_cmp_select && ok_splat_i16 {
         true -> done(),
         false -> wrong()
     }

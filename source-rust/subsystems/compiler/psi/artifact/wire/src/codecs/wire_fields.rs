@@ -1040,6 +1040,9 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             ConvertF32x8ToF16x8 => writer.u8(24),
             ConvertF32x8ToI32x8Saturating => writer.u8(25),
             ConvertI32x8ToF32x8 => writer.u8(26),
+            LowHalfF32x8 => writer.u8(27),
+            HighHalfF32x8 => writer.u8(28),
+            NegF32x8 => writer.u8(29),
         }
         Ok(())
     }
@@ -1077,6 +1080,9 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             24 => ConvertF32x8ToF16x8,
             25 => ConvertF32x8ToI32x8Saturating,
             26 => ConvertI32x8ToF32x8,
+            27 => LowHalfF32x8,
+            28 => HighHalfF32x8,
+            29 => NegF32x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatUnaryOperation", tag)),
         })
     }
@@ -1115,6 +1121,10 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             MaxF64x2 => writer.u8(22),
             MinF32x8 => writer.u8(23),
             MaxF32x8 => writer.u8(24),
+            ConcatPairF32x4ToF32x8 => writer.u8(27),
+            CmpEqF32x8 => writer.u8(28),
+            CmpLtF32x8 => writer.u8(29),
+            CmpLeF32x8 => writer.u8(30),
         }
         Ok(())
     }
@@ -1148,6 +1158,10 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             22 => MaxF64x2,
             23 => MinF32x8,
             24 => MaxF32x8,
+            27 => ConcatPairF32x4ToF32x8,
+            28 => CmpEqF32x8,
+            29 => CmpLtF32x8,
+            30 => CmpLeF32x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatBinaryOperation", tag)),
         })
     }
@@ -1209,6 +1223,7 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
             FmaF32x16 => writer.u8(7),
             FmaF64x2 => writer.u8(5),
             BitSelectF32x4 => writer.u8(6),
+            BitSelectF32x8 => writer.u8(8),
         }
         Ok(())
     }
@@ -1222,6 +1237,7 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
             7 => FmaF32x16,
             5 => FmaF64x2,
             6 => BitSelectF32x4,
+            8 => BitSelectF32x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatTernaryOperation", tag)),
         })
     }
@@ -1364,12 +1380,12 @@ wire_enum! {
 #[cfg(test)]
 mod packed_operation_tests {
     use super::{
-        Field, PackedFloatBinary, PackedFloatTernary, PackedIntegerBinary, PackedIntegerTernary,
-        PackedIntegerUnary, Reader, Writer,
+        Field, PackedFloatBinary, PackedFloatTernary, PackedFloatUnary, PackedIntegerBinary,
+        PackedIntegerTernary, PackedIntegerUnary, Reader, Writer,
     };
     use semantic_vocabulary::{
-        PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedIntegerBinaryOperation,
-        PackedIntegerTernaryOperation, PackedIntegerUnaryOperation,
+        PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedFloatUnaryOperation,
+        PackedIntegerBinaryOperation, PackedIntegerTernaryOperation, PackedIntegerUnaryOperation,
     };
 
     fn check_selectors<Codec: Field<Operation>, Operation: std::fmt::Debug + PartialEq>(
@@ -1427,16 +1443,31 @@ mod packed_operation_tests {
             &[(9, PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16)],
             &[10],
         );
+        check_selectors::<PackedFloatUnary, _>(
+            &[
+                (27, PackedFloatUnaryOperation::LowHalfF32x8),
+                (28, PackedFloatUnaryOperation::HighHalfF32x8),
+                (29, PackedFloatUnaryOperation::NegF32x8),
+            ],
+            &[30],
+        );
         check_selectors::<PackedFloatBinary, _>(
             &[
                 (25, PackedFloatBinaryOperation::AddF32x16),
                 (26, PackedFloatBinaryOperation::MulF32x16),
+                (27, PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8),
+                (28, PackedFloatBinaryOperation::CmpEqF32x8),
+                (29, PackedFloatBinaryOperation::CmpLtF32x8),
+                (30, PackedFloatBinaryOperation::CmpLeF32x8),
             ],
-            &[3, 7, 27],
+            &[3, 7, 31],
         );
         check_selectors::<PackedFloatTernary, _>(
-            &[(7, PackedFloatTernaryOperation::FmaF32x16)],
-            &[1, 2, 4, 8],
+            &[
+                (7, PackedFloatTernaryOperation::FmaF32x16),
+                (8, PackedFloatTernaryOperation::BitSelectF32x8),
+            ],
+            &[1, 2, 4, 9],
         );
     }
 }

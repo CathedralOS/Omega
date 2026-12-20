@@ -2123,6 +2123,30 @@ pub fn emit_packed_float_unary(
                 v128_store(0),
             ]);
         }
+        PackedFloatUnaryOperation::NegF32x8 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(src_ptr),
+                    v128_load(off),
+                    simd_op(SUBOP_F32X4_NEG),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedFloatUnaryOperation::LowHalfF32x8 | PackedFloatUnaryOperation::HighHalfF32x8 => {
+            let src_off = if matches!(op, PackedFloatUnaryOperation::LowHalfF32x8) {
+                0u64
+            } else {
+                16u64
+            };
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(src_off),
+                v128_store(0),
+            ]);
+        }
         PackedFloatUnaryOperation::ShuffleF32x4 { control } => {
             emit_shuffle_4x32(alloc, control, src_ptr, dst_ptr, out);
         }
@@ -2297,6 +2321,27 @@ pub fn emit_packed_float_binary(
         PackedFloatBinaryOperation::CmpLeF32x4 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_LE, out);
         }
+        PackedFloatBinaryOperation::CmpEqF32x8 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_EQ, out);
+        }
+        PackedFloatBinaryOperation::CmpLtF32x8 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_LT, out);
+        }
+        PackedFloatBinaryOperation::CmpLeF32x8 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_LE, out);
+        }
+        PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                v128_store(0),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                v128_store(16),
+            ]);
+        }
         PackedFloatBinaryOperation::CmpEqF64x2 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_EQ, out);
         }
@@ -2335,7 +2380,11 @@ pub fn emit_packed_float_binary(
                 | PackedFloatBinaryOperation::CmpLtF64x2
                 | PackedFloatBinaryOperation::CmpLeF64x2
                 | PackedFloatBinaryOperation::MinF32x8
-                | PackedFloatBinaryOperation::MaxF32x8 => unreachable!(),
+                | PackedFloatBinaryOperation::MaxF32x8
+                | PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8
+                | PackedFloatBinaryOperation::CmpEqF32x8
+                | PackedFloatBinaryOperation::CmpLtF32x8
+                | PackedFloatBinaryOperation::CmpLeF32x8 => unreachable!(),
             };
             let a = alloc.alloc_local(ValType::V128);
             let b = alloc.alloc_local(ValType::V128);
@@ -2444,6 +2493,21 @@ pub fn emit_packed_float_ternary(
                 simd_op(SUBOP_V128_BITSELECT),
                 v128_store(0),
             ]);
+        }
+        PackedFloatTernaryOperation::BitSelectF32x8 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(b_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(c_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(a_ptr),
+                    v128_load(off),
+                    simd_op(SUBOP_V128_BITSELECT),
+                    v128_store(off),
+                ]);
+            }
         }
     }
 }
@@ -3240,7 +3304,10 @@ fn emit_reduce_float_wasm(
         | F::LoadLeF64x2
         | F::StoreLeF64x2
         | F::ConvertF32x8ToI32x8Saturating
-        | F::ConvertI32x8ToF32x8 => unreachable!(),
+        | F::ConvertI32x8ToF32x8
+        | F::LowHalfF32x8
+        | F::HighHalfF32x8
+        | F::NegF32x8 => unreachable!(),
     }
 }
 

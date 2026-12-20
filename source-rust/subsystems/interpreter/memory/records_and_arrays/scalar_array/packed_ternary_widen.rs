@@ -1958,7 +1958,10 @@ impl TerminalExecution<'_> {
             | NegF32x4
             | ShuffleF32x4 { .. }
             | ConvertF32x8ToI32x8Saturating
-            | ConvertI32x8ToF32x8 => return Err(malformed()),
+            | ConvertI32x8ToF32x8
+            | LowHalfF32x8
+            | HighHalfF32x8
+            | NegF32x8 => return Err(malformed()),
         };
         let len = values.len() as u64;
         self.publish_packed_scalar_array(

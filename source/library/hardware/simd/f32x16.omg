@@ -93,6 +93,7 @@ public machine from_le_bytes(
     offset: u64
 ) -> |simd|::Lanes<f32, 16>
     requires source.length >= 64u64 && offset <= source.length - 64u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     let lo: |simd|::Lanes<f32, 8> = |f32x8|::from_le_bytes(source, offset);
     let hi: |simd|::Lanes<f32, 8> = |f32x8|::from_le_bytes(source, offset + 32u64);
@@ -105,6 +106,7 @@ public machine store_le_bytes(
     value: @|simd|::Lanes<f32, 16>
 )
     requires destination.length >= 64u64 && offset <= destination.length - 64u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     let lo: |simd|::Lanes<f32, 8> = low(value);
     let hi: |simd|::Lanes<f32, 8> = high(value);
@@ -199,7 +201,9 @@ asm machine fma_f32x16(
 
 public machine abs(
     input: @|simd|::Lanes<f32, 16>
-) -> |simd|::Lanes<f32, 16> {
+) -> |simd|::Lanes<f32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<f32, 8> = low(input);
     let l1: |simd|::Lanes<f32, 8> = high(input);
     let o0: |simd|::Lanes<f32, 8> = |f32x8|::abs(@l0);
@@ -210,7 +214,9 @@ public machine abs(
 public machine div(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
-) -> |simd|::Lanes<f32, 16> {
+) -> |simd|::Lanes<f32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<f32, 8> = low(left);
     let r0: |simd|::Lanes<f32, 8> = low(right);
     let l1: |simd|::Lanes<f32, 8> = high(left);
@@ -222,7 +228,9 @@ public machine div(
 
 public machine sqrt(
     input: @|simd|::Lanes<f32, 16>
-) -> |simd|::Lanes<f32, 16> {
+) -> |simd|::Lanes<f32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<f32, 8> = low(input);
     let l1: |simd|::Lanes<f32, 8> = high(input);
     let o0: |simd|::Lanes<f32, 8> = |f32x8|::sqrt(@l0);
@@ -297,7 +305,9 @@ public machine to_i32x16_saturating(
 
 public machine neg(
     input: @|simd|::Lanes<f32, 16>
-) -> |simd|::Lanes<f32, 16> {
+) -> |simd|::Lanes<f32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<f32, 8> = low(input);
     let l1: |simd|::Lanes<f32, 8> = high(input);
     let o0: |simd|::Lanes<f32, 8> = |f32x8|::neg(@l0);
@@ -349,7 +359,9 @@ public machine clamp(
 public machine cmp_eq(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<f32, 8> = low(left);
     let r0: |simd|::Lanes<f32, 8> = low(right);
     let l1: |simd|::Lanes<f32, 8> = high(left);
@@ -362,7 +374,9 @@ public machine cmp_eq(
 public machine cmp_ne(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let eq: |mask|::Mask<u32, 16> = cmp_eq(left, right);
     |mask|::not_u32x16(@eq)
 }
@@ -370,7 +384,9 @@ public machine cmp_ne(
 public machine cmp_gt(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<f32, 8> = low(left);
     let r0: |simd|::Lanes<f32, 8> = low(right);
     let l1: |simd|::Lanes<f32, 8> = high(left);
@@ -383,7 +399,9 @@ public machine cmp_gt(
 public machine cmp_lt(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<f32, 8> = low(left);
     let r0: |simd|::Lanes<f32, 8> = low(right);
     let l1: |simd|::Lanes<f32, 8> = high(left);
@@ -396,7 +414,9 @@ public machine cmp_lt(
 public machine cmp_ge(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<f32, 8> = low(left);
     let r0: |simd|::Lanes<f32, 8> = low(right);
     let l1: |simd|::Lanes<f32, 8> = high(left);
@@ -409,7 +429,9 @@ public machine cmp_ge(
 public machine cmp_le(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<f32, 8> = low(left);
     let r0: |simd|::Lanes<f32, 8> = low(right);
     let l1: |simd|::Lanes<f32, 8> = high(left);

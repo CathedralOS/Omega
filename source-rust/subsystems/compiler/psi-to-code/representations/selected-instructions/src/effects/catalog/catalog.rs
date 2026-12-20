@@ -481,6 +481,7 @@ machine_semantic_kinds! {
     { fixed PackedConvertF32x8ToI32x8SaturatingReg },
     { fixed PackedConvertI32x8ToF32x8Reg },
     { fixed PackedCmpGtI16x16Reg },
+    { fixed PackedCmpF32x8Reg },
     { fixed PackedAndNotU8x32Reg },
     { fixed PackedAbsDiffI16x16Reg },
     { fixed PackedWidenU8x16ToI16x16Reg },
@@ -1231,6 +1232,7 @@ pub enum MachineAlternativeFamily {
     PackedConvertF32x8ToI32x8SaturatingReg,
     PackedConvertI32x8ToF32x8Reg,
     PackedCmpGtI16x16Reg,
+    PackedCmpF32x8Reg,
     PackedAndNotU8x32Reg,
     PackedAbsDiffI16x16Reg,
     PackedWidenU8x16ToI16x16Reg,
@@ -2037,6 +2039,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             }
             MachineSemanticKind::PackedConvertI32x8ToF32x8Reg => Self::PackedConvertI32x8ToF32x8Reg,
             MachineSemanticKind::PackedCmpGtI16x16Reg => Self::PackedCmpGtI16x16Reg,
+            MachineSemanticKind::PackedCmpF32x8Reg => Self::PackedCmpF32x8Reg,
             MachineSemanticKind::PackedAndNotU8x32Reg => Self::PackedAndNotU8x32Reg,
             MachineSemanticKind::PackedAbsDiffI16x16Reg => Self::PackedAbsDiffI16x16Reg,
             MachineSemanticKind::PackedWidenU8x16ToI16x16Reg => Self::PackedWidenU8x16ToI16x16Reg,

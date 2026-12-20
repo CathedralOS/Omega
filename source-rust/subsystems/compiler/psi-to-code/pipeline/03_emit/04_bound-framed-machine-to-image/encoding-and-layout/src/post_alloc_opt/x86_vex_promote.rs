@@ -1,0 +1,878 @@
+// Post-allocation x86-64 VEX-128 and AVX2 broadcast promotion over framed
+// `FunctionFragment`s.
+//
+// Mixing legacy non-VEX SSE/SSE2 instructions (`movq`, `punpcklwd`, `pshufd`,
+// `movdqu`, `movups`, `movdqa`, `pxor`, etc.) with 256-bit VEX YMM instructions
+// causes severe AVX-SSE transition stalls on x86-64 microarchitectures.
+//
+// Soundness invariant: we only rewrite a basic block when AVX (or AVX2 for
+// `vpbroadcast*`) is guaranteed to be supported on every execution reaching
+// that block — either because `contracts.x86_deployment_features()` guarantees
+// it, or because the block itself executes a VEX vector instruction, or because
+// every path from entry to the block (dominance) or from the block to any
+// function exit (post-dominance, excluding non-terminating loops) executes a
+// VEX vector instruction. Non-AVX fallback branches in runtime-dispatched
+// functions are never rewritten.
+
+use super::spill_reload::SuccessorGraph;
+use machine_code::FunctionFragment;
+use selected_instructions::SelectedProgramContracts;
+
+/// Promotes legacy non-VEX SSE/SSE2 instructions inside AVX/AVX2-guaranteed
+/// blocks to their VEX-128 equivalents, and promotes multi-instruction legacy
+/// `PackedBroadcastGpr` splats to 2-instruction AVX2 `vmovd`/`vmovq` +
+/// `vpbroadcast{b,w,d,q}` when AVX2 is guaranteed.
+///
+/// Returns `true` if any instruction bytes were modified.
+pub(super) fn promote_legacy_sse_to_vex(
+    fragment: &mut FunctionFragment,
+    successors: &SuccessorGraph,
+    contracts: Option<&SelectedProgramContracts>,
+) -> bool {
+    let block_count = fragment.blocks.len();
+    if block_count == 0 {
+        return false;
+    }
+
+    let deployment_features = contracts
+        .map(|program| program.x86_deployment_features().with_implied())
+        .unwrap_or(target::X86FeatureSet::EMPTY);
+    let deployment_has_avx = deployment_features.contains(target::X86TargetFeature::Avx);
+    let deployment_has_avx2 = deployment_features.contains(target::X86TargetFeature::Avx2);
+
+    let (block_has_avx, block_has_avx2) = if deployment_has_avx2 {
+        (vec![true; block_count], vec![true; block_count])
+    } else {
+        let mut local_avx = vec![false; block_count];
+        let mut local_avx2 = vec![false; block_count];
+        let mut any_local_avx = false;
+        let mut any_local_avx2 = false;
+        for (block_index, block) in fragment.blocks.iter().enumerate() {
+            for row in &block.instructions {
+                if row.bytes.is_empty() {
+                    continue;
+                }
+                let (is_avx, is_avx2) = classify_vex_vector_prefix(&row.bytes);
+                if is_avx {
+                    local_avx[block_index] = true;
+                    any_local_avx = true;
+                }
+                if is_avx2 {
+                    local_avx2[block_index] = true;
+                    any_local_avx2 = true;
+                }
+            }
+        }
+        if !deployment_has_avx && !any_local_avx {
+            return false;
+        }
+        let has_avx = if deployment_has_avx {
+            vec![true; block_count]
+        } else {
+            propagate_guaranteed_feature(block_count, successors, &local_avx)
+        };
+        let has_avx2 = if any_local_avx2 {
+            propagate_guaranteed_feature(block_count, successors, &local_avx2)
+        } else {
+            vec![false; block_count]
+        };
+        (has_avx, has_avx2)
+    };
+
+    let mut changed = false;
+    let mut scratch = Vec::with_capacity(16);
+    for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
+        if !block_has_avx[block_index] {
+            continue;
+        }
+        let allow_avx2 = block_has_avx2[block_index];
+        for row in &mut block.instructions {
+            if row.bytes.is_empty()
+                || row.branch.is_some()
+                || row.internal_machine_fixup.is_some()
+                || row.normalized_foreign_call_fixup.is_some()
+                || row.image_address_fixup.is_some()
+            {
+                continue;
+            }
+            scratch.clear();
+            if try_promote_legacy_broadcast_gpr(&row.bytes, allow_avx2, &mut scratch)
+                || try_promote_single_legacy_sse(&row.bytes, &mut scratch)
+            {
+                row.bytes.clear();
+                row.bytes.extend_from_slice(&scratch);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Classifies whether an encoded instruction span begins with a VEX vector
+/// instruction requiring `(AVX, AVX2)`. Explicitly excludes BMI1/BMI2 scalar
+/// VEX instructions (`L=0`, `map in {2, 3}`, opcodes `0xf0/0xf2/0xf3/0xf5/0xf6/0xf7`).
+fn classify_vex_vector_prefix(bytes: &[u8]) -> (bool, bool) {
+    match bytes {
+        // 2-byte VEX (`0xc5 byte1 opcode ...`): map is always 0F (map 1), W=0.
+        // No BMI1/BMI2 instruction uses 2-byte VEX.
+        [0xc5, byte1, opcode, ..] => {
+            let vector_256 = (byte1 & 0x04) != 0;
+            let prefix_pp = byte1 & 0x03;
+            let is_avx1_double_float = matches!(
+                *opcode,
+                0x10..=0x17
+                    | 0x28..=0x2f
+                    | 0x50..=0x5f
+                    | 0x7c
+                    | 0x7d
+                    | 0xc2
+                    | 0xc6
+                    | 0xd0
+            );
+            let is_avx2 = vector_256 && prefix_pp == 1 && !is_avx1_double_float;
+            (true, is_avx2)
+        }
+        // 3-byte VEX (`0xc4 byte1 byte2 opcode ...`)
+        [0xc4, byte1, byte2, opcode, ..] => {
+            let map_select = byte1 & 0x1f;
+            let vector_256 = (byte2 & 0x04) != 0;
+            let prefix_pp = byte2 & 0x03;
+            if map_select == 1 {
+                let is_avx1_double_float = matches!(
+                    *opcode,
+                    0x10..=0x17
+                        | 0x28..=0x2f
+                        | 0x50..=0x5f
+                        | 0x7c
+                        | 0x7d
+                        | 0xc2
+                        | 0xc6
+                        | 0xd0
+                );
+                let is_avx2 = vector_256 && prefix_pp == 1 && !is_avx1_double_float;
+                return (true, is_avx2);
+            }
+            if map_select == 2 {
+                // Exclude BMI1/BMI2 scalar VEX map-2 opcodes when L=0.
+                if !vector_256 && matches!(*opcode, 0xf2 | 0xf3 | 0xf5 | 0xf6 | 0xf7) {
+                    return (false, false);
+                }
+                let is_avx2 = vector_256
+                    || matches!(
+                        *opcode,
+                        0x18 | 0x19 | 0x1a | 0x36 | 0x58 | 0x59 | 0x78 | 0x79
+                    );
+                return (true, is_avx2);
+            }
+            if map_select == 3 {
+                // Exclude BMI2 `rorx` (`0xf0`) when L=0.
+                if !vector_256 && *opcode == 0xf0 {
+                    return (false, false);
+                }
+                let is_avx2 =
+                    matches!(*opcode, 0x38 | 0x39 | 0x46) || (vector_256 && *opcode == 0x0f);
+                return (true, is_avx2);
+            }
+            (false, false)
+        }
+        _ => (false, false),
+    }
+}
+
+/// Computes the set of blocks guaranteed to execute only on CPUs supporting the
+/// feature indicated by `local`: a block is guaranteed if `local[b]` holds, or
+/// every path from entry `0` to `b` passes through a `local` block, or `b` can
+/// reach a `local` block and cannot reach any function exit without passing
+/// through a `local` block.
+fn propagate_guaranteed_feature(
+    block_count: usize,
+    successors: &SuccessorGraph,
+    local: &[bool],
+) -> Vec<bool> {
+    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    for source_block in 0..block_count {
+        for &target_block in successors.of(source_block) {
+            let target = target_block as usize;
+            if target < block_count {
+                predecessors[target].push(source_block);
+            }
+        }
+    }
+
+    // 1. Reachability from entry block 0.
+    let mut reachable = vec![false; block_count];
+    let mut worklist = Vec::with_capacity(block_count);
+    reachable[0] = true;
+    worklist.push(0);
+    while let Some(block_index) = worklist.pop() {
+        for &successor in successors.of(block_index) {
+            let target = successor as usize;
+            if target < block_count && !reachable[target] {
+                reachable[target] = true;
+                worklist.push(target);
+            }
+        }
+    }
+
+    // 2. Forward dominance: `avail_in[b]` holds iff every path from 0 to `b`
+    //    passes through at least one `local` block.
+    let mut avail_in = vec![false; block_count];
+    let mut avail_out = vec![false; block_count];
+    for block_index in 0..block_count {
+        if block_index > 0 && reachable[block_index] {
+            avail_in[block_index] = true;
+        }
+        avail_out[block_index] = avail_in[block_index] || local[block_index];
+    }
+    loop {
+        let mut changed = false;
+        for block_index in 1..block_count {
+            if !reachable[block_index] {
+                continue;
+            }
+            let mut has_reachable_pred = false;
+            let mut all_preds_avail = true;
+            for &pred in &predecessors[block_index] {
+                if reachable[pred] {
+                    has_reachable_pred = true;
+                    if !avail_out[pred] {
+                        all_preds_avail = false;
+                        break;
+                    }
+                }
+            }
+            let next_in = has_reachable_pred && all_preds_avail;
+            let next_out = next_in || local[block_index];
+            if next_in != avail_in[block_index] || next_out != avail_out[block_index] {
+                avail_in[block_index] = next_in;
+                avail_out[block_index] = next_out;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // 3. Backward post-dominance: a block is guaranteed if it can reach a
+    //    `local` block and cannot reach any exit block without crossing `local`.
+    let mut can_reach_local = local.to_vec();
+    worklist.clear();
+    for (block_index, &is_local) in local.iter().enumerate() {
+        if is_local {
+            worklist.push(block_index);
+        }
+    }
+    while let Some(block_index) = worklist.pop() {
+        for &pred in &predecessors[block_index] {
+            if !can_reach_local[pred] {
+                can_reach_local[pred] = true;
+                worklist.push(pred);
+            }
+        }
+    }
+
+    let mut reaches_exit_without_local = vec![false; block_count];
+    worklist.clear();
+    for block_index in 0..block_count {
+        if successors.of(block_index).is_empty() && !local[block_index] {
+            reaches_exit_without_local[block_index] = true;
+            worklist.push(block_index);
+        }
+    }
+    while let Some(block_index) = worklist.pop() {
+        for &pred in &predecessors[block_index] {
+            if !local[pred] && !reaches_exit_without_local[pred] {
+                reaches_exit_without_local[pred] = true;
+                worklist.push(pred);
+            }
+        }
+    }
+
+    let mut guaranteed = vec![false; block_count];
+    for block_index in 0..block_count {
+        guaranteed[block_index] = local[block_index]
+            || avail_out[block_index]
+            || (can_reach_local[block_index] && !reaches_exit_without_local[block_index]);
+    }
+    guaranteed
+}
+
+/// Emits a 2-byte (`0xc5`) or 3-byte (`0xc4`) VEX prefix into `out`.
+fn push_vex_prefix(
+    out: &mut Vec<u8>,
+    map_select: u8,
+    prefix_pp: u8,
+    vector_256: bool,
+    rex_w: bool,
+    reg_high_bit: u8,
+    index_high_bit: u8,
+    rm_high_bit: u8,
+    vvvv: u8,
+) {
+    let inverted_r = (!reg_high_bit & 1) << 7;
+    let inverted_vvvv = (!vvvv & 0x0f) << 3;
+    let length_bit = u8::from(vector_256) << 2;
+    let pp_bits = prefix_pp & 0x03;
+    if map_select == 1 && !rex_w && index_high_bit == 0 && rm_high_bit == 0 {
+        out.push(0xc5);
+        out.push(inverted_r | inverted_vvvv | length_bit | pp_bits);
+    } else {
+        let inverted_x = (!index_high_bit & 1) << 6;
+        let inverted_b = (!rm_high_bit & 1) << 5;
+        let w_bit = u8::from(rex_w) << 7;
+        out.push(0xc4);
+        out.push(inverted_r | inverted_x | inverted_b | (map_select & 0x1f));
+        out.push(w_bit | inverted_vvvv | length_bit | pp_bits);
+    }
+}
+
+/// Parses a single legacy `66 [REX] 0f <opcode> <modrm>` register-register
+/// instruction starting at `bytes[cursor]`, returning `(opcode, rex, reg, rm, next_cursor)`.
+fn parse_legacy_66_0f_rr(bytes: &[u8], cursor: usize) -> Option<(u8, u8, u8, u8, usize)> {
+    let mut index = cursor;
+    if *bytes.get(index)? != 0x66 {
+        return None;
+    }
+    index += 1;
+    let mut rex = 0u8;
+    if let Some(&candidate) = bytes.get(index)
+        && (candidate & 0xf0) == 0x40
+    {
+        rex = candidate;
+        index += 1;
+    }
+    if *bytes.get(index)? != 0x0f {
+        return None;
+    }
+    index += 1;
+    let opcode = *bytes.get(index)?;
+    index += 1;
+    let modrm = *bytes.get(index)?;
+    index += 1;
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    let rm = (modrm & 7) | ((rex & 1) << 3);
+    Some((opcode, rex, reg, rm, index))
+}
+
+/// Matches the multi-instruction legacy SSE2 `PackedBroadcastGpr` sequence:
+/// `movq xmm, gpr` + optional `punpcklbw` + optional `punpcklwd` +
+/// (`pshufd xmm, xmm, 0` | `punpcklqdq xmm, xmm`), and emits either AVX2
+/// `vmovd`/`vmovq` + `vpbroadcast{b,w,d,q}` or AVX1 VEX-128 equivalents.
+fn try_promote_legacy_broadcast_gpr(bytes: &[u8], allow_avx2: bool, out: &mut Vec<u8>) -> bool {
+    let Some((opcode0, rex0, destination_xmm, source_gpr, mut cursor)) =
+        parse_legacy_66_0f_rr(bytes, 0)
+    else {
+        return false;
+    };
+    // Must start with `movq xmm, gpr64` (`66 REX.W 0f 6e /r`).
+    if opcode0 != 0x6e || (rex0 & 0x08) == 0 || cursor >= bytes.len() {
+        return false;
+    }
+
+    let mut saw_unpack_bytes = false;
+    let mut saw_unpack_words = false;
+    if let Some((opcode, rex, reg, rm, next)) = parse_legacy_66_0f_rr(bytes, cursor)
+        && opcode == 0x60
+        && (rex & 0x08) == 0
+        && reg == destination_xmm
+        && rm == destination_xmm
+    {
+        saw_unpack_bytes = true;
+        cursor = next;
+    }
+    if let Some((opcode, rex, reg, rm, next)) = parse_legacy_66_0f_rr(bytes, cursor)
+        && opcode == 0x61
+        && (rex & 0x08) == 0
+        && reg == destination_xmm
+        && rm == destination_xmm
+    {
+        saw_unpack_words = true;
+        cursor = next;
+    }
+
+    let Some((last_opcode, last_rex, last_reg, last_rm, last_next)) =
+        parse_legacy_66_0f_rr(bytes, cursor)
+    else {
+        return false;
+    };
+    if (last_rex & 0x08) != 0 || last_reg != destination_xmm || last_rm != destination_xmm {
+        return false;
+    }
+
+    let lane_bytes = match last_opcode {
+        0x70 => {
+            // `pshufd xmm, xmm, 0`
+            if bytes.get(last_next) != Some(&0) || last_next + 1 != bytes.len() {
+                return false;
+            }
+            if saw_unpack_bytes && saw_unpack_words {
+                1u8
+            } else if !saw_unpack_bytes && saw_unpack_words {
+                2u8
+            } else if !saw_unpack_bytes && !saw_unpack_words {
+                4u8
+            } else {
+                return false;
+            }
+        }
+        0x6c => {
+            // `punpcklqdq xmm, xmm`
+            if last_next != bytes.len() || saw_unpack_bytes || saw_unpack_words {
+                return false;
+            }
+            8u8
+        }
+        _ => return false,
+    };
+
+    let dst_high = (destination_xmm >> 3) & 1;
+    let src_high = (source_gpr >> 3) & 1;
+    let dst_low = destination_xmm & 7;
+    let src_low = source_gpr & 7;
+    let self_modrm = 0xc0 | (dst_low << 3) | dst_low;
+
+    if allow_avx2 {
+        // `vmovd xmm, r32` for 1/2/4-byte lanes; `vmovq xmm, r64` for 8-byte lanes.
+        push_vex_prefix(out, 1, 1, false, lane_bytes == 8, dst_high, 0, src_high, 0);
+        out.push(0x6e);
+        out.push(0xc0 | (dst_low << 3) | src_low);
+
+        // `vpbroadcast{b,w,d,q} xmm, xmm` (VEX.128.66.0F38.W0 {78,79,58,59} /r).
+        let broadcast_opcode = match lane_bytes {
+            1 => 0x78,
+            2 => 0x79,
+            4 => 0x58,
+            _ => 0x59,
+        };
+        push_vex_prefix(out, 2, 1, false, false, dst_high, 0, dst_high, 0);
+        out.push(broadcast_opcode);
+        out.push(self_modrm);
+    } else {
+        // AVX1 VEX-128 equivalent: `vmovq` + optional `vpunpcklbw`/`vpunpcklwd` +
+        // `vpshufd` / `vpunpcklqdq`.
+        push_vex_prefix(out, 1, 1, false, true, dst_high, 0, src_high, 0);
+        out.push(0x6e);
+        out.push(0xc0 | (dst_low << 3) | src_low);
+
+        if lane_bytes == 1 {
+            push_vex_prefix(
+                out,
+                1,
+                1,
+                false,
+                false,
+                dst_high,
+                0,
+                dst_high,
+                destination_xmm,
+            );
+            out.push(0x60);
+            out.push(self_modrm);
+        }
+        if lane_bytes <= 2 {
+            push_vex_prefix(
+                out,
+                1,
+                1,
+                false,
+                false,
+                dst_high,
+                0,
+                dst_high,
+                destination_xmm,
+            );
+            out.push(0x61);
+            out.push(self_modrm);
+        }
+        if lane_bytes == 8 {
+            push_vex_prefix(
+                out,
+                1,
+                1,
+                false,
+                false,
+                dst_high,
+                0,
+                dst_high,
+                destination_xmm,
+            );
+            out.push(0x6c);
+            out.push(self_modrm);
+        } else {
+            push_vex_prefix(out, 1, 1, false, false, dst_high, 0, dst_high, 0);
+            out.push(0x70);
+            out.push(self_modrm);
+            out.push(0x00);
+        }
+    }
+    true
+}
+
+/// Computes the byte length of the x86-64 ModRM + optional SIB + displacement
+/// operand starting at `bytes[modrm_index]`.
+fn modrm_operand_len(bytes: &[u8], modrm_index: usize) -> Option<usize> {
+    let modrm = *bytes.get(modrm_index)?;
+    let mode = modrm >> 6;
+    let rm_low = modrm & 7;
+    if mode == 3 {
+        return Some(1);
+    }
+    let has_sib = rm_low == 4;
+    let base_low = if has_sib {
+        *bytes.get(modrm_index + 1)? & 7
+    } else {
+        rm_low
+    };
+    let disp_len = match mode {
+        0 => {
+            if base_low == 5 {
+                4
+            } else {
+                0
+            }
+        }
+        1 => 1,
+        2 => 4,
+        _ => return None,
+    };
+    let total = 1 + usize::from(has_sib) + disp_len;
+    if modrm_index + total <= bytes.len() {
+        Some(total)
+    } else {
+        None
+    }
+}
+
+/// Promotes a single legacy non-VEX SSE/SSE2/SSSE3/SSE4.1 instruction to its
+/// exact VEX-128 equivalent. Fails closed on any unrecognized form.
+fn try_promote_single_legacy_sse(bytes: &[u8], out: &mut Vec<u8>) -> bool {
+    let mut cursor = 0usize;
+    let first = match bytes.first() {
+        Some(&byte) => byte,
+        None => return false,
+    };
+    // Already VEX or EVEX or non-SSE.
+    if matches!(first, 0xc4 | 0xc5 | 0x62) {
+        return false;
+    }
+
+    let prefix_pp = match first {
+        0x66 => {
+            cursor += 1;
+            1u8
+        }
+        0xf3 => {
+            cursor += 1;
+            2u8
+        }
+        0xf2 => {
+            cursor += 1;
+            3u8
+        }
+        _ => 0u8,
+    };
+
+    let mut rex = 0u8;
+    if let Some(&candidate) = bytes.get(cursor)
+        && (candidate & 0xf0) == 0x40
+    {
+        rex = candidate;
+        cursor += 1;
+    }
+
+    if bytes.get(cursor) != Some(&0x0f) {
+        return false;
+    }
+    cursor += 1;
+
+    let mut map_select = 1u8;
+    let opcode = match bytes.get(cursor) {
+        Some(&0x38) => {
+            map_select = 2;
+            cursor += 1;
+            match bytes.get(cursor) {
+                Some(&op) => {
+                    cursor += 1;
+                    op
+                }
+                None => return false,
+            }
+        }
+        Some(&op) => {
+            cursor += 1;
+            op
+        }
+        None => return false,
+    };
+
+    let modrm_index = cursor;
+    let Some(operand_len) = modrm_operand_len(bytes, modrm_index) else {
+        return false;
+    };
+    let modrm = bytes[modrm_index];
+    let mode = modrm >> 6;
+    let reg_low = (modrm >> 3) & 7;
+    let rm_low = modrm & 7;
+    let reg_high = (rex >> 2) & 1;
+    let index_high = (rex >> 1) & 1;
+    let rm_high = rex & 1;
+    let rex_w = (rex & 0x08) != 0;
+    let full_reg = reg_low | (reg_high << 3);
+    let full_rm = rm_low | (rm_high << 3);
+    let trailing_start = modrm_index + operand_len;
+    let trailing_len = bytes.len().saturating_sub(trailing_start);
+
+    // Determine exact VEX `vvvv`, `W`, and expected immediate length.
+    let (vvvv, vex_w, expected_imm_len) = match (map_select, prefix_pp, opcode) {
+        // `movups` load/store/reg-reg (`0f 10/11`, pp=0)
+        (1, 0, 0x10 | 0x11) if !rex_w => (0u8, false, 0usize),
+        // `movss` / `movsd` memory load/store (`f3/f2 0f 10/11`, mod != 3)
+        (1, 2 | 3, 0x10 | 0x11) if !rex_w && mode != 3 => (0u8, false, 0usize),
+        // `movss` / `movsd` reg-reg load (`f3/f2 0f 10`, mod == 3): preserve upper bits via vvvv=dst
+        (1, 2 | 3, 0x10) if !rex_w && mode == 3 => (full_reg, false, 0usize),
+        // `movdqu` (`f3 0f 6f/7f`) and `movdqa` (`66 0f 6f/7f`)
+        (1, 1 | 2, 0x6f | 0x7f) if !rex_w => (0u8, false, 0usize),
+        // `movq xmm, xmm/m64` (`f3 0f 7e`) and `movq xmm/m64, xmm` (`66 0f d6`)
+        (1, 2, 0x7e) | (1, 1, 0xd6) if !rex_w => (0u8, false, 0usize),
+        // `movd`/`movq` GPR <-> XMM (`66 [REX.W] 0f 6e/7e`)
+        (1, 1, 0x6e | 0x7e) => (0u8, rex_w, 0usize),
+        // `pshufd` / `pshuflw` / `pshufhw` (`66/f2/f3 0f 70 /r imm8`)
+        (1, 1..=3, 0x70) if !rex_w => (0u8, false, 1usize),
+        // Immediate shifts (`66 0f 71/72/73 /ext rm imm8`, mod == 3): dst is encoded in vvvv.
+        (1, 1, 0x71) if !rex_w && mode == 3 && matches!(reg_low, 2 | 4 | 6) => {
+            (full_rm, false, 1usize)
+        }
+        (1, 1, 0x72) if !rex_w && mode == 3 && matches!(reg_low, 2 | 4 | 6) => {
+            (full_rm, false, 1usize)
+        }
+        (1, 1, 0x73) if !rex_w && mode == 3 && matches!(reg_low, 2 | 3 | 6 | 7) => {
+            (full_rm, false, 1usize)
+        }
+        // Destructive 2-operand packed float ops (`0f 54..5c`, pp=0)
+        (1, 0, 0x54 | 0x55 | 0x56 | 0x57 | 0x58 | 0x59 | 0x5c) if !rex_w => {
+            (full_reg, false, 0usize)
+        }
+        // Destructive 2-operand packed integer SSE2 ops (`66 0f ...`)
+        (
+            1,
+            1,
+            0x60 | 0x61 | 0x62 | 0x6c | 0x6d | 0xd4 | 0xd5 | 0xda | 0xdb | 0xde | 0xdf | 0xea
+            | 0xeb | 0xee | 0xef | 0xf6 | 0xf8 | 0xf9 | 0xfa | 0xfb | 0xfc | 0xfd | 0xfe,
+        ) if !rex_w => (full_reg, false, 0usize),
+        // Unary SSSE3/SSE4.1 `0f 38` ops (`pabsw`, `pabsd`, `pmovzxbw`, `pmovzxbd`, `pmovsxwd`)
+        (2, 1, 0x1d | 0x1e | 0x23 | 0x30 | 0x31) if !rex_w => (0u8, false, 0usize),
+        // Binary SSE4.1 `0f 38` ops (`pminsd`, `pminuw`, `pminud`, `pmaxsd`, `pmaxuw`, `pmaxud`, `pmulld`)
+        (2, 1, 0x39 | 0x3a | 0x3b | 0x3d | 0x3e | 0x3f | 0x40) if !rex_w => {
+            (full_reg, false, 0usize)
+        }
+        _ => return false,
+    };
+
+    if trailing_len != expected_imm_len {
+        return false;
+    }
+
+    push_vex_prefix(
+        out, map_select, prefix_pp, false, vex_w, reg_high, index_high, rm_high, vvvv,
+    );
+    out.push(opcode);
+    out.extend_from_slice(&bytes[modrm_index..]);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::post_alloc_opt::tests::make_row;
+    use machine_code::{
+        FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentControlProvenance,
+    };
+    use selected_instructions::SelectedBlockId;
+    use semantic_vocabulary::MachineId;
+
+    fn make_fragment(blocks: Vec<Vec<Vec<u8>>>) -> FunctionFragment {
+        let mut out_blocks = Vec::with_capacity(blocks.len());
+        let mut flat_bytes = Vec::new();
+        let mut next_inst = 0u32;
+        for (block_index, insns) in blocks.into_iter().enumerate() {
+            let block_start = flat_bytes.len() as u64;
+            let mut rows = Vec::with_capacity(insns.len());
+            for bytes in insns {
+                let offset = flat_bytes.len() as u64;
+                flat_bytes.extend_from_slice(&bytes);
+                rows.push(make_row(
+                    next_inst,
+                    offset,
+                    bytes,
+                    FunctionFragmentControlProvenance::None,
+                ));
+                next_inst += 1;
+            }
+            let block_byte_count = flat_bytes.len() as u64 - block_start;
+            out_blocks.push(FunctionFragmentBlockSpan {
+                block: SelectedBlockId(block_index as u32),
+                offset: block_start,
+                byte_count: block_byte_count,
+                instructions: rows,
+            });
+        }
+        let byte_count = flat_bytes.len() as u64;
+        FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count,
+            bytes: flat_bytes,
+            blocks: out_blocks,
+        }
+    }
+
+    #[test]
+    fn promotes_legacy_broadcast_gpr_to_avx2_vpbroadcast_all_widths() {
+        // 1-byte: movq xmm0, rax; punpcklbw xmm0, xmm0; punpcklwd xmm0, xmm0; pshufd xmm0, xmm0, 0
+        let splat_u8 = vec![
+            0x66, 0x48, 0x0f, 0x6e, 0xc0, // movq xmm0, rax
+            0x66, 0x0f, 0x60, 0xc0, // punpcklbw xmm0, xmm0
+            0x66, 0x0f, 0x61, 0xc0, // punpcklwd xmm0, xmm0
+            0x66, 0x0f, 0x70, 0xc0, 0x00, // pshufd xmm0, xmm0, 0
+        ];
+        // 2-byte high regs: movq xmm15, r12; punpcklwd xmm15, xmm15; pshufd xmm15, xmm15, 0
+        let splat_i16_hi = vec![
+            0x66, 0x4d, 0x0f, 0x6e, 0xfc, // movq xmm15, r12
+            0x66, 0x45, 0x0f, 0x61, 0xff, // punpcklwd xmm15, xmm15
+            0x66, 0x45, 0x0f, 0x70, 0xff, 0x00, // pshufd xmm15, xmm15, 0
+        ];
+        // 4-byte: movq xmm2, rcx; pshufd xmm2, xmm2, 0
+        let splat_i32 = vec![
+            0x66, 0x48, 0x0f, 0x6e, 0xd1, // movq xmm2, rcx
+            0x66, 0x0f, 0x70, 0xd2, 0x00, // pshufd xmm2, xmm2, 0
+        ];
+        // 8-byte: movq xmm3, rdx; punpcklqdq xmm3, xmm3
+        let splat_i64 = vec![
+            0x66, 0x48, 0x0f, 0x6e, 0xda, // movq xmm3, rdx
+            0x66, 0x0f, 0x6c, 0xdb, // punpcklqdq xmm3, xmm3
+        ];
+        // AVX2 anchor: vpaddw ymm0, ymm0, ymm1 (c5 fd fd c1)
+        let avx2_anchor = vec![0xc5, 0xfd, 0xfd, 0xc1];
+
+        let mut fragment = make_fragment(vec![vec![
+            avx2_anchor,
+            splat_u8,
+            splat_i16_hi,
+            splat_i32,
+            splat_i64,
+        ]]);
+        let successors = SuccessorGraph::from_edges(&[&[]]);
+        assert!(promote_legacy_sse_to_vex(&mut fragment, &successors, None));
+
+        // 1-byte: vmovd xmm0, eax (c5 f9 6e c0) + vpbroadcastb xmm0, xmm0 (c4 e2 79 78 c0)
+        assert_eq!(
+            fragment.blocks[0].instructions[1].bytes,
+            vec![0xc5, 0xf9, 0x6e, 0xc0, 0xc4, 0xe2, 0x79, 0x78, 0xc0]
+        );
+        // 2-byte hi: vmovd xmm15, r12d (c4 41 79 6e fc) + vpbroadcastw xmm15, xmm15 (c4 42 79 79 ff)
+        assert_eq!(
+            fragment.blocks[0].instructions[2].bytes,
+            vec![0xc4, 0x41, 0x79, 0x6e, 0xfc, 0xc4, 0x42, 0x79, 0x79, 0xff]
+        );
+        // 4-byte: vmovd xmm2, ecx (c5 f9 6e d1) + vpbroadcastd xmm2, xmm2 (c4 e2 79 58 d2)
+        assert_eq!(
+            fragment.blocks[0].instructions[3].bytes,
+            vec![0xc5, 0xf9, 0x6e, 0xd1, 0xc4, 0xe2, 0x79, 0x58, 0xd2]
+        );
+        // 8-byte: vmovq xmm3, rdx (c4 e1 f9 6e da) + vpbroadcastq xmm3, xmm3 (c4 e2 79 59 db)
+        assert_eq!(
+            fragment.blocks[0].instructions[4].bytes,
+            vec![0xc4, 0xe1, 0xf9, 0x6e, 0xda, 0xc4, 0xe2, 0x79, 0x59, 0xdb]
+        );
+    }
+
+    #[test]
+    fn promotes_legacy_sse_transfers_and_ops_in_avx_block() {
+        // AVX1 anchor: vaddps ymm0, ymm0, ymm1 (c5 fc 58 c1)
+        let avx1_anchor = vec![0xc5, 0xfc, 0x58, 0xc1];
+        let movdqu_load = vec![0xf3, 0x0f, 0x6f, 0x1f]; // movdqu xmm3, [rdi]
+        let movdqu_load_hi = vec![0xf3, 0x45, 0x0f, 0x6f, 0x45, 0x00]; // movdqu xmm8, [r13+0]
+        let movups_spill = vec![0x0f, 0x11, 0x74, 0x24, 0x10]; // movups [rsp+16], xmm6
+        let movdqa_copy = vec![0x66, 0x0f, 0x6f, 0xc8]; // movdqa xmm1, xmm0
+        let pxor_zero = vec![0x66, 0x0f, 0xef, 0xc0]; // pxor xmm0, xmm0
+        let pshufd_splat = vec![0x66, 0x0f, 0x70, 0xdb, 0x00]; // pshufd xmm3, xmm3, 0
+
+        let mut fragment = make_fragment(vec![vec![
+            avx1_anchor,
+            movdqu_load,
+            movdqu_load_hi,
+            movups_spill,
+            movdqa_copy,
+            pxor_zero,
+            pshufd_splat,
+        ]]);
+        let successors = SuccessorGraph::from_edges(&[&[]]);
+        assert!(promote_legacy_sse_to_vex(&mut fragment, &successors, None));
+
+        assert_eq!(
+            fragment.blocks[0].instructions[1].bytes,
+            vec![0xc5, 0xfa, 0x6f, 0x1f] // vmovdqu xmm3, [rdi]
+        );
+        assert_eq!(
+            fragment.blocks[0].instructions[2].bytes,
+            vec![0xc4, 0x41, 0x7a, 0x6f, 0x45, 0x00] // vmovdqu xmm8, [r13+0]
+        );
+        assert_eq!(
+            fragment.blocks[0].instructions[3].bytes,
+            vec![0xc5, 0xf8, 0x11, 0x74, 0x24, 0x10] // vmovups [rsp+16], xmm6
+        );
+        assert_eq!(
+            fragment.blocks[0].instructions[4].bytes,
+            vec![0xc5, 0xf9, 0x6f, 0xc8] // vmovdqa xmm1, xmm0
+        );
+        assert_eq!(
+            fragment.blocks[0].instructions[5].bytes,
+            vec![0xc5, 0xf9, 0xef, 0xc0] // vpxor xmm0, xmm0, xmm0
+        );
+        assert_eq!(
+            fragment.blocks[0].instructions[6].bytes,
+            vec![0xc5, 0xf9, 0x70, 0xdb, 0x00] // vpshufd xmm3, xmm3, 0
+        );
+    }
+
+    #[test]
+    fn runtime_dispatch_diamond_leaves_sse_branch_and_merge_untouched() {
+        // Block 0 (entry) -> Block 1 (AVX2), Block 2 (SSE2) -> Block 3 (merge/return)
+        let movdqu = vec![0xf3, 0x0f, 0x6f, 0x1f];
+        let avx2_op = vec![0xc5, 0xfd, 0xfd, 0xc1];
+        let nop = vec![0x90];
+        let mut fragment = make_fragment(vec![
+            vec![nop.clone()],
+            vec![avx2_op, movdqu.clone()],
+            vec![movdqu.clone()],
+            vec![movdqu.clone()],
+        ]);
+        let successors = SuccessorGraph::from_edges(&[&[1, 2], &[3], &[3], &[]]);
+        assert!(promote_legacy_sse_to_vex(&mut fragment, &successors, None));
+
+        // Block 1 (AVX2) promoted to vmovdqu.
+        assert_eq!(
+            fragment.blocks[1].instructions[1].bytes,
+            vec![0xc5, 0xfa, 0x6f, 0x1f]
+        );
+        // Block 2 (SSE2 fallback) and Block 3 (merge) MUST remain legacy movdqu.
+        assert_eq!(fragment.blocks[2].instructions[0].bytes, movdqu);
+        assert_eq!(fragment.blocks[3].instructions[0].bytes, movdqu);
+    }
+
+    #[test]
+    fn bmi2_alone_does_not_trigger_avx_promotion() {
+        // shlx rax, rcx, rdx: c4 e2 e9 f7 c1 (map=2, L=0, op=0xf7)
+        let shlx = vec![0xc4, 0xe2, 0xe9, 0xf7, 0xc1];
+        let movdqu = vec![0xf3, 0x0f, 0x6f, 0x1f];
+        let mut fragment = make_fragment(vec![vec![shlx, movdqu.clone()]]);
+        let successors = SuccessorGraph::from_edges(&[&[]]);
+        assert!(!promote_legacy_sse_to_vex(&mut fragment, &successors, None));
+        assert_eq!(fragment.blocks[0].instructions[1].bytes, movdqu);
+    }
+}

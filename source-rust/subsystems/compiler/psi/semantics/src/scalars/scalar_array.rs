@@ -623,6 +623,15 @@ pub fn packed_float_unary_operand_type<'types>(
         (HsumF32x8, PackedFloatRole::Result) => {
             plain_f32_array_type(types, root, 1).map(ScalarType::IeeeFloat)
         }
+        (LowHalfF32x8 | HighHalfF32x8, PackedFloatRole::FirstInput) => {
+            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
+        }
+        (LowHalfF32x8 | HighHalfF32x8, PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
+        }
+        (NegF32x8, PackedFloatRole::FirstInput | PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
+        }
         (
             SqrtF32x4 | NegF32x4 | AbsF32x4 | ShuffleF32x4 { .. },
             PackedFloatRole::FirstInput | PackedFloatRole::Result,
@@ -730,6 +739,24 @@ pub fn packed_float_binary_operand_type<'types>(
             AddF32x8 | SubF32x8 | MulF32x8 | MinF32x8 | MaxF32x8,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
+        (ConcatPairF32x4ToF32x8, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput) => {
+            plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
+        }
+        (ConcatPairF32x4ToF32x8, PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
+        }
+        (
+            CmpEqF32x8 | CmpLtF32x8 | CmpLeF32x8,
+            PackedFloatRole::FirstInput | PackedFloatRole::SecondInput,
+        ) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
+        (CmpEqF32x8 | CmpLtF32x8 | CmpLeF32x8, PackedFloatRole::Result) => packed_array_lane_type(
+            types,
+            root,
+            semantic_vocabulary::IntegerSign::Unsigned,
+            32,
+            8,
+        )
+        .map(ScalarType::Integer),
         (
             CmpEqF32x4 | CmpLtF32x4 | CmpLeF32x4,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput,
@@ -782,6 +809,18 @@ pub fn packed_float_ternary_operand_type<'types>(
             BitSelectF32x4,
             PackedFloatRole::SecondInput | PackedFloatRole::ThirdInput | PackedFloatRole::Result,
         ) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
+        (BitSelectF32x8, PackedFloatRole::FirstInput) => packed_array_lane_type(
+            types,
+            root,
+            semantic_vocabulary::IntegerSign::Unsigned,
+            32,
+            8,
+        )
+        .map(ScalarType::Integer),
+        (
+            BitSelectF32x8,
+            PackedFloatRole::SecondInput | PackedFloatRole::ThirdInput | PackedFloatRole::Result,
+        ) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
     }
 }
 

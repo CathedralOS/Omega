@@ -398,7 +398,15 @@ pub const fn packed_primitive_features(
         | P::BitAndI16x16
         | P::BitAndNotI16x16
         | P::AbsDiffI16x16
-        | P::ConcatPairI16x8ToI16x16 => SimdTargetFeatureRequirement {
+        | P::ConcatPairI16x8ToI16x16
+        | P::LowHalfF32x8
+        | P::HighHalfF32x8
+        | P::ConcatPairF32x4ToF32x8
+        | P::NegF32x8
+        | P::CmpEqF32x8
+        | P::CmpLtF32x8
+        | P::CmpLeF32x8
+        | P::BitSelectF32x8 => SimdTargetFeatureRequirement {
             x86_64: avx2,
             aarch64: neon,
         },
