@@ -63,17 +63,8 @@ public machine install(
         _ -> {
             clear(bodies, 0);
             let boundaries: @[|calling|::BoundaryMachineRow] = @tables.boundary_machines[..counts.boundary_machine_count];
-            bodies.length <= surface.synchronous.length && synchronous_entries(bytes, boundaries, @mutable surface, 0) && choices_for_target(
-                bytes,
-                target,
-                names,
-                counts,
-                tables,
-                @tables.provider_selections[..choices],
-                @mutable surface,
-                bodies,
-                0
-            )
+            bodies.length <= surface.synchronous.length && synchronous_entries(bytes, tables, counts.service_count, boundaries, @mutable surface, 0)
+                && choices_for_target(bytes, target, names, counts, tables, @tables.provider_selections[..choices], @mutable surface, bodies, 0)
         }
     }
 }
@@ -599,47 +590,53 @@ machine matches_receiver(
 }
 
 // Match local_provider_choice in the Rust synchronization scan. Every
-// service must have an owner, and every owner of that service is a leaf.
+// synchronous service must be declared in the module, and every boundary
+// machine owned by that service (if any) must be a leaf. Empty declared
+// services (zero boundary machines) are admitted.
 machine synchronous_entries(
     bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    service_count: u64,
     boundaries: @[|calling|::BoundaryMachineRow],
     surface: @mutable Surface,
-    i: u64
+    boundary_index: u64
 ) -> bool
-    requires i <= boundaries.length
-    terminates by boundaries.length - i {
+    requires boundary_index <= boundaries.length
+    terminates by boundaries.length - boundary_index {
     transition {
-        i == boundaries.length -> true,
-        i >= surface.synchronous.length -> false,
-        boundaries[i].synchronous_count == 0 -> synchronous_entries(bytes, boundaries, surface, i + 1),
+        boundary_index == boundaries.length -> true,
+        boundary_index >= surface.synchronous.length -> false,
+        boundaries[boundary_index].synchronous_count == 0 -> synchronous_entries(bytes, tables, service_count, boundaries, surface, boundary_index + 1),
         _ -> {
             surface.needs_agreement = true;
-            surface.synchronous[i].required = true;
-            mutable reader: |encoding|::WireReader = |encoding|::WireReader { offset: boundaries[i].synchronous_start };
+            surface.synchronous[boundary_index].required = true;
+            mutable reader: |encoding|::WireReader = |encoding|::WireReader { offset: boundaries[boundary_index].synchronous_start };
             let count: |encoding|::ReadU32Result = |encoding|::read_u32(@mutable reader, bytes);
             transition {
-                count.status != 0 || count.value as u64 != boundaries[i].synchronous_count -> false,
-                !services(bytes, @mutable reader, boundaries, @mutable surface.synchronous[..], count.value) -> false,
-                _ -> synchronous_entries(bytes, boundaries, surface, i + 1)
+                count.status != 0 || count.value as u64 != boundaries[boundary_index].synchronous_count -> false,
+                !services(bytes, tables, service_count, @mutable reader, boundaries, @mutable surface.synchronous[..], count.value) -> false,
+                _ -> synchronous_entries(bytes, tables, service_count, boundaries, surface, boundary_index + 1)
             }
         }
     }
 
     machine services(
         bytes: @[u8],
+        tables: @|catalog|::ModuleCatalogTables,
+        service_count: u64,
         reader: @mutable |encoding|::WireReader,
         boundaries: @[|calling|::BoundaryMachineRow],
         choices: @mutable [SynchronousChoice],
-        left: u32
+        remaining: u32
     ) -> bool
-        terminates by left {
-        transition left == 0 {
+        terminates by remaining {
+        transition remaining == 0 {
             true -> true,
             false -> {
                 let id: |encoding|::ReadU64Result = |encoding|::read_id(reader, bytes);
                 transition {
-                    id.status != 0 || !leaves(boundaries, choices, id.value, 0, false) -> false,
-                    _ -> services(bytes, reader, boundaries, choices, left - 1)
+                    id.status != 0 || |scope|::service_identity(tables, id.value, service_count) == 0 || !leaves(boundaries, choices, id.value, 0) -> false,
+                    _ -> services(bytes, tables, service_count, reader, boundaries, choices, remaining - 1)
                 }
             }
         }
@@ -649,19 +646,34 @@ machine synchronous_entries(
         rows: @[|calling|::BoundaryMachineRow],
         choices: @mutable [SynchronousChoice],
         service: u64,
-        i: u64,
-        found: bool
+        row_index: u64
     ) -> bool
-        requires i <= rows.length
-        terminates by rows.length - i {
+        requires row_index <= rows.length
+        terminates by rows.length - row_index {
         transition {
-            i == rows.length -> found,
-            !rows[i].has_owning_service || rows[i].owning_service != service -> leaves(rows, choices, service, i + 1, found),
-            i >= choices.length || rows[i].synchronous_count != 0 -> false,
+            row_index == rows.length -> true,
+            !rows[row_index].has_owning_service || rows[row_index].owning_service != service -> leaves(rows, choices, service, row_index + 1),
+            row_index >= choices.length || rows[row_index].synchronous_count != 0 -> false,
             _ -> {
-                choices[i].required = true;
-                leaves(rows, choices, service, i + 1, true)
+                choices[row_index].required = true;
+                leaves(rows, choices, service, row_index + 1)
             }
+        }
+    }
+}
+
+public machine verify_synchronous_entries(
+    bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    service_count: u64,
+    boundary_count: u64
+) -> bool {
+    transition {
+        service_count > tables.services.length || boundary_count > tables.boundary_machines.length -> false,
+        _ -> {
+            mutable surface: Surface;
+            let boundaries: @[|calling|::BoundaryMachineRow] = @tables.boundary_machines[..boundary_count];
+            boundary_count <= surface.synchronous.length && synchronous_entries(bytes, tables, service_count, boundaries, @mutable surface, 0)
         }
     }
 }

@@ -408,8 +408,15 @@ machine checked_selection(
     tables.provider_selections[1].provider_identity = choice.provider_declaration;
     check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
     tables.provider_selections[1].provider_identity = previous;
+    // An empty declared service (zero boundary machines) is admitted (#24028),
+    // while an undeclared synchronous service ID is refused.
     tables.boundary_machines[1].has_owning_service = false;
+    check(|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    extended[16522] = 11;
+    extended[16534] = 11;
     check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    extended[16522] = 10;
+    extended[16534] = 10;
     tables.boundary_machines[1].has_owning_service = true;
     extended[16534] = 9;
     extended[16522] = 9;

@@ -2027,6 +2027,59 @@ machine scan_transfer_machines(
     }
 }
 
+// Mirrors `synchronization/transfers.rs::review_crossings` callable-call branch (`#23958`).
+// Verifies closed-module callable input parameters when the entry machine takes no
+// callable or structural parameters and every descriptor is a checked local machine,
+// reconciling conservative suspension crossings with `call_may_suspend_in`.
+public data ClosedCallableCrossingInput [copy] {
+    has_closed_descriptors: bool;
+    entry_is_machine: bool;
+    entry_has_callable_param: bool;
+    entry_has_structural_param: bool;
+    resolved_callable_ok: bool;
+    unresolved_ceiling_count: u64;
+    descriptor_count: u64;
+    input_count: u64;
+    all_descriptors_local_checked: bool;
+    all_inputs_contract_present: bool;
+    any_descriptor_may_suspend: bool;
+    any_input_envelope_suspends: bool;
+    has_suspension_crossing: bool;
+    call_may_suspend_in_known: bool;
+    call_may_suspend_in_value: bool;
+}
+
+public data ClosedCallableCrossingResult [copy] {
+    valid: bool;
+    suspends: bool;
+}
+
+public machine review_closed_callable_crossing(
+    crossing: ClosedCallableCrossingInput
+) -> ClosedCallableCrossingResult {
+    let entry_closed_callables: bool = crossing.entry_is_machine && !crossing.entry_has_callable_param && !crossing.entry_has_structural_param;
+    let resolved_valid: bool = match crossing.has_closed_descriptors {
+        true -> crossing.all_descriptors_local_checked,
+        false ->
+            entry_closed_callables && crossing.resolved_callable_ok && crossing.unresolved_ceiling_count == 0u64 && (crossing.descriptor_count > 0u64
+                || crossing.input_count > 0u64) && crossing.all_descriptors_local_checked && crossing.all_inputs_contract_present
+    };
+    match resolved_valid {
+        false -> ClosedCallableCrossingResult { valid: false, suspends: false },
+        true -> {
+            let base_suspends: bool = match crossing.has_closed_descriptors {
+                true -> crossing.any_descriptor_may_suspend,
+                false -> crossing.any_descriptor_may_suspend || crossing.any_input_envelope_suspends
+            };
+            let final_suspends: bool = match !base_suspends && crossing.has_suspension_crossing {
+                true -> crossing.call_may_suspend_in_known && crossing.call_may_suspend_in_value,
+                false -> base_suspends
+            };
+            ClosedCallableCrossingResult { valid: true, suspends: final_suspends }
+        }
+    }
+}
+
 // Mirrors `synchronization/transfers.rs::direct` (`#19068`).
 // Verifies that every suspension crossing in the direct-call graph (and any
 // emitted Build dependency wait sites) matches `plans` and `sites` 1-to-1.
