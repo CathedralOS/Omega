@@ -1,0 +1,5 @@
+direct	exit	42
+branches	exit	42
+wrong_arm	refuse	2	0	ensures result.count
+wrong_slice	refuse	2	0	ensures result.first
+upper_only	refuse	2	0	ensures result.first

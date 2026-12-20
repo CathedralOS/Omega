@@ -1,0 +1,19 @@
+data Size [copy] { count: u64; }
+
+machine measure(items: @[u8], other: @[u8], choose: bool) -> Size
+    ensures result.count == items.length {
+    let saved: u64 = items.length;
+    let earlier: Size = Size { count: saved };
+    match choose {
+        true -> earlier,
+        false -> Size { count: other.length }
+    }
+}
+
+machine main() -> u8 {
+    mutable items: [u8; 3];
+    mutable other: [u8; 2];
+    let first: Size = measure(@items[..], @other[..], true);
+    let second: Size = measure(@items[..], @other[..], false);
+    match first.count == 3u64 && second.count == 3u64 { true -> 42u8, _ -> 1u8 }
+}
