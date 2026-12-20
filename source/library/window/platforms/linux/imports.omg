@@ -52,6 +52,8 @@ public data Symbols {
     next_event: Symbol in Entry::Loaded;
     default_screen: Symbol in Entry::Loaded;
     default_depth: Symbol in Entry::Loaded;
+    display_width: Symbol in Entry::Loaded;
+    display_height: Symbol in Entry::Loaded;
     default_gc: Symbol in Entry::Loaded;
     init_image: Symbol in Entry::Loaded;
     put_image: Symbol in Entry::Loaded;
@@ -153,6 +155,20 @@ machine resolve_default_depth(
     Loader::lookup(handle, @default_depth_name[0])
 }
 
+machine resolve_display_width(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let display_width_name: [u8; 14] = "XDisplayWidth\0";
+    Loader::lookup(handle, @display_width_name[0])
+}
+
+machine resolve_display_height(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let display_height_name: [u8; 15] = "XDisplayHeight\0";
+    Loader::lookup(handle, @display_height_name[0])
+}
+
 machine resolve_default_gc(
     handle: u64
 ) -> Symbol in Entry::Loaded {
@@ -193,6 +209,8 @@ public machine resolve(
         next_event: resolve_next_event(handle),
         default_screen: resolve_default_screen(handle),
         default_depth: resolve_default_depth(handle),
+        display_width: resolve_display_width(handle),
+        display_height: resolve_display_height(handle),
         default_gc: resolve_default_gc(handle),
         init_image: resolve_init_image(handle),
         put_image: resolve_put_image(handle)
@@ -210,8 +228,8 @@ machine valid(
         && entries.default_root.target != (0 as address) && entries.create_simple.target != (0 as address) && entries.select_input.target != (0 as address)
         && entries.intern_atom.target != (0 as address) && entries.set_protocol.target != (0 as address) && entries.map_window.target != (0 as address)
         && entries.flush.target != (0 as address) && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address) && entries.default_screen.target != (0 as address)
-        && entries.default_depth.target != (0 as address) && entries.default_gc.target != (0 as address) && entries.init_image.target != (0 as address)
-        && entries.put_image.target != (0 as address)
+        && entries.default_depth.target != (0 as address) && entries.display_width.target != (0 as address) && entries.display_height.target != (0 as address)
+        && entries.default_gc.target != (0 as address) && entries.init_image.target != (0 as address) && entries.put_image.target != (0 as address)
 }
 
 public machine load(
@@ -409,6 +427,20 @@ public boundary trait Calls {
         symbols: @Symbols
     ) -> i32
         reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine display_width(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine display_height(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine default_gc(
         display: u64,
@@ -651,6 +683,20 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
     ) -> i32
         reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
+    machine display_width(
+        display: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine display_height(
+        display: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine default_gc(
         display: u64,
         screen: i32,
@@ -886,6 +932,22 @@ X64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         X64Imports::default_depth(display, screen, @symbols.default_depth)
+    }
+
+    machine display_width(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::display_width(display, screen, @symbols.display_width)
+    }
+
+    machine display_height(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::display_height(display, screen, @symbols.display_height)
     }
 
     machine default_gc(
@@ -1131,6 +1193,20 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
     ) -> i32
         reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
+    machine display_width(
+        display: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine display_height(
+        display: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine default_gc(
         display: u64,
         screen: i32,
@@ -1366,6 +1442,22 @@ Arm64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         Arm64Imports::default_depth(display, screen, @symbols.default_depth)
+    }
+
+    machine display_width(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::display_width(display, screen, @symbols.display_width)
+    }
+
+    machine display_height(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::display_height(display, screen, @symbols.display_height)
     }
 
     machine default_gc(
