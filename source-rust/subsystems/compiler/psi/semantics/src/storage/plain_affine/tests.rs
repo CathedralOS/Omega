@@ -4666,3 +4666,99 @@ fn only_carried_residences_must_agree_before_successor_binding() {
         })
     ));
 }
+
+#[test]
+fn multi_case_sum_vacancy_requires_every_declared_case_moved_out() {
+    use semantic_vocabulary::StructuralCaseId;
+    use terminal_psi::{
+        StructuralCaseDeclaration, StructuralPathSegment as Path, StructuralTypeShape,
+        TerminalIdentityIndex as Identity,
+    };
+
+    let mut types = reconvergence_types();
+    let fields = types[0].shape.direct_fields().unwrap().to_vec();
+    let mut second_payload = fields[1].clone();
+    second_payload.id = StructuralFieldId::new(5).unwrap();
+    second_payload.identity = Identity(5);
+    let mut third_payload = fields[1].clone();
+    third_payload.id = StructuralFieldId::new(6).unwrap();
+    third_payload.identity = Identity(6);
+
+    let first_case = StructuralCaseDeclaration {
+        declaration_identity: Default::default(),
+        id: StructuralCaseId::new(1).unwrap(),
+        identity: Identity(10),
+        fields: vec![fields[1].clone()],
+    };
+    let second_case = StructuralCaseDeclaration {
+        declaration_identity: Default::default(),
+        id: StructuralCaseId::new(2).unwrap(),
+        identity: Identity(11),
+        fields: vec![second_payload],
+    };
+    let root = StructuralTypeId::new(1).unwrap();
+    let moved_both = vec![
+        vec![
+            Path::Case(StructuralCaseId::new(1).unwrap()),
+            Path::Field(Identity(2)),
+        ],
+        vec![
+            Path::Case(StructuralCaseId::new(2).unwrap()),
+            Path::Field(Identity(5)),
+        ],
+    ];
+
+    // Moving the sole payload field out of every declared case vacates the sum.
+    types[0].shape = StructuralTypeShape::Sum {
+        cases: vec![first_case.clone(), second_case.clone()],
+    };
+    assert!(crate::structural_region_is_vacant(
+        &types,
+        root,
+        &moved_both,
+        &[],
+        &|_, _| false,
+    ));
+
+    // A third unmoved case keeps the sum non-vacant (fail closed).
+    types[0].shape = StructuralTypeShape::Sum {
+        cases: vec![
+            first_case.clone(),
+            second_case.clone(),
+            StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: StructuralCaseId::new(3).unwrap(),
+                identity: Identity(12),
+                fields: vec![third_payload],
+            },
+        ],
+    };
+    assert!(!crate::structural_region_is_vacant(
+        &types,
+        root,
+        &moved_both,
+        &[],
+        &|_, _| false,
+    ));
+
+    // A nullary/unit case has no moved payload and keeps the sum non-vacant.
+    types[0].shape = StructuralTypeShape::Sum {
+        cases: vec![
+            first_case,
+            second_case,
+            StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: StructuralCaseId::new(3).unwrap(),
+                identity: Identity(13),
+                fields: Vec::new(),
+            },
+        ],
+    };
+    assert!(!crate::structural_region_is_vacant(
+        &types,
+        root,
+        &moved_both,
+        &[],
+        &|_, _| false,
+    ));
+}
