@@ -116,8 +116,11 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofApplicationPlan<Declaratio
         if self.declaration_dependencies.is_empty() || roots.is_empty() {
             return;
         }
+        // Snapshot the dependency-closure prefix so signatures appended by
+        // earlier rows cannot spuriously match later rows based on row order.
+        let dependency_count = roots.len();
         for (_, row) in self.declaration_dependencies.iter() {
-            if roots.contains(&row.declaration) {
+            if roots[..dependency_count].contains(&row.declaration) {
                 roots.extend(self.symbols.span_or_empty(row.signatures));
             }
         }
@@ -783,11 +786,27 @@ fn invocation_roots<Declaration: Copy>(roots: &[Declaration]) -> Vec<Application
         .collect()
 }
 
+const MAX_BINDING_DEPTH: usize = 256;
+
 fn resolve_bindings<Declaration: Copy + Eq, Calls: ProofApplicationCalls<Declaration>>(
     plan: &Calls,
     arguments: Calls::Bindings,
     enclosing: &[Binding<Declaration>],
 ) -> Vec<Binding<Declaration>> {
+    let mut active = Vec::new();
+    resolve_bindings_guarded(plan, arguments, enclosing, &mut active)
+}
+
+fn resolve_bindings_guarded<Declaration: Copy + Eq, Calls: ProofApplicationCalls<Declaration>>(
+    plan: &Calls,
+    arguments: Calls::Bindings,
+    enclosing: &[Binding<Declaration>],
+    active: &mut Vec<Calls::Bindings>,
+) -> Vec<Binding<Declaration>> {
+    if active.len() >= MAX_BINDING_DEPTH || active.contains(&arguments) {
+        return Vec::new();
+    }
+    active.push(arguments);
     let mut resolved = Vec::new();
     plan.visit_bindings(arguments, |parameter, selected, arguments| {
         let binding = match enclosing
@@ -802,11 +821,12 @@ fn resolve_bindings<Declaration: Copy + Eq, Calls: ProofApplicationCalls<Declara
             None => Binding {
                 parameter,
                 selected,
-                arguments: resolve_bindings(plan, arguments, enclosing),
+                arguments: resolve_bindings_guarded(plan, arguments, enclosing, active),
             },
         };
         resolved.push(binding);
     });
+    active.pop();
     resolved
 }
 
@@ -820,7 +840,7 @@ pub struct ProofApplicationCall<Declaration, Bindings> {
 }
 
 pub trait ProofApplicationCalls<Declaration> {
-    type Bindings: Copy;
+    type Bindings: Copy + PartialEq;
     type Order: Ord;
 
     fn declaration_order(declaration: Declaration) -> Self::Order;
@@ -1085,6 +1105,7 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
         let mut calls_scratch = Vec::new();
         let mut cleanup_scratch = Vec::new();
         let mut bindings_scratch = Vec::new();
+        let mut active_bindings = Vec::new();
         for machine in machines {
             calls_scratch.clear();
             let present = source.visit_calls(machine, |call| {
@@ -1099,6 +1120,7 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
                             call.arguments,
                             map,
                             &mut bindings_scratch,
+                            &mut active_bindings,
                         )?,
                     })
                 })());
@@ -1125,7 +1147,12 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
         arguments: Calls::Bindings,
         map: &mut impl FnMut(Source) -> Result<Declaration, Error>,
         bindings_scratch: &mut Vec<Result<ProofStaticBinding<Declaration>, Error>>,
+        active: &mut Vec<Calls::Bindings>,
     ) -> Result<HandleSpan<ProofStaticBinding<Declaration>>, Error> {
+        if active.len() >= MAX_BINDING_DEPTH || active.contains(&arguments) {
+            return Ok(HandleSpan::default());
+        }
+        active.push(arguments);
         let frame_start = bindings_scratch.len();
         source.visit_bindings(arguments, |parameter, selected, child_arguments| {
             let entry = (|| {
@@ -1137,11 +1164,13 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
                         child_arguments,
                         map,
                         bindings_scratch,
+                        active,
                     )?,
                 })
             })();
             bindings_scratch.push(entry);
         });
+        active.pop();
         if bindings_scratch.len() == frame_start {
             return Ok(HandleSpan::default());
         }
@@ -1471,5 +1500,130 @@ mod tests {
         assert!(!visited.insert(1, &bound_b));
         assert!(!visited.insert(1, &empty));
         assert_eq!(visited.bound_nodes.len(), 2);
+    }
+
+    #[test]
+    fn cyclic_bindings_terminate_cleanly_while_shared_dag_siblings_expand() {
+        // Positive: shared non-cyclic DAG (two sibling bindings reusing one leaf span).
+        let mut dag = ProofCallGraph::<u32>::default();
+        let leaf = dag.bindings.insert_many([ProofStaticBinding {
+            parameter: 30,
+            selected: 4,
+            ..Default::default()
+        }]);
+        let siblings = dag.bindings.insert_many([
+            ProofStaticBinding {
+                parameter: 10,
+                selected: 2,
+                arguments: leaf,
+            },
+            ProofStaticBinding {
+                parameter: 20,
+                selected: 3,
+                arguments: leaf,
+            },
+        ]);
+        let resolved = resolve_bindings(&dag, siblings, &[]);
+        assert_eq!(resolved.len(), 2);
+        assert_eq!(resolved[0].arguments.len(), 1);
+        assert_eq!(resolved[1].arguments.len(), 1);
+        let calls = dag.calls.insert_many([ProofApplicationCall {
+            callee: 2,
+            arguments: siblings,
+            ..Default::default()
+        }]);
+        dag.insert_machine(ProofCallMachine {
+            machine: 1,
+            calls,
+            ..Default::default()
+        });
+        let captured = ProofCallGraph::capture(&dag, [1u32], &mut |id| Ok::<u32, ()>(id)).unwrap();
+        let (_, row) = captured.machines().iter().next().unwrap();
+        let captured_outer = captured
+            .bindings
+            .span_or_empty(captured.calls.span_or_empty(row.calls)[0].arguments);
+        assert_eq!(captured_outer.len(), 2);
+        assert_eq!(
+            captured
+                .bindings
+                .span_or_empty(captured_outer[0].arguments)
+                .len(),
+            1
+        );
+        assert_eq!(
+            captured
+                .bindings
+                .span_or_empty(captured_outer[1].arguments)
+                .len(),
+            1
+        );
+
+        // Negative: cyclic binding spans (self-cycle and 2-node mutual cycle) must not overflow stack.
+        let mut cyclic = ProofCallGraph::<u32>::default();
+        let span_a = cyclic.bindings.insert_many([ProofStaticBinding {
+            parameter: 10,
+            selected: 2,
+            arguments: HandleSpan::default(),
+        }]);
+        let span_b = cyclic.bindings.insert_many([ProofStaticBinding {
+            parameter: 20,
+            selected: 3,
+            arguments: span_a,
+        }]);
+        let (handle_a, _) = cyclic.bindings.iter().next().unwrap();
+        cyclic.bindings.get_mut(handle_a).arguments = span_b;
+        let cyclic_calls = cyclic.calls.insert_many([ProofApplicationCall {
+            callee: 2,
+            arguments: span_a,
+            ..Default::default()
+        }]);
+        cyclic.insert_machine(ProofCallMachine {
+            machine: 1,
+            calls: cyclic_calls,
+            ..Default::default()
+        });
+
+        let mut plan = ProofApplicationPlan::<u32>::default();
+        machine(&mut plan, 1);
+        machine(&mut plan, 2);
+        let reached = ProofApplications::new(&plan, &cyclic)
+            .reachability(false, &[], Some(&[1]))
+            .machines;
+        assert_eq!(reached, [1, 2]);
+        let captured =
+            ProofCallGraph::capture(&cyclic, [1u32], &mut |id| Ok::<u32, ()>(id)).unwrap();
+        assert_eq!(captured.machines().len(), 1);
+    }
+
+    #[test]
+    fn declaration_closure_signature_collection_is_order_independent() {
+        let build = |reverse: bool| {
+            let mut plan = ProofApplicationPlan::<u32>::default();
+            let sig_b = plan.symbols.insert_many([2]);
+            let sig_c = plan.symbols.insert_many([3]);
+            let rows = [
+                ProofDeclarationDependencies {
+                    declaration: 1,
+                    dependencies: HandleSpan::default(),
+                    signatures: sig_b,
+                },
+                ProofDeclarationDependencies {
+                    declaration: 2,
+                    dependencies: HandleSpan::default(),
+                    signatures: sig_c,
+                },
+            ];
+            let ordered = if reverse {
+                [rows[1].clone(), rows[0].clone()]
+            } else {
+                rows
+            };
+            for row in ordered {
+                plan.declaration_dependencies.insert(row);
+            }
+            plan.declaration_closure(&[1])
+        };
+        assert_eq!(build(false), vec![1, 2]);
+        assert_eq!(build(true), vec![1, 2]);
     }
 }
