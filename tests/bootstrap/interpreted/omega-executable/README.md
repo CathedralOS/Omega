@@ -52,8 +52,10 @@ A callback with that ceiling needs a service-free requirement, and an
 adapter with that ceiling needs a service-free callback. The service
 analysis checks each selected Product implementation against its ceiling,
 including authored services and calls through helpers.
-Ordinary publication does not run tests. Test
-providers and private filesystem inputs remain outside this profile.
+D checks group-specific provider selections and private filesystem
+settings against the group created by that Build. Ordinary publication
+discards the checked test groups. It runs no tests, installs no group
+providers in the Product and grants no filesystem access.
 The smoke program
 returns [42](../../conformance/omega/expected.txt).
 

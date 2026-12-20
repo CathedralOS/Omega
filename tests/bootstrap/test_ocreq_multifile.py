@@ -22,6 +22,7 @@ class OcreqMultifileTests(unittest.TestCase):
                 "local-build-second",
                 "provider-first",
                 "provider-second",
+                "provider-isolated",
                 "provider-indexed",
                 "staged-build",
                 "multifile-same-pkg",
@@ -54,6 +55,10 @@ class OcreqMultifileTests(unittest.TestCase):
                 "local-build-app-group-forward-infer",
                 "local-build-dep-group-forward-empty",
                 "local-build-app-group-forward-empty",
+                "local-build-dep-group-private",
+                "local-build-app-group-private",
+                "local-build-dep-group-provider",
+                "local-build-app-group-provider",
             ],
         )
         self.assertGreaterEqual(len(refusals), 9)

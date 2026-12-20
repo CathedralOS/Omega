@@ -916,11 +916,16 @@ def ocreq_multifile_cases():
                  b"machine prepare() reaches none{}}")
     choose = b"Build::select_provider::<|env|::Target,|env|::First>(builder,alpha_bootstrap);"
     other = choose.replace(b"First", b"Second")
+    with_tests = providers + b"public trait Checks { machine run(); }"
+    test_only = (b"let checks: TestGroup = builder.tests.group::<|env|::Checks::run>();"
+                 + other.replace(b"alpha_bootstrap)", b"alpha_bootstrap, checks)"))
     caller = (b"use env.omg;public machine start()->u8 reaches none{"
               b"|env|::Target::prepare();|env|::Target::value()}")
     for label, selection, run, definitions, expected in (
         ("provider-first", choose, caller, providers, 42),
         ("provider-second", other, caller, providers, 43),
+        ("provider-isolated", choose + test_only, caller, with_tests, 42),
+        ("refuse-provider-test-only", test_only, caller, with_tests, None),
         ("provider-indexed", choose, caller, providers + b" " * 32768, 42),
         ("refuse-provider-no-alpha", b"", caller, providers, None),
         ("refuse-local-build-provider-duplicate", choose + other, caller, providers, None),
@@ -1323,6 +1328,11 @@ def ocreq_multifile_cases():
     # Validate the same group as a supplier and as the application.
     # The checks file is only imported by the Build in both requests.
     group = b"_ = builder.tests.group::<|checks|::Checks::run>();"
+    named = group.replace(b"_ =", b"let tests: TestGroup =")
+    private = b"tests.inputs.private_filesystem = true;"
+    clock = (b"public boundary trait Clock { machine now() -> u8 reaches Clock; } "
+             b"public LocalClock satisfies Clock { machine now() -> u8 reaches Clock { 1 } }")
+    select = b"Build::select_provider::<|checks|::Clock, |checks|::LocalClock>(builder, alpha_bootstrap, tests);"
     adapted = group.replace(b"run>", b"run, |checks|::setup>")
     fixture = (b"public data Buffer { value:u8; } public data Action = machine(buf:@mutable Buffer); "
                b"public machine setup<const Test:Action>() { mutable buf:Buffer; Test(@mutable buf); }")
@@ -1350,8 +1360,12 @@ def ocreq_multifile_cases():
         ("refuse-local-build-dep-group-duplicate", b"run()", group * 2, b"", None),
         ("refuse-local-build-dep-group-parameter", b"run(value:u8)", group, b"", None),
         ("refuse-local-build-dep-group-return", b"run()->u8", group, b"", None),
-        ("refuse-local-build-dep-group-authority", b"run()",
-         group.replace(b"_ =", b"let tests: TestGroup =") + b"tests.inputs.private_filesystem = true;", b"", None),
+        ("local-build-dep-group-private", b"run()", named + private, b"", 42),
+        ("local-build-dep-group-provider", b"run()", named + select, clock, 42),
+        ("refuse-local-build-dep-group-unknown", b"run()", group + private, b"", None),
+        ("refuse-local-build-dep-group-nonboolean", b"run()", named + private.replace(b"true", b"1"), b"", None),
+        ("refuse-local-build-dep-group-provider-repeat", b"run()", named + select * 2, clock, None),
+        ("refuse-local-build-dep-group-provider-missing", b"run()", named + select, b"", None),
     ):
         build = (b"use checks.omg; machine build(builder: @mutable BuildPlan) {"
                  b'builder.product = BuildProduct::Package { name: "pkg" };' + registration + b"}")
