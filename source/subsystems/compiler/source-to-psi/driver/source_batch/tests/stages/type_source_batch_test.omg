@@ -872,6 +872,61 @@ public machine test_comparison_destinations_do_not_select_operands()
     check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
+public machine test_declared_comparison_keeps_its_result_width()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let exact: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool1 { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool1 { left == right }";
+    check(|envelope|::parse_resolve_and_type_text(exact, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let end: u64 = work.parsed.roots.tables.expressions.count;
+    check(end > 0 && end <= work.typed.expr_types.length && end <= work.typed.call_targets.length);
+    let name: u32 = |side|::lookup_name_id(@work.resolved.names, "f64::Marked::same");
+    let target: u32 = |side|::find_child_by_name_and_kind(@work.resolved, |side|::ROOT_SYMBOL, name, |side|::KIND_MACHINE);
+    check(target != 0 && work.typed.call_targets[end - 1] == target);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[end - 1]) == 1);
+}
+
+public machine test_declared_comparison_refuses_result_conversion()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let wider: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool1 { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool8 { left == right }";
+    check(|envelope|::parse_resolve_and_type_text(wider, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.refusal.expected_type) == 8 && |types|::boolean_width(
+        @work.typed.pool,
+        work.typed.refusal.found_type
+    ) == 1);
+}
+
+public machine test_declared_comparison_is_not_a_fresh_truth_value()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let stored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool8 { left == right }";
+    check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
+public machine test_declared_boolean_comparison_selects_its_own_width()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let source: @[u8] = "domain bool8::Marked; machine != Marked::diff(left: bool8 in Marked, right: bool8 in Marked) -> bool1 { true } machine compare(left: bool8 in Marked, right: bool8 in Marked) -> bool1 { left != right }";
+    check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let end: u64 = work.parsed.roots.tables.expressions.count;
+    check(end > 0 && end <= work.typed.expr_types.length && end <= work.typed.call_targets.length);
+    check(work.typed.call_targets[end - 1] != 0 && |types|::boolean_width(@work.typed.pool, work.typed.expr_types[end - 1]) == 1);
+}
+
+public machine test_declared_comparison_requires_the_written_operator()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let wrong: @[u8] = "domain u32::Marked; machine == Marked::same(left: u32 in Marked, right: u32 in Marked) -> bool1 { false } machine compare(left: u32 in Marked, right: u32 in Marked) -> bool1 { left < right }";
+    check(|envelope|::parse_resolve_and_type_text(wrong, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
 public machine test_boolean_literals_take_their_destination_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {

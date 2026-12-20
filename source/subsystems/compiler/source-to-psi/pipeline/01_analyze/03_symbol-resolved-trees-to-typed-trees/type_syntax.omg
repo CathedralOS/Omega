@@ -5314,7 +5314,7 @@ machine finish_expression_type(
                             let math: bool = term != 0;
                             let selected: u32 = match {
                                 policy != 0 || math || scoped -> policy,
-                                !|tside|::is_int_type(@typed.pool, left_ty) || !|tside|::is_int_type(@typed.pool, right_ty) -> 0,
+                                !|policy_operators|::local_operands(@typed.pool, expression.operator, left_ty, right_ty) -> 0,
                                 _ -> {
                                     let left_domain: u32 = supplied_domain(@tables.expressions, resolved, expression.left, typed);
                                     let right_domain: u32 = supplied_domain(@tables.expressions, resolved, expression.right, typed);
