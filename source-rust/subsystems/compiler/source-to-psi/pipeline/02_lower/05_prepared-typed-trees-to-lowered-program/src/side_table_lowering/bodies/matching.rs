@@ -459,10 +459,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn project_sum_subject(
         &self,
         subject: Expression,
+        record: semantic_vocabulary::StructuralTypeId,
         mut patterns: impl Iterator<Item = MatchPattern>,
-    ) -> Expression {
-        if let Some(ValueType::Record(record, _, _)) = subject.result
-            && let Some(StorageShape::Reference { referent, .. }) =
+    ) -> (Expression, semantic_vocabulary::StructuralTypeId) {
+        if let Some(StorageShape::Reference { referent, .. }) =
                 self.context.records.get(record).map(|row| &row.shape)
             && self
                 .context
@@ -480,9 +480,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ),
             })
         {
-            return self.project_record(subject, record).0;
+            return self.project_record(subject, record);
         }
-        subject
+        (subject, record)
     }
 
     pub(super) fn lower_match_expression(
@@ -514,18 +514,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .expressions
                 .match_subject(*capture_handle)
                 .subject;
-            let subject = self.lower_expression(subject_handle)?;
-            let value = self.project_sum_subject(
-                subject,
-                arm_rows.iter().filter_map(|arm| {
-                    self.context
-                        .syntax
-                        .expressions
-                        .match_patterns(arm.patterns)
-                        .get(position)
-                        .copied()
-                }),
-            );
+            let mut value = self.lower_expression(subject_handle)?;
+            if let Some(ValueType::Record(record, _, _)) = value.result {
+                value = self
+                    .project_sum_subject(
+                        value,
+                        record,
+                        arm_rows.iter().filter_map(|arm| {
+                            self.context
+                                .syntax
+                                .expressions
+                                .match_patterns(arm.patterns)
+                                .get(position)
+                                .copied()
+                        }),
+                    )
+                    .0;
+            }
             let operand = MatchOperand {
                 capture: arena::Handle::from_parts(
                     capture_handle.arena_index(),

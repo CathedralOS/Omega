@@ -1767,8 +1767,17 @@ fn boolean_integer_casts_evaluate_the_operand_once() {
 
 #[test]
 fn stored_sum_dispatch_requires_the_selected_case_to_belong_to_the_referent() {
+    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus};
+
     let source = include_str!("../../tests/fixtures/sum_pattern_owner/run/borrowed/main.omg");
-    check_additive_pipeline(source).expect("both cases belong to the stored Status");
+    let artifact = publish_additive_portable_for_entry(source, "main", false)
+        .expect("both cases belong to the stored Status");
+    assert_eq!(
+        execute_sealed_psi_artifact(&artifact),
+        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
+            TerminalExecutionResult::Unit
+        ))
+    );
     for (pattern, wrong_owner, case) in [
         ("Status::Ready ->", "Result::Ready ->", "Result::Ready"),
         (

@@ -1,4 +1,4 @@
-data Status<Payload [copy]> [copy] {
+data Status<Payload [copy]> {
     case Ready;
     case Error(code: Payload);
 }
@@ -32,8 +32,8 @@ machine main()
     crashes? Trap {
     let ready: Status<u64> = Status::<u64>::Ready;
     let error: Status<u64> = Status::<u64>::Error { code: 7 };
-    let first: Request = Request { status: ready };
-    let second: Request = Request { status: error };
+    let first: Request = Request { status: move ready };
+    let second: Request = Request { status: move error };
     transition read_code(@first) == 1 && read_code(@second) == 7 {
         true -> {},
         false -> {
