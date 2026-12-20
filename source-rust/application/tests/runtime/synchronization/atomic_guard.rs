@@ -36,7 +36,7 @@ pub(super) fn check(source: &str, refusal: Option<&str>) {
                     || (reason == "linear value is still held"
                         && report
                             .contains("component disposition needs an established active case"))),
-            "{report}"
+            "expected rejection containing {reason:?}, built={built}: {report}"
         );
         return;
     }
@@ -172,8 +172,8 @@ fn exercise(body: &str) -> String {
 
 #[test]
 fn receiving_from_an_empty_channel_requires_the_sender_to_close_first() {
-    let open = "mutable stream: |synchronization|::Channel<'storage, u64> = |synchronization|::channel::<u64>(slot);\n    mutable receiver: |synchronization|::ChannelReceiver<'storage, u64> in |synchronization|::ChannelReceiver::Listening<u64> = move stream.receiver;";
-    let close = "|synchronization|::close::<u64>(move stream.sender);";
+    let open = "mutable stream: |synchronization|::Channel<'storage, u64> = |synchronization|::channel::<u64>(slot);\n    let sender: |synchronization|::ChannelSender<'storage, u64> in |synchronization|::ChannelSender::Open<u64> = move stream.sender;\n    mutable receiver: |synchronization|::ChannelReceiver<'storage, u64> in |synchronization|::ChannelReceiver::Listening<u64> = move stream.receiver;";
+    let close = "|synchronization|::close::<u64>(move sender);";
     let receive = "let last: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable receiver);";
     check(&exercise(&format!("{open}\n{close}\n{receive}")), None);
     check(

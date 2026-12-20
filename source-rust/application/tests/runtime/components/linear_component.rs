@@ -68,17 +68,18 @@ pub(super) fn verify(
         if let Some(reason) = refusal {
             assert!(
                 !ok && !report.contains("internal compiler error") && report.contains(reason),
-                "{provider} {arguments:?}: {report}"
+                "{provider} {arguments:?} expected {reason:?}, accepted={ok}: {report}"
             );
         } else {
             assert!(ok, "{provider} {arguments:?}: {report}");
+            if arguments[0] == "build" {
+                if mode == "Independent" {
+                    let manifest =
+                        std::fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
+                    assert!(manifest.contains(".so"), "{manifest}");
+                }
+                project::assert_native_returns(&root.join("out/omega-program"), provider);
+            }
         }
-    }
-    if refusal.is_none() {
-        if mode == "Independent" {
-            let manifest = std::fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
-            assert!(manifest.contains(".so"), "{manifest}");
-        }
-        project::assert_native_returns(&root.join("out/omega-program"), provider);
     }
 }

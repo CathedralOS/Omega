@@ -18,7 +18,7 @@ public Factory satisfies Protect {
 const CALLER: &str = r#"
     let outer: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |signals|::Protect::hold(first);
     let kept: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = move outer;
-    let inner: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |signals|::Protect::hold(second);
+    let inner: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(second);
     |synchronization|::release::<u64>(move inner);
     |synchronization|::release::<u64>(move kept);"#;
 
@@ -35,7 +35,7 @@ fn a_returned_guard_keeps_its_lock_identity_until_release() {
 fn check_protocol(mode: &str) {
     let caller = CALLER;
     verify(mode, "Protect", "Factory", PROVIDER, caller, None);
-    let same = caller.replace("hold(second)", "hold(first)");
+    let same = caller.replace("acquire::<u64>(second)", "acquire::<u64>(first)");
     verify(
         mode,
         "Protect",
