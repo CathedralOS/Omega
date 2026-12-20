@@ -21,11 +21,13 @@ use reach_and_bindings/provider_bindings.omg as pb;
 use reach_and_bindings/scalar_demand.omg as sd;
 
 public machine execution_reach_contains_entry(
-    reach: @|er|::ExecutionReach,
+    reach: |er|::ExecutionReach,
+    machines: @[u64],
+    boundaries: @[u64],
     machine_id: u64,
     boundary_id: u64
 ) -> bool {
-    |er|::reach_contains_machine(reach, machine_id) && |er|::reach_contains_boundary(reach, boundary_id)
+    |er|::contains_id(machines, reach.machine_count, machine_id) && |er|::contains_id(boundaries, reach.boundary_count, boundary_id)
 }
 
 public machine scope_permits_extended_args(

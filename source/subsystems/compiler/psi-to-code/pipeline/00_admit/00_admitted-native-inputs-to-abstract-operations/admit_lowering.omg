@@ -6,5 +6,5 @@ public machine stage00_scope_target_admitted(
     req: u8,
     arch: u8
 ) -> bool {
-    |s0_es|::execution_scope_target_accepts(req, arch)
+    |s0_es|::scope_target_accepts(req, arch)
 }

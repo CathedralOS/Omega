@@ -3,16 +3,13 @@
 // Directory map:
 // - `assembly/`: assembly register-version derivation (`assembly_versions.omg`) and
 //   scalar assembly return binding (`assembly_returns.omg`).
-// - `execution_scope.omg`: target-reach derivation and unified package entrypoints.
+// - `execution_scope.omg`: target filtering and traversal of the native execution graph.
 //
 // Reachability derivation over checked machines, callbacks, prepared workers, and selected providers.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/execution_scope.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/execution_scope.rs`.
 
 use {backend_target}/target_profile.omg as tp;
 use {native_execution_reach}/reach.omg as ner;
-use assembly/assembly_returns.omg as ar;
-use assembly/assembly_versions.omg as av;
-
 // Scope derivation status codes.
 public const SCOPE_OK: u8 = 0u8;
 public const SCOPE_ERR_MISSING_MACHINE: u8 = 1u8;
@@ -97,129 +94,26 @@ public data ScopeInstalledHelper [copy] {
     helper_entry_machine: u64;
 }
 
-public data ScopeWorkBufs {
-    visited_machines: [bool; 128];
-    reached_boundaries: [bool; 128];
-    reached_callbacks: [bool; 64];
-    pending: [u64; 128];
-    out_machines: [u64; 128];
-    out_boundaries: [u64; 128];
-    out_callbacks: [|ner|::ReachedCallback; 64];
-    selected_candidate_positions: [u64; 64];
-}
-
 public data ScopeDeriveResult [copy] {
-    status: u8;
-    selected_candidate_count: u64;
-    prepared_worker_count: u64;
-}
-
-public data ScopeDeriveIntoResult [copy] {
-    machine_count: u64;
-    boundary_count: u64;
-    callback_count: u64;
+    reach: |ner|::ExecutionReach;
     selected_candidate_count: u64;
     prepared_worker_count: u64;
     status: u8;
 }
 
-machine scope_into_err(
+machine scope_err(
     status: u8
-) -> ScopeDeriveIntoResult
-    ensures result.machine_count == 0u64 && result.boundary_count == 0u64 && result.callback_count == 0u64 {
-    ScopeDeriveIntoResult {
-        machine_count: 0u64,
-        boundary_count: 0u64,
-        callback_count: 0u64,
+) -> ScopeDeriveResult
+    ensures result.reach.machine_count == 0u64 && result.reach.boundary_count == 0u64 && result.reach.callback_count == 0u64 {
+    ScopeDeriveResult {
+        reach: |ner|::ExecutionReach {
+            machine_count: 0u64,
+            boundary_count: 0u64,
+            callback_count: 0u64
+        },
         selected_candidate_count: 0u64,
         prepared_worker_count: 0u64,
         status: status
-    }
-}
-
-machine sort_u64(
-    arr: @mutable [u64],
-    n: u64
-)
-    requires n <= arr.length {
-    match n <= 1u64 {
-        true -> {},
-        false -> {
-            build_heap(arr, n / 2u64, n);
-            drain_heap(arr, n)
-        }
-    }
-
-    machine sift_down(
-        values: @mutable [u64],
-        root_index: u64,
-        heap_size: u64
-    )
-        requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index {
-        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
-            false -> {},
-            true -> {
-                let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_size - tail_count;
-                let largest_child: u64 = match tail_count > 1u64 {
-                    true -> {
-                        let right_child: u64 = heap_size - (tail_count - 1u64);
-                        match values[left_child] < values[right_child] {
-                            true -> right_child,
-                            false -> left_child
-                        }
-                    },
-                    false -> left_child
-                };
-                transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
-                    false -> {},
-                    true -> {
-                        let saved_root: u64 = values[root_index];
-                        values[root_index] = values[largest_child];
-                        values[largest_child] = saved_root;
-                        sift_down(values, largest_child, heap_size)
-                    }
-                }
-            }
-        }
-    }
-
-    machine build_heap(
-        values: @mutable [u64],
-        remaining_roots: u64,
-        value_count: u64
-    )
-        requires value_count <= values.length && remaining_roots <= value_count
-        terminates by remaining_roots {
-        match remaining_roots == 0u64 {
-            true -> {},
-            false -> {
-                let root_index: u64 = remaining_roots - 1u64;
-                sift_down(values, root_index, value_count);
-                build_heap(values, root_index, value_count)
-            }
-        }
-    }
-
-    machine drain_heap(
-        values: @mutable [u64],
-        heap_size: u64
-    )
-        requires heap_size <= values.length
-        terminates by heap_size {
-        match heap_size <= 1u64 {
-            true -> {},
-            false -> {
-                let last_index: u64 = heap_size - 1u64;
-                let top_value: u64 = values[0u64];
-                values[0u64] = values[last_index];
-                values[last_index] = top_value;
-                sift_down(values, 0u64, last_index);
-                drain_heap(values, last_index)
-            }
-        }
     }
 }
 
@@ -1042,7 +936,7 @@ machine dfs_reach_loop(
     out_m_len: u64,
     sel_count: u64,
     worker_count: u64
-) -> ScopeDeriveIntoResult
+) -> ScopeDeriveResult
     requires machines.length <= visited_machines.length
         && boundaries.length <= reached_boundaries.length
         && callbacks.length <= reached_callbacks.length
@@ -1054,21 +948,24 @@ machine dfs_reach_loop(
         && out_m_len <= out_machines.length
         && sel_count <= selected_candidate_positions.length
         && worker_count <= boundaries.length
-    ensures result.machine_count <= out_machines.length && result.boundary_count <= out_boundaries.length && result.callback_count <= out_callbacks.length
+    ensures result.reach.machine_count <= out_machines.length
+        && result.reach.boundary_count <= out_boundaries.length
+        && result.reach.callback_count <= out_callbacks.length
     terminates by 1073741824u64 * (out_machines.length - out_m_len) + pending_len {
     match pending_len == 0u64 {
         true -> {
             let b_len: u64 = collect_reached_boundaries(boundaries, @reached_boundaries[..], out_boundaries, 0u64, 0u64);
             let c_len: u64 = collect_reached_callbacks(callbacks, @reached_callbacks[..], out_callbacks, 0u64, 0u64);
             match b_len <= out_boundaries.length && c_len <= out_callbacks.length {
-                false -> scope_into_err(SCOPE_ERR_CAPACITY),
+                false -> scope_err(SCOPE_ERR_CAPACITY),
                 _ -> {
-                    sort_u64(out_machines, out_m_len);
-                    sort_u64(out_boundaries, b_len);
-                    ScopeDeriveIntoResult {
-                        machine_count: out_m_len,
-                        boundary_count: b_len,
-                        callback_count: c_len,
+                    let reach: |ner|::ExecutionReach = |ner|::finish_reach(
+                        @mutable out_machines[0u64..out_m_len],
+                        @mutable out_boundaries[0u64..b_len],
+                        @out_callbacks[0u64..c_len]
+                    );
+                    ScopeDeriveResult {
+                        reach: reach,
                         selected_candidate_count: sel_count,
                         prepared_worker_count: worker_count,
                         status: SCOPE_OK
@@ -1081,7 +978,7 @@ machine dfs_reach_loop(
             let mid: u64 = pending[next_pending];
             let mpos: u64 = find_machine_idx(machines, mid, 0u64);
             match mpos < machines.length {
-                false -> scope_into_err(SCOPE_ERR_MISSING_MACHINE),
+                false -> scope_err(SCOPE_ERR_MISSING_MACHINE),
                 _ ->
                     match visited_machines[mpos] {
                         true ->
@@ -1114,21 +1011,21 @@ machine dfs_reach_loop(
                             ),
                         _ ->
                             match out_m_len >= out_machines.length {
-                                true -> scope_into_err(SCOPE_ERR_CAPACITY),
+                                true -> scope_err(SCOPE_ERR_CAPACITY),
                                 _ -> {
                                     visited_machines[mpos] = true;
                                     out_machines[out_m_len] = mid;
                                     let m: ScopeMachineDesc = machines[mpos];
                                     match !scope_target_accepts(m.assembly_target_req, arch) {
-                                        true -> scope_into_err(SCOPE_ERR_TARGET_APPLICABILITY),
+                                        true -> scope_err(SCOPE_ERR_TARGET_APPLICABILITY),
                                         _ ->
                                             match is_wasm && m.has_assembly_exit {
-                                                true -> scope_into_err(SCOPE_ERR_WASM_ASM_EXIT),
+                                                true -> scope_err(SCOPE_ERR_WASM_ASM_EXIT),
                                                 _ -> {
                                                     let op_ok: bool = m.ops_range.start <= m.ops_range.end && m.ops_range.end <= ops.length;
                                                     let cl_ok: bool = m.cleanup_machines_range.start <= m.cleanup_machines_range.end && m.cleanup_machines_range.end <= cleanup_machines.length;
                                                     match !op_ok || !cl_ok {
-                                                        true -> scope_into_err(SCOPE_ERR_CAPACITY),
+                                                        true -> scope_err(SCOPE_ERR_CAPACITY),
                                                         _ -> {
                                                             let op_res: RetainBoundaryResult = process_ops_loop(
                                                                 is_wasm,
@@ -1153,11 +1050,11 @@ machine dfs_reach_loop(
                                                                 0u64
                                                             );
                                                             match op_res.status != SCOPE_OK {
-                                                                true -> scope_into_err(op_res.status),
+                                                                true -> scope_err(op_res.status),
                                                                 _ ->
                                                                     match op_res.pending_len > pending.length || op_res.sel_count > selected_candidate_positions.length
                                                                             || op_res.worker_count > boundaries.length {
-                                                                        true -> scope_into_err(SCOPE_ERR_CAPACITY),
+                                                                        true -> scope_err(SCOPE_ERR_CAPACITY),
                                                                         _ -> {
                                                                             let p1: u64 = push_slice_pending(
                                                                                 @cleanup_machines[m.cleanup_machines_range.start..m.cleanup_machines_range.end],
@@ -1181,7 +1078,7 @@ machine dfs_reach_loop(
                                                                                     }
                                                                             };
                                                                             match p2 > pending.length {
-                                                                                true -> scope_into_err(SCOPE_ERR_CAPACITY),
+                                                                                true -> scope_err(SCOPE_ERR_CAPACITY),
                                                                                 _ ->
                                                                                     match m.has_term_ext_boundary {
                                                                                         true -> {
@@ -1202,12 +1099,12 @@ machine dfs_reach_loop(
                                                                                                 op_res.worker_count
                                                                                             );
                                                                                             match rb.status != SCOPE_OK {
-                                                                                                true -> scope_into_err(rb.status),
+                                                                                                true -> scope_err(rb.status),
                                                                                                 _ ->
                                                                                                     match rb.pending_len > pending.length || rb.sel_count > selected_candidate_positions.length
                                                                                                             || rb.worker_count > boundaries.length
                                                                                                             || (1073741824u64 * (out_machines.length - (out_m_len + 1u64)) + rb.pending_len) >= (1073741824u64 * (out_machines.length - out_m_len) + pending_len) {
-                                                                                                        true -> scope_into_err(SCOPE_ERR_CAPACITY),
+                                                                                                        true -> scope_err(SCOPE_ERR_CAPACITY),
                                                                                                         _ ->
                                                                                                             dfs_reach_loop(
                                                                                                                 arch,
@@ -1269,7 +1166,7 @@ machine dfs_reach_loop(
                                                                                                         op_res.sel_count,
                                                                                                         op_res.worker_count
                                                                                                     ),
-                                                                                                _ -> scope_into_err(SCOPE_ERR_CAPACITY)
+                                                                                                _ -> scope_err(SCOPE_ERR_CAPACITY)
                                                                                             }
                                                                                     }
                                                                             }
@@ -1292,7 +1189,7 @@ machine dfs_reach_loop(
 // Mirrors `execution_scope.rs` reachability derivation 1:1 over caller-owned
 // scratch and output slices, sorting `out_machines[0..machine_count]` and
 // `out_boundaries[0..boundary_count]` canonically.
-public machine derive_target_reach_into(
+public machine derive_target_reach(
     arch: u8,
     entry: u64,
     extra_roots: @[u64],
@@ -1315,12 +1212,14 @@ public machine derive_target_reach_into(
     out_boundaries: @mutable [u64],
     out_callbacks: @mutable [|ner|::ReachedCallback],
     selected_candidate_positions: @mutable [u64]
-) -> ScopeDeriveIntoResult
-    ensures result.machine_count <= out_machines.length && result.boundary_count <= out_boundaries.length && result.callback_count <= out_callbacks.length {
+) -> ScopeDeriveResult
+    ensures result.reach.machine_count <= out_machines.length
+        && result.reach.boundary_count <= out_boundaries.length
+        && result.reach.callback_count <= out_callbacks.length {
     match machines.length > visited_machines.length || boundaries.length > reached_boundaries.length || callbacks.length > reached_callbacks.length
             || pending.length == 0u64 || pending.length > 1073741823u64 || out_machines.length > 1073741823u64 || out_boundaries.length > 1073741823u64
             || out_callbacks.length > 1073741823u64 || extra_roots.length >= pending.length {
-        true -> scope_into_err(SCOPE_ERR_CAPACITY),
+        true -> scope_err(SCOPE_ERR_CAPACITY),
         _ -> {
             reset_bools_prefix(visited_machines, machines.length, 0u64);
             reset_bools_prefix(reached_boundaries, boundaries.length, 0u64);
@@ -1357,216 +1256,8 @@ public machine derive_target_reach_into(
                         0u64,
                         0u64
                     ),
-                _ -> scope_into_err(SCOPE_ERR_CAPACITY)
+                _ -> scope_err(SCOPE_ERR_CAPACITY)
             }
         }
     }
-}
-
-// Legacy fixed-128/64 facade delegating to `derive_target_reach_into`.
-public machine derive_target_reach(
-    arch: u8,
-    entry: u64,
-    extra_roots: @[u64],
-    machines: @[ScopeMachineDesc],
-    ops: @[ScopeOpDesc],
-    cleanup_machines: @[u64],
-    boundaries: @[ScopeBoundaryDesc],
-    candidates: @[ScopeProviderCandidate],
-    adapters: @[ScopeSelectedAdapter],
-    callbacks: @[ScopeCallbackDesc],
-    helpers: @[ScopeInstalledHelper],
-    has_entry_call: bool,
-    entry_call_boundary: u64,
-    entry_call_machine: u64,
-    bufs: @mutable ScopeWorkBufs,
-    out_reach: @mutable |ner|::ExecutionReach
-) -> ScopeDeriveResult {
-    let res: ScopeDeriveIntoResult = derive_target_reach_into(
-        arch,
-        entry,
-        extra_roots,
-        machines,
-        ops,
-        cleanup_machines,
-        boundaries,
-        candidates,
-        adapters,
-        callbacks,
-        helpers,
-        has_entry_call,
-        entry_call_boundary,
-        entry_call_machine,
-        @mutable bufs.visited_machines[..],
-        @mutable bufs.reached_boundaries[..],
-        @mutable bufs.reached_callbacks[..],
-        @mutable bufs.pending[..],
-        @mutable bufs.out_machines[..],
-        @mutable bufs.out_boundaries[..],
-        @mutable bufs.out_callbacks[..],
-        @mutable bufs.selected_candidate_positions[..]
-    );
-    match res.status != SCOPE_OK {
-        true -> ScopeDeriveResult {
-                status: res.status,
-                selected_candidate_count: 0u64,
-                prepared_worker_count: 0u64
-            },
-        _ -> {
-            let ok: bool = |ner|::reach_build(
-                out_reach,
-                @bufs.out_machines[0u64..res.machine_count],
-                @bufs.out_boundaries[0u64..res.boundary_count],
-                @bufs.out_callbacks[0u64..res.callback_count]
-            );
-            match ok {
-                true ->
-                    ScopeDeriveResult {
-                        status: SCOPE_OK,
-                        selected_candidate_count: res.selected_candidate_count,
-                        prepared_worker_count: res.prepared_worker_count
-                    },
-                _ -> ScopeDeriveResult {
-                        status: SCOPE_ERR_CAPACITY,
-                        selected_candidate_count: 0u64,
-                        prepared_worker_count: 0u64
-                    }
-            }
-        }
-    }
-}
-
-public machine execution_scope_bind_scalar_assembly_return_into(
-    summary: |ar|::AsmMachineSummary,
-    struct_param_count: u64,
-    blocks: @[|av|::AsmBlockDesc],
-    ops: @[|av|::AsmOpDesc],
-    block_params: @[u64],
-    exit_regs: @[u32],
-    term_args: @[u64],
-    out_versions: @mutable [|av|::AssemblyRegisterVersion],
-    incoming_scratch: @mutable [|av|::IncomingBinding],
-    arrived_scratch: @mutable [|av|::IncomingBinding]
-) -> |ar|::ScalarReturnBindResult {
-    |ar|::bind_scalar_assembly_return_into(
-        summary,
-        struct_param_count,
-        blocks,
-        ops,
-        block_params,
-        exit_regs,
-        term_args,
-        out_versions,
-        incoming_scratch,
-        arrived_scratch
-    )
-}
-
-public machine execution_scope_bind_scalar_assembly_return(
-    summary: |ar|::AsmMachineSummary,
-    struct_param_count: u64,
-    blocks: @[|av|::AsmBlockDesc],
-    ops: @[|av|::AsmOpDesc],
-    block_params: @[u64],
-    exit_regs: @[u32],
-    term_args: @[u64],
-    out_versions: @mutable [|av|::AssemblyRegisterVersion]
-) -> |ar|::ScalarReturnBindResult {
-    |ar|::bind_scalar_assembly_return(summary, struct_param_count, blocks, ops, block_params, exit_regs, term_args, out_versions)
-}
-
-public machine execution_scope_derive_assembly_register_versions_into(
-    entry_block_id: u64,
-    result_view: u32,
-    blocks: @[|av|::AsmBlockDesc],
-    ops: @[|av|::AsmOpDesc],
-    block_params: @[u64],
-    exit_regs: @[u32],
-    term_args: @[u64],
-    out_versions: @mutable [|av|::AssemblyRegisterVersion],
-    incoming_scratch: @mutable [|av|::IncomingBinding],
-    arrived_scratch: @mutable [|av|::IncomingBinding]
-) -> |av|::DeriveVersionsResult {
-    |av|::derive_assembly_register_versions_into(
-        entry_block_id,
-        result_view,
-        blocks,
-        ops,
-        block_params,
-        exit_regs,
-        term_args,
-        out_versions,
-        incoming_scratch,
-        arrived_scratch
-    )
-}
-
-public machine execution_scope_derive_assembly_register_versions(
-    entry_block_id: u64,
-    result_view: u32,
-    blocks: @[|av|::AsmBlockDesc],
-    ops: @[|av|::AsmOpDesc],
-    block_params: @[u64],
-    exit_regs: @[u32],
-    term_args: @[u64],
-    out_versions: @mutable [|av|::AssemblyRegisterVersion]
-) -> |av|::DeriveVersionsResult {
-    |av|::derive_assembly_register_versions(entry_block_id, result_view, blocks, ops, block_params, exit_regs, term_args, out_versions)
-}
-
-public machine execution_scope_derive_target_reach_into(
-    arch: u8,
-    entry: u64,
-    extra_roots: @[u64],
-    machines: @[ScopeMachineDesc],
-    ops: @[ScopeOpDesc],
-    cleanup_machines: @[u64],
-    boundaries: @[ScopeBoundaryDesc],
-    candidates: @[ScopeProviderCandidate],
-    adapters: @[ScopeSelectedAdapter],
-    callbacks: @[ScopeCallbackDesc],
-    helpers: @[ScopeInstalledHelper],
-    has_entry_call: bool,
-    entry_call_boundary: u64,
-    entry_call_machine: u64,
-    visited_machines: @mutable [bool],
-    reached_boundaries: @mutable [bool],
-    reached_callbacks: @mutable [bool],
-    pending: @mutable [u64],
-    out_machines: @mutable [u64],
-    out_boundaries: @mutable [u64],
-    out_callbacks: @mutable [|ner|::ReachedCallback],
-    selected_candidate_positions: @mutable [u64]
-) -> ScopeDeriveIntoResult {
-    derive_target_reach_into(
-        arch,
-        entry,
-        extra_roots,
-        machines,
-        ops,
-        cleanup_machines,
-        boundaries,
-        candidates,
-        adapters,
-        callbacks,
-        helpers,
-        has_entry_call,
-        entry_call_boundary,
-        entry_call_machine,
-        visited_machines,
-        reached_boundaries,
-        reached_callbacks,
-        pending,
-        out_machines,
-        out_boundaries,
-        out_callbacks,
-        selected_candidate_positions
-    )
-}
-
-public machine execution_scope_target_accepts(
-    req: u8,
-    arch: u8
-) -> bool {
-    scope_target_accepts(req, arch)
 }
