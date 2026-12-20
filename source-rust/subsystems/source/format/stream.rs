@@ -144,10 +144,13 @@ impl<'a> FormatterTokenStream<'a> {
                     } else {
                         token_text
                     };
-                    // Attach as trailing comment to the previous code token if it
-                    // sits on the same line and the previous token does not yet
-                    // have a trailing comment (for line comments).
+                    // Attach as trailing comment to the previous code token only if it
+                    // sits on the same line with no pending inline or leading comments
+                    // ahead of it; otherwise a preceding `/* ... */` would be reordered
+                    // after this `//` comment when printed.
                     if newlines_since_previous_code_token == 0
+                        && pending_inline_comment_count == 0
+                        && pending_leading_comment_count == 0
                         && let Some(previous_token) = code_tokens.last_mut()
                         && previous_token.one_based_trailing_comment_index == 0
                         && comment_kind == CommentKind::Line
@@ -163,7 +166,15 @@ impl<'a> FormatterTokenStream<'a> {
                         newlines_since_last_trivia = 0;
                         continue;
                     }
-                    if newlines_since_previous_code_token == 0 && !code_tokens.is_empty() {
+                    // Only same-line block comments with no pending leading comments stay
+                    // inline. Line comments must always end with a newline, and any comment
+                    // arriving after a newline promotes pending inline comments into the
+                    // leading slice so the printer emits every comment in exact source order.
+                    if newlines_since_previous_code_token == 0
+                        && pending_leading_comment_count == 0
+                        && !code_tokens.is_empty()
+                        && comment_kind == CommentKind::Block
+                    {
                         if pending_inline_comment_count == 0 {
                             first_pending_inline_comment_index = comments.len() as u32;
                         }
@@ -174,7 +185,13 @@ impl<'a> FormatterTokenStream<'a> {
                         });
                         pending_inline_comment_count += 1;
                     } else {
-                        if pending_leading_comment_count == 0 {
+                        if pending_inline_comment_count > 0 {
+                            first_pending_leading_comment_index =
+                                first_pending_inline_comment_index;
+                            pending_leading_comment_count = pending_inline_comment_count;
+                            first_pending_inline_comment_index = 0;
+                            pending_inline_comment_count = 0;
+                        } else if pending_leading_comment_count == 0 {
                             first_pending_leading_comment_index = comments.len() as u32;
                         }
                         let has_blank_line_before_comment =

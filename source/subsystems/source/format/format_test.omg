@@ -345,3 +345,28 @@ public machine fmt_adversarial_nesting_and_escape_bounds(
     let res_bom: |fmt|::FormatResult = |fmt|::format_text(@utf8_bom[..], @mutable bufs.ws, @mutable bufs.out1[..]);
     require_true(!res_bom.ok && res_bom.err_code == |fmt|::FMT_ERR_LEX);
 }
+
+public machine fmt_preserves_order_for_inline_block_before_line_or_leading_comments(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap {
+    // 1. Same-line block comment followed by same-line `//` comment before closing brace.
+    let block_then_line: @[u8] = "machine f() -> u64 {\n    1u64 /* block */ // line\n}\n";
+    let expected_block_then_line: @[u8] = "machine f(\n) -> u64 {\n    1u64\n    /* block */\n    // line\n}\n";
+    require_true(check_format_exact(bufs, block_then_line, expected_block_then_line));
+
+    // 2. Same-line block comment followed by a next-line leading comment.
+    let block_then_leading: @[u8] = "machine f() -> u64 {\n    1u64 /* block */\n    // leading\n}\n";
+    let expected_block_then_leading: @[u8] = "machine f(\n) -> u64 {\n    1u64\n    /* block */\n    // leading\n}\n";
+    require_true(check_format_exact(bufs, block_then_leading, expected_block_then_leading));
+
+    // 3. End-of-file same-line block comment followed by a next-line EOF comment.
+    let eof_block_then_line: @[u8] = "machine f() -> u64 { 1u64 } /* eof block */\n// eof line\n";
+    let expected_eof: @[u8] = "machine f(\n) -> u64 {\n    1u64\n}\n/* eof block */\n// eof line\n";
+    require_true(check_format_exact(bufs, eof_block_then_line, expected_eof));
+
+    // 4. End-of-file same-line block comment followed by same-line `//` comment.
+    let eof_same_line: @[u8] = "machine f() -> u64 { 1u64 } /* eof block */ // eof line\n";
+    require_true(check_format_exact(bufs, eof_same_line, expected_eof));
+}

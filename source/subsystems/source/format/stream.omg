@@ -812,8 +812,8 @@ public machine build_token_model(
         requires model_state.cmt_cnt < comments.length, model_state.cmt_cnt < 4294967294u64, model_state.pend_lead_len < 65535u32, model_state.pend_inl_len < 65535u32, comment_start <= 4294967295u64, stored_end >= comment_start, stored_end - comment_start <= 4294967295u64 {
         let token_count: u64 = model_state.tok_cnt;
         let comment_count: u64 = model_state.cmt_cnt;
-        let can_attach_trailing: bool = model_state.nl_prev_code == 0 && token_count > 0 && token_count <= tokens.length && comment_kind == COMMENT_LINE
-            && has_no_trailing(tokens, token_count - 1);
+        let can_attach_trailing: bool = model_state.nl_prev_code == 0 && model_state.pend_inl_len == 0 && model_state.pend_lead_len == 0 && token_count > 0
+            && token_count <= tokens.length && comment_kind == COMMENT_LINE && has_no_trailing(tokens, token_count - 1);
         transition {
             can_attach_trailing -> {
                 comments[comment_count] = Comment {
@@ -839,7 +839,7 @@ public machine build_token_model(
                     ok: true
                 }
             },
-            model_state.nl_prev_code == 0 && token_count > 0 -> {
+            model_state.nl_prev_code == 0 && model_state.pend_lead_len == 0 && token_count > 0 && comment_kind == COMMENT_BLOCK -> {
                 comments[comment_count] = Comment {
                     start: comment_start as u32,
                     len: (stored_end - comment_start) as u32,
@@ -877,18 +877,29 @@ public machine build_token_model(
                     kind: comment_kind,
                     blank_line_before: bb
                 };
-                let n_lead_s: u32 = match model_state.pend_lead_len == 0 {
-                    true -> comment_count as u32,
-                    false -> model_state.pend_lead_start
+                // Promote any preceding same-line block comments into the leading slice
+                // so comments always stay strictly ordered in the emitted output.
+                let promoted_inline: bool = model_state.pend_inl_len > 0;
+                let n_lead_s: u32 = match promoted_inline {
+                    true -> model_state.pend_inl_start,
+                    false ->
+                        match model_state.pend_lead_len == 0 {
+                            true -> comment_count as u32,
+                            false -> model_state.pend_lead_start
+                        }
+                };
+                let base_lead_len: u32 = match promoted_inline {
+                    true -> model_state.pend_inl_len,
+                    false -> model_state.pend_lead_len
                 };
                 ModelState {
                     pos: next_pos,
                     tok_cnt: token_count,
                     cmt_cnt: comment_count + 1,
                     pend_lead_start: n_lead_s,
-                    pend_lead_len: model_state.pend_lead_len + 1,
-                    pend_inl_start: model_state.pend_inl_start,
-                    pend_inl_len: model_state.pend_inl_len,
+                    pend_lead_len: base_lead_len + 1,
+                    pend_inl_start: 0,
+                    pend_inl_len: 0,
                     nl_prev_code: model_state.nl_prev_code,
                     nl_last_trivia: 0,
                     saw_trivia: true,
