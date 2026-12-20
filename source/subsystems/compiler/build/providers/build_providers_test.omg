@@ -7,6 +7,8 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use {build_provider_schema_method_validation}/schema_method_validation.omg as smv;
 use {build_provider_closure_recovery}/closure_recovery.omg as cr;
 use {build_providers_settled_roster}/settled_roster.omg as ros;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/image/foreign_locator.omg as fl;
 use validation/acceptance.omg as acc;
 use model/evaluated_bindings.omg as eb;
 use model/plans.omg as pl;
@@ -17,12 +19,10 @@ use validation/review_index.omg as ri;
 const DECL_CONSOLE: [u8; 7] = "Console";
 const DECL_FS: [u8; 10] = "Filesystem";
 const REQ_CONSOLE_OP: [u8; 18] = "Console::operation";
-const REQ_CONSOLE_READ: [u8; 13] = "Console::read";
 const PRODUCER_BUILD_OP: [u8; 16] = "pkg::build::bind";
 const TARGET_X64_NAME: [u8; 12] = "linux_x86_64";
 
 public data BuildProvidersTestBufs {
-    identities: |acc|::IdentityTable;
     receipt_a: |eb|::EvaluatedBindingReceipt;
     receipt_b: |eb|::EvaluatedBindingReceipt;
     enc: |dde|::DomainDigestEncoder;
@@ -146,38 +146,40 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
     mutable rows: [|acc|::ServiceTerminalAuthorityPermission; 2];
     mutable bytes: [u8; 1024];
     mutable ids: [|acc|::TextSpan; 3];
-    bufs.identities.byte_len = 0u64;
-    bufs.identities.count = 0u64;
-    let op_id: u32 = |acc|::id_table_intern(@mutable bufs.identities, @REQ_CONSOLE_OP[..]);
-    let read_id: u32 = |acc|::id_table_intern(@mutable bufs.identities, @REQ_CONSOLE_READ[..]);
-
+    let source_text: [u8; 31] = "Console::operationConsole::read";
+    let source_spans: [|acc|::TextSpan; 2] = [
+        |acc|::TextSpan { start: 0, len: 18 },
+        |acc|::TextSpan { start: 18, len: 13 }
+    ];
+    let op_id: u32 = 0u32;
+    let read_id: u32 = 1u32;
     mutable perms: [|acc|::ServiceTerminalAuthorityPermission; 2];
     perms[0u64] = |acc|::ServiceTerminalAuthorityPermission {
         service_schema: schema,
         requirement_identity: op_id,
         permitted_mask: |acc|::AUTH_PROCESS_INPUT
     };
-    require_true(accept(@perms[..1], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
+    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
 
     perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_OUTPUT;
-    require_true(accept(@perms[..1], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
+    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
 
     perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_TERMINATION;
-    require_true(accept(@perms[..1], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
+    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_CONSOLE_AUTHORITY);
 
     // Schema digest mismatch is refused.
     perms[0u64].permitted_mask = |acc|::AUTH_PROCESS_INPUT;
     perms[0u64].service_schema = other_schema;
-    require_true(accept(@perms[..1], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_SCHEMA_MISMATCH);
+    require_true(accept(@perms[..1], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_SCHEMA_MISMATCH);
 
     // Duplicate requirement identity is refused; distinct requirements succeed and sort.
     perms[0u64].service_schema = schema;
     perms[1u64] = perms[0u64];
-    require_true(accept(@perms[..2], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
+    require_true(accept(@perms[..2], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_DUPLICATE_REQ);
 
     perms[0u64].requirement_identity = read_id;
     perms[1u64].requirement_identity = op_id;
-    require_true(accept(@perms[..2], @bufs.identities, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
+    require_true(accept(@perms[..2], @source_text[..], @source_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_OK);
     require_true(rows[0].requirement_identity == 1u32 && rows[1].requirement_identity == 2u32);
     require_true(|acc|::id_slice_cmp(@bytes[..], @ids[..], 3, 1u32, 2u32) < 0i8);
     require_true(|acc|::id_slice_cmp(@bytes[..], @ids[..], 3, 99u32, 0u32) == |acc|::CMP_ERR_OOB);
@@ -187,13 +189,12 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
     require_true(|acc|::id_slice_cmp(@bytes[..], @bad_spans[..], 2, 0u32, 1u32) == |acc|::CMP_ERR_OOB);
 
     // The two overlapping names need more than the available output storage.
-    mutable ovf_ids: |acc|::IdentityTable;
-    ovf_ids.bytes[0u64] = 97u8;
-    ovf_ids.bytes[1u64] = 98u8;
-    ovf_ids.byte_len = 602u64;
-    ovf_ids.count = 2u64;
-    ovf_ids.spans[0u64] = |acc|::TextSpan { start: 0u32, len: 600u32 };
-    ovf_ids.spans[1u64] = |acc|::TextSpan { start: 1u32, len: 600u32 };
+    mutable ovf_text: [u8; 601];
+    mutable ovf_spans: [|acc|::TextSpan; 2];
+    ovf_text[0u64] = 97u8;
+    ovf_text[1u64] = 98u8;
+    ovf_spans[0u64] = |acc|::TextSpan { start: 0u32, len: 600u32 };
+    ovf_spans[1u64] = |acc|::TextSpan { start: 1u32, len: 600u32 };
     mutable ovf_perms: [|acc|::ServiceTerminalAuthorityPermission; 2];
     ovf_perms[0u64] = |acc|::ServiceTerminalAuthorityPermission {
         service_schema: schema,
@@ -206,8 +207,8 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
         permitted_mask: |acc|::AUTH_PROCESS_OUTPUT
     };
     // Fill remaining 600 bytes with printable ASCII 'x' so validation accepts the spans.
-    fill_ascii(@mutable ovf_ids.bytes[2..601], 0u64);
-    require_true(accept(@ovf_perms[..2], @ovf_ids, @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_CAPACITY);
+    fill_ascii(@mutable ovf_text[2..601], 0u64);
+    require_true(accept(@ovf_perms[..2], @ovf_text[..], @ovf_spans[..], @mutable scratch[..], @mutable rows[..], @mutable bytes[..], @mutable ids[..]) == |acc|::ACC_BIND_ERR_CAPACITY);
     require_true(rows[0].requirement_identity == 1u32 && rows[1].requirement_identity == 2u32);
     require_true(ids[0].len == 0 && ids[1].len == REQ_CONSOLE_OP.length && bytes[0] == REQ_CONSOLE_OP[0]);
 
@@ -257,7 +258,8 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
 
     machine accept(
         permissions: @[|acc|::ServiceTerminalAuthorityPermission],
-        source: @|acc|::IdentityTable,
+        input: @[u8],
+        input_spans: @[|acc|::TextSpan],
         work: @mutable [|acc|::ServiceTerminalAuthorityPermission],
         dst: @mutable [|acc|::ServiceTerminalAuthorityPermission],
         names: @mutable [u8],
@@ -268,9 +270,9 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
             |acc|::ROLE_CONSOLE_IO,
             @expected,
             permissions,
-            @source.bytes[..],
-            @source.spans[..],
-            source.count,
+            input,
+            input_spans,
+            input_spans.length,
             work,
             dst,
             names,
@@ -299,76 +301,38 @@ public machine test_evaluated_binding_receipt_identity_and_build_origin(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
-    bufs.identities.byte_len = 0u64;
-    bufs.identities.count = 0u64;
-    let usage: |eb|::EvaluatedBindingUsage = |eb|::EvaluatedBindingUsage {
-        usage_schema_version: 8u32,
-        step_schedule_marker: 1u32,
-        work_units: 12u64,
-        work_budget: 100u64,
-        build_log_bytes: 0u64,
-        filesystem_operation_attempts: 0u64,
-        peak_live_cells: 4u64,
-        peak_live_text_bytes: 32u64,
-        result_cells: 1u64,
-        result_text_bytes: 8u64
-    };
-    let pkg: [u8; 32] = fill32(1u8);
-    let closure_d: [u8; 32] = fill32(2u8);
-    let eval_d: [u8; 32] = fill32(3u8);
-    let mat_d: [u8; 32] = fill32(4u8);
-    let loc_d: [u8; 32] = fill32(5u8);
-
-    require_true(|eb|::evaluated_binding_receipt_new(
-        true,
-        pkg,
+    mutable table: |acc|::IdentityCursor = |acc|::IdentityCursor { text_len: 0, entries_len: 1 };
+    mutable bytes: [u8; 128];
+    mutable identities: [|acc|::TextSpan; 3];
+    let syscall: |fl|::Digest32Result = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 60u32);
+    require_true(syscall.ok);
+    mutable inputs: |eb|::EvaluatedBindingInputs = receipt_inputs();
+    inputs.locator_identity_digest = syscall.digest;
+    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+        inputs,
         @PRODUCER_BUILD_OP[..],
-        @mutable bufs.identities,
-        closure_d,
-        1u32,
-        usage,
-        eval_d,
-        1u32,
-        mat_d,
-        loc_d,
+        @mutable table,
+        @mutable bytes[..],
+        @mutable identities[..],
         @mutable bufs.enc,
         @mutable bufs.receipt_a
     ) == |eb|::EVAL_BIND_OK);
     let base_id: [u8; 32] = bufs.receipt_a.identity;
-    require_true(!|acc|::digest32_is_zero(@base_id[..]));
-
-    // Changing locator digest changes receipt identity.
-    let loc_d2: [u8; 32] = fill32(6u8);
-    require_true(|eb|::evaluated_binding_receipt_new(
-        true,
-        pkg,
+    require_true(!|acc|::digest32_is_zero(@base_id[..]) && bufs.receipt_a.producer_callable_identity == 1u32);
+    inputs.locator_identity_digest = fill32(6u8);
+    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+        inputs,
         @PRODUCER_BUILD_OP[..],
-        @mutable bufs.identities,
-        closure_d,
-        1u32,
-        usage,
-        eval_d,
-        1u32,
-        mat_d,
-        loc_d2,
+        @mutable table,
+        @mutable bytes[..],
+        @mutable identities[..],
         @mutable bufs.enc,
         @mutable bufs.receipt_b
     ) == |eb|::EVAL_BIND_OK);
     require_true(!|acc|::digest32_eq(@base_id[..], @bufs.receipt_b.identity[..]));
+    require_true(bufs.receipt_b.producer_callable_identity == 1u32 && table.entries_len == 2 && table.text_len == PRODUCER_BUILD_OP.length);
 
-    // Attaching valid Build origin updates identity; zero vocabulary_marker and duplicate origin fail.
-    let bad_vocab_origin: |eb|::BuildNativeBindingOrigin = |eb|::BuildNativeBindingOrigin {
-        requirement_identity: 0u32,
-        source_occurrence_digest: fill32(10u8),
-        vocabulary_marker: 0u32,
-        program_fingerprint: fill32(11u8),
-        work_schedule: 1u32,
-        storage_schedule: 1u32,
-        observation_digest: fill32(12u8)
-    };
-    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, bad_vocab_origin, @REQ_CONSOLE_OP[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_ORIGIN);
-
-    let origin: |eb|::BuildNativeBindingOrigin = |eb|::BuildNativeBindingOrigin {
+    mutable origin: |eb|::BuildNativeBindingOrigin = |eb|::BuildNativeBindingOrigin {
         requirement_identity: 0u32,
         source_occurrence_digest: fill32(10u8),
         vocabulary_marker: 1u32,
@@ -377,35 +341,59 @@ public machine test_evaluated_binding_receipt_identity_and_build_origin(
         storage_schedule: 1u32,
         observation_digest: fill32(12u8)
     };
-    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, @REQ_CONSOLE_OP[..], @mutable bufs.enc) == |eb|::EVAL_BIND_OK);
+    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_ORIGIN);
+    origin.requirement_identity = 2u32;
+    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_ORIGIN);
+    let req: |acc|::IdentitySliceInternResult = |acc|::id_slice_intern(
+        @mutable bytes[..],
+        table.text_len,
+        @mutable identities[..],
+        table.entries_len,
+        @REQ_CONSOLE_OP[..]
+    );
+    require_true(req.ok && req.id == 2u32);
+    table.text_len = req.new_byte_len;
+    table.entries_len = req.new_count;
+    origin.vocabulary_marker = 0u32;
+    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_ORIGIN);
+    origin.vocabulary_marker = 1u32;
+    require_true(|acc|::digest32_eq(@base_id[..], @bufs.receipt_a.identity[..]));
+    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_OK);
     require_true(!|acc|::digest32_eq(@base_id[..], @bufs.receipt_a.identity[..]));
-    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, @REQ_CONSOLE_OP[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_DUPLICATE_OR_UNBOUND_ORIGIN);
+    require_true(|eb|::evaluated_binding_receipt_with_build_origin(@mutable bufs.receipt_a, origin, table, @bytes[..], @identities[..], @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_DUPLICATE_OR_UNBOUND_ORIGIN);
 
-    // Full IdentityTable fails closed with EVAL_BIND_ERR_CAPACITY instead of storing sentinel handle.
-    let saved_count: u64 = bufs.identities.count;
-    bufs.identities.count = |acc|::MAX_IDENTS;
-    require_true(|eb|::evaluated_binding_receipt_new(
-        true,
-        pkg,
-        @PRODUCER_BUILD_OP[..],
-        @mutable bufs.identities,
-        closure_d,
-        1u32,
-        usage,
-        eval_d,
-        1u32,
-        mat_d,
-        loc_d,
-        @mutable bufs.enc,
-        @mutable bufs.receipt_b
-    ) == |eb|::EVAL_BIND_ERR_CAPACITY);
-    bufs.identities.count = saved_count;
+    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_MACOS_ARM64, 60, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_INVALID_SYSCALL_TARGET);
+    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_LINUX_X64, 5000000000u64, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_SYSCALL_NUMBER_RANGE);
+    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_LINUX_X64, 60, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_OK);
+    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_LINUX_X64, 61, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
+    require_true(|eb|::validate_evaluated_foreign_syscall(|tp|::PROFILE_LINUX_RISCV64, 60, @bufs.receipt_a, @mutable bufs.enc) == |eb|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
+    require_true(|eb|::validate_evaluated_foreign_import(inputs.locator_identity_digest, @bufs.receipt_a) == |eb|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
+}
 
-    // Syscall validation rejects non-Linux targets, >u32 numbers, and mismatched digests.
-    require_true(|eb|::validate_evaluated_foreign_syscall(|eb|::TARGET_MACOS_ARM64, 60u64, loc_d, @bufs.receipt_a) == |eb|::EVAL_BIND_ERR_INVALID_SYSCALL_TARGET);
-    require_true(|eb|::validate_evaluated_foreign_syscall(|eb|::TARGET_LINUX_X64, 5000000000u64, loc_d, @bufs.receipt_a) == |eb|::EVAL_BIND_ERR_SYSCALL_NUMBER_RANGE);
-    require_true(|eb|::validate_evaluated_foreign_syscall(|eb|::TARGET_LINUX_X64, 60u64, loc_d, @bufs.receipt_a) == |eb|::EVAL_BIND_OK);
-    require_true(|eb|::validate_evaluated_foreign_import(loc_d2, @bufs.receipt_a) == |eb|::EVAL_BIND_ERR_LOCATOR_MISMATCH);
+machine receipt_inputs(
+) -> |eb|::EvaluatedBindingInputs {
+    |eb|::EvaluatedBindingInputs {
+        has_producer_package: true,
+        producer_package: fill32(1u8),
+        producer_closure_digest: fill32(2u8),
+        evaluator_semantics_marker: 1u32,
+        evaluation_usage: |eb|::EvaluatedBindingUsage {
+            usage_schema_version: 1u32,
+            step_schedule_marker: 2u32,
+            work_units: 10u64,
+            work_budget: 100u64,
+            build_log_bytes: 64u64,
+            filesystem_operation_attempts: 1u64,
+            peak_live_cells: 16u64,
+            peak_live_text_bytes: 256u64,
+            result_cells: 4u64,
+            result_text_bytes: 32u64
+        },
+        evaluation_digest: fill32(3u8),
+        materializer_schema_version: 1u32,
+        materialization_digest: fill32(4u8),
+        locator_identity_digest: fill32(5u8)
+    }
 }
 
 public machine test_service_schema_calling_applications_and_binding_digests(
@@ -1678,7 +1666,7 @@ machine fill_unbounded_acceptance_inputs(
     transition idx < 48u64 {
         true -> {
             // 24-byte requirement identity in descending order ("req_id_padding_00000_047" down to "..._000")
-            // so total bytes = 48 * 24 = 1152 > MAX_IDENT_BYTES (1024) and count = 48 > MAX_PERMISSIONS (32).
+            // so the full set occupies 1152 bytes.
             let rev: u64 = 47u64 - idx;
             let tens: u8 = (48u64 + (rev / 10u64)) as u8;
             let ones: u8 = (48u64 + (rev % 10u64)) as u8;
@@ -1917,206 +1905,86 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
     require_true(!|cr|::resolved_services_within_upper_bound(@resolved16[..], @upper24[..]));
 }
 
-machine intern_evaluated_receipts_loop(
-    pkg_d: [u8; 32],
-    closure_d: [u8; 32],
-    eval_d: [u8; 32],
-    mat_d: [u8; 32],
-    loc_d: [u8; 32],
-    usage: |eb|::EvaluatedBindingUsage,
-    dst_bytes: @mutable [u8],
-    dst_spans: @mutable [|acc|::TextSpan],
-    enc: @mutable |dde|::DomainDigestEncoder,
-    out_receipt: @mutable |eb|::EvaluatedBindingReceipt,
-    idx: u64,
-    byte_len: u64,
-    ident_count: u64
-) -> |eb|::EvaluatedBindingSliceResult
-    requires idx <= 70u64 && byte_len <= dst_bytes.length && ident_count <= dst_spans.length
-    crashes? Trap
-    terminates by 70u64 - idx {
-    transition idx < 70u64 {
-        false -> |eb|::EvaluatedBindingSliceResult {
-                status: |eb|::EVAL_BIND_OK,
-                ident_count: ident_count,
-                ident_byte_len: byte_len
-            },
-        true -> {
-            // 20-byte callable name: "provider::bind_fn_XX" (70 * 20 = 1400 > MAX_IDENT_BYTES = 1024)
-            mutable name: [u8; 20] = "provider::bind_fn_00";
-            name[18u64] = (48u64 + (idx / 10u64)) as u8;
-            name[19u64] = (48u64 + (idx % 10u64)) as u8;
-            let step: |eb|::EvaluatedBindingSliceResult = |eb|::evaluated_binding_receipt_new_into(
-                true,
-                pkg_d,
-                @name[..],
-                dst_bytes,
-                byte_len,
-                dst_spans,
-                ident_count,
-                closure_d,
-                11u32,
-                usage,
-                eval_d,
-                3u32,
-                mat_d,
-                loc_d,
-                enc,
-                out_receipt
-            );
-            require_true(step.status == |eb|::EVAL_BIND_OK);
-            require_true((out_receipt.producer_callable_identity as u64) == idx);
-            match step.status == |eb|::EVAL_BIND_OK {
-                true ->
-                    intern_evaluated_receipts_loop(
-                        pkg_d,
-                        closure_d,
-                        eval_d,
-                        mat_d,
-                        loc_d,
-                        usage,
-                        dst_bytes,
-                        dst_spans,
-                        enc,
-                        out_receipt,
-                        idx + 1u64,
-                        step.ident_byte_len,
-                        step.ident_count
-                    ),
-                false -> step
-            }
-        }
-    }
-}
-
-public machine test_evaluated_binding_receipt_new_into_beyond_legacy_caps(
+public machine test_receipts_reuse_producer_names_and_fail_without_partial_writes(
     bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
-    let pkg_d: [u8; 32] = fill32(1u8);
-    let closure_d: [u8; 32] = fill32(2u8);
-    let eval_d: [u8; 32] = fill32(3u8);
-    let mat_d: [u8; 32] = fill32(4u8);
-    let loc_d: [u8; 32] = fill32(5u8);
-    let usage: |eb|::EvaluatedBindingUsage = |eb|::EvaluatedBindingUsage {
-        usage_schema_version: 1u32,
-        step_schedule_marker: 2u32,
-        work_units: 10u64,
-        work_budget: 100u64,
-        build_log_bytes: 64u64,
-        filesystem_operation_attempts: 1u64,
-        peak_live_cells: 16u64,
-        peak_live_text_bytes: 256u64,
-        result_cells: 4u64,
-        result_text_bytes: 32u64
-    };
-
-    mutable ident_bytes: [u8; 1400];
-    mutable ident_spans: [|acc|::TextSpan; 70];
-
-    // 1. Scale past BOTH legacy caps (70 > MAX_IDENTS = 64; 1400 > MAX_IDENT_BYTES = 1024).
-    let final_res: |eb|::EvaluatedBindingSliceResult = intern_evaluated_receipts_loop(
-        pkg_d,
-        closure_d,
-        eval_d,
-        mat_d,
-        loc_d,
-        usage,
-        @mutable ident_bytes[..],
-        @mutable ident_spans[..],
+    mutable table: |acc|::IdentityCursor = |acc|::IdentityCursor { text_len: 0, entries_len: 1 };
+    mutable bytes: [u8; 1400];
+    mutable identities: [|acc|::TextSpan; 72];
+    fill_receipts(@mutable table, @mutable bytes[..], @mutable identities[..], bufs, 0);
+    require_true(table.entries_len == 71 && table.text_len == 1400);
+    let saved: [u8; 32] = bufs.receipt_a.identity;
+    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+        receipt_inputs(),
+        "new",
+        @mutable table,
+        @mutable bytes[..],
+        @mutable identities[..71],
         @mutable bufs.enc,
-        @mutable bufs.receipt_a,
-        0u64,
-        0u64,
-        0u64
-    );
-    require_true(final_res.status == |eb|::EVAL_BIND_OK && final_res.ident_count == 70u64 && final_res.ident_byte_len == 1400u64);
-    require_true(ident_spans[69u64].start == 1380u32 && ident_spans[69u64].len == 20u32);
-
-    // 2. Bit-exact receipt identity parity between slice entrypoint and legacy IdentityTable wrapper.
-    bufs.identities.count = 0u64;
-    bufs.identities.byte_len = 0u64;
-    let last_name: [u8; 20] = "provider::bind_fn_69";
-    let leg_status: u8 = |eb|::evaluated_binding_receipt_new(
-        true,
-        pkg_d,
-        @last_name[..],
-        @mutable bufs.identities,
-        closure_d,
-        11u32,
-        usage,
-        eval_d,
-        3u32,
-        mat_d,
-        loc_d,
+        @mutable bufs.receipt_a
+    ) == |eb|::EVAL_BIND_ERR_CAPACITY);
+    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+        receipt_inputs(),
+        "new",
+        @mutable table,
+        @mutable bytes[..],
+        @mutable identities[..],
+        @mutable bufs.enc,
+        @mutable bufs.receipt_a
+    ) == |eb|::EVAL_BIND_ERR_CAPACITY);
+    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+        receipt_inputs(),
+        "",
+        @mutable table,
+        @mutable bytes[..],
+        @mutable identities[..],
+        @mutable bufs.enc,
+        @mutable bufs.receipt_a
+    ) == |eb|::EVAL_BIND_ERR_INVALID_PRODUCER);
+    require_true(table.entries_len == 71 && table.text_len == 1400 && |acc|::digest32_eq(@saved[..], @bufs.receipt_a.identity[..]));
+    require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+        receipt_inputs(),
+        "provider::bind_fn_69",
+        @mutable table,
+        @mutable bytes[..],
+        @mutable identities[..71],
         @mutable bufs.enc,
         @mutable bufs.receipt_b
-    );
-    require_true(leg_status == |eb|::EVAL_BIND_OK);
-    require_true(|acc|::digest32_eq(@bufs.receipt_a.identity[..], @bufs.receipt_b.identity[..]));
+    ) == |eb|::EVAL_BIND_OK);
+    require_true(bufs.receipt_b.producer_callable_identity == 70 && |acc|::digest32_eq(@saved[..], @bufs.receipt_b.identity[..]));
 
-    // 3. Negative twins: full span slice, full byte slice, and empty callable all fail closed without mutating counts.
-    let cap_spans: |eb|::EvaluatedBindingSliceResult = |eb|::evaluated_binding_receipt_new_into(
-        true,
-        pkg_d,
-        @last_name[..],
-        @mutable ident_bytes[..],
-        0u64,
-        @mutable ident_spans[..],
-        70u64,
-        closure_d,
-        11u32,
-        usage,
-        eval_d,
-        3u32,
-        mat_d,
-        loc_d,
-        @mutable bufs.enc,
-        @mutable bufs.receipt_a
-    );
-    require_true(cap_spans.status == |eb|::EVAL_BIND_ERR_CAPACITY && cap_spans.ident_count == 70u64);
-
-    let cap_bytes: |eb|::EvaluatedBindingSliceResult = |eb|::evaluated_binding_receipt_new_into(
-        true,
-        pkg_d,
-        @last_name[..],
-        @mutable ident_bytes[0u64..19u64],
-        0u64,
-        @mutable ident_spans[..],
-        0u64,
-        closure_d,
-        11u32,
-        usage,
-        eval_d,
-        3u32,
-        mat_d,
-        loc_d,
-        @mutable bufs.enc,
-        @mutable bufs.receipt_a
-    );
-    require_true(cap_bytes.status == |eb|::EVAL_BIND_ERR_CAPACITY && cap_bytes.ident_byte_len == 0u64);
-
-    let empty_name: [u8; 0] = [];
-    let bad_name: |eb|::EvaluatedBindingSliceResult = |eb|::evaluated_binding_receipt_new_into(
-        true,
-        pkg_d,
-        @empty_name[..],
-        @mutable ident_bytes[..],
-        0u64,
-        @mutable ident_spans[..],
-        0u64,
-        closure_d,
-        11u32,
-        usage,
-        eval_d,
-        3u32,
-        mat_d,
-        loc_d,
-        @mutable bufs.enc,
-        @mutable bufs.receipt_a
-    );
-    require_true(bad_name.status == |eb|::EVAL_BIND_ERR_EMPTY_PRODUCER && bad_name.ident_count == 0u64);
+    machine fill_receipts(
+        table: @mutable |acc|::IdentityCursor,
+        bytes: @mutable [u8],
+        identities: @mutable [|acc|::TextSpan],
+        bufs: @mutable BuildProvidersTestBufs,
+        idx: u64
+    )
+        requires idx <= 70
+        crashes? Trap
+        terminates by 70 - idx {
+        transition idx < 70 {
+            false -> {},
+            true -> {
+                mutable name: [u8; 20] = "provider::bind_fn_00";
+                name[18] = (48u64 + (idx / 10u64)) as u8;
+                name[19] = (48u64 + (idx % 10u64)) as u8;
+                require_true(|eb|::evaluated_binding_receipt_from_evaluation(
+                    receipt_inputs(),
+                    @name[..],
+                    table,
+                    bytes,
+                    identities,
+                    @mutable bufs.enc,
+                    @mutable bufs.receipt_a
+                ) == |eb|::EVAL_BIND_OK);
+                require_true((bufs.receipt_a.producer_callable_identity as u64) == idx + 1);
+                fill_receipts(table, bytes, identities, bufs, idx + 1)
+            }
+        }
+    }
 }
 
 machine fill_large_reach_services(

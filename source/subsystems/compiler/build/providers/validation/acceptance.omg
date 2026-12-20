@@ -5,9 +5,6 @@
 
 use {omega_source_text}/source_text.omg as text;
 
-public const MAX_IDENT_BYTES: u64 = 1024u64;
-public const MAX_IDENTS: u64 = 64u64;
-
 public const ROLE_INVALID: u8 = 0u8;
 public const ROLE_PROCESS_EXIT: u8 = 1u8;
 public const ROLE_FILESYSTEM_HOST: u8 = 2u8;
@@ -33,13 +30,6 @@ public const ACC_BIND_ERR_CAPACITY: u8 = 7u8;
 public data TextSpan [copy] {
     start: u32;
     len: u32;
-}
-
-public data IdentityTable [copy] {
-    bytes: [u8; 1024];
-    byte_len: u64;
-    spans: [TextSpan; 64];
-    count: u64;
 }
 
 public data ServiceTerminalAuthorityPermission [copy] {
@@ -193,7 +183,78 @@ machine copy_slice_bytes(
     }
 }
 
+// The same span representation backs accepted permission names and receipt
+// evidence. The portable form reserves entry zero for the absent identity.
+public data IdentityCursor [copy] {
+    text_len: u64;
+    entries_len: u64;
+}
+
 public machine id_slice_intern(
+    bytes: @mutable [u8],
+    used: u64,
+    spans: @mutable [TextSpan],
+    count: u64,
+    text: @[u8]
+) -> IdentitySliceInternResult
+    ensures !result.ok || (result.new_byte_len <= bytes.length && result.new_count <= spans.length) {
+    transition {
+        count > spans.length || count > MAX_U32_U64 || used > bytes.length -> IdentitySliceInternResult { ok: false, new_count: count, new_byte_len: used, .. },
+        _ -> {
+            let found: u64 = lookup(@bytes[..used], @spans[..count], text, 0);
+            transition found < count {
+                true -> IdentitySliceInternResult {
+                        ok: true,
+                        id: found as u32,
+                        new_count: count,
+                        new_byte_len: used
+                    },
+                false -> append_identity(bytes, used, spans, count, text)
+            }
+        }
+    }
+
+    machine lookup(
+        bytes: @[u8],
+        spans: @[TextSpan],
+        text: @[u8],
+        i: u64
+    ) -> u64
+        requires i <= spans.length
+        terminates by spans.length - i {
+        transition i < spans.length {
+            false -> i,
+            true -> {
+                let same: bool = matches(bytes, spans[i].start as u64, spans[i].len as u64, text);
+                transition same {
+                    true -> i,
+                    false -> lookup(bytes, spans, text, i + 1)
+                }
+            }
+        }
+    }
+
+    machine matches(
+        bytes: @[u8],
+        start: u64,
+        len: u64,
+        text: @[u8]
+    ) -> bool {
+        transition start <= bytes.length && len == text.length {
+            false -> false,
+            true -> {
+                let rest: @[u8] = @bytes[start..];
+                transition len <= rest.length {
+                    false -> false,
+                    true -> cmp_slice_bytes(@rest[..len], text, 0) == 0i8
+                }
+            }
+        }
+    }
+}
+
+// The canonical permission pass has already sorted and checked uniqueness.
+machine append_identity(
     dst_bytes: @mutable [u8],
     byte_len: u64,
     dst_spans: @mutable [TextSpan],
@@ -224,21 +285,6 @@ public machine id_slice_intern(
     }
 }
 
-public machine id_table_intern(
-    table: @mutable IdentityTable,
-    text: @[u8]
-) -> u32 {
-    let res: IdentitySliceInternResult = id_slice_intern(@mutable table.bytes[..], table.byte_len, @mutable table.spans[..], table.count, text);
-    match res.ok {
-        true -> {
-            table.byte_len = res.new_byte_len;
-            table.count = res.new_count;
-            res.id
-        },
-        false -> MAX_IDENTS as u32
-    }
-}
-
 machine id_slice_intern_from(
     dst_bytes: @mutable [u8],
     dst_byte_len: u64,
@@ -265,7 +311,7 @@ machine id_slice_intern_from(
             transition s_start <= src_bytes.length && s_len <= src_bytes.length - s_start {
                 true -> {
                     let s_end: u64 = s_start + s_len;
-                    id_slice_intern(dst_bytes, dst_byte_len, dst_spans, dst_count, @src_bytes[s_start..s_end])
+                    append_identity(dst_bytes, dst_byte_len, dst_spans, dst_count, @src_bytes[s_start..s_end])
                 },
                 false -> IdentitySliceInternResult {
                         ok: false,
