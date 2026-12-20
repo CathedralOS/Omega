@@ -247,14 +247,18 @@ impl TerminalExecution<'_> {
             else {
                 return Err(malformed());
             };
-            let [custody]: &mut [StagedOwnedValue] = cells.as_mut_slice() else {
-                return Err(malformed());
-            };
-            custody
-                .storage
-                .replace_resident_part(&hole, update.storage)?;
-            custody.claim_paths = update.claim_paths;
-            custody.affine_regions = update.affine_regions;
+            let update_result = cells.single_mut_with(|custody| {
+                custody
+                    .storage
+                    .replace_resident_part(&hole, update.storage)?;
+                custody.claim_paths = update.claim_paths;
+                custody.affine_regions = update.affine_regions;
+                Ok::<(), TerminalInterpretError>(())
+            });
+            match update_result {
+                Some(result) => result?,
+                None => return Err(malformed()),
+            }
         }
         operands.commit(self)?;
         if let Some((place, value, storage)) = returned {

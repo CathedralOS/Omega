@@ -97,20 +97,42 @@ enum ElementViewBacking {
     Structural { collection: TerminalStructuralValue },
     SharedAggregate(std::sync::Arc<SharedAggregateArray>),
     ImmutableSequence(Arc<immutable_sequence::ImmutableStructuralSequence>),
-    ProviderElements(Arc<immutable_sequence::ImmutableStructuralSequence>),
+    ProviderElements(crate::storage_providers::windowed_sequence::PlainElementSequence),
     Typed(Arc<typed::TypedElementView>),
     Representation(Arc<representation::RepresentationView>),
 }
 
+pub(crate) enum ElementViewImmutableIter<'a> {
+    Slice(std::slice::Iter<'a, TerminalStructuralValue>),
+    Provider(crate::storage_providers::windowed_sequence::PlainElementIter<'a>),
+}
+
+impl<'a> Iterator for ElementViewImmutableIter<'a> {
+    type Item = &'a TerminalStructuralValue;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Slice(iter) => iter.next(),
+            Self::Provider(iter) => iter.next(),
+        }
+    }
+}
+
 impl ElementView {
-    pub(crate) fn immutable_elements(&self) -> &[TerminalStructuralValue] {
+    pub(crate) fn immutable_elements(&self) -> ElementViewImmutableIter<'_> {
         match &self.backing {
-            ElementViewBacking::ImmutableSequence(sequence)
-            | ElementViewBacking::ProviderElements(sequence) => &sequence.elements,
+            ElementViewBacking::ImmutableSequence(sequence) => {
+                let start = self.window.start.min(sequence.elements.len());
+                let end = self.window.end.min(sequence.elements.len()).max(start);
+                ElementViewImmutableIter::Slice(sequence.elements[start..end].iter())
+            }
+            ElementViewBacking::ProviderElements(sequence) => {
+                ElementViewImmutableIter::Provider(sequence.iter_range(self.window.clone()))
+            }
             ElementViewBacking::Structural { .. }
             | ElementViewBacking::SharedAggregate(_)
             | ElementViewBacking::Typed(_)
-            | ElementViewBacking::Representation(_) => &[],
+            | ElementViewBacking::Representation(_) => ElementViewImmutableIter::Slice([].iter()),
         }
     }
 }
@@ -148,12 +170,17 @@ impl ElementView {
             }
             ElementViewBacking::Typed(view) => view.retain_storage(retained),
             ElementViewBacking::Representation(view) => view.retain_storage(retained),
-            ElementViewBacking::ImmutableSequence(elements)
-            | ElementViewBacking::ProviderElements(elements) => {
+            ElementViewBacking::ImmutableSequence(elements) => {
                 for position in self.window.clone() {
                     if let Some(element) = elements.element(position) {
                         retained.value(element);
                     }
+                }
+                return;
+            }
+            ElementViewBacking::ProviderElements(elements) => {
+                for element in elements.iter_range(self.window.clone()) {
+                    retained.value(element);
                 }
                 return;
             }
@@ -315,7 +342,7 @@ impl ElementView {
     }
 
     pub(crate) fn provider_elements(
-        elements: Arc<immutable_sequence::ImmutableStructuralSequence>,
+        elements: crate::storage_providers::windowed_sequence::PlainElementSequence,
         descriptor: TerminalStructuralValue,
         access: StructuralAccess,
         diagnostic_source: semantic_vocabulary::PlaceId,
@@ -690,9 +717,7 @@ impl ElementView {
         &self,
         selected: &TerminalStructuralValue,
     ) -> Option<u64> {
-        if let ElementViewBacking::ImmutableSequence(elements)
-        | ElementViewBacking::ProviderElements(elements) = &self.backing
-        {
+        if let ElementViewBacking::ImmutableSequence(elements) = &self.backing {
             return self.window.clone().find_map(|position| {
                 let element = elements.element(position)?;
                 (element.opaque_identity == selected.opaque_identity
@@ -700,6 +725,17 @@ impl ElementView {
                 .then(|| u64::try_from(position - self.window.start).ok())
                 .flatten()
             });
+        }
+        if let ElementViewBacking::ProviderElements(elements) = &self.backing {
+            return elements
+                .iter_range(self.window.clone())
+                .enumerate()
+                .find_map(|(offset, element)| {
+                    (element.opaque_identity == selected.opaque_identity
+                        && selected.path.starts_with(&element.path))
+                    .then(|| u64::try_from(offset).ok())
+                    .flatten()
+                });
         }
         let ElementViewBacking::Structural { collection } = &self.backing else {
             return None;

@@ -354,7 +354,7 @@ impl TerminalExecution<'_> {
             .insert(ResidentStorageSlot::Live {
                 window: prepared.binding,
                 initialized_by: plan.boundary,
-                cells: vec![custody],
+                cells: super::windowed_sequence::ResidentCellSequence::from_single(custody),
                 compatibility: prepared.compatibility,
                 _lease: lease,
             });

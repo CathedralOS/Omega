@@ -380,12 +380,8 @@ impl TerminalExecution<'_> {
                 old_handle: arena::Handle<super::ResidentStorageSlot>,
                 left_window: super::ProviderStorageBinding,
                 right_window: super::ProviderStorageBinding,
-                left_seq: Arc<
-                    crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence,
-                >,
-                right_seq: Arc<
-                    crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence,
-                >,
+                left_seq: super::windowed_sequence::PlainElementSequence,
+                right_seq: super::windowed_sequence::PlainElementSequence,
             },
         }
         let mut pending_split = PendingSplitResident::None;
@@ -467,21 +463,8 @@ impl TerminalExecution<'_> {
                                     "run split element count does not match run count",
                                 ));
                             }
-                            let (left_slice, right_slice) = elements.as_slice().split_at(cut_index);
-                            let left_seq = Arc::new(
-                                crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
-                                    left_slice.len(),
-                                    left_slice.iter().cloned().map(Ok),
-                                    self.account.as_ref(),
-                                )?,
-                            );
-                            let right_seq = Arc::new(
-                                crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
-                                    right_slice.len(),
-                                    right_slice.iter().cloned().map(Ok),
-                                    self.account.as_ref(),
-                                )?,
-                            );
+                            let (left_seq, right_seq) =
+                                elements.split_at(cut_index).ok_or(malformed())?;
                             pending_split = PendingSplitResident::PlainElements {
                                 old_handle: binding.resident,
                                 left_window,
@@ -582,7 +565,7 @@ impl TerminalExecution<'_> {
                 }
                 let super::ResidentStorageSlot::Live {
                     initialized_by,
-                    mut cells,
+                    cells,
                     compatibility,
                     _lease,
                     ..
@@ -595,14 +578,14 @@ impl TerminalExecution<'_> {
                     return Err(malformed());
                 };
                 self.provider_storage.residents.free(old_handle);
-                let right_cells = cells.split_off(cut_index);
+                let (left_cells, right_cells) = cells.split_at(cut_index).ok_or(malformed())?;
                 let left_handle =
                     self.provider_storage
                         .residents
                         .insert(super::ResidentStorageSlot::Live {
                             window: left_window,
                             initialized_by,
-                            cells,
+                            cells: left_cells,
                             compatibility: compatibility.clone(),
                             _lease,
                         });
@@ -785,9 +768,7 @@ impl TerminalExecution<'_> {
                 left_handle: arena::Handle<super::ResidentStorageSlot>,
                 right_handle: arena::Handle<super::ResidentStorageSlot>,
                 merged_window: super::ProviderStorageBinding,
-                merged_seq: Arc<
-                    crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence,
-                >,
+                merged_seq: super::windowed_sequence::PlainElementSequence,
             },
         }
         let mut pending_merge = PendingMergeResident::None;
@@ -880,22 +861,15 @@ impl TerminalExecution<'_> {
                                     ..
                                 },
                             ) => {
-                                let merged_len = left_elements
+                                let _ = left_elements
                                     .len()
                                     .checked_add(right_elements.len())
                                     .ok_or(malformed())?;
-                                let merged_seq = Arc::new(
-                                    crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
-                                        merged_len,
-                                        left_elements
-                                            .as_slice()
-                                            .iter()
-                                            .chain(right_elements.as_slice().iter())
-                                            .cloned()
-                                            .map(Ok),
-                                        self.account.as_ref(),
-                                    )?,
-                                );
+                                let merged_seq =
+                                    super::windowed_sequence::PlainElementSequence::merge(
+                                        left_elements.clone(),
+                                        right_elements.clone(),
+                                    );
                                 pending_merge = PendingMergeResident::PlainElements {
                                     left_handle: lb.resident,
                                     right_handle: rb.resident,
@@ -986,7 +960,7 @@ impl TerminalExecution<'_> {
                 let (
                     super::ResidentStorageSlot::Live {
                         initialized_by: left_init,
-                        mut cells,
+                        cells: left_cells,
                         compatibility: left_compat,
                         _lease: left_lease,
                         ..
@@ -999,14 +973,15 @@ impl TerminalExecution<'_> {
                     self.provider_storage.descriptors.remove(&backing_home);
                     return Err(malformed());
                 };
-                cells.extend(right_cells);
+                let merged_cells =
+                    super::windowed_sequence::ResidentCellSequence::merge(left_cells, right_cells);
                 let merged_handle =
                     self.provider_storage
                         .residents
                         .insert(super::ResidentStorageSlot::Live {
                             window: merged_window,
                             initialized_by: left_init,
-                            cells,
+                            cells: merged_cells,
                             compatibility: left_compat,
                             _lease: left_lease,
                         });
@@ -1173,7 +1148,7 @@ impl TerminalExecution<'_> {
                         "run slice lost its live provider backing",
                     ));
                 }
-                let elements = Arc::clone(elements);
+                let elements = elements.clone();
                 let (elem_size, _) =
                     super::value_image::geometry::ImageGeometry::for_execution(self)
                         .layout(element)?;
@@ -1181,7 +1156,6 @@ impl TerminalExecution<'_> {
                 if length < expected_length
                     || elements.len() != count_usize
                     || elements
-                        .as_slice()
                         .first()
                         .is_some_and(|first| first.structural_type != element)
                 {
@@ -1230,15 +1204,8 @@ impl TerminalExecution<'_> {
                 descriptor_value.projected_qualifications = result.projected_qualifications.clone();
                 self.local_structural_identities
                     .commit_cursor(identity_cursor);
-                let empty = Arc::new(
-                    crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
-                        0,
-                        std::iter::empty(),
-                        self.account.as_ref(),
-                    )?,
-                );
                 let element_view = ElementView::provider_elements(
-                    empty,
+                    super::windowed_sequence::PlainElementSequence::default(),
                     descriptor_value.clone(),
                     access,
                     source.place,
@@ -1687,7 +1654,9 @@ impl TerminalExecution<'_> {
                     .residents
                     .insert(super::ResidentStorageSlot::PlainElements {
                         window: base_binding,
-                        elements: sequence,
+                        elements: super::windowed_sequence::PlainElementSequence::from_sequence(
+                            sequence,
+                        ),
                     });
             if let Some(binding) = self.provider_storage.descriptors.get_mut(&backing_home) {
                 binding.resident = resident;
@@ -1934,11 +1903,7 @@ impl TerminalExecution<'_> {
             if binding.resident != arena::Handle::default() {
                 match self.provider_storage.residents.get(binding.resident) {
                     super::ResidentStorageSlot::Live { cells, .. } => {
-                        if cells.iter().any(|cell| {
-                            !cell.vacant_fields.is_empty()
-                                || !cell.claim_paths.is_empty()
-                                || !cell.affine_regions.is_empty()
-                        }) {
+                        if cells.has_retained_custody() {
                             return Err(TerminalInterpretError::ContentTransformationMismatch(
                                 "byte-run retire cannot discard cells with retained claims or holes",
                             ));
@@ -2014,7 +1979,7 @@ impl TerminalExecution<'_> {
             let retired = std::mem::take(self.provider_storage.residents.get_mut(resident));
             self.provider_storage.residents.free(resident);
             if let super::ResidentStorageSlot::PlainElements { elements, .. } = retired {
-                for element in elements.as_slice() {
+                for element in elements.iter() {
                     self.queue_retired_descriptor_home(StructuralRuntimePlace::from(element));
                 }
             }

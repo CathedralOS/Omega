@@ -63,20 +63,24 @@ impl OccupancyChange {
         else {
             return Err(malformed());
         };
-        let [cell] = cells.as_mut_slice() else {
-            return Err(malformed());
-        };
-        match self {
-            Self::Preserve => (),
-            Self::Take => cell.vacant_fields.push(&path),
+        let commit_result = cells.single_mut_with(|cell| match self {
+            Self::Preserve => Ok(()),
+            Self::Take => {
+                cell.vacant_fields.push(&path);
+                Ok(())
+            }
             Self::Refill(index) => {
                 if cell.vacant_fields.get(index) != Some(path.as_slice()) {
                     return Err(malformed());
                 }
                 cell.vacant_fields.swap_remove(index);
+                Ok(())
             }
+        });
+        match commit_result {
+            Some(result) => result,
+            None => Err(malformed()),
         }
-        Ok(())
     }
 }
 
@@ -88,7 +92,7 @@ impl RuntimeProviderStorage {
         if binding.resident != arena::Handle::default() {
             match self.residents.get(binding.resident) {
                 ResidentStorageSlot::Live { cells, .. } => {
-                    if cells.iter().any(|cell| !cell.vacant_fields.is_empty()) {
+                    if cells.has_vacant_fields() {
                         return Err(TerminalInterpretError::ContentTransformationMismatch(
                             "resident handback requires every taken field to be refilled",
                         ));
