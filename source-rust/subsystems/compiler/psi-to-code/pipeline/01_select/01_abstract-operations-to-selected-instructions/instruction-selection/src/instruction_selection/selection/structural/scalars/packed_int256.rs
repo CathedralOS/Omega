@@ -104,6 +104,21 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
     )
 }
 
+// Pair operations read a quarter or half of the result from each input.
+fn binary_input_bytes(operation: Bin) -> u32 {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "All remaining binary operations accepted by is_int256_op take two full vectors"
+    )]
+    match operation {
+        Bin::BroadcastPairI16x4ToI16x16 => 8,
+        Bin::ConcatPairU8x16ToU8x32
+        | Bin::ConcatPairI16x8ToI16x16
+        | Bin::ConcatPairI32x4ToI32x8 => 16,
+        _ => 32,
+    }
+}
+
 pub(super) fn emit_int256(
     source: &NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
@@ -140,24 +155,12 @@ pub(super) fn emit_int256(
                 PackedArrayRole::Result,
             )
             .ok_or_else(invalid)?;
-            // Each input of the pair-joining operations is one half (or one
-            // quarter) of the result; every other binary form reads 32 bytes.
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-            )]
-            let (in_bytes, right_role) = match operation {
-                Bin::BroadcastPairI16x4ToI16x16 => (8, PackedArrayRole::RightInput),
-                Bin::ConcatPairU8x16ToU8x32
-                | Bin::ConcatPairI16x8ToI16x16
-                | Bin::ConcatPairI32x4ToI32x8 => (16, PackedArrayRole::RightInput),
-                _ => (32, PackedArrayRole::RightInput),
-            };
+            let input_bytes = binary_input_bytes(*operation);
             (
                 result,
                 [
-                    Some((left, in_bytes, PackedArrayRole::Input)),
-                    Some((right, in_bytes, right_role)),
+                    Some((left, input_bytes, PackedArrayRole::Input)),
+                    Some((right, input_bytes, PackedArrayRole::RightInput)),
                     None,
                 ],
                 2,
@@ -2009,4 +2012,29 @@ fn emit_integer_chunks_128(
 
     builder.transport.pointers.push((result.place, destination));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_input_width_tracks_the_declared_memory_extent() {
+        assert_eq!(binary_input_bytes(Bin::BroadcastPairI16x4ToI16x16), 8);
+        for operation in [
+            Bin::ConcatPairU8x16ToU8x32,
+            Bin::ConcatPairI16x8ToI16x16,
+            Bin::ConcatPairI32x4ToI32x8,
+        ] {
+            assert_eq!(binary_input_bytes(operation), 16);
+        }
+        for operation in [
+            Bin::SaturatingAddU8x32,
+            Bin::SaturatingSubU8x32,
+            Bin::WrappingAddU8x32,
+            Bin::WrappingSubU8x32,
+        ] {
+            assert_eq!(binary_input_bytes(operation), 32);
+        }
+    }
 }

@@ -1,15 +1,7 @@
-// 1:1 port of instruction-selection/selection/structural/scalars/packed_int256.rs:
-//   - is_int256_op (all 75 256-bit and 512-bit integer + f16x8 SIMD operations:
-//     52 binary integer, 18 unary integer, 3 ternary dot-product, 2 f16x8 float unary)
-//   - emit_int256 (operand validation, projected AddressOffset, structural local slot
-//     + FrameAddress, AVX-512 VNNI dispatch via packed_f32x8::emit_zmm_operation,
-//     AVX2 256-bit lowering across all 75 ops including VNNI/non-VNNI dot products,
-//     F16x8 conversions, ConcatPairI16x8ToI16x16 vinserti128, BroadcastPair/ConcatPairU8x16
-//     broadcast-and-blend, LowHalf/HighHalf early-return extraction, shifts, and widens)
-//   - emit_integer_chunks_128 (complete 128-bit and scalar fallback across all 75 ops,
-//     including paired F16x8->F32x8 conversion, Permute2x128 lazy zero-vector synthesis,
-//     PermuteVarI32x8 8-lane scalar gather, linear Pack/Narrow, and WidenU8x8ToI32x8).
-// Wires `fragmented_and_scalar_lowering.omg` and `packed_f32x8_lowering.omg`.
+// Select wide packed integer and f16 conversion instructions (packed_int256.rs).
+// emit_int256 validates one Int256RowSpec and appends instructions, memory footprints,
+// result storage and a result pointer. The target's constraint keys choose AVX-512 VNNI,
+// 256-bit instructions or 128-bit chunks. A missing required key rejects the row.
 
 use scalars/fragmented_and_scalar_lowering.omg as fsl;
 use packed/packed_f32x8_lowering.omg as pf8;
@@ -23,7 +15,7 @@ public data Int256Family [copy] {
     case Other;
 }
 
-// All 52 binary integer operations handled by is_int256_op (+ Other128 for negative twins).
+// Binary operations routed here by is_int256_op. Other128 belongs to packed_integer.
 public data Int256BinOp [copy] {
     case WrappingAddI16x16;
     case WrappingSubI16x16;
@@ -35,6 +27,8 @@ public data Int256BinOp [copy] {
     case NarrowPairI16x16ToU8x32Saturating;
     case WrappingAddU8x32;
     case WrappingSubU8x32;
+    case SaturatingAddU8x32;
+    case SaturatingSubU8x32;
     case BitXorU8x32;
     case BitAndU8x32;
     case BitOrU8x32;
@@ -53,6 +47,7 @@ public data Int256BinOp [copy] {
     case BroadcastPairI16x4ToI16x16;
     case ConcatPairU8x16ToU8x32;
     case ConcatPairI16x8ToI16x16;
+    case ConcatPairI32x4ToI32x8;
     case WrappingMulI16x16;
     case MulHighI16x16;
     case MulHighRoundScaleI16x16;
@@ -118,7 +113,7 @@ public data Int256FloatUnOp [copy] {
     case OtherFloat;
 }
 
-// Dense semantic constraint key indices for O(1) flat table lookup (`sem_keys[id]`, 0 = None).
+// Dense indices into the caller's semantic key table. A zero key means the target lacks that instruction.
 public const SEM_LOAD32: u64 = 0u64;
 public const SEM_STORE: u64 = 1u64;
 public const SEM_BITWISE_AND_I64_IMM: u64 = 2u64;
@@ -234,9 +229,13 @@ public const SEM_PACKED_SRL_U32X4_REG: u64 = 110u64;
 public const SEM_PACKED_WIDEN_U8X8_TO_I16X8_REG: u64 = 111u64;
 public const SEM_PACKED_WIDEN_LOW_I16X8_TO_I32X4_REG: u64 = 112u64;
 public const SEM_PACKED_WIDEN_HIGH_I16X8_TO_I32X4_REG: u64 = 113u64;
-public const SEM_KEY_COUNT: u64 = 114u64;
+public const SEM_PACKED_SATURATING_ADD_U8X32_REG: u64 = 114u64;
+public const SEM_PACKED_SATURATING_SUB_U8X32_REG: u64 = 115u64;
+public const SEM_PACKED_SATURATING_ADD_U8X16_REG: u64 = 116u64;
+public const SEM_PACKED_SATURATING_SUB_U8X16_REG: u64 = 117u64;
+public const SEM_KEY_COUNT: u64 = 118u64;
 
-// SelectedInstructionKind tags emitted by packed_int256 (40..160, disjoint from pf8::PIK_* 0..35).
+// Selected instruction tags start at 40 to leave room for the shared load and store tags.
 public const I256_IK_NONE: u8 = 0u8;
 public const I256_IK_USDOT_ADD_U8I8X64_TO_I32X16: u8 = 40u8;
 public const I256_IK_SDOT_ADD_I8X32_TO_I32X8_REG: u8 = 41u8;
@@ -246,7 +245,7 @@ public const I256_IK_CONVERT_F16X8_TO_F32X8_REG: u8 = 44u8;
 public const I256_IK_CONVERT_F32X8_TO_F16X8_REG: u8 = 45u8;
 public const I256_IK_INSERT_HIGH_128_OF_256_REG: u8 = 46u8;
 public const I256_IK_BROADCAST_LOAD_64_TO_256: u8 = 47u8;
-public const I256_IK_BROADCAST_LOAD_128_TO_256: u8 = 48u8;
+// Leave the former 128-bit broadcast tag (48) unused.
 public const I256_IK_BLEND_HALVES_I256_REG: u8 = 49u8;
 public const I256_IK_EXTRACT_LOW_128_OF_256_REG: u8 = 50u8;
 public const I256_IK_EXTRACT_HIGH_128_OF_256_REG: u8 = 51u8;
@@ -349,6 +348,10 @@ public const I256_IK_SRL_U32X4_REG: u8 = 146u8;
 public const I256_IK_WIDEN_U8X8_TO_I16X8_REG: u8 = 147u8;
 public const I256_IK_WIDEN_LOW_I16X8_TO_I32X4_REG: u8 = 148u8;
 public const I256_IK_WIDEN_HIGH_I16X8_TO_I32X4_REG: u8 = 149u8;
+public const I256_IK_SATURATING_ADD_U8X32_REG: u8 = 150u8;
+public const I256_IK_SATURATING_SUB_U8X32_REG: u8 = 151u8;
+public const I256_IK_SATURATING_ADD_U8X16_REG: u8 = 152u8;
+public const I256_IK_SATURATING_SUB_U8X16_REG: u8 = 153u8;
 
 // Packed shuffle lane pattern IDs stored in imm_u8 for I256_IK_SHUFFLE_I16X8_REG.
 public const SHUFFLE_UNPACK_LOW_WORDS: u8 = 1u8; // [0, 8, 1, 9, 2, 10, 3, 11]
@@ -381,11 +384,10 @@ public data Int256RowSpec [copy] {
     input2: |pf8|::PackedInputSpec;
 }
 
-data OpMapping [copy] {
-    valid: bool;
+data BinaryInstruction [copy] {
     kind: u8;
-    sem_id: u64;
-    imm_u8: u8;
+    semantic: u64;
+    immediate: u8;
 }
 
 data Chunk256Result [copy] {
@@ -399,7 +401,7 @@ data ZeroVregState [copy] {
     zero_vreg: u32;
 }
 
-// Mirrors `is_int256_op` in packed_int256.rs (lines 13-100).
+// Reject operations owned by the 128-bit selector.
 public machine is_int256_op(
     family: Int256Family,
     bin_op: Int256BinOp,
@@ -468,18 +470,24 @@ public machine is_int256_half_result(
     }
 }
 
+machine binary_input_bytes(
+    operation: Int256BinOp
+) -> u32 {
+    match operation {
+        Int256BinOp::BroadcastPairI16x4ToI16x16 -> 8u32,
+        Int256BinOp::ConcatPairU8x16ToU8x32 -> 16u32,
+        Int256BinOp::ConcatPairI16x8ToI16x16 -> 16u32,
+        Int256BinOp::ConcatPairI32x4ToI32x8 -> 16u32,
+        _ -> 32u32
+    }
+}
+
 machine expected_input_bytes(
     row: Int256RowSpec,
     vector_bytes: u32
 ) -> u32 {
     match row.family {
-        Int256Family::IntBinary ->
-            match row.bin_op {
-                Int256BinOp::BroadcastPairI16x4ToI16x16 -> 8u32,
-                Int256BinOp::ConcatPairU8x16ToU8x32 -> 16u32,
-                Int256BinOp::ConcatPairI16x8ToI16x16 -> 16u32,
-                _ -> 32u32
-            },
+        Int256Family::IntBinary -> binary_input_bytes(row.bin_op),
         Int256Family::IntUnary ->
             match row.un_op {
                 Int256UnOp::WidenU8x16ToI16x16 -> 16u32,
@@ -724,29 +732,49 @@ machine push_pointer(
 }
 
 machine emit_load256_at(
-    st: @mutable |pf8|::PackedEmitState,
-    vregs: @mutable [|pf8|::PackedVreg],
-    insts: @mutable [|fsl|::EmittedInst],
-    fps: @mutable [|fsl|::EmittedFootprint],
-    inp: |pf8|::ResolvedInputPtr,
+    state: @mutable |pf8|::PackedEmitState,
+    registers: @mutable [|pf8|::PackedVreg],
+    instructions: @mutable [|fsl|::EmittedInst],
+    footprints: @mutable [|fsl|::EmittedFootprint],
+    input: |pf8|::ResolvedInputPtr,
     byte_offset: u32,
-    load256_key: u32
+    load_key: u32
 ) -> |pf8|::PackedVregResult {
-    transition inp.base_offset > 4294967295u32 - byte_offset {
-        true -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_INVALID, vreg: 0u32 },
-        false -> {
-            let vr: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 256u16);
-            transition vr.status != |pf8|::PF_OK {
-                true -> vr,
-                false -> {
-                    let s_fp: u8 = push_footprint(st, fps, |fsl|::FP_READ_PLACE, inp.place, inp.base_offset + byte_offset, min_u32(inp.byte_count, 32u32));
-                    transition s_fp != |pf8|::PF_OK {
-                        true -> |pf8|::PackedVregResult { status: s_fp, vreg: 0u32 },
-                        false -> {
-                            let s_ld: u8 = push_inst2(st, insts, |pf8|::PIK_PACKED_LOAD_256, load256_key, byte_offset, 0u8, inp.ptr_vreg, vr.vreg);
-                            transition s_ld != |pf8|::PF_OK {
-                                true -> |pf8|::PackedVregResult { status: s_ld, vreg: 0u32 },
-                                false -> vr
+    emit_vector_load(state, registers, instructions, footprints, input, byte_offset, load_key, |pf8|::PIK_PACKED_LOAD_256)
+}
+
+machine emit_vector_load(
+    state: @mutable |pf8|::PackedEmitState,
+    registers: @mutable [|pf8|::PackedVreg],
+    instructions: @mutable [|fsl|::EmittedInst],
+    footprints: @mutable [|fsl|::EmittedFootprint],
+    input: |pf8|::ResolvedInputPtr,
+    byte_offset: u32,
+    load_key: u32,
+    load_kind: u8
+) -> |pf8|::PackedVregResult {
+    transition {
+        input.base_offset > 4294967295u32 - byte_offset -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_INVALID, .. },
+        _ -> {
+            let destination: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(state, registers, 1u16, 256u16);
+            transition {
+                destination.status != |pf8|::PF_OK -> destination,
+                _ -> {
+                    let read_status: u8 = push_footprint(
+                        state,
+                        footprints,
+                        |fsl|::FP_READ_PLACE,
+                        input.place,
+                        input.base_offset + byte_offset,
+                        min_u32(input.byte_count, 32u32)
+                    );
+                    transition {
+                        read_status != |pf8|::PF_OK -> |pf8|::PackedVregResult { status: read_status, .. },
+                        _ -> {
+                            let load_status: u8 = push_inst2(state, instructions, load_kind, load_key, byte_offset, 0u8, input.ptr_vreg, destination.vreg);
+                            transition {
+                                load_status != |pf8|::PF_OK -> |pf8|::PackedVregResult { status: load_status, .. },
+                                _ -> destination
                             }
                         }
                     }
@@ -841,627 +869,148 @@ machine emit_store128_at(
     }
 }
 
-// Mirrors binary 256-bit op mapping (packed_int256.rs lines 674-858).
+// Kind zero is invalid. A semantic index of zero is a valid table slot.
+machine binary_instruction(
+    kind: u8,
+    semantic: u64,
+    immediate: u8
+) -> BinaryInstruction {
+    BinaryInstruction { kind: kind, semantic: semantic, immediate: immediate }
+}
+
+// Select a register operation for the full vector.
 machine map_binary_256_op(
-    op: Int256BinOp,
-    imm_u8: u8
-) -> OpMapping {
-    match op {
-        Int256BinOp::WrappingAddI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_ADD_I16X16_REG,
-                sem_id: SEM_PACKED_ADD_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingSubI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_SUB_I16X16_REG,
-                sem_id: SEM_PACKED_SUB_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingMulI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_I16X16_REG,
-                sem_id: SEM_PACKED_MUL_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MulHighI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_HIGH_I16X16_REG,
-                sem_id: SEM_PACKED_MUL_HIGH_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MulHighRoundScaleI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_HIGH_ROUND_SCALE_I16X16_REG,
-                sem_id: SEM_PACKED_MUL_HIGH_ROUND_SCALE_I16X16_REG,
-                imm_u8: 0u8
-            },
+    operation: Int256BinOp,
+    immediate: u8
+) -> BinaryInstruction {
+    match operation {
+        Int256BinOp::ConcatPairU8x16ToU8x32 -> insert_high_half(),
+        Int256BinOp::ConcatPairI16x8ToI16x16 -> insert_high_half(),
+        Int256BinOp::ConcatPairI32x4ToI32x8 -> insert_high_half(),
+        Int256BinOp::BroadcastPairI16x4ToI16x16 -> binary_instruction(I256_IK_BLEND_HALVES_I256_REG, SEM_PACKED_BLEND_HALVES_I256_REG, 0u8),
+        Int256BinOp::WrappingAddI16x16 -> binary_instruction(I256_IK_ADD_I16X16_REG, SEM_PACKED_ADD_I16X16_REG, 0u8),
+        Int256BinOp::WrappingSubI16x16 -> binary_instruction(I256_IK_SUB_I16X16_REG, SEM_PACKED_SUB_I16X16_REG, 0u8),
+        Int256BinOp::WrappingMulI16x16 -> binary_instruction(I256_IK_MUL_I16X16_REG, SEM_PACKED_MUL_I16X16_REG, 0u8),
+        Int256BinOp::MulHighI16x16 -> binary_instruction(I256_IK_MUL_HIGH_I16X16_REG, SEM_PACKED_MUL_HIGH_I16X16_REG, 0u8),
+        Int256BinOp::MulHighRoundScaleI16x16 -> binary_instruction(I256_IK_MUL_HIGH_ROUND_SCALE_I16X16_REG, SEM_PACKED_MUL_HIGH_ROUND_SCALE_I16X16_REG, 0u8),
         Int256BinOp::MulAddBytesU8x32I8x32SaturatingToI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_ADD_BYTES_U8I8_SAT_I16X16_REG,
-                sem_id: SEM_PACKED_MUL_ADD_BYTES_U8I8_SAT_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::AlignRightBytesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_ALIGN_RIGHT_BYTES_U8X32_REG,
-                sem_id: SEM_PACKED_ALIGN_RIGHT_BYTES_U8X32_REG,
-                imm_u8: imm_u8
-            },
-        Int256BinOp::Permute2x128I16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_PERMUTE_2X128_I16X16_REG,
-                sem_id: SEM_PACKED_PERMUTE_2X128_I16X16_REG,
-                imm_u8: imm_u8
-            },
-        Int256BinOp::MulAddWordsI16x16ToI32x8 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_MADD_I16X16_TO_I32X8_REG,
-                sem_id: SEM_PACKED_MADD_I16X16_TO_I32X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingAddI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_ADD_I32X8_REG,
-                sem_id: SEM_PACKED_ADD_I32X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingSubI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_SUB_I32X8_REG,
-                sem_id: SEM_PACKED_SUB_I32X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingMulI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_I32X8_REG,
-                sem_id: SEM_PACKED_MUL_I32X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MinI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MIN_I32X8_REG,
-                sem_id: SEM_PACKED_MIN_I32X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MaxI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MAX_I32X8_REG,
-                sem_id: SEM_PACKED_MAX_I32X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitAndI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_AND_U8X32_REG,
-                sem_id: SEM_PACKED_AND_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitOrI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_OR_U8X32_REG,
-                sem_id: SEM_PACKED_OR_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::PermuteVarI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_PERMUTE_VAR_I32X8_REG,
-                sem_id: SEM_PACKED_PERMUTE_VAR_I32X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MinI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MIN_I16X16_REG,
-                sem_id: SEM_PACKED_MIN_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MaxI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MAX_I16X16_REG,
-                sem_id: SEM_PACKED_MAX_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitOrI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_OR_U8X32_REG,
-                sem_id: SEM_PACKED_OR_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::CmpGtI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_CMP_GT_I16X16_REG,
-                sem_id: SEM_PACKED_CMP_GT_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitAndI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_AND_U8X32_REG,
-                sem_id: SEM_PACKED_AND_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitAndNotI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_AND_NOT_U8X32_REG,
-                sem_id: SEM_PACKED_AND_NOT_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::AbsDiffI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_ABS_DIFF_I16X16_REG,
-                sem_id: SEM_PACKED_ABS_DIFF_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::PackI32x8PairToI16x16Saturating ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_PACK_I32X8_TO_I16X16_REG,
-                sem_id: SEM_PACKED_PACK_I32X8_TO_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::NarrowPairI16x16ToU8x32Saturating ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_NARROW_I16X16_TO_U8X32_REG,
-                sem_id: SEM_PACKED_NARROW_I16X16_TO_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingAddU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_ADD_U8X32_REG,
-                sem_id: SEM_PACKED_ADD_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingSubU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_SUB_U8X32_REG,
-                sem_id: SEM_PACKED_SUB_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitXorU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_XOR_U8X32_REG,
-                sem_id: SEM_PACKED_XOR_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitAndU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_AND_U8X32_REG,
-                sem_id: SEM_PACKED_AND_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitOrU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_OR_U8X32_REG,
-                sem_id: SEM_PACKED_OR_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MinU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MIN_U8X32_REG,
-                sem_id: SEM_PACKED_MIN_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::ShuffleBytesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_BYTES_U8X32_REG,
-                sem_id: SEM_PACKED_SHUFFLE_BYTES_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MaxU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MAX_U8X32_REG,
-                sem_id: SEM_PACKED_MAX_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::EqualU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_EQUAL_U8X32_REG,
-                sem_id: SEM_PACKED_EQUAL_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackLowWordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_LOW_WORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_LOW_WORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackLowWordsInLanesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_LOW_WORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_LOW_WORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackHighWordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_HIGH_WORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_HIGH_WORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackHighWordsInLanesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_HIGH_WORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_HIGH_WORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackLowBytesInLanesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_LOW_BYTES_U8X32_REG,
-                sem_id: SEM_PACKED_UNPACK_LOW_BYTES_U8X32_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackHighBytesInLanesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_HIGH_BYTES_U8X32_REG,
-                sem_id: SEM_PACKED_UNPACK_HIGH_BYTES_U8X32_REG,
-                imm_u8: 0u8
-            },
+            binary_instruction(I256_IK_MUL_ADD_BYTES_U8I8_SAT_I16X16_REG, SEM_PACKED_MUL_ADD_BYTES_U8I8_SAT_I16X16_REG, 0u8),
+        Int256BinOp::AlignRightBytesU8x32 -> binary_instruction(I256_IK_ALIGN_RIGHT_BYTES_U8X32_REG, SEM_PACKED_ALIGN_RIGHT_BYTES_U8X32_REG, immediate),
+        Int256BinOp::Permute2x128I16x16 -> binary_instruction(I256_IK_PERMUTE_2X128_I16X16_REG, SEM_PACKED_PERMUTE_2X128_I16X16_REG, immediate),
+        Int256BinOp::MulAddWordsI16x16ToI32x8 -> binary_instruction(I256_IK_MADD_I16X16_TO_I32X8_REG, SEM_PACKED_MADD_I16X16_TO_I32X8_REG, 0u8),
+        Int256BinOp::WrappingAddI32x8 -> binary_instruction(I256_IK_ADD_I32X8_REG, SEM_PACKED_ADD_I32X8_REG, 0u8),
+        Int256BinOp::WrappingSubI32x8 -> binary_instruction(I256_IK_SUB_I32X8_REG, SEM_PACKED_SUB_I32X8_REG, 0u8),
+        Int256BinOp::WrappingMulI32x8 -> binary_instruction(I256_IK_MUL_I32X8_REG, SEM_PACKED_MUL_I32X8_REG, 0u8),
+        Int256BinOp::MinI32x8 -> binary_instruction(I256_IK_MIN_I32X8_REG, SEM_PACKED_MIN_I32X8_REG, 0u8),
+        Int256BinOp::MaxI32x8 -> binary_instruction(I256_IK_MAX_I32X8_REG, SEM_PACKED_MAX_I32X8_REG, 0u8),
+        Int256BinOp::BitAndI32x8 -> binary_instruction(I256_IK_AND_U8X32_REG, SEM_PACKED_AND_U8X32_REG, 0u8),
+        Int256BinOp::BitOrI32x8 -> binary_instruction(I256_IK_OR_U8X32_REG, SEM_PACKED_OR_U8X32_REG, 0u8),
+        Int256BinOp::PermuteVarI32x8 -> binary_instruction(I256_IK_PERMUTE_VAR_I32X8_REG, SEM_PACKED_PERMUTE_VAR_I32X8_REG, 0u8),
+        Int256BinOp::MinI16x16 -> binary_instruction(I256_IK_MIN_I16X16_REG, SEM_PACKED_MIN_I16X16_REG, 0u8),
+        Int256BinOp::MaxI16x16 -> binary_instruction(I256_IK_MAX_I16X16_REG, SEM_PACKED_MAX_I16X16_REG, 0u8),
+        Int256BinOp::BitOrI16x16 -> binary_instruction(I256_IK_OR_U8X32_REG, SEM_PACKED_OR_U8X32_REG, 0u8),
+        Int256BinOp::CmpGtI16x16 -> binary_instruction(I256_IK_CMP_GT_I16X16_REG, SEM_PACKED_CMP_GT_I16X16_REG, 0u8),
+        Int256BinOp::BitAndI16x16 -> binary_instruction(I256_IK_AND_U8X32_REG, SEM_PACKED_AND_U8X32_REG, 0u8),
+        Int256BinOp::BitAndNotI16x16 -> binary_instruction(I256_IK_AND_NOT_U8X32_REG, SEM_PACKED_AND_NOT_U8X32_REG, 0u8),
+        Int256BinOp::AbsDiffI16x16 -> binary_instruction(I256_IK_ABS_DIFF_I16X16_REG, SEM_PACKED_ABS_DIFF_I16X16_REG, 0u8),
+        Int256BinOp::PackI32x8PairToI16x16Saturating -> binary_instruction(I256_IK_PACK_I32X8_TO_I16X16_REG, SEM_PACKED_PACK_I32X8_TO_I16X16_REG, 0u8),
+        Int256BinOp::NarrowPairI16x16ToU8x32Saturating -> binary_instruction(I256_IK_NARROW_I16X16_TO_U8X32_REG, SEM_PACKED_NARROW_I16X16_TO_U8X32_REG, 0u8),
+        Int256BinOp::WrappingAddU8x32 -> binary_instruction(I256_IK_ADD_U8X32_REG, SEM_PACKED_ADD_U8X32_REG, 0u8),
+        Int256BinOp::WrappingSubU8x32 -> binary_instruction(I256_IK_SUB_U8X32_REG, SEM_PACKED_SUB_U8X32_REG, 0u8),
+        Int256BinOp::SaturatingAddU8x32 -> binary_instruction(I256_IK_SATURATING_ADD_U8X32_REG, SEM_PACKED_SATURATING_ADD_U8X32_REG, 0u8),
+        Int256BinOp::SaturatingSubU8x32 -> binary_instruction(I256_IK_SATURATING_SUB_U8X32_REG, SEM_PACKED_SATURATING_SUB_U8X32_REG, 0u8),
+        Int256BinOp::BitXorU8x32 -> binary_instruction(I256_IK_XOR_U8X32_REG, SEM_PACKED_XOR_U8X32_REG, 0u8),
+        Int256BinOp::BitAndU8x32 -> binary_instruction(I256_IK_AND_U8X32_REG, SEM_PACKED_AND_U8X32_REG, 0u8),
+        Int256BinOp::BitOrU8x32 -> binary_instruction(I256_IK_OR_U8X32_REG, SEM_PACKED_OR_U8X32_REG, 0u8),
+        Int256BinOp::MinU8x32 -> binary_instruction(I256_IK_MIN_U8X32_REG, SEM_PACKED_MIN_U8X32_REG, 0u8),
+        Int256BinOp::ShuffleBytesU8x32 -> binary_instruction(I256_IK_SHUFFLE_BYTES_U8X32_REG, SEM_PACKED_SHUFFLE_BYTES_U8X32_REG, 0u8),
+        Int256BinOp::MaxU8x32 -> binary_instruction(I256_IK_MAX_U8X32_REG, SEM_PACKED_MAX_U8X32_REG, 0u8),
+        Int256BinOp::EqualU8x32 -> binary_instruction(I256_IK_EQUAL_U8X32_REG, SEM_PACKED_EQUAL_U8X32_REG, 0u8),
+        Int256BinOp::UnpackLowWordsInLanesI16x16 -> binary_instruction(I256_IK_UNPACK_LOW_WORDS_I16X16_REG, SEM_PACKED_UNPACK_LOW_WORDS_I16X16_REG, 0u8),
+        Int256BinOp::UnpackLowWordsInLanesU8x32 -> binary_instruction(I256_IK_UNPACK_LOW_WORDS_I16X16_REG, SEM_PACKED_UNPACK_LOW_WORDS_I16X16_REG, 0u8),
+        Int256BinOp::UnpackHighWordsInLanesI16x16 -> binary_instruction(I256_IK_UNPACK_HIGH_WORDS_I16X16_REG, SEM_PACKED_UNPACK_HIGH_WORDS_I16X16_REG, 0u8),
+        Int256BinOp::UnpackHighWordsInLanesU8x32 -> binary_instruction(I256_IK_UNPACK_HIGH_WORDS_I16X16_REG, SEM_PACKED_UNPACK_HIGH_WORDS_I16X16_REG, 0u8),
+        Int256BinOp::UnpackLowBytesInLanesU8x32 -> binary_instruction(I256_IK_UNPACK_LOW_BYTES_U8X32_REG, SEM_PACKED_UNPACK_LOW_BYTES_U8X32_REG, 0u8),
+        Int256BinOp::UnpackHighBytesInLanesU8x32 -> binary_instruction(I256_IK_UNPACK_HIGH_BYTES_U8X32_REG, SEM_PACKED_UNPACK_HIGH_BYTES_U8X32_REG, 0u8),
         Int256BinOp::PackI32x8PairInLanesToI16x16Saturating ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_PACK_IN_LANES_I32X8_TO_I16X16_REG,
-                sem_id: SEM_PACKED_PACK_IN_LANES_I32X8_TO_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackLowDoublewordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_LOW_DWORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_LOW_DWORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackLowDwordsInLanesI32x8 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_LOW_DWORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_LOW_DWORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
+            binary_instruction(I256_IK_PACK_IN_LANES_I32X8_TO_I16X16_REG, SEM_PACKED_PACK_IN_LANES_I32X8_TO_I16X16_REG, 0u8),
+        Int256BinOp::UnpackLowDoublewordsInLanesI16x16 -> binary_instruction(I256_IK_UNPACK_LOW_DWORDS_I16X16_REG, SEM_PACKED_UNPACK_LOW_DWORDS_I16X16_REG, 0u8),
+        Int256BinOp::UnpackLowDwordsInLanesI32x8 -> binary_instruction(I256_IK_UNPACK_LOW_DWORDS_I16X16_REG, SEM_PACKED_UNPACK_LOW_DWORDS_I16X16_REG, 0u8),
         Int256BinOp::UnpackHighDoublewordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_HIGH_DWORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_HIGH_DWORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackHighDwordsInLanesI32x8 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_HIGH_DWORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_HIGH_DWORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackLowQuadwordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_LOW_QWORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_LOW_QWORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
+            binary_instruction(I256_IK_UNPACK_HIGH_DWORDS_I16X16_REG, SEM_PACKED_UNPACK_HIGH_DWORDS_I16X16_REG, 0u8),
+        Int256BinOp::UnpackHighDwordsInLanesI32x8 -> binary_instruction(I256_IK_UNPACK_HIGH_DWORDS_I16X16_REG, SEM_PACKED_UNPACK_HIGH_DWORDS_I16X16_REG, 0u8),
+        Int256BinOp::UnpackLowQuadwordsInLanesI16x16 -> binary_instruction(I256_IK_UNPACK_LOW_QWORDS_I16X16_REG, SEM_PACKED_UNPACK_LOW_QWORDS_I16X16_REG, 0u8),
         Int256BinOp::UnpackHighQuadwordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_HIGH_QWORDS_I16X16_REG,
-                sem_id: SEM_PACKED_UNPACK_HIGH_QWORDS_I16X16_REG,
-                imm_u8: 0u8
-            },
+            binary_instruction(I256_IK_UNPACK_HIGH_QWORDS_I16X16_REG, SEM_PACKED_UNPACK_HIGH_QWORDS_I16X16_REG, 0u8),
         Int256BinOp::NarrowPairInLanesI16x16ToU8x32Saturating ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_NARROW_IN_LANES_I16X16_TO_U8X32_REG,
-                sem_id: SEM_PACKED_NARROW_IN_LANES_I16X16_TO_U8X32_REG,
-                imm_u8: 0u8
-            },
-        _ -> OpMapping { valid: false, kind: I256_IK_NONE, sem_id: 0u64, imm_u8: 0u8 }
+            binary_instruction(I256_IK_NARROW_IN_LANES_I16X16_TO_U8X32_REG, SEM_PACKED_NARROW_IN_LANES_I16X16_TO_U8X32_REG, 0u8),
+        _ -> BinaryInstruction { .. }
     }
 }
 
-// Mirrors lane-wise binary 128-bit fallback mapping (packed_int256.rs lines 1293-1473).
+machine insert_high_half(
+) -> BinaryInstruction {
+    binary_instruction(I256_IK_INSERT_HIGH_128_OF_256_REG, SEM_PACKED_INSERT_HIGH_128_OF_256_REG, 0u8)
+}
+
+// Select the register operation for each independent 128-bit half.
 machine map_binary_128_op(
-    op: Int256BinOp,
-    imm_u8: u8
-) -> OpMapping {
-    match op {
-        Int256BinOp::WrappingAddI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_ADD_I16X8_REG,
-                sem_id: SEM_PACKED_ADD_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingSubI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_SUB_I16X8_REG,
-                sem_id: SEM_PACKED_SUB_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingMulI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_I16X8_REG,
-                sem_id: SEM_PACKED_MUL_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MulHighI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_HIGH_I16X8_REG,
-                sem_id: SEM_PACKED_MUL_HIGH_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MulHighRoundScaleI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_HIGH_ROUND_SCALE_I16X8_REG,
-                sem_id: SEM_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG,
-                imm_u8: 0u8
-            },
+    operation: Int256BinOp,
+    immediate: u8
+) -> BinaryInstruction {
+    match operation {
+        Int256BinOp::WrappingAddI16x16 -> binary_instruction(I256_IK_ADD_I16X8_REG, SEM_PACKED_ADD_I16X8_REG, 0u8),
+        Int256BinOp::WrappingSubI16x16 -> binary_instruction(I256_IK_SUB_I16X8_REG, SEM_PACKED_SUB_I16X8_REG, 0u8),
+        Int256BinOp::WrappingMulI16x16 -> binary_instruction(I256_IK_MUL_I16X8_REG, SEM_PACKED_MUL_I16X8_REG, 0u8),
+        Int256BinOp::MulHighI16x16 -> binary_instruction(I256_IK_MUL_HIGH_I16X8_REG, SEM_PACKED_MUL_HIGH_I16X8_REG, 0u8),
+        Int256BinOp::MulHighRoundScaleI16x16 -> binary_instruction(I256_IK_MUL_HIGH_ROUND_SCALE_I16X8_REG, SEM_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG, 0u8),
         Int256BinOp::MulAddBytesU8x32I8x32SaturatingToI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_ADD_BYTES_U8I8_SAT_I16X8_REG,
-                sem_id: SEM_PACKED_MUL_ADD_BYTES_U8I8_SAT_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::AlignRightBytesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_ALIGN_RIGHT_BYTES_U8X16_REG,
-                sem_id: SEM_PACKED_ALIGN_RIGHT_BYTES_U8X16_REG,
-                imm_u8: imm_u8
-            },
-        Int256BinOp::MulAddWordsI16x16ToI32x8 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_ADD_WORDS_TO_I32X4_REG,
-                sem_id: SEM_PACKED_MUL_ADD_WORDS_TO_I32X4_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingAddI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_ADD_U32X4_REG,
-                sem_id: SEM_PACKED_ADD_U32X4_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingSubI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_SUB_I32X4_REG,
-                sem_id: SEM_PACKED_SUB_I32X4_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingMulI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MUL_I32X4_REG,
-                sem_id: SEM_PACKED_MUL_I32X4_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MinI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MIN_I32X4_REG,
-                sem_id: SEM_PACKED_MIN_I32X4_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MaxI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MAX_I32X4_REG,
-                sem_id: SEM_PACKED_MAX_I32X4_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitAndI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_BIT_AND_U8X16_REG,
-                sem_id: SEM_PACKED_BIT_AND_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitOrI32x8 -> OpMapping {
-                valid: true,
-                kind: I256_IK_BIT_OR_U8X16_REG,
-                sem_id: SEM_PACKED_BIT_OR_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MinI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MIN_I16X8_REG,
-                sem_id: SEM_PACKED_MIN_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MaxI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MAX_I16X8_REG,
-                sem_id: SEM_PACKED_MAX_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitOrI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_BIT_OR_U8X16_REG,
-                sem_id: SEM_PACKED_BIT_OR_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::CmpGtI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_CMP_GT_I16X8_REG,
-                sem_id: SEM_PACKED_CMP_GT_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitAndI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_BIT_AND_U8X16_REG,
-                sem_id: SEM_PACKED_BIT_AND_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitAndNotI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_BIT_AND_NOT_I16X8_REG,
-                sem_id: SEM_PACKED_BIT_AND_NOT_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::AbsDiffI16x16 -> OpMapping {
-                valid: true,
-                kind: I256_IK_ABS_DIFF_I16X8_REG,
-                sem_id: SEM_PACKED_ABS_DIFF_I16X8_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingAddU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_ADD_U8X16_REG,
-                sem_id: SEM_PACKED_ADD_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::WrappingSubU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_SUB_U8X16_REG,
-                sem_id: SEM_PACKED_SUB_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitXorU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_BIT_XOR_U64X2_REG,
-                sem_id: SEM_PACKED_BIT_XOR_U64X2_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitAndU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_BIT_AND_U8X16_REG,
-                sem_id: SEM_PACKED_BIT_AND_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::BitOrU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_BIT_OR_U8X16_REG,
-                sem_id: SEM_PACKED_BIT_OR_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MinU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MIN_U8X16_REG,
-                sem_id: SEM_PACKED_MIN_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::ShuffleBytesU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_TBL_U8X16_RAW_REG,
-                sem_id: SEM_PACKED_TBL_U8X16_RAW_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::MaxU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_MAX_U8X16_REG,
-                sem_id: SEM_PACKED_MAX_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::EqualU8x32 -> OpMapping {
-                valid: true,
-                kind: I256_IK_CMP_EQ_U8X16_REG,
-                sem_id: SEM_PACKED_CMP_EQ_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackLowWordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_LOW_WORDS
-            },
-        Int256BinOp::UnpackLowWordsInLanesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_LOW_WORDS
-            },
-        Int256BinOp::UnpackHighWordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_HIGH_WORDS
-            },
-        Int256BinOp::UnpackHighWordsInLanesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_HIGH_WORDS
-            },
-        Int256BinOp::UnpackLowBytesInLanesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_LOW_BYTES_U8X16_REG,
-                sem_id: SEM_PACKED_UNPACK_LOW_BYTES_U8X16_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackHighBytesInLanesU8x32 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_UNPACK_HIGH_BYTES_U8X16_REG,
-                sem_id: SEM_PACKED_UNPACK_HIGH_BYTES_U8X16_REG,
-                imm_u8: 0u8
-            },
+            binary_instruction(I256_IK_MUL_ADD_BYTES_U8I8_SAT_I16X8_REG, SEM_PACKED_MUL_ADD_BYTES_U8I8_SAT_I16X8_REG, 0u8),
+        Int256BinOp::AlignRightBytesU8x32 -> binary_instruction(I256_IK_ALIGN_RIGHT_BYTES_U8X16_REG, SEM_PACKED_ALIGN_RIGHT_BYTES_U8X16_REG, immediate),
+        Int256BinOp::MulAddWordsI16x16ToI32x8 -> binary_instruction(I256_IK_MUL_ADD_WORDS_TO_I32X4_REG, SEM_PACKED_MUL_ADD_WORDS_TO_I32X4_REG, 0u8),
+        Int256BinOp::WrappingAddI32x8 -> binary_instruction(I256_IK_ADD_U32X4_REG, SEM_PACKED_ADD_U32X4_REG, 0u8),
+        Int256BinOp::WrappingSubI32x8 -> binary_instruction(I256_IK_SUB_I32X4_REG, SEM_PACKED_SUB_I32X4_REG, 0u8),
+        Int256BinOp::WrappingMulI32x8 -> binary_instruction(I256_IK_MUL_I32X4_REG, SEM_PACKED_MUL_I32X4_REG, 0u8),
+        Int256BinOp::MinI32x8 -> binary_instruction(I256_IK_MIN_I32X4_REG, SEM_PACKED_MIN_I32X4_REG, 0u8),
+        Int256BinOp::MaxI32x8 -> binary_instruction(I256_IK_MAX_I32X4_REG, SEM_PACKED_MAX_I32X4_REG, 0u8),
+        Int256BinOp::BitAndI32x8 -> binary_instruction(I256_IK_BIT_AND_U8X16_REG, SEM_PACKED_BIT_AND_U8X16_REG, 0u8),
+        Int256BinOp::BitOrI32x8 -> binary_instruction(I256_IK_BIT_OR_U8X16_REG, SEM_PACKED_BIT_OR_U8X16_REG, 0u8),
+        Int256BinOp::MinI16x16 -> binary_instruction(I256_IK_MIN_I16X8_REG, SEM_PACKED_MIN_I16X8_REG, 0u8),
+        Int256BinOp::MaxI16x16 -> binary_instruction(I256_IK_MAX_I16X8_REG, SEM_PACKED_MAX_I16X8_REG, 0u8),
+        Int256BinOp::BitOrI16x16 -> binary_instruction(I256_IK_BIT_OR_U8X16_REG, SEM_PACKED_BIT_OR_U8X16_REG, 0u8),
+        Int256BinOp::CmpGtI16x16 -> binary_instruction(I256_IK_CMP_GT_I16X8_REG, SEM_PACKED_CMP_GT_I16X8_REG, 0u8),
+        Int256BinOp::BitAndI16x16 -> binary_instruction(I256_IK_BIT_AND_U8X16_REG, SEM_PACKED_BIT_AND_U8X16_REG, 0u8),
+        Int256BinOp::BitAndNotI16x16 -> binary_instruction(I256_IK_BIT_AND_NOT_I16X8_REG, SEM_PACKED_BIT_AND_NOT_I16X8_REG, 0u8),
+        Int256BinOp::AbsDiffI16x16 -> binary_instruction(I256_IK_ABS_DIFF_I16X8_REG, SEM_PACKED_ABS_DIFF_I16X8_REG, 0u8),
+        Int256BinOp::WrappingAddU8x32 -> binary_instruction(I256_IK_ADD_U8X16_REG, SEM_PACKED_ADD_U8X16_REG, 0u8),
+        Int256BinOp::WrappingSubU8x32 -> binary_instruction(I256_IK_SUB_U8X16_REG, SEM_PACKED_SUB_U8X16_REG, 0u8),
+        Int256BinOp::SaturatingAddU8x32 -> binary_instruction(I256_IK_SATURATING_ADD_U8X16_REG, SEM_PACKED_SATURATING_ADD_U8X16_REG, 0u8),
+        Int256BinOp::SaturatingSubU8x32 -> binary_instruction(I256_IK_SATURATING_SUB_U8X16_REG, SEM_PACKED_SATURATING_SUB_U8X16_REG, 0u8),
+        Int256BinOp::BitXorU8x32 -> binary_instruction(I256_IK_BIT_XOR_U64X2_REG, SEM_PACKED_BIT_XOR_U64X2_REG, 0u8),
+        Int256BinOp::BitAndU8x32 -> binary_instruction(I256_IK_BIT_AND_U8X16_REG, SEM_PACKED_BIT_AND_U8X16_REG, 0u8),
+        Int256BinOp::BitOrU8x32 -> binary_instruction(I256_IK_BIT_OR_U8X16_REG, SEM_PACKED_BIT_OR_U8X16_REG, 0u8),
+        Int256BinOp::MinU8x32 -> binary_instruction(I256_IK_MIN_U8X16_REG, SEM_PACKED_MIN_U8X16_REG, 0u8),
+        Int256BinOp::ShuffleBytesU8x32 -> binary_instruction(I256_IK_TBL_U8X16_RAW_REG, SEM_PACKED_TBL_U8X16_RAW_REG, 0u8),
+        Int256BinOp::MaxU8x32 -> binary_instruction(I256_IK_MAX_U8X16_REG, SEM_PACKED_MAX_U8X16_REG, 0u8),
+        Int256BinOp::EqualU8x32 -> binary_instruction(I256_IK_CMP_EQ_U8X16_REG, SEM_PACKED_CMP_EQ_U8X16_REG, 0u8),
+        Int256BinOp::UnpackLowWordsInLanesI16x16 -> binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_LOW_WORDS),
+        Int256BinOp::UnpackLowWordsInLanesU8x32 -> binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_LOW_WORDS),
+        Int256BinOp::UnpackHighWordsInLanesI16x16 -> binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_HIGH_WORDS),
+        Int256BinOp::UnpackHighWordsInLanesU8x32 -> binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_HIGH_WORDS),
+        Int256BinOp::UnpackLowBytesInLanesU8x32 -> binary_instruction(I256_IK_UNPACK_LOW_BYTES_U8X16_REG, SEM_PACKED_UNPACK_LOW_BYTES_U8X16_REG, 0u8),
+        Int256BinOp::UnpackHighBytesInLanesU8x32 -> binary_instruction(I256_IK_UNPACK_HIGH_BYTES_U8X16_REG, SEM_PACKED_UNPACK_HIGH_BYTES_U8X16_REG, 0u8),
         Int256BinOp::PackI32x8PairInLanesToI16x16Saturating ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_PACK_I32X4_PAIR_TO_I16X8_SAT_REG,
-                sem_id: SEM_PACKED_PACK_I32X4_PAIR_TO_I16X8_SAT_REG,
-                imm_u8: 0u8
-            },
-        Int256BinOp::UnpackLowDoublewordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_LOW_DWORDS
-            },
-        Int256BinOp::UnpackLowDwordsInLanesI32x8 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_LOW_DWORDS
-            },
+            binary_instruction(I256_IK_PACK_I32X4_PAIR_TO_I16X8_SAT_REG, SEM_PACKED_PACK_I32X4_PAIR_TO_I16X8_SAT_REG, 0u8),
+        Int256BinOp::UnpackLowDoublewordsInLanesI16x16 -> binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_LOW_DWORDS),
+        Int256BinOp::UnpackLowDwordsInLanesI32x8 -> binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_LOW_DWORDS),
         Int256BinOp::UnpackHighDoublewordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_HIGH_DWORDS
-            },
-        Int256BinOp::UnpackHighDwordsInLanesI32x8 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_HIGH_DWORDS
-            },
-        Int256BinOp::UnpackLowQuadwordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_LOW_QWORDS
-            },
-        Int256BinOp::UnpackHighQuadwordsInLanesI16x16 ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_SHUFFLE_I16X8_REG,
-                sem_id: SEM_PACKED_SHUFFLE_I16X8_REG,
-                imm_u8: SHUFFLE_UNPACK_HIGH_QWORDS
-            },
+            binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_HIGH_DWORDS),
+        Int256BinOp::UnpackHighDwordsInLanesI32x8 -> binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_HIGH_DWORDS),
+        Int256BinOp::UnpackLowQuadwordsInLanesI16x16 -> binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_LOW_QWORDS),
+        Int256BinOp::UnpackHighQuadwordsInLanesI16x16 -> binary_instruction(I256_IK_SHUFFLE_I16X8_REG, SEM_PACKED_SHUFFLE_I16X8_REG, SHUFFLE_UNPACK_HIGH_QWORDS),
         Int256BinOp::NarrowPairInLanesI16x16ToU8x32Saturating ->
-            OpMapping {
-                valid: true,
-                kind: I256_IK_NARROW_PAIR_I16X8_TO_U8X16_SAT_REG,
-                sem_id: SEM_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SAT_REG,
-                imm_u8: 0u8
-            },
-        _ -> OpMapping { valid: false, kind: I256_IK_NONE, sem_id: 0u64, imm_u8: 0u8 }
+            binary_instruction(I256_IK_NARROW_PAIR_I16X8_TO_U8X16_SAT_REG, SEM_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SAT_REG, 0u8),
+        _ -> BinaryInstruction { .. }
     }
 }
 
@@ -1570,7 +1119,7 @@ machine resolve_int256_inputs(
 }
 
 // ============================================================================
-// AVX2 256-bit backend (packed_int256.rs lines 383-1060)
+// AVX2 register selection
 // ============================================================================
 
 machine emit_256_ternary_dot(
@@ -1754,159 +1303,93 @@ machine emit_256_float_unary(
     }
 }
 
+// Both inputs use the same load form. Concatenation loads independent halves so
+// register promotion can forward either half directly into the insert.
 machine emit_256_binary(
-    st: @mutable |pf8|::PackedEmitState,
-    vregs: @mutable [|pf8|::PackedVreg],
-    insts: @mutable [|fsl|::EmittedInst],
-    fps: @mutable [|fsl|::EmittedFootprint],
-    sem_keys: @[u32],
-    op: Int256BinOp,
-    imm_u8: u8,
-    inp0: |pf8|::ResolvedInputPtr,
-    inp1: |pf8|::ResolvedInputPtr,
+    state: @mutable |pf8|::PackedEmitState,
+    registers: @mutable [|pf8|::PackedVreg],
+    instructions: @mutable [|fsl|::EmittedInst],
+    footprints: @mutable [|fsl|::EmittedFootprint],
+    keys: @[u32],
+    operation: Int256BinOp,
+    immediate: u8,
+    left: |pf8|::ResolvedInputPtr,
+    right: |pf8|::ResolvedInputPtr,
     load256: u32,
     byte_offset: u32
 ) -> Chunk256Result {
-    match op {
-        Int256BinOp::ConcatPairI16x8ToI16x16 -> {
-            let load128: u32 = lookup_sem_key(sem_keys, SEM_PACKED_LOAD_128);
-            let insert_key: u32 = lookup_sem_key(sem_keys, SEM_PACKED_INSERT_HIGH_128_OF_256_REG);
-            transition load128 == 0u32 || insert_key == 0u32 {
-                true -> Chunk256Result { status: |pf8|::PF_ERR_INVALID, early_done: false, vout: 0u32 },
-                false -> {
-                    let h0: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, inp0, 0u32, inp0.byte_count, load128);
-                    transition h0.status != |pf8|::PF_OK {
-                        true -> Chunk256Result { status: h0.status, early_done: false, vout: 0u32 },
-                        false -> {
-                            let h1: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, inp1, 0u32, inp1.byte_count, load128);
-                            transition h1.status != |pf8|::PF_OK {
-                                true -> Chunk256Result { status: h1.status, early_done: false, vout: 0u32 },
-                                false -> {
-                                    let out: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 2u16, 256u16);
-                                    transition out.status != |pf8|::PF_OK {
-                                        true -> Chunk256Result { status: out.status, early_done: false, vout: 0u32 },
-                                        false -> {
-                                            let s_op: u8 = push_inst3(
-                                                st,
-                                                insts,
-                                                I256_IK_INSERT_HIGH_128_OF_256_REG,
-                                                insert_key,
-                                                0u8,
-                                                h0.vreg,
-                                                h1.vreg,
-                                                out.vreg
-                                            );
-                                            Chunk256Result { status: s_op, early_done: false, vout: out.vreg }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        Int256BinOp::BroadcastPairI16x4ToI16x16 ->
-            emit_256_broadcast_blend(st, vregs, insts, fps, sem_keys, I256_IK_BROADCAST_LOAD_64_TO_256, inp0, inp1, load256),
-        Int256BinOp::ConcatPairU8x16ToU8x32 -> emit_256_broadcast_blend(st, vregs, insts, fps, sem_keys, I256_IK_BROADCAST_LOAD_128_TO_256, inp0, inp1, load256),
+    let instruction: BinaryInstruction = map_binary_256_op(operation, immediate);
+    let register_key: u32 = lookup_sem_key(keys, instruction.semantic);
+    transition {
+        instruction.kind == I256_IK_NONE || register_key == 0u32 -> Chunk256Result { status: |pf8|::PF_ERR_INVALID, .. },
         _ -> {
-            let m: OpMapping = map_binary_256_op(op, imm_u8);
-            let reg_key: u32 = lookup_sem_key(sem_keys, m.sem_id);
-            transition !m.valid || reg_key == 0u32 {
-                true -> Chunk256Result { status: |pf8|::PF_ERR_INVALID, early_done: false, vout: 0u32 },
-                false -> {
-                    let vl: |pf8|::PackedVregResult = emit_load256_at(st, vregs, insts, fps, inp0, byte_offset, load256);
-                    transition vl.status != |pf8|::PF_OK {
-                        true -> Chunk256Result { status: vl.status, early_done: false, vout: 0u32 },
-                        false -> {
-                            let vr: |pf8|::PackedVregResult = emit_load256_at(st, vregs, insts, fps, inp1, byte_offset, load256);
-                            transition vr.status != |pf8|::PF_OK {
-                                true -> Chunk256Result { status: vr.status, early_done: false, vout: 0u32 },
-                                false -> {
-                                    let out: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 2u16, 256u16);
-                                    transition out.status != |pf8|::PF_OK {
-                                        true -> Chunk256Result { status: out.status, early_done: false, vout: 0u32 },
-                                        false -> {
-                                            let s_op: u8 = push_inst3(st, insts, m.kind, reg_key, m.imm_u8, vl.vreg, vr.vreg, out.vreg);
-                                            Chunk256Result { status: s_op, early_done: false, vout: out.vreg }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            let first: |pf8|::PackedVregResult = load_operand(state, registers, instructions, footprints, keys, instruction.kind, left, load256, byte_offset);
+            transition {
+                first.status != |pf8|::PF_OK -> Chunk256Result { status: first.status, .. },
+                _ -> {
+                    let second: |pf8|::PackedVregResult = load_operand(
+                        state,
+                        registers,
+                        instructions,
+                        footprints,
+                        keys,
+                        instruction.kind,
+                        right,
+                        load256,
+                        byte_offset
+                    );
+                    transition {
+                        second.status != |pf8|::PF_OK -> Chunk256Result { status: second.status, .. },
+                        _ -> emit_register_operation(state, registers, instructions, instruction, register_key, first.vreg, second.vreg)
                     }
                 }
             }
         }
     }
-}
 
-machine emit_256_broadcast_blend(
-    st: @mutable |pf8|::PackedEmitState,
-    vregs: @mutable [|pf8|::PackedVreg],
-    insts: @mutable [|fsl|::EmittedInst],
-    fps: @mutable [|fsl|::EmittedFootprint],
-    sem_keys: @[u32],
-    bcast_kind: u8,
-    inp0: |pf8|::ResolvedInputPtr,
-    inp1: |pf8|::ResolvedInputPtr,
-    load256: u32
-) -> Chunk256Result {
-    let blend_key: u32 = lookup_sem_key(sem_keys, SEM_PACKED_BLEND_HALVES_I256_REG);
-    transition blend_key == 0u32 {
-        true -> Chunk256Result { status: |pf8|::PF_ERR_INVALID, early_done: false, vout: 0u32 },
-        false -> {
-            let h0: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 256u16);
-            transition h0.status != |pf8|::PF_OK {
-                true -> Chunk256Result { status: h0.status, early_done: false, vout: 0u32 },
-                false -> {
-                    let s_f0: u8 = push_footprint(st, fps, |fsl|::FP_READ_PLACE, inp0.place, inp0.base_offset, inp0.byte_count);
-                    transition s_f0 != |pf8|::PF_OK {
-                        true -> Chunk256Result { status: s_f0, early_done: false, vout: 0u32 },
-                        false -> {
-                            let s_b0: u8 = push_inst2(st, insts, bcast_kind, load256, 0u32, 0u8, inp0.ptr_vreg, h0.vreg);
-                            transition s_b0 != |pf8|::PF_OK {
-                                true -> Chunk256Result { status: s_b0, early_done: false, vout: 0u32 },
-                                false -> {
-                                    let h1: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 256u16);
-                                    transition h1.status != |pf8|::PF_OK {
-                                        true -> Chunk256Result { status: h1.status, early_done: false, vout: 0u32 },
-                                        false -> {
-                                            let s_f1: u8 = push_footprint(st, fps, |fsl|::FP_READ_PLACE, inp1.place, inp1.base_offset, inp1.byte_count);
-                                            transition s_f1 != |pf8|::PF_OK {
-                                                true -> Chunk256Result { status: s_f1, early_done: false, vout: 0u32 },
-                                                false -> {
-                                                    let s_b1: u8 = push_inst2(st, insts, bcast_kind, load256, 0u32, 0u8, inp1.ptr_vreg, h1.vreg);
-                                                    transition s_b1 != |pf8|::PF_OK {
-                                                        true -> Chunk256Result { status: s_b1, early_done: false, vout: 0u32 },
-                                                        false -> {
-                                                            let out: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 2u16, 256u16);
-                                                            transition out.status != |pf8|::PF_OK {
-                                                                true -> Chunk256Result { status: out.status, early_done: false, vout: 0u32 },
-                                                                false -> {
-                                                                    let s_bl: u8 = push_inst3(
-                                                                        st,
-                                                                        insts,
-                                                                        I256_IK_BLEND_HALVES_I256_REG,
-                                                                        blend_key,
-                                                                        0u8,
-                                                                        h0.vreg,
-                                                                        h1.vreg,
-                                                                        out.vreg
-                                                                    );
-                                                                    Chunk256Result { status: s_bl, early_done: false, vout: out.vreg }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    machine load_operand(
+        state: @mutable |pf8|::PackedEmitState,
+        registers: @mutable [|pf8|::PackedVreg],
+        instructions: @mutable [|fsl|::EmittedInst],
+        footprints: @mutable [|fsl|::EmittedFootprint],
+        keys: @[u32],
+        kind: u8,
+        input: |pf8|::ResolvedInputPtr,
+        load256: u32,
+        byte_offset: u32
+    ) -> |pf8|::PackedVregResult {
+        transition {
+            kind == I256_IK_INSERT_HIGH_128_OF_256_REG -> {
+                let load128: u32 = lookup_sem_key(keys, SEM_PACKED_LOAD_128);
+                transition {
+                    load128 == 0u32 -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_INVALID, .. },
+                    _ -> emit_load128_at(state, registers, instructions, footprints, input, 0u32, 16u32, load128)
+                }
+            },
+            kind == I256_IK_BLEND_HALVES_I256_REG ->
+                emit_vector_load(state, registers, instructions, footprints, input, 0u32, load256, I256_IK_BROADCAST_LOAD_64_TO_256),
+            _ -> emit_load256_at(state, registers, instructions, footprints, input, byte_offset, load256)
+        }
+    }
+
+    machine emit_register_operation(
+        state: @mutable |pf8|::PackedEmitState,
+        registers: @mutable [|pf8|::PackedVreg],
+        instructions: @mutable [|fsl|::EmittedInst],
+        instruction: BinaryInstruction,
+        register_key: u32,
+        left: u32,
+        right: u32
+    ) -> Chunk256Result {
+        let result_register: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(state, registers, 2u16, 256u16);
+        transition {
+            result_register.status != |pf8|::PF_OK -> Chunk256Result { status: result_register.status, .. },
+            _ -> {
+                let status: u8 = push_inst3(state, instructions, instruction.kind, register_key, instruction.immediate, left, right, result_register.vreg);
+                Chunk256Result {
+                    status: status,
+                    early_done: false,
+                    vout: result_register.vreg
                 }
             }
         }
@@ -2246,7 +1729,7 @@ machine emit_int256_chunks_256_loop(
 }
 
 // ============================================================================
-// 128-bit and scalar fallback backend (`emit_integer_chunks_128`, lines 1062-1935)
+// 128-bit and scalar fallback (emit_integer_chunks_128)
 // ============================================================================
 
 machine emit_128_dot_loop(
@@ -3017,6 +2500,7 @@ machine emit_128_binary(
             }
         },
         Int256BinOp::ConcatPairU8x16ToU8x32 -> emit_128_concat_pair(st, vregs, insts, fps, result_place, inp0, inp1, destination, load128, store128),
+        Int256BinOp::ConcatPairI32x4ToI32x8 -> emit_128_concat_pair(st, vregs, insts, fps, result_place, inp0, inp1, destination, load128, store128),
         Int256BinOp::ConcatPairI16x8ToI16x16 -> emit_128_concat_pair(st, vregs, insts, fps, result_place, inp0, inp1, destination, load128, store128),
         Int256BinOp::Permute2x128I16x16 -> {
             mutable zstate: ZeroVregState = ZeroVregState { has_zero: false, zero_vreg: 0u32 };
@@ -3117,9 +2601,9 @@ machine emit_128_binary(
                 store128
             ),
         _ -> {
-            let m: OpMapping = map_binary_128_op(op, imm_u8);
-            let reg_key: u32 = lookup_sem_key(sem_keys, m.sem_id);
-            transition !m.valid || reg_key == 0u32 {
+            let instruction: BinaryInstruction = map_binary_128_op(op, imm_u8);
+            let register_key: u32 = lookup_sem_key(sem_keys, instruction.semantic);
+            transition instruction.kind == I256_IK_NONE || register_key == 0u32 {
                 true -> |pf8|::PF_ERR_INVALID,
                 false ->
                     emit_128_binary_lanewise_loop(
@@ -3133,9 +2617,9 @@ machine emit_128_binary(
                         destination,
                         load128,
                         store128,
-                        m.kind,
-                        reg_key,
-                        m.imm_u8,
+                        instruction.kind,
+                        register_key,
+                        instruction.immediate,
                         0u32
                     )
             }
@@ -3561,7 +3045,7 @@ public machine emit_integer_chunks_128(
 }
 
 // ============================================================================
-// Entry point mirroring `emit_int256` (packed_int256.rs lines 102-1060)
+// Entry point for one legalized packed operation
 // ============================================================================
 
 public machine emit_int256(
