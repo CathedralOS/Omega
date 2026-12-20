@@ -5,18 +5,17 @@
 // No compatibility readers exist for the retired two-tag origin text.
 
 machine omega_add32(left: i32, right: i32) -> i32 {
-    let left_low: i32 = left & 65535;
-    let right_low: i32 = right & 65535;
-    let left_high: i32 = (left >> 16) & 65535;
-    let right_high: i32 = (right >> 16) & 65535;
-    let sum_low: i32 = left_low + right_low;
-    let sum_high: i32 = (left_high + right_high + (sum_low >> 16)) & 65535;
-    return (sum_high << 16) | (sum_low & 65535);
+    // Arithmetic halves sum within [-2^31, 2^31-2], leaving room
+    // for the low-bit carry. Only the left shift wraps.
+    let high: i32 = (left >> 1) + (right >> 1) + (left & right & 1);
+    return (high << 1) | ((left ^ right) & 1);
 }
 
-machine omega_rotr32(value: i32, shift: i32) -> i32 {
-    let mask: i32 = 2147483647 >> (shift - 1);
-    return ((value >> shift) & mask) | (value << (32 - shift));
+// Three operands leave two low bits for a carry of at most two.
+machine omega_add32_three(a: i32, b: i32, c: i32) -> i32 {
+    let low: i32 = (a & 3) + (b & 3) + (c & 3);
+    let high: i32 = (a >> 2) + (b >> 2) + (c >> 2) + (low >> 2);
+    return (high << 2) | (low & 3);
 }
 
 machine omega_blake3_start_flag(blocks_compressed: i32) -> i32 {
@@ -39,33 +38,10 @@ machine omega_blake3_iv(index: i32) -> i32 {
     }
 }
 
-machine omega_blake3_perm(index: i32) -> i32 {
-    transition index {
-        0 -> 2
-        1 -> 6
-        2 -> 3
-        3 -> 10
-        4 -> 7
-        5 -> 0
-        6 -> 4
-        7 -> 13
-        8 -> 1
-        9 -> 11
-        10 -> 12
-        11 -> 5
-        12 -> 9
-        13 -> 14
-        14 -> 15
-        _ -> 8
-    }
-}
-
 data OmegaBlake3 {
     cv: [i32; 8];
     cv_stack: [i32; 256];
-    block: [u8; 64];
     message: [i32; 16];
-    scratch_message: [i32; 16];
     state: [i32; 16];
     out_cv: [i32; 8];
     digest: [u8; 32];
@@ -96,43 +72,45 @@ machine OmegaBlake3::init(@mutable self) {
 }
 
 machine OmegaBlake3::quarter_round(@mutable self, a: i32, b: i32, c: i32, d: i32, mx: i32, my: i32) {
-    self.state[a] = omega_add32(omega_add32(self.state[a], self.state[b]), mx);
-    self.state[d] = omega_rotr32(self.state[d] ^ self.state[a], 16);
-    self.state[c] = omega_add32(self.state[c], self.state[d]);
-    self.state[b] = omega_rotr32(self.state[b] ^ self.state[c], 12);
-    self.state[a] = omega_add32(omega_add32(self.state[a], self.state[b]), my);
-    self.state[d] = omega_rotr32(self.state[d] ^ self.state[a], 8);
-    self.state[c] = omega_add32(self.state[c], self.state[d]);
-    self.state[b] = omega_rotr32(self.state[b] ^ self.state[c], 7);
+    let a1: i32 = omega_add32_three(self.state[a], self.state[b], mx);
+    let d0: i32 = self.state[d] ^ a1;
+    let d1: i32 = (d0 << 16) | ((d0 >> 16) & 65535);
+    let c1: i32 = omega_add32(self.state[c], d1);
+    let b0: i32 = self.state[b] ^ c1;
+    let b1: i32 = (b0 << 20) | ((b0 >> 12) & 1048575);
+    let a2: i32 = omega_add32_three(a1, b1, my);
+    let d2: i32 = d1 ^ a2;
+    let d3: i32 = (d2 << 24) | ((d2 >> 8) & 16777215);
+    let c2: i32 = omega_add32(c1, d3);
+    let b2: i32 = b1 ^ c2;
+    self.state[a] = a2;
+    self.state[b] = (b2 << 25) | ((b2 >> 7) & 33554431);
+    self.state[c] = c2;
+    self.state[d] = d3;
     return;
 }
 
 machine OmegaBlake3::permute_message(@mutable self) {
-    transition true { true -> copy_in(0) }
-
-    machine copy_in(index: i32) {
-        transition index < 16 {
-            true -> take(index)
-            _ -> copy_out(0)
-        }
-    }
-
-    machine take(index: i32) {
-        self.scratch_message[index] = self.message[omega_blake3_perm(index)];
-        transition true { true -> copy_in(index + 1) }
-    }
-
-    machine copy_out(index: i32) {
-        transition index < 16 {
-            true -> store(index)
-            _ -> {}
-        }
-    }
-
-    machine store(index: i32) {
-        self.message[index] = self.scratch_message[index];
-        transition true { true -> copy_out(index + 1) }
-    }
+    // Apply the fixed BLAKE3 message permutation in place, one cycle at a time.
+    let saved0: i32 = self.message[0];
+    self.message[0] = self.message[2];
+    self.message[2] = self.message[3];
+    self.message[3] = self.message[10];
+    self.message[10] = self.message[12];
+    self.message[12] = self.message[9];
+    self.message[9] = self.message[11];
+    self.message[11] = self.message[5];
+    self.message[5] = saved0;
+    let saved1: i32 = self.message[1];
+    self.message[1] = self.message[6];
+    self.message[6] = self.message[4];
+    self.message[4] = self.message[7];
+    self.message[7] = self.message[13];
+    self.message[13] = self.message[14];
+    self.message[14] = self.message[15];
+    self.message[15] = self.message[8];
+    self.message[8] = saved1;
+    return;
 }
 
 machine OmegaBlake3::compress(@mutable self, use_iv: i32, counter_lo: i32, block_len: i32, flags: i32) {
@@ -207,26 +185,6 @@ machine OmegaBlake3::compress(@mutable self, use_iv: i32, counter_lo: i32, block
     }
 }
 
-machine OmegaBlake3::load_block_words(@mutable self) {
-    transition true { true -> word(0) }
-
-    machine word(index: i32) {
-        transition index < 16 {
-            true -> pack(index)
-            _ -> {}
-        }
-    }
-
-    machine pack(index: i32) {
-        let base: i32 = index * 4;
-        self.message[index] = self.block[base]
-            | (self.block[base + 1] << 8)
-            | (self.block[base + 2] << 16)
-            | (self.block[base + 3] << 24);
-        transition true { true -> word(index + 1) }
-    }
-}
-
 machine OmegaBlake3::push_cv(@mutable self) {
     let base: i32 = self.cv_stack_len * 8;
     self.cv_stack_len = self.cv_stack_len + 1;
@@ -296,14 +254,15 @@ machine OmegaBlake3::copy_out_to_cv(@mutable self) {
     }
 }
 
-machine OmegaBlake3::update_byte(@mutable self, byte_value: i32) {
-    transition (self.blocks_compressed == 15) && (self.block_len == 64) {
+// Leave a full block pending until the next input arrives. The last
+// block gets its chunk-end and optional root flags during finalization.
+machine OmegaBlake3::advance_block(@mutable self) {
+    transition self.blocks_compressed == 15 {
         true -> finish_chunk()
-        _ -> check_block()
+        _ -> flush_block()
     }
 
     machine finish_chunk() {
-        self.load_block_words();
         self.compress(0, self.chunk_counter, 64, 2);
         let total_chunks: i32 = self.chunk_counter + 1;
         transition true { true -> merge_loop(total_chunks) }
@@ -332,7 +291,7 @@ machine OmegaBlake3::update_byte(@mutable self, byte_value: i32) {
     machine reset_cv(index: i32) {
         transition index < 8 {
             true -> set_iv(index)
-            _ -> store_byte()
+            _ -> {}
         }
     }
 
@@ -341,25 +300,33 @@ machine OmegaBlake3::update_byte(@mutable self, byte_value: i32) {
         transition true { true -> reset_cv(index + 1) }
     }
 
-    machine check_block() {
-        transition self.block_len == 64 {
-            true -> flush_block()
-            _ -> store_byte()
-        }
-    }
-
     machine flush_block() {
-        self.load_block_words();
         let flags: i32 = omega_blake3_start_flag(self.blocks_compressed);
         self.compress(0, self.chunk_counter, 64, flags);
         self.copy_out_to_cv();
         self.blocks_compressed = self.blocks_compressed + 1;
         self.block_len = 0;
-        transition true { true -> store_byte() }
+        return;
     }
+}
 
-    machine store_byte() {
-        self.block[self.block_len] = byte_value & 255;
+machine OmegaBlake3::update_byte(@mutable self, byte_value: i32) {
+    transition self.block_len == 64 {
+        true -> flush()
+        _ -> store(self.block_len >> 2, self.block_len & 3)
+    }
+    machine flush() {
+        self.advance_block();
+        transition true { true -> store(0, 0) }
+    }
+    machine store(word: i32, offset: i32) {
+        transition offset == 0 {
+            true -> put(word, byte_value & 255)
+            _ -> put(word, self.message[word] | ((byte_value & 255) << (offset * 8)))
+        }
+    }
+    machine put(word: i32, value: i32) {
+        self.message[word] = value;
         self.block_len = self.block_len + 1;
         return;
     }
@@ -370,12 +337,33 @@ machine OmegaBlake3::update_slice(@mutable self, bytes: @[u8], start: i32, end: 
 
     machine step(index: i32) {
         transition index < end {
-            true -> feed(index)
+            true -> block(index)
             _ -> {}
         }
     }
-
+    machine block(index: i32) {
+        transition self.block_len == 64 {
+            true -> flush(index)
+            _ -> feed(index)
+        }
+    }
+    machine flush(index: i32) {
+        self.advance_block();
+        transition true { true -> feed(index) }
+    }
     machine feed(index: i32) {
+        transition ((self.block_len & 3) == 0) && (end - index >= 4) {
+            true -> word(index)
+            _ -> byte(index)
+        }
+    }
+    machine word(index: i32) {
+        self.message[self.block_len >> 2] = bytes[index] | (bytes[index + 1] << 8) |
+            (bytes[index + 2] << 16) | (bytes[index + 3] << 24);
+        self.block_len = self.block_len + 4;
+        transition true { true -> step(index + 4) }
+    }
+    machine byte(index: i32) {
         self.update_byte(bytes[index]);
         transition true { true -> step(index + 1) }
     }
@@ -406,22 +394,21 @@ machine OmegaBlake3::update_text_field_be(@mutable self, text: @[u8]) {
 }
 
 machine OmegaBlake3::finalize(@mutable self) {
-    transition true { true -> zero_pad(self.block_len) }
+    transition true { true -> zero_pad((self.block_len + 3) >> 2) }
 
     machine zero_pad(index: i32) {
-        transition index < 64 {
-            true -> clear_byte(index)
+        transition index < 16 {
+            true -> clear_word(index)
             _ -> compress_final()
         }
     }
 
-    machine clear_byte(index: i32) {
-        self.block[index] = 0;
+    machine clear_word(index: i32) {
+        self.message[index] = 0;
         transition true { true -> zero_pad(index + 1) }
     }
 
     machine compress_final() {
-        self.load_block_words();
         let start_flag: i32 = omega_blake3_start_flag(self.blocks_compressed);
         transition self.cv_stack_len {
             0 -> single_chunk(start_flag)
