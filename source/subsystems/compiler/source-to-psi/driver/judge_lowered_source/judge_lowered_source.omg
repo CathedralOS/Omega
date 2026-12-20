@@ -172,3 +172,57 @@ public machine compute_closure_completion_delta(
         false -> 0u64
     }
 }
+
+// --- #24258 Stage 05 refusal span and rule preservation ---
+
+public const REFUSAL_KIND_NONE: u8 = 0u8;
+public const REFUSAL_KIND_RULE_VIOLATION: u8 = 1u8;
+public const REFUSAL_KIND_UNSUPPORTED_CONSTRUCT: u8 = 2u8;
+
+public data Stage05CallRefusal [copy] {
+    has_source_span: bool;
+    span_start: u64;
+    span_end: u64;
+    refusal_kind: u8;
+}
+
+// Mirrors `#24258` `contracts/propositions.rs::lower_proposition`:
+// preserves an existing diagnostic span if present; otherwise attaches the
+// offending call target's span so both source checking and publication locate
+// the failing contract predicate call instead of only naming a machine ID.
+public machine preserve_stage05_call_refusal_span(
+    has_existing_span: bool,
+    existing_start: u64,
+    existing_end: u64,
+    call_target_start: u64,
+    call_target_end: u64,
+    refusal_kind: u8
+) -> Stage05CallRefusal
+    reaches none {
+    match has_existing_span {
+        true -> Stage05CallRefusal {
+                has_source_span: true,
+                span_start: existing_start,
+                span_end: existing_end,
+                refusal_kind: refusal_kind
+            },
+        false ->
+            Stage05CallRefusal {
+                has_source_span: call_target_start <= call_target_end,
+                span_start: call_target_start,
+                span_end: call_target_end,
+                refusal_kind: refusal_kind
+            }
+    }
+}
+
+// Mirrors `#24258` `judge_lowered_source.rs` (`check_and_publish`):
+// checking and publication must preserve identical refusal span and kind.
+public machine stage05_refusals_match_across_check_and_publish(
+    check_refusal: Stage05CallRefusal,
+    publish_refusal: Stage05CallRefusal
+) -> bool
+    reaches none {
+    check_refusal.has_source_span == publish_refusal.has_source_span && (!check_refusal.has_source_span || (check_refusal.span_start == publish_refusal.span_start
+        && check_refusal.span_end == publish_refusal.span_end)) && check_refusal.refusal_kind == publish_refusal.refusal_kind
+}
