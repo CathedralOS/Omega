@@ -34,12 +34,7 @@ public machine validate_and_retain(
     spans: @mutable [|overlay|::FieldBits]
 ) -> Outcome {
     let error: u8 = |validation|::validate_returned_plan_header(header.entry_count, entries.length, size_is_dynamic, header.size, header.align);
-    let facts: |reflection|::LayoutTargetFacts = |reflection|::LayoutTargetFacts {
-        pointer_size: target.pointer_size,
-        pointer_alignment: target.pointer_alignment,
-        case_tag_size: target.case_tag_size,
-        case_tag_alignment: target.case_tag_alignment
-    };
+    let facts: |reflection|::LayoutTargetFacts = target_facts(target);
     mutable fields: [|validation|::RecordSchemaField; 64];
     transition {
         error != |validation|::VAL_ERR_NONE -> Outcome { status: INVALID, error: error, .. },
@@ -335,6 +330,135 @@ machine copy_field(
                     copy_field(entries, placements, field, key, index + 1)
                 },
                 _ -> 0
+            }
+        }
+    }
+}
+
+// Fields are visible to the policy in member identity order. Keep the
+// declaration rows in their original order for the returned plan.
+public data ScalarRecordSchema {
+    subject: u32;
+    target: |layouts|::Target;
+    count: u64;
+    fields: [|checked_schema|::CheckedSchemaField; 64];
+    positions: [u32; 64];
+    declarations: [|reflection|::ReflectedTypeRow; 64];
+    retired_count: u64;
+    retired: [u64; 64];
+}
+
+public machine begin_schema(
+    output: @mutable ScalarRecordSchema
+) {
+    output.subject = 0;
+    output.count = 0;
+    output.retired_count = 0;
+}
+
+public data ScalarMembers {
+    count: u64;
+    rows: [|reflection|::ReflectedMember; 64];
+}
+
+machine target_facts(
+    target: |layouts|::Target
+) -> |reflection|::LayoutTargetFacts {
+    |reflection|::LayoutTargetFacts {
+        pointer_size: target.pointer_size,
+        pointer_alignment: target.pointer_alignment,
+        case_tag_size: target.case_tag_size,
+        case_tag_alignment: target.case_tag_alignment
+    }
+}
+
+public machine append_scalar(
+    target: |layouts|::Target,
+    row: |reflection|::ReflectedTypeRow,
+    numbered: bool,
+    identity: u64,
+    members: @mutable ScalarMembers,
+    output: @mutable ScalarRecordSchema
+) -> bool {
+    let live: u64 = members.count;
+    let geometry: |reflection|::FieldGeometryOutcome = |reflection|::leaf_type_geometry(row, target_facts(target));
+    transition {
+        geometry.error != |reflection|::REFL_OK || live >= members.rows.length || live >= output.declarations.length -> false,
+        _ -> {
+            output.declarations[live] = row;
+            members.rows[live] = |reflection|::ReflectedMember {
+                key: live + 1,
+                declaration_position: live as u32,
+                has_identity: numbered,
+                identity: identity,
+                byte_size: geometry.geometry.byte_size,
+                byte_alignment: geometry.geometry.byte_alignment,
+                field_kind: |reflection|::FIELD_KIND_SCALAR
+            };
+            members.count = live + 1;
+            true
+        }
+    }
+}
+
+public machine finish_schema(
+    subject: u32,
+    target: |layouts|::Target,
+    members: @mutable [|reflection|::ReflectedMember],
+    retired: @[u64],
+    output: @mutable ScalarRecordSchema
+) -> bool {
+    begin_schema(output);
+    let removed: |reflection|::RetirementsOutcome = |reflection|::normalize_retirements(retired, @mutable output.retired[..]);
+    transition {
+        subject == 0 || members.length > output.fields.length || removed.error != |reflection|::REFL_OK || removed.count > output.retired.length -> false,
+        |reflection|::canonical_order_members(members, members.length, @output.retired[..], removed.count) != |reflection|::REFL_OK -> false,
+        _ -> {
+            encode(@members[..], output, removed.count, 0);
+            output.count = members.length;
+            output.retired_count = removed.count;
+            output.target = target;
+            output.subject = subject;
+            true
+        }
+    }
+
+    machine encode(
+        members: @[|reflection|::ReflectedMember],
+        output: @mutable ScalarRecordSchema,
+        retired: u64,
+        index: u64
+    )
+        requires index <= output.fields.length
+        terminates by output.fields.length - index {
+        transition index == output.fields.length {
+            true -> {},
+            false -> {
+                match index >= retired {
+                    true -> {
+                        output.retired[index] = 0;
+                    },
+                    false -> {}
+                };
+                match index < members.length {
+                    true -> {
+                        let field: |reflection|::ReflectedMember = members[index];
+                        output.positions[index] = field.declaration_position;
+                        output.fields[index] = |checked_schema|::encode_schema_field(|checked_schema|::InputSchemaField {
+                            key: field.key,
+                            byte_size: field.byte_size,
+                            byte_alignment: field.byte_alignment,
+                            has_identity: field.has_identity,
+                            identity: field.identity,
+                            kind: field.field_kind,
+                            layout_source: |checked_schema|::LAYOUT_SOURCE_SCALAR
+                        });
+                    },
+                    false -> {
+                        output.fields[index] = |checked_schema|::placeholder_schema_field();
+                    }
+                };
+                encode(members, output, retired, index + 1)
             }
         }
     }

@@ -1,3 +1,5 @@
+use source_to_psi_envelope.omg as envelope;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/type_source_batch.omg as type_batch;
@@ -850,4 +852,46 @@ public machine test_named_conformance_member_machines_prepare_and_close_dispatch
     check(|syntax|::parse_text(missing_member, @mutable file) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(missing_member, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
+
+public machine test_reflect_scalar_record_schema()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap {
+    let source: @[u8] = "data Flags { retired #7; #9 present: bool1; #2 mode: u3; retired #4; #5 ptr: address; } data Short { value: bool8; }";
+    mutable work: |envelope|::Stage04Workspace;
+    check(|envelope|::parse_through_prepare_text(source, @mutable work) in |envelope|::ParseThroughPrepareResult::Complete);
+    let owner: u32 = |side|::find_child_by_decl_and_kind(@work.resolved, |side|::ROOT_SYMBOL, 0, |side|::KIND_DATA);
+    let next: u32 = |side|::find_child_by_decl_and_kind(@work.resolved, |side|::ROOT_SYMBOL, 1, |side|::KIND_DATA);
+    check(owner > 0 && owner <= work.typed.sym_types.length && next > 0 && next <= work.typed.sym_types.length);
+    let flags: u32 = work.typed.sym_types[owner - 1];
+    let short: u32 = work.typed.sym_types[next - 1];
+    mutable target: |plans|::Target = |plans|::Target {
+        name: |side|::intern_name(@mutable work.resolved.names, "linux_x86_64"),
+        pointer_size: 8,
+        pointer_alignment: 8,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true
+    };
+    mutable schema: |envelope|::ScalarRecordSchema;
+    let direct: [u32; 0] = [];
+    check(|envelope|::reflect_scalar_record(@work.parsed.roots, @direct[..], @work.resolved, @work.typed, flags, target, @mutable schema));
+    check(schema.subject == flags && schema.count == 3 && schema.retired_count == 2);
+    check(schema.retired[0] == 4 && schema.retired[1] == 7);
+    check(schema.fields[0].identity == 2 && schema.fields[0].key == 2 && schema.positions[0] == 1);
+    check(schema.fields[1].identity == 5 && schema.fields[1].key == 3 && schema.positions[1] == 2);
+    check(schema.fields[2].identity == 9 && schema.fields[2].key == 1 && schema.positions[2] == 0);
+    check(schema.fields[1].size == 8 && schema.fields[1].align == 8);
+    check(schema.declarations[0].value_bits == 1 && schema.declarations[1].value_bits == 3);
+    target.name = |side|::intern_name(@mutable work.resolved.names, "wasm32");
+    target.pointer_size = 4;
+    target.pointer_alignment = 4;
+    check(|envelope|::reflect_scalar_record(@work.parsed.roots, @direct[..], @work.resolved, @work.typed, flags, target, @mutable schema));
+    check(schema.fields[1].size == 4 && schema.fields[1].align == 4 && schema.target.name == target.name);
+    check(|envelope|::reflect_scalar_record(@work.parsed.roots, @direct[..], @work.resolved, @work.typed, short, target, @mutable schema));
+    check(schema.count == 1 && schema.retired_count == 0 && schema.retired[0] == 0);
+    check(schema.fields[0].key == 1 && !schema.fields[0].has_identity && schema.declarations[0].value_bits == 8);
+    check(schema.fields[1].key == 0 && schema.fields[1].size == 0 && schema.fields[1].align == 1);
+    check(!|envelope|::reflect_scalar_record(@work.parsed.roots, @direct[..], @work.resolved, @work.typed, |types|::TYPE_U8, target, @mutable schema));
+    check(schema.subject == 0 && schema.count == 0 && schema.retired_count == 0);
 }
