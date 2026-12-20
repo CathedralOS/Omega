@@ -324,7 +324,13 @@ public machine fnv_table_rehash_into(
                 new_dirty_buckets,
                 0u64
             );
-            FnvRehashResult { ok: ok, state: next_state }
+            match ok {
+                true -> FnvRehashResult { ok: true, state: next_state },
+                false -> {
+                    let _: u64 = fnv_table_reset(@mutable next_state, new_buckets, @new_dirty_buckets[..]);
+                    FnvRehashResult { ok: false, state: fnv_table_init() }
+                }
+            }
         }
     }
 
@@ -361,7 +367,7 @@ public machine fnv_table_rehash_into(
                                     entry.parent_decl,
                                     entry.value_id
                                 );
-                                match ins.status == FNV_STATUS_INSERTED || ins.status == FNV_STATUS_EXISTING {
+                                match ins.status == FNV_STATUS_INSERTED || (ins.status == FNV_STATUS_EXISTING && ins.value_id == entry.value_id) {
                                     true -> rehash_step(next_state, old_table, old_dirty, dirty_count, pool, new_table, new_dirty, dirty_index + 1u64),
                                     false -> false
                                 }

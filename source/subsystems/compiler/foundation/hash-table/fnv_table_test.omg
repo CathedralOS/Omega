@@ -156,3 +156,102 @@ public machine test_fnv_table_grow_rehash_and_fail_closed(
     let _c1: u64 = |ht|::fnv_table_reset(@mutable state, @mutable bufs.small_buckets[..], @bufs.small_dirty[..]);
     let _c2: u64 = |ht|::fnv_table_reset(@mutable grown_state, @mutable bufs.grown_buckets[..], @bufs.grown_dirty[..]);
 }
+
+public machine test_fnv_table_rehash_rollback_and_conflict_rejection(
+    bufs: @mutable FnvTableTestBufs
+)
+    satisfies FnvTableTests::run
+    crashes? Trap {
+    let pool: @[u8] = "k0k1k2k3k4";
+    mutable state: |ht|::FnvTableState = |ht|::fnv_table_init();
+
+    // Populate 4 entries in small_buckets (capacity 8).
+    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 0u64, 2u64, 0u32, 1u32).status == |ht|::FNV_STATUS_INSERTED);
+    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 2u64, 2u64, 0u32, 2u32).status == |ht|::FNV_STATUS_INSERTED);
+    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 4u64, 2u64, 0u32, 3u32).status == |ht|::FNV_STATUS_INSERTED);
+    require_ok(|ht|::fnv_table_insert(@mutable state, @mutable bufs.small_buckets[..], @mutable bufs.small_dirty[..], pool, 6u64, 2u64, 0u32, 4u32).status == |ht|::FNV_STATUS_INSERTED);
+
+    // 1. Undersized new_buckets (capacity 4 -> max 2 entries at 70% load) rolls back partial writes cleanly.
+    let small_cap_fail: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+        state,
+        @bufs.small_buckets[..],
+        @bufs.small_dirty[..],
+        pool,
+        @mutable bufs.grown_buckets[0u64..4u64],
+        @mutable bufs.grown_dirty[..]
+    );
+    require_ok(!small_cap_fail.ok && small_cap_fail.state.entry_count == 0u64 && small_cap_fail.state.dirty_count == 0u64);
+    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[0u64..4u64], pool, 0u64, 2u64, 0u32).found);
+    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[0u64..4u64], pool, 2u64, 2u64, 0u32).found);
+
+    // 2. Undersized new_dirty_buckets (len 2 < 4 entries) fails atomically and leaves grown_buckets clean.
+    let small_dirty_fail: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+        state,
+        @bufs.small_buckets[..],
+        @bufs.small_dirty[..],
+        pool,
+        @mutable bufs.grown_buckets[..],
+        @mutable bufs.grown_dirty[0u64..2u64]
+    );
+    require_ok(!small_dirty_fail.ok && small_dirty_fail.state.entry_count == 0u64 && small_dirty_fail.state.dirty_count == 0u64);
+    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 0u64, 2u64, 0u32).found);
+    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 2u64, 2u64, 0u32).found);
+
+    // 3. Out-of-bounds dirty bucket index after 2 valid entries rolls back partial writes cleanly.
+    let saved_dirty3: u32 = bufs.small_dirty[3u64];
+    bufs.small_dirty[3u64] = 99u32;
+    let oob_dirty_fail: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+        state,
+        @bufs.small_buckets[..],
+        @bufs.small_dirty[..],
+        pool,
+        @mutable bufs.grown_buckets[..],
+        @mutable bufs.grown_dirty[..]
+    );
+    require_ok(!oob_dirty_fail.ok && oob_dirty_fail.state.entry_count == 0u64 && oob_dirty_fail.state.dirty_count == 0u64);
+    require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 0u64, 2u64, 0u32).found);
+    bufs.small_dirty[3u64] = saved_dirty3;
+
+    // 4. Corrupt duplicate key with conflicting value_id fails closed and rolls back partial writes.
+    let conflict_slot: u64 = saved_dirty3 as u64;
+    match conflict_slot < 8u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let saved_entry: |ht|::FnvBucketEntry = bufs.small_buckets[conflict_slot];
+            bufs.small_buckets[conflict_slot] = |ht|::FnvBucketEntry {
+                span_start: 0u64,
+                span_len: 2u64,
+                parent_decl: 0u32,
+                value_id: 99u32
+            };
+            let conflict_fail: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+                state,
+                @bufs.small_buckets[..],
+                @bufs.small_dirty[..],
+                pool,
+                @mutable bufs.grown_buckets[..],
+                @mutable bufs.grown_dirty[..]
+            );
+            require_ok(!conflict_fail.ok && conflict_fail.state.entry_count == 0u64 && conflict_fail.state.dirty_count == 0u64);
+            require_ok(!|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 0u64, 2u64, 0u32).found);
+            bufs.small_buckets[conflict_slot] = saved_entry;
+        }
+    };
+
+    // 5. Restored valid table still rehashes cleanly into grown_buckets.
+    let ok_rehash: |ht|::FnvRehashResult = |ht|::fnv_table_rehash_into(
+        state,
+        @bufs.small_buckets[..],
+        @bufs.small_dirty[..],
+        pool,
+        @mutable bufs.grown_buckets[..],
+        @mutable bufs.grown_dirty[..]
+    );
+    require_ok(ok_rehash.ok && ok_rehash.state.entry_count == 4u64 && ok_rehash.state.dirty_count == 4u64);
+    require_ok(|ht|::fnv_table_lookup(@bufs.grown_buckets[..], pool, 6u64, 2u64, 0u32).value_id == 4u32);
+    mutable grown_state: |ht|::FnvTableState = ok_rehash.state;
+    let _c1: u64 = |ht|::fnv_table_reset(@mutable state, @mutable bufs.small_buckets[..], @bufs.small_dirty[..]);
+    let _c2: u64 = |ht|::fnv_table_reset(@mutable grown_state, @mutable bufs.grown_buckets[..], @bufs.grown_dirty[..]);
+}
