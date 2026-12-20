@@ -24,11 +24,16 @@ and selects a handler or prints [usage](arguments/usage.omg).
 | `build` and bare inputs | [compile](arguments/commands/compile.omg) | [run_build](commands/compile/compile.omg) | [Prepare the project](project_build/project_build.omg) or [load saved Psi](commands/compile/saved_psi.omg) |
 | `run` | [run](arguments/commands/run.omg) | [Source or artifact](commands/run/run.omg) | [Execution limits](execution/policy.omg) and the [interpreter](../subsystems/interpreter/engine.omg) |
 | `psi inspect` | [inspect](arguments/commands/inspect.omg) | [Source or artifact](commands/inspect/inspect.omg) | [Read or compile the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
-| `source` | [source](arguments/commands/source.omg) | [parse](commands/source.omg) or [format](commands/format.omg) | [Read source bytes](read_file.omg) |
+| `source parse` | [source](arguments/commands/source.omg) | [parse](commands/parse.omg) | [Inspect one file](parsed_file.omg) |
+| `source format` | [source](arguments/commands/source.omg) | [format](commands/format.omg) | [Read source bytes](read_file.omg) |
 | `source analyze` | [analyze](arguments/commands/analyze.omg) | [Source or artifact](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
 | `source complexity` | [complexity](arguments/commands/complexity.omg) | [run](commands/complexity/complexity.omg) | [Analyze the checked workspace](commands/complexity/complexity.omg) |
 | `source rewrite` | [Parse options](arguments/commands/rewrite.omg) and [select rules](arguments/options/rewrite.omg) | [run](commands/rewrite/rewrite.omg) | [Plan edits](../subsystems/source/rewrite/plan.omg) and recheck the staged source |
 | `packages` | [packages](arguments/commands/packages.omg) | [packages](commands/packages/packages.omg) | [Package manager](../subsystems/package-manager/README.md) |
+
+The Rust [dispatcher](../../source-rust/application/src/main.rs) also routes
+[parse](../../source-rust/application/src/commands/parse.rs) and
+[format](../../source-rust/application/src/commands/format.rs) on the main thread.
 
 `psi inspect` and `source complexity` use the same [machine selection](inspection/machine_selection.omg).
 It takes the resolved symbols, lowered program and requested path. A match
@@ -90,8 +95,8 @@ first invalid rule or the selected rule mask and the current root. The
 [rule registry](../subsystems/source/rewrite/rules.omg) owns exact names,
 selection bits and report labels. The command validates the mask and passes
 it directly to analysis. After option scanning, the parser returns a [RewriteRequest](arguments/invocation.omg)
-or a usage error. The [dispatcher](application.omg) passes the request through
-[commands/source.omg](commands/source.omg) to [run](commands/rewrite/rewrite.omg).
+or a usage error. The [dispatcher](application.omg) passes the request directly
+to [run](commands/rewrite/rewrite.omg), which also owns the rewrite usage text.
 
 Follow `execute_rewrite_in_workspace` to see target and input selection.
 `analyze_and_apply_checked_rewrite` passes the checked program and source
@@ -183,7 +188,7 @@ and source bytes before planning the entry.
 Emitting a Linux CLI executable or a saved CLI entry still requires
 a process entry contract in the output artifact.
 
-[Source parsing](commands/source.omg) and [profile listing](commands/compile/profiles.omg)
+[Source parsing](commands/parse.omg) and [profile listing](commands/compile/profiles.omg)
 share [one file reader and syntax page](parsed_file.omg). It reads through EOF, validates UTF-8
 and calls the [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg).
 For malformed input, follow [source diagnostics](project_build/source_diagnostics.omg)

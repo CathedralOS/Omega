@@ -8,11 +8,13 @@ use arguments/invocation.omg as args;
 use arguments/usage.omg;
 use commands/analyze/analyze.omg as analyze_cmd;
 use commands/compile/compile.omg as compile_cmd;
+use commands/complexity/complexity.omg as complexity_cmd;
 use commands/format.omg as format_cmd;
 use commands/inspect/inspect.omg as inspect_cmd;
 use commands/packages/packages.omg as packages_cmd;
+use commands/parse.omg as parse_cmd;
+use commands/rewrite/rewrite.omg as rewrite_cmd;
 use commands/run/run.omg as run_cmd;
-use commands/source.omg as source_command;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
@@ -320,7 +322,7 @@ machine execute(
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::ComplexitySource { request } -> {
-            let code: i32 = blocks? |source_command|::run_complexity(@work.inputs, request);
+            let code: i32 = blocks? |complexity_cmd|::run(@work.inputs, request);
             match code == 0i32 {
                 true -> {},
                 false -> {
@@ -329,10 +331,10 @@ machine execute(
             };
         },
         |args|::Invocation::RewriteHelp -> {
-            |source_command|::write_rewrite_roster_usage(false);
+            |rewrite_cmd|::write_roster_usage(false);
         },
         |args|::Invocation::RewriteUsage -> {
-            |source_command|::write_rewrite_roster_usage(true);
+            |rewrite_cmd|::write_roster_usage(true);
             |process_exit|::ProcessExit::exit_process(2);
         },
         |args|::Invocation::RewriteUnknownRule { length } -> {
@@ -344,7 +346,7 @@ machine execute(
                 false -> {}
             };
             |err|::ErrorConsole::write_line("`");
-            |source_command|::write_rewrite_roster_usage(true);
+            |rewrite_cmd|::write_roster_usage(true);
             |process_exit|::ProcessExit::exit_process(2);
         },
         |args|::Invocation::RewriteDuplicateRule { length } -> {
@@ -356,11 +358,11 @@ machine execute(
                 false -> {}
             };
             |err|::ErrorConsole::write_line("`");
-            |source_command|::write_rewrite_roster_usage(true);
+            |rewrite_cmd|::write_roster_usage(true);
             |process_exit|::ProcessExit::exit_process(2);
         },
         |args|::Invocation::RewriteSource { request } -> {
-            let code: i32 = blocks? |source_command|::run_rewrite(@work.inputs, request);
+            let code: i32 = blocks? |rewrite_cmd|::run(@work.inputs, request);
             match code == 0i32 {
                 true -> {},
                 false -> {
@@ -582,7 +584,7 @@ machine execute(
         },
         |args|::Invocation::ParseSource { length } -> {
             let success: bool = match length <= work.argument.length {
-                true -> blocks? |source_command|::parse_file(@work.argument[0..length]),
+                true -> blocks? |parse_cmd|::run(@work.argument[0..length]),
                 false -> {
                     |err|::ErrorConsole::write_line("omega: invalid source path length");
                     false

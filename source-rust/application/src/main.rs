@@ -14,8 +14,7 @@
 // Every other command runs on a shared `worker_budget::ExecutionBudget` via
 // `run_on_execution_budget`, and we flush pending core-store writes before
 // returning. Usage and worker-startup failures set the process exit code.
-// The source subsystem handles authored-file operations; the remaining command
-// adapters live in `commands::{analyze, compile, inspect, packages, rewrite, run}`.
+// Each command owns its console output and exit status in commands/.
 
 // Why compiling commands share one `ExecutionBudget` (`run_on_execution_budget`):
 //
@@ -70,58 +69,13 @@ fn main() -> ExitCode {
             env!("OMEGA_COMMIT"),
             env!("OMEGA_HOST")
         ),
-        Invocation::ParseSource(path) => {
-            if let Err(error) = omega_source::parse_file(&path) {
-                eprintln!("{error}");
-                return ExitCode::FAILURE;
-            }
-        }
+        Invocation::ParseSource(path) => return commands::parse::run(&path),
         Invocation::FormatSource {
             paths,
             check,
             stdin,
         } => {
-            if stdin {
-                use std::io::{Read, Write};
-                let mut source_text = String::new();
-                if let Err(error) = std::io::stdin().read_to_string(&mut source_text) {
-                    eprintln!("failed to read stdin: {error}");
-                    return ExitCode::FAILURE;
-                }
-                match omega_source::format_text(&source_text) {
-                    Ok(formatted) => {
-                        if check {
-                            if formatted != source_text {
-                                eprintln!("needs formatting: <stdin>");
-                                return ExitCode::FAILURE;
-                            }
-                        } else if let Err(error) = std::io::stdout().write_all(formatted.as_bytes())
-                        {
-                            eprintln!("failed to write stdout: {error}");
-                            return ExitCode::FAILURE;
-                        }
-                    }
-                    Err(error) => {
-                        eprintln!("{error}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            } else {
-                match omega_source::format_paths(&paths, check) {
-                    Ok(report) => {
-                        if check && !report.changed_files.is_empty() {
-                            for path in &report.changed_files {
-                                eprintln!("needs formatting: {}", path.display());
-                            }
-                            return ExitCode::FAILURE;
-                        }
-                    }
-                    Err(error) => {
-                        eprintln!("{error}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
+            return commands::format::run(&paths, check, stdin);
         }
         Invocation::InspectTerminal(request @ InspectTerminalArguments::Artifact { .. }) => {
             commands::inspect::run(request, output);

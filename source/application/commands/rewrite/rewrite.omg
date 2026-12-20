@@ -41,6 +41,29 @@ use {system}/console/console.omg;
 use {system}/console/stderr.omg as err;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 
+public machine write_roster_usage(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError {
+    let header: @[u8] = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\n";
+    mutable roster: [u8; 512];
+    let written: |src|::RewriteRosterResult = |src|::write_rewrite_rule_roster(@mutable roster[..]);
+    let roster_len: u64 = match written.ok && written.written_length <= roster.length {
+        true -> written.written_length,
+        false -> 0u64
+    };
+    match error {
+        true -> {
+            |err|::ErrorConsole::write(header);
+            |err|::ErrorConsole::write_line(@roster[0u64..roster_len]);
+        },
+        false -> {
+            |console|::Console::write(header);
+            |console|::Console::write_line(@roster[0u64..roster_len]);
+        }
+    };
+}
+
 domain RewriteWorkspace::RewriteMemory;
 
 data RewriteWorkspace {
