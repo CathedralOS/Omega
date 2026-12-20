@@ -2366,3 +2366,476 @@ public machine test_boundary_effects_unbounded_predicates_80_and_processor_state
     require_true(port_hit.found && port_hit.value == 30u8);
     require_true(!|bee|::be_processor_state_header_read_port_input_slice(@hdr, @ports32[..], 999u16).found);
 }
+
+public machine test_boundary_predicates_atomicity_nan_and_enum_hardening()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap {
+    // 1. Unknown scalar value_kind fails closed in scalar_value_has_literal and bind_scalar_value.
+    let bad_kind_arg: |bp|::ScalarArgumentSummary = |bp|::ScalarArgumentSummary {
+        value_kind: 99u8,
+        type_tag: 64u64,
+        raw_bits: 7u64,
+        literal_valid: true
+    };
+    require_true(|bp|::scalar_value_has_literal(bad_kind_arg) == |bp|::PRED_ERR_MALFORMED);
+    let sentinel_bound: |bp|::BoundScalarEntry = |bp|::BoundScalarEntry {
+        is_undetermined_nan: false,
+        nan_format: 0u8,
+        type_tag: 777u64,
+        raw_bits: 888u64
+    };
+    mutable bound_slots: [|bp|::BoundScalarEntry; 2] = [sentinel_bound, sentinel_bound];
+    require_true(|bp|::bind_scalar_value(bad_kind_arg, @mutable bound_slots[..], 0u64) == |bp|::PRED_ERR_MALFORMED);
+    require_true(bound_slots[0u64].type_tag == 777u64 && bound_slots[0u64].raw_bits == 888u64);
+
+    // 2. Atomic validate_scalar_bindings leaves bound_out untouched when arg 1 fails.
+    let tags2: [u64; 2] = [64u64, 64u64];
+    let good_arg: |bp|::ScalarArgumentSummary = |bp|::ScalarArgumentSummary {
+        value_kind: |bp|::SCALAR_VALUE_INTEGER,
+        type_tag: 64u64,
+        raw_bits: 42u64,
+        literal_valid: true
+    };
+    let args_second_bad: [|bp|::ScalarArgumentSummary; 2] = [good_arg, bad_kind_arg];
+    let bind_fail: |bp|::ScalarBindingsOutcome = |bp|::validate_scalar_bindings(@tags2[..], 2u64, @args_second_bad[..], 2u64, @mutable bound_slots[..]);
+    require_true(bind_fail.status == |bp|::PRED_ERR_MALFORMED && bind_fail.bound_count == 0u64);
+    require_true(bound_slots[0u64].type_tag == 777u64 && bound_slots[0u64].raw_bits == 888u64);
+
+    // Atomic validate_output_guarantees preserves bound_scratch when returned_kind is unknown or limit fails.
+    let truth_nodes: [|bp|::PropositionNode; 1] = [sample_prop_node(|bp|::PROP_TRUTH)];
+    let one_root: [u64; 1] = [0u64];
+    let one_tag: [u64; 1] = [64u64];
+    let one_arg: [|bp|::ScalarArgumentSummary; 1] = [good_arg];
+    let no_agg: |bp|::ReturnedAggregateObservation = zero_value::<|bp|::ReturnedAggregateObservation>();
+    require_true(|bp|::validate_output_guarantees(
+        @one_root[..],
+        1u64,
+        true,
+        @one_tag[..],
+        1u64,
+        @one_arg[..],
+        1u64,
+        false,
+        0u64,
+        99u8,
+        good_arg,
+        no_agg,
+        @mutable bound_slots[..],
+        @truth_nodes[..]
+    ) == |bp|::PRED_ERR_MALFORMED);
+    require_true(bound_slots[0u64].type_tag == 777u64 && bound_slots[0u64].raw_bits == 888u64);
+
+    // 3. Unknown observation phase and unknown parameter_access fail closed.
+    let params: [|bp|::StructuralParameterDescriptor; 1] = [|bp|::StructuralParameterDescriptor { place_id: 1u64, position: 0u64, access: |bp|::ACCESS_SHARED_BORROW }];
+    require_true(|bp|::observed_argument_for_phase(99u8, @params[..], 1u64, 1u64).status == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_byte_predicate_access(99u8) == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_read_alignment_access(true, 99u8) == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_read_extent_access(99u8, false, |bp|::SHAPE_ELEMENT_VIEW) == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_read_primitive_access(99u8) == |bp|::PRED_ERR_MALFORMED);
+
+    // 4. PROP_SCALAR_EQUAL rejects UndeterminedNaN (must not equal 0) and mismatched type tags.
+    let mixed_bound: [|bp|::BoundScalarEntry; 3] = [
+        |bp|::BoundScalarEntry {
+            is_undetermined_nan: true,
+            nan_format: |bp|::FLOAT_FORMAT_BINARY64,
+            type_tag: 64u64,
+            raw_bits: 0u64
+        },
+        |bp|::BoundScalarEntry {
+            is_undetermined_nan: false,
+            nan_format: |bp|::FLOAT_FORMAT_NONE,
+            type_tag: 1u64,
+            raw_bits: 0u64
+        },
+        |bp|::BoundScalarEntry {
+            is_undetermined_nan: false,
+            nan_format: |bp|::FLOAT_FORMAT_NONE,
+            type_tag: 2u64,
+            raw_bits: 0u64
+        }
+    ];
+    require_true(|bp|::bound_float_meaning(1u64, |bp|::FLOAT_FORMAT_NONE, @mixed_bound[..], 3u64) == |bp|::FLOAT_MEANING_NONE);
+    let eq_nan_to_zero: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_SCALAR_EQUAL,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 1u64,
+        right_value_id: 0u64,
+        left_is_literal: false,
+        right_is_literal: true,
+        left_literal_format: 0u8,
+        right_literal_format: 0u8,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: 0u8,
+        float_format: 0u8,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let eq_diff_type_tags: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_SCALAR_EQUAL,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 2u64,
+        right_value_id: 3u64,
+        left_is_literal: false,
+        right_is_literal: false,
+        left_literal_format: 0u8,
+        right_literal_format: 0u8,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: 0u8,
+        float_format: 0u8,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    // 5. PROP_IEEE_FLOAT_COMPARE rejects invalid format, invalid op, and wrong-format UndeterminedNaN.
+    let fcmp_bad_format: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        left_is_literal: true,
+        right_is_literal: true,
+        left_literal_format: |bp|::FLOAT_FORMAT_NONE,
+        right_literal_format: |bp|::FLOAT_FORMAT_NONE,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: |bp|::FCMP_EQ,
+        float_format: |bp|::FLOAT_FORMAT_NONE,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let fcmp_bad_op: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        left_is_literal: true,
+        right_is_literal: true,
+        left_literal_format: |bp|::FLOAT_FORMAT_BINARY32,
+        right_literal_format: |bp|::FLOAT_FORMAT_BINARY32,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: 99u8,
+        float_format: |bp|::FLOAT_FORMAT_BINARY32,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let fcmp_wrong_format_nan: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 1u64,
+        right_value_id: 0u64,
+        left_is_literal: false,
+        right_is_literal: true,
+        left_literal_format: 0u8,
+        right_literal_format: |bp|::FLOAT_FORMAT_BINARY32,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: |bp|::FCMP_EQ,
+        float_format: |bp|::FLOAT_FORMAT_BINARY32,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let hardened_nodes: [|bp|::PropositionNode; 5] = [
+        eq_nan_to_zero,
+        eq_diff_type_tags,
+        fcmp_bad_format,
+        fcmp_bad_op,
+        fcmp_wrong_format_nan
+    ];
+    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 0u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 1u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 2u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 3u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 4u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+}
+
+public machine test_boundary_results_buffers_loans_storage_and_processor_hardening()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap {
+    // 1. boundary_results: unknown shape/field fail closed to custody required; unknown result/multiplicity/subject rejected; atomic capture.
+    let bad_types: [|br|::StructuralTypeEntry; 2] = [
+        |br|::StructuralTypeEntry {
+            shape_kind: 99u32,
+            element_type_index: 0u64,
+            literal_array_length: 0u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 0u64
+        },
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_RECORD,
+            element_type_index: 0u64,
+            literal_array_length: 0u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 1u64
+        }
+    ];
+    let bad_fields: [|br|::StructuralFieldEntry; 1] = [|br|::StructuralFieldEntry { field_kind: 99u32, child_type_index: 0u64 }];
+    mutable pending: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable visited: [bool; 4] = [false, false, false, false];
+    require_true(|br|::requires_materialized_host_custody(@bad_types[..], @bad_fields[..], 0u64, @mutable pending[..], @mutable visited[..], 8u64));
+    require_true(|br|::requires_materialized_host_custody(@bad_types[..], @bad_fields[..], 1u64, @mutable pending[..], @mutable visited[..], 8u64));
+
+    let no_regions: [|br|::ResultReferenceRegionEntry; 0] = [];
+    mutable bad_facts: |br|::StructuralResultFacts = zero_value::<|br|::StructuralResultFacts>();
+    bad_facts.aggregate_supports_host_result = true;
+    bad_facts.multiplicity = 99u32;
+    require_true(!|br|::supports_aggregate_result(bad_facts));
+    require_true(|br|::preflight_boundary_result(
+        false,
+        99u32,
+        @bad_types[..],
+        @bad_fields[..],
+        @no_regions[..],
+        0u64,
+        bad_facts,
+        @mutable pending[..],
+        @mutable visited[..],
+        8u64
+    ) == |br|::RESULT_ERR_MALFORMED);
+    require_true(|br|::preflight_boundary_result(
+        false,
+        |br|::OPERATION_RESULT_STRUCTURAL,
+        @bad_types[..],
+        @bad_fields[..],
+        @no_regions[..],
+        0u64,
+        bad_facts,
+        @mutable pending[..],
+        @mutable visited[..],
+        8u64
+    ) == |br|::RESULT_ERR_MALFORMED);
+    require_true(|br|::evaluate_existing_normal_qualification(99u8, 1u64, 1u64, true, true).status == |br|::NQ_ERR_MALFORMED);
+
+    // Atomic capture_normal_qualifications_batch preserves out_captured[0] when candidate 1 fails.
+    let domains: [|br|::NormalQualificationDomainRow; 1] = [|br|::NormalQualificationDomainRow { domain_id: 10u64, carrier_type_id: 1u64 }];
+    let atomic_cands: [|br|::NormalQualificationCaptureCandidate; 2] = [
+        |br|::NormalQualificationCaptureCandidate {
+            is_boundary_guarantee: true,
+            is_parameter_projected: false,
+            is_current_structural_ensure: false,
+            argument_index: 0u64,
+            root_place_id: 0u64,
+            storage_path_valid: true,
+            is_intrinsic: false,
+            carrier_resolved: true,
+            carrier_type_id: 1u64,
+            domain_id: 10u64,
+            subject_kind: |br|::NQ_SUBJECT_ACTIVE,
+            value_type_id: 1u64,
+            value_has_domain: true,
+            place_identity: 500u64,
+            place_path_hash: 10u64,
+            guard_carrier_id: 0u64,
+            suffix_hash: 0u64
+        },
+        |br|::NormalQualificationCaptureCandidate {
+            is_boundary_guarantee: true,
+            is_parameter_projected: false,
+            is_current_structural_ensure: false,
+            argument_index: 0u64,
+            root_place_id: 0u64,
+            storage_path_valid: true,
+            is_intrinsic: false,
+            carrier_resolved: true,
+            carrier_type_id: 1u64,
+            domain_id: 10u64,
+            subject_kind: 99u8,
+            value_type_id: 1u64,
+            value_has_domain: true,
+            place_identity: 500u64,
+            place_path_hash: 11u64,
+            guard_carrier_id: 0u64,
+            suffix_hash: 0u64
+        }
+    ];
+    let sentinel_key: |br|::CapturedNormalQualificationKey = |br|::CapturedNormalQualificationKey {
+        domain_id: 999u64,
+        carrier_type_id: 999u64,
+        subject_kind: 0u8,
+        place_identity: 0u64,
+        place_path_hash: 0u64,
+        guard_carrier_id: 0u64,
+        suffix_hash: 0u64
+    };
+    mutable out_keys: [|br|::CapturedNormalQualificationKey; 2] = [sentinel_key, sentinel_key];
+    let cap_fail: |br|::CaptureNormalQualificationsResult = |br|::capture_normal_qualifications_batch(
+        0u64,
+        |br|::NQ_ACCESS_MUTABLE_BORROW,
+        0u64,
+        @domains[..],
+        @atomic_cands[..],
+        @mutable out_keys[..]
+    );
+    require_true(cap_fail.status == |br|::NQ_ERR_MALFORMED && out_keys[0u64].domain_id == 999u64);
+
+    // 2. byte_buffers: unknown binding_kind, scope, and access fail closed.
+    require_true(|bb|::resolve_byte_sequence_binding_access(|bb|::BUFFER_ACCESS_MUTABLE_BORROW, |bb|::BUFFER_ACCESS_MUTABLE_BORROW, 99u8, false) == |bb|::BUFFER_ACCESS_INVALID);
+    require_true(!|bb|::admit_byte_sequence_companion(|bb|::ByteSequenceCompanionInput {
+        parameter_access: |bb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        has_borrowed_storage_ceiling: false,
+        borrowed_storage_ceiling: 0u8,
+        parameter_multiplicity: |bb|::BUFFER_MULTIPLICITY_UNRESTRICTED,
+        is_view_descriptor_parameter: false,
+        projected_qualifications_empty: true,
+        binding_kind: 99u8,
+        matches_descriptor_home: true,
+        mutable_referent_qualifications_match: false
+    }));
+    require_true(!|bb|::admit_element_view_companion(|bb|::ElementViewCompanionInput {
+        parameter_access: 99u8,
+        has_borrowed_storage_ceiling: false,
+        borrowed_storage_ceiling: 0u8,
+        view_access: 99u8,
+        parameter_multiplicity: |bb|::BUFFER_MULTIPLICITY_UNRESTRICTED,
+        owned_multiplicity_matches: true,
+        is_fixed_array_shape: true,
+        borrowed_array_memberships_match: true,
+        qualifications_match: true,
+        projected_qualifications_valid: true,
+        matches_descriptor_home: true
+    }));
+    require_true(|bb|::classify_writeback_capture(|bb|::WritebackCaptureSpec {
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_OWNER,
+        scope: 99u8,
+        presented_referent_valid: true,
+        array_offset: 0u64,
+        array_length: 0u64,
+        owner_byte_length: 8u64,
+        owner_capacity: 16u64,
+        representation_view_length: 0u64
+    }).status == |bb|::WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH);
+    require_true(|bb|::validate_writeback_buffer(|bb|::WritebackValidateSpec {
+        binding_argument_index: 0u64,
+        buffer_argument_index: 0u64,
+        binding_capacity: 16u64,
+        buffer_capacity: 16u64,
+        binding_scope: 99u8,
+        buffer_scope: 99u8,
+        buffer_byte_length: 8u64,
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_OWNER,
+        presented_referent_valid: true,
+        array_offset: 0u64,
+        array_length: 0u64,
+        owner_byte_length: 8u64,
+        owner_capacity: 16u64,
+        representation_window_valid: false,
+        representation_view_length: 0u64
+    }) == |bb|::WRITEBACK_VALIDATE_ERR_HEADER_MISMATCH);
+    require_true(|bb|::classify_byte_sequence_exposure(false, true, 99u8, |bb|::BYTE_CARRIER_BORROWED_VIEW).action == |bb|::BYTE_EXPOSURE_ERR_MALFORMED);
+
+    // 3. crash_and_loans: unknown guard kind, writeback scope, access, restriction kind, endpoint kind fail closed.
+    let bad_alts: [|cal|::CrashRouteAlternative; 1] = [|cal|::CrashRouteAlternative { canonical_order_key: 1u64, guard_outcome_kind: 99u8, proposition_is_valid: true }];
+    let one_bucket: [|cal|::CrashRouteBucket; 1] = [|cal|::CrashRouteBucket { cause_id: 2u32, alternative_start_index: 0u64, alternative_count: 1u64 }];
+    require_true(|cal|::validate_boundary_crash_outcome(@one_bucket[..], 1u64, @bad_alts[..], true, 2u32) == |cal|::CRASH_OUTCOME_INVALID_DECLARATION);
+    require_true(|cal|::validate_byte_buffer_writeback(1u64, 1u64, 16u64, 16u64, 16u64, 99u8, 99u8, 8u64) == |cal|::WRITEBACK_STATUS_METADATA_MISMATCH);
+    let bad_access_buf: [|cal|::ScalarBufferSnapshot; 1] = [|cal|::ScalarBufferSnapshot { identity_token: 1u64, argument_index: 0u64, field_path_hash: 1u64, access: 99u8, scalar_type_id: 8u32, value_hash: 1u64, belongs_to_type: true, has_stored_scalar: false, stored_scalar_type_id: 0u32, has_encoding: false, encoding_id: 0u64, fits_stored_scalar: true, satisfies_source_restriction: true, has_original_storage: false }];
+    let bad_access_bind: [|cal|::ScalarLoanBindingSnapshot; 1] = [|cal|::ScalarLoanBindingSnapshot { identity_token: 1u64, argument_index: 0u64, field_path_hash: 1u64, access: 99u8, scalar_type_id: 8u32, has_stored_scalar: false, stored_scalar_type_id: 0u32, has_encoding: false, encoding_id: 0u64, original_value_hash: 1u64, current_storage_value_hash: 1u64, direct_original: false }];
+    require_true(|cal|::validate_scalar_loan_writeback_batch(@bad_access_buf[..], @bad_access_bind[..]) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+    let bad_frag: [|cal|::ProjectedFragmentRestriction; 1] = [|cal|::ProjectedFragmentRestriction { has_restriction: true, restriction_kind: 99u8 }];
+    require_true(|cal|::validate_projected_scalar_fragments_restrictions(@bad_frag[..], |cal|::ACCESS_SHARED_BORROW) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+    require_true(|cal|::validate_projected_scalar_fragments_restrictions(@bad_frag[..], 99u8) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+    require_true(|cal|::validate_scalar_field_restriction_lookup(|cal|::ScalarFieldRestrictionInput {
+        is_case_payload: false,
+        active_case_type_matches: false,
+        active_case_found: false,
+        is_record_or_mixed_shape: true,
+        matched_field_count: 1u64,
+        field_is_erased: false,
+        field_restriction_kind: 99u8,
+        access: |cal|::ACCESS_MUTABLE_BORROW
+    }) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+    let empty_owners: [|cal|::QualificationOwnerEntry; 0] = [];
+    let zero_owner: |cal|::QualificationOwnerEntry = zero_value::<|cal|::QualificationOwnerEntry>();
+    require_true(|cal|::select_captured_scalar_restoration_owner(99u8, zero_owner, @empty_owners[..], 1u64, 2u64, true).status == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+
+    // 4. original_storage: out-of-bounds last_entry view span fails closed instead of falling into interior search.
+    let segs: [|os|::CanonicalPathSegment; 4] = [
+        |os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 1u64 },
+        |os|::CanonicalPathSegment {
+            segment_kind: |os|::PATH_SEGMENT_FIELD,
+            segment_value: 101u64
+        },
+        |os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 5u64 },
+        |os|::CanonicalPathSegment {
+            segment_kind: |os|::PATH_SEGMENT_FIELD,
+            segment_value: 105u64
+        }
+    ];
+    let corrupted_projs: [|os|::ScalarProjectionEntry; 3] = [
+        |os|::ScalarProjectionEntry {
+            view_start: 0u64,
+            view_len: 1u64,
+            target_start: 1u64,
+            target_len: 1u64
+        },
+        |os|::ScalarProjectionEntry {
+            view_start: 2u64,
+            view_len: 1u64,
+            target_start: 3u64,
+            target_len: 1u64
+        },
+        |os|::ScalarProjectionEntry {
+            view_start: 99u64,
+            view_len: 1u64,
+            target_start: 3u64,
+            target_len: 1u64
+        }
+    ];
+    let corrupted_loan: |os|::TerminalOriginalStorageLoan = |os|::TerminalOriginalStorageLoan {
+        root: zero_value::<|os|::TerminalOriginalStorageRoot>(),
+        referent_start: 0u64,
+        referent_len: 0u64,
+        has_scalar_projection: true,
+        projection_start: 0u64,
+        projection_len: 3u64,
+        has_byte_window: false,
+        byte_window_start: 0u64,
+        byte_window_len: 0u64
+    };
+    let query_mid: [|os|::CanonicalPathSegment; 1] = [|os|::CanonicalPathSegment { segment_kind: |os|::PATH_SEGMENT_FIELD, segment_value: 5u64 }];
+    mutable out_seg: [|os|::CanonicalPathSegment; 2] = [
+        |os|::CanonicalPathSegment { segment_kind: 0u8, segment_value: 0u64 },
+        |os|::CanonicalPathSegment { segment_kind: 0u8, segment_value: 0u64 }
+    ];
+    require_true(|os|::loan_resolve_scalar_path(corrupted_loan, @corrupted_projs[..], @segs[..], @query_mid[..], 1u64, @mutable out_seg[..]).status == |os|::PATH_RESOLVE_NONE);
+
+    // 5. processor_state_and_supplies: unknown segment selector returns 0; unknown target fails closed.
+    let dt_with_gs: |pss|::DescriptorTableState = |pss|::DescriptorTableState {
+        gdtr_limit: 0u16,
+        gdtr_base: 0u64,
+        task_register: 0u16,
+        code_segment: 8u16,
+        data_segment: 16u16,
+        extra_segment: 24u16,
+        stack_segment: 32u16,
+        fs_segment: 48u16,
+        gs_segment: 56u16
+    };
+    require_true(|pss|::read_segment_selector(dt_with_gs, 99u8) == 0u16);
+    require_true(|pss|::validate_processor_system_register_install(99u8, 99u8, false) == |pss|::STATE_ERR_TARGET_MISMATCH);
+    mutable bad_env: |pss|::ProcessorStateEnvironment = zero_value::<|pss|::ProcessorStateEnvironment>();
+    bad_env.target = 99u8;
+    bad_env.has_cpu_features = true;
+    bad_env.cpu_feature_mask = 1u64;
+    require_true(|pss|::processor_state_with_cpu_features(@mutable bad_env, 99u8, 1u64) == |pss|::STATE_ERR_TARGET_MISMATCH);
+    require_true(!|pss|::processor_state_runtime_cpu_supports(@bad_env, 99u8, 1u64).known);
+    require_true(!|pss|::processor_state_cpu_supports(@bad_env, 1u64, 0u64, 99u8, 1u64).known);
+}

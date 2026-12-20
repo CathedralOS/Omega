@@ -195,14 +195,16 @@ public machine is_literal_scalar_array(
 machine shape_immediately_requires_custody(
     shape_kind: u32
 ) -> bool {
-    shape_kind == SHAPE_REFERENCE || shape_kind == SHAPE_BORROWING_OPAQUE || shape_kind == SHAPE_TYPE_PARAMETER || shape_kind == SHAPE_BYTE_SEQUENCE_SHARED_VIEW
-        || shape_kind == SHAPE_BYTE_SEQUENCE_OTHER || shape_kind == SHAPE_ATOMIC_CELL || shape_kind == SHAPE_SUM || shape_kind == SHAPE_TARGET_SUM
+    shape_kind > SHAPE_TARGET_SUM || shape_kind == SHAPE_REFERENCE || shape_kind == SHAPE_BORROWING_OPAQUE || shape_kind == SHAPE_TYPE_PARAMETER
+        || shape_kind == SHAPE_BYTE_SEQUENCE_SHARED_VIEW || shape_kind == SHAPE_BYTE_SEQUENCE_OTHER || shape_kind == SHAPE_ATOMIC_CELL || shape_kind == SHAPE_SUM
+        || shape_kind == SHAPE_TARGET_SUM
 }
 
 machine field_immediately_requires_custody(
     field_kind: u32
 ) -> bool {
-    field_kind == FIELD_BOUNDED_INTEGER || field_kind == FIELD_REFINED_SCALAR || field_kind == FIELD_BYTE_SEQUENCE || field_kind == FIELD_PREDICATE_BYTE_SEQUENCE
+    field_kind > FIELD_ERASED || field_kind == FIELD_BOUNDED_INTEGER || field_kind == FIELD_REFINED_SCALAR || field_kind == FIELD_BYTE_SEQUENCE
+        || field_kind == FIELD_PREDICATE_BYTE_SEQUENCE
 }
 
 data FieldScanOutcome [copy] {
@@ -519,7 +521,8 @@ public machine supports_provider_reference_result(
 public machine supports_aggregate_result(
     facts: StructuralResultFacts
 ) -> bool {
-    facts.projected_qualifications_count == 0u64 && (facts.claims_count == 0u64 || facts.multiplicity == MULTIPLICITY_LINEAR) && facts.aggregate_supports_host_result
+    facts.multiplicity <= MULTIPLICITY_LINEAR && facts.projected_qualifications_count == 0u64 && (facts.claims_count == 0u64 || facts.multiplicity == MULTIPLICITY_LINEAR)
+        && facts.aggregate_supports_host_result
 }
 
 public machine supports_boundary_aggregate_result(
@@ -543,40 +546,44 @@ public machine preflight_boundary_result(
     match requires_checked_result {
         true -> RESULT_ERR_CHECKED_PROVENANCE_REJECTED,
         false ->
-            match operation_result_kind == OPERATION_RESULT_STRUCTURAL {
-                false -> RESULT_OK,
-                true ->
-                    match facts.projected_qualifications_count > 0u64 || (facts.claims_count > 0u64 && facts.multiplicity != MULTIPLICITY_LINEAR)
-                            || facts.place_already_bound || facts.place_in_live_affine_frontier {
-                        true -> RESULT_ERR_MALFORMED,
-                        false -> {
-                            let needs_custody: bool = requires_materialized_host_custody(
-                                type_table,
-                                field_table,
-                                facts.structural_type_index,
-                                pending_stack,
-                                visited_flags,
-                                step_budget
-                            );
-                            match needs_custody {
-                                false -> RESULT_OK,
-                                true -> {
-                                    let has_invocation_root_region: bool = match region_count <= regions.length {
-                                        true -> any_region_is_root_invocation(regions, 0u64, region_count),
-                                        false -> false
-                                    };
-                                    let supported: bool = supports_boundary_aggregate_result(facts) || supports_byte_sequence_result(type_table, facts)
-                                        || supports_captured_reference_result(type_table, regions, region_count, facts) || (supports_host_reference_result(
+            match operation_result_kind > OPERATION_RESULT_STRUCTURAL {
+                true -> RESULT_ERR_MALFORMED,
+                false ->
+                    match operation_result_kind == OPERATION_RESULT_STRUCTURAL {
+                        false -> RESULT_OK,
+                        true ->
+                            match facts.multiplicity > MULTIPLICITY_LINEAR || facts.projected_qualifications_count > 0u64 || (facts.claims_count > 0u64
+                                    && facts.multiplicity != MULTIPLICITY_LINEAR) || facts.place_already_bound || facts.place_in_live_affine_frontier {
+                                true -> RESULT_ERR_MALFORMED,
+                                false -> {
+                                    let needs_custody: bool = requires_materialized_host_custody(
                                         type_table,
-                                        facts
-                                    ) && (has_provider_reference_result_slot(type_table, facts) || has_invocation_root_region));
-                                    match supported {
-                                        true -> RESULT_OK,
-                                        false -> RESULT_ERR_MALFORMED
+                                        field_table,
+                                        facts.structural_type_index,
+                                        pending_stack,
+                                        visited_flags,
+                                        step_budget
+                                    );
+                                    match needs_custody {
+                                        false -> RESULT_OK,
+                                        true -> {
+                                            let has_invocation_root_region: bool = match region_count <= regions.length {
+                                                true -> any_region_is_root_invocation(regions, 0u64, region_count),
+                                                false -> false
+                                            };
+                                            let supported: bool = supports_boundary_aggregate_result(facts) || supports_byte_sequence_result(type_table, facts)
+                                                || supports_captured_reference_result(type_table, regions, region_count, facts) || (supports_host_reference_result(
+                                                type_table,
+                                                facts
+                                            ) && (has_provider_reference_result_slot(type_table, facts) || has_invocation_root_region));
+                                            match supported {
+                                                true -> RESULT_OK,
+                                                false -> RESULT_ERR_MALFORMED
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
             }
     }
@@ -605,7 +612,7 @@ public machine validate_commit_host_boundary_result(
                         true -> RESULT_OK,
                         false ->
                             match request.operation_result_kind == OPERATION_RESULT_STRUCTURAL && request.expected_result_kind == OPERATION_RESULT_STRUCTURAL
-                                    && request.structural_type_matches_expected && request.multiplicity_matches_expected {
+                                    && request.structural_type_matches_expected && request.multiplicity_matches_expected && facts.multiplicity <= MULTIPLICITY_LINEAR {
                                 false -> RESULT_ERR_MALFORMED,
                                 true ->
                                     match request.effect_result_kind == EFFECT_RESULT_BYTE_SEQUENCE {
@@ -995,18 +1002,22 @@ public machine evaluate_existing_normal_qualification(
     value_has_domain: bool,
     required_on_entry: bool
 ) -> ExistingQualificationOutcome {
-    match subject_kind == NQ_SUBJECT_ACTIVE {
-        false -> ExistingQualificationOutcome { status: NQ_OK, captured: true },
-        true ->
-            match value_type_id != carrier_type_id {
-                true -> ExistingQualificationOutcome { status: NQ_ERR_MALFORMED, captured: false },
-                false ->
-                    match value_has_domain {
-                        true -> ExistingQualificationOutcome { status: NQ_OK, captured: true },
+    match subject_kind == NQ_SUBJECT_INACTIVE {
+        true -> ExistingQualificationOutcome { status: NQ_OK, captured: true },
+        false ->
+            match subject_kind == NQ_SUBJECT_ACTIVE {
+                false -> ExistingQualificationOutcome { status: NQ_ERR_MALFORMED, captured: false },
+                true ->
+                    match value_type_id != carrier_type_id {
+                        true -> ExistingQualificationOutcome { status: NQ_ERR_MALFORMED, captured: false },
                         false ->
-                            match required_on_entry {
-                                true -> ExistingQualificationOutcome { status: NQ_ERR_MISSING_ENTRY_MEMBERSHIP, captured: false },
-                                false -> ExistingQualificationOutcome { status: NQ_OK, captured: false }
+                            match value_has_domain {
+                                true -> ExistingQualificationOutcome { status: NQ_OK, captured: true },
+                                false ->
+                                    match required_on_entry {
+                                        true -> ExistingQualificationOutcome { status: NQ_ERR_MISSING_ENTRY_MEMBERSHIP, captured: false },
+                                        false -> ExistingQualificationOutcome { status: NQ_OK, captured: false }
+                                    }
                             }
                     }
             }
@@ -1100,7 +1111,8 @@ public machine resolve_normal_qualification_subject(
     }
 }
 
-// Mirrors `normal_qualifications.rs:73-148` (`capture_normal_qualifications`).
+// Mirrors `normal_qualifications.rs:73-148` (`capture_normal_qualifications`),
+// atomically validating every candidate and capacity before writing `out_captured`.
 public machine capture_normal_qualifications_batch(
     argument_index: u64,
     parameter_access: u8,
@@ -1109,26 +1121,143 @@ public machine capture_normal_qualifications_batch(
     candidates: @[NormalQualificationCaptureCandidate],
     out_captured: @mutable [CapturedNormalQualificationKey]
 ) -> CaptureNormalQualificationsResult {
-    let collected: CaptureNormalQualificationsResult = scan_candidates(
+    let preflight: CaptureNormalQualificationsResult = preflight_candidates(
         argument_index,
         parameter_access,
         parameter_place_id,
         structural_domains,
         candidates,
         0u64,
-        out_captured,
+        out_captured.length,
         0u64
     );
-    match collected.status != NQ_OK {
-        true -> collected,
-        false ->
-            match collected.captured_count <= out_captured.length {
-                false -> CaptureNormalQualificationsResult { status: NQ_ERR_CAPACITY_EXCEEDED, captured_count: 0u64 },
-                true -> {
-                    sort_captured_normal_qualifications(out_captured, collected.captured_count);
-                    collected
+    match preflight.status != NQ_OK {
+        true -> preflight,
+        false -> {
+            let collected: CaptureNormalQualificationsResult = scan_candidates(
+                argument_index,
+                parameter_access,
+                parameter_place_id,
+                structural_domains,
+                candidates,
+                0u64,
+                out_captured,
+                0u64
+            );
+            match collected.status != NQ_OK {
+                true -> collected,
+                false ->
+                    match collected.captured_count <= out_captured.length {
+                        false -> CaptureNormalQualificationsResult { status: NQ_ERR_CAPACITY_EXCEEDED, captured_count: 0u64 },
+                        true -> {
+                            sort_captured_normal_qualifications(out_captured, collected.captured_count);
+                            collected
+                        }
+                    }
+            }
+        }
+    }
+
+    machine preflight_candidates(
+        argument_index: u64,
+        parameter_access: u8,
+        parameter_place_id: u64,
+        domains: @[NormalQualificationDomainRow],
+        candidates: @[NormalQualificationCaptureCandidate],
+        index: u64,
+        out_capacity: u64,
+        captured_count: u64
+    ) -> CaptureNormalQualificationsResult
+        requires index <= candidates.length && captured_count <= out_capacity
+        terminates by candidates.length - index {
+        transition index < candidates.length {
+            false -> CaptureNormalQualificationsResult { status: NQ_OK, captured_count: captured_count },
+            true -> {
+                let cand: NormalQualificationCaptureCandidate = candidates[index];
+                let from_guarantee: bool = cand.is_boundary_guarantee && cand.argument_index == argument_index;
+                let from_projected: bool = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_parameter_projected;
+                let from_ensure: bool = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_current_structural_ensure && cand.root_place_id == parameter_place_id;
+                match !from_guarantee && !from_projected && !from_ensure {
+                    true ->
+                        preflight_candidates(
+                            argument_index,
+                            parameter_access,
+                            parameter_place_id,
+                            domains,
+                            candidates,
+                            index + 1u64,
+                            out_capacity,
+                            captured_count
+                        ),
+                    false -> {
+                        let required_on_entry: bool = from_guarantee || from_projected;
+                        match (from_ensure && !cand.storage_path_valid) || !cand.carrier_resolved || !domain_matches_carrier(
+                                domains,
+                                cand.domain_id,
+                                cand.carrier_type_id,
+                                0u64
+                            ) {
+                            true -> CaptureNormalQualificationsResult { status: NQ_ERR_MALFORMED, captured_count: 0u64 },
+                            false ->
+                                match cand.is_intrinsic {
+                                    true ->
+                                        preflight_candidates(
+                                            argument_index,
+                                            parameter_access,
+                                            parameter_place_id,
+                                            domains,
+                                            candidates,
+                                            index + 1u64,
+                                            out_capacity,
+                                            captured_count
+                                        ),
+                                    false -> {
+                                        let outcome: ExistingQualificationOutcome = evaluate_existing_normal_qualification(
+                                            cand.subject_kind,
+                                            cand.value_type_id,
+                                            cand.carrier_type_id,
+                                            cand.value_has_domain,
+                                            required_on_entry
+                                        );
+                                        match outcome.status != NQ_OK {
+                                            true -> CaptureNormalQualificationsResult { status: outcome.status, captured_count: 0u64 },
+                                            false ->
+                                                match !outcome.captured {
+                                                    true ->
+                                                        preflight_candidates(
+                                                            argument_index,
+                                                            parameter_access,
+                                                            parameter_place_id,
+                                                            domains,
+                                                            candidates,
+                                                            index + 1u64,
+                                                            out_capacity,
+                                                            captured_count
+                                                        ),
+                                                    false ->
+                                                        match captured_count == out_capacity {
+                                                            true -> CaptureNormalQualificationsResult { status: NQ_ERR_CAPACITY_EXCEEDED, captured_count: 0u64 },
+                                                            false ->
+                                                                preflight_candidates(
+                                                                    argument_index,
+                                                                    parameter_access,
+                                                                    parameter_place_id,
+                                                                    domains,
+                                                                    candidates,
+                                                                    index + 1u64,
+                                                                    out_capacity,
+                                                                    captured_count + 1u64
+                                                                )
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
                 }
             }
+        }
     }
 
     machine domain_matches_carrier(

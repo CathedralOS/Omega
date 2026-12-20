@@ -8,6 +8,7 @@ public const BUFFER_ACCESS_OWNED: u8 = 0u8;
 public const BUFFER_ACCESS_SHARED_BORROW: u8 = 1u8;
 public const BUFFER_ACCESS_MUTABLE_BORROW: u8 = 2u8;
 public const BUFFER_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+public const BUFFER_ACCESS_INVALID: u8 = 255u8;
 
 public const BUFFER_MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
 public const BUFFER_MULTIPLICITY_AFFINE: u8 = 1u8;
@@ -60,21 +61,25 @@ public machine effective_parameter_access(
 public machine admit_element_view_companion(
     companion_input: ElementViewCompanionInput
 ) -> bool {
-    match companion_input.parameter_access == BUFFER_ACCESS_OWNED {
-        true -> companion_input.owned_multiplicity_matches && companion_input.matches_descriptor_home,
-        false -> {
-            let effective_access: u8 = effective_parameter_access(
-                companion_input.parameter_access,
-                companion_input.has_borrowed_storage_ceiling,
-                companion_input.borrowed_storage_ceiling
-            );
-            let membership_valid: bool = match companion_input.is_fixed_array_shape {
-                true -> companion_input.borrowed_array_memberships_match,
-                false -> companion_input.qualifications_match && companion_input.projected_qualifications_valid
-            };
-            effective_access == companion_input.view_access && companion_input.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED && membership_valid
-                && companion_input.matches_descriptor_home
-        }
+    match companion_input.parameter_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || companion_input.parameter_multiplicity > BUFFER_MULTIPLICITY_LINEAR {
+        true -> false,
+        false ->
+            match companion_input.parameter_access == BUFFER_ACCESS_OWNED {
+                true -> companion_input.owned_multiplicity_matches && companion_input.matches_descriptor_home,
+                false -> {
+                    let effective_access: u8 = effective_parameter_access(
+                        companion_input.parameter_access,
+                        companion_input.has_borrowed_storage_ceiling,
+                        companion_input.borrowed_storage_ceiling
+                    );
+                    let membership_valid: bool = match companion_input.is_fixed_array_shape {
+                        true -> companion_input.borrowed_array_memberships_match,
+                        false -> companion_input.qualifications_match && companion_input.projected_qualifications_valid
+                    };
+                    effective_access <= BUFFER_ACCESS_WRITE_ONLY_BORROW && effective_access == companion_input.view_access && companion_input.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED
+                        && membership_valid && companion_input.matches_descriptor_home
+                }
+            }
     }
 }
 
@@ -84,31 +89,35 @@ public machine resolve_byte_sequence_binding_access(
     binding_kind: u8,
     matches_descriptor_home: bool
 ) -> u8 {
-    match binding_kind == BYTE_BINDING_IMMUTABLE || binding_kind == BYTE_BINDING_REPRESENTATION_SHARED {
-        true ->
-            match parameter_access == BUFFER_ACCESS_OWNED && matches_descriptor_home {
-                true -> BUFFER_ACCESS_OWNED,
-                false -> BUFFER_ACCESS_SHARED_BORROW
-            },
+    match parameter_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || effective_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || binding_kind > BYTE_BINDING_MUTABLE_ARRAY {
+        true -> BUFFER_ACCESS_INVALID,
         false ->
-            match binding_kind == BYTE_BINDING_REPRESENTATION_MUTABLE {
+            match binding_kind == BYTE_BINDING_IMMUTABLE || binding_kind == BYTE_BINDING_REPRESENTATION_SHARED {
                 true ->
                     match parameter_access == BUFFER_ACCESS_OWNED && matches_descriptor_home {
                         true -> BUFFER_ACCESS_OWNED,
-                        false ->
-                            match effective_access == BUFFER_ACCESS_WRITE_ONLY_BORROW {
-                                true -> BUFFER_ACCESS_WRITE_ONLY_BORROW,
-                                false -> BUFFER_ACCESS_MUTABLE_BORROW
-                            }
+                        false -> BUFFER_ACCESS_SHARED_BORROW
                     },
                 false ->
-                    match binding_kind == BYTE_BINDING_MUTABLE_FIELD || binding_kind == BYTE_BINDING_MUTABLE_OWNER {
+                    match binding_kind == BYTE_BINDING_REPRESENTATION_MUTABLE {
                         true ->
-                            match effective_access == BUFFER_ACCESS_WRITE_ONLY_BORROW {
-                                true -> BUFFER_ACCESS_WRITE_ONLY_BORROW,
-                                false -> BUFFER_ACCESS_MUTABLE_BORROW
+                            match parameter_access == BUFFER_ACCESS_OWNED && matches_descriptor_home {
+                                true -> BUFFER_ACCESS_OWNED,
+                                false ->
+                                    match effective_access == BUFFER_ACCESS_WRITE_ONLY_BORROW {
+                                        true -> BUFFER_ACCESS_WRITE_ONLY_BORROW,
+                                        false -> BUFFER_ACCESS_MUTABLE_BORROW
+                                    }
                             },
-                        false -> BUFFER_ACCESS_MUTABLE_BORROW
+                        false ->
+                            match binding_kind == BYTE_BINDING_MUTABLE_FIELD || binding_kind == BYTE_BINDING_MUTABLE_OWNER {
+                                true ->
+                                    match effective_access == BUFFER_ACCESS_WRITE_ONLY_BORROW {
+                                        true -> BUFFER_ACCESS_WRITE_ONLY_BORROW,
+                                        false -> BUFFER_ACCESS_MUTABLE_BORROW
+                                    },
+                                false -> BUFFER_ACCESS_MUTABLE_BORROW
+                            }
                     }
             }
     }
@@ -128,11 +137,13 @@ public machine admit_byte_sequence_companion(
         companion_input.binding_kind,
         companion_input.matches_descriptor_home
     );
-    let multiplicity_admitted: bool = companion_input.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED || companion_input.is_view_descriptor_parameter;
+    let multiplicity_admitted: bool = companion_input.parameter_multiplicity <= BUFFER_MULTIPLICITY_LINEAR && (companion_input.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED
+        || companion_input.is_view_descriptor_parameter);
     let is_mutable_binding: bool = companion_input.binding_kind == BYTE_BINDING_MUTABLE_FIELD || companion_input.binding_kind == BYTE_BINDING_MUTABLE_OWNER
         || companion_input.binding_kind == BYTE_BINDING_MUTABLE_ARRAY;
     let referent_qualifications_valid: bool = !is_mutable_binding || companion_input.mutable_referent_qualifications_match;
-    effective_access == resolved_access && multiplicity_admitted && companion_input.projected_qualifications_empty && referent_qualifications_valid
+    resolved_access != BUFFER_ACCESS_INVALID && effective_access == resolved_access && multiplicity_admitted && companion_input.projected_qualifications_empty
+        && referent_qualifications_valid
 }
 
 public machine should_skip_borrowed_storage_byte_loan(
@@ -343,18 +354,25 @@ public machine classify_writeback_capture(
         false ->
             match spec.binding_kind == BYTE_BINDING_MUTABLE_FIELD || spec.binding_kind == BYTE_BINDING_MUTABLE_OWNER {
                 true ->
-                    match !spec.presented_referent_valid {
+                    match spec.scope != BYTE_WRITE_SCOPE_VIEW && spec.scope != BYTE_WRITE_SCOPE_OWNER {
                         true -> WritebackCaptureResult {
-                                status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID,
+                                status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH,
                                 captured_capacity: 0u64
                             },
-                        false -> {
-                            let cap: u64 = match spec.scope == BYTE_WRITE_SCOPE_VIEW {
-                                true -> spec.owner_byte_length,
-                                false -> spec.owner_capacity
-                            };
-                            WritebackCaptureResult { status: WRITEBACK_CAPTURE_OK, captured_capacity: cap }
-                        }
+                        false ->
+                            match !spec.presented_referent_valid {
+                                true -> WritebackCaptureResult {
+                                        status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID,
+                                        captured_capacity: 0u64
+                                    },
+                                false -> {
+                                    let cap: u64 = match spec.scope == BYTE_WRITE_SCOPE_VIEW {
+                                        true -> spec.owner_byte_length,
+                                        false -> spec.owner_capacity
+                                    };
+                                    WritebackCaptureResult { status: WRITEBACK_CAPTURE_OK, captured_capacity: cap }
+                                }
+                            }
                     },
                 false ->
                     match spec.binding_kind == BYTE_BINDING_REPRESENTATION_MUTABLE {
@@ -392,7 +410,8 @@ public machine validate_writeback_buffer(
     spec: WritebackValidateSpec
 ) -> u8
     reaches none {
-    let header_ok: bool = spec.buffer_argument_index == spec.binding_argument_index && spec.buffer_capacity == spec.binding_capacity && spec.buffer_scope == spec.binding_scope;
+    let header_ok: bool = spec.buffer_argument_index == spec.binding_argument_index && spec.buffer_capacity == spec.binding_capacity && spec.buffer_scope == spec.binding_scope
+        && spec.binding_scope <= BYTE_WRITE_SCOPE_OWNER;
     match !header_ok {
         true -> WRITEBACK_VALIDATE_ERR_HEADER_MISMATCH,
         false -> {
@@ -733,20 +752,27 @@ public machine classify_byte_sequence_exposure(
                                 write_scope: BYTE_WRITE_SCOPE_VIEW
                             },
                         false ->
-                            match parameter_byte_carrier == BYTE_CARRIER_BORROWED_VIEW {
+                            match binding_kind > BYTE_BINDING_MUTABLE_ARRAY {
                                 true -> ByteExposureResult {
-                                        action: BYTE_EXPOSURE_CAPTURE_MUTABLE_BUFFER,
+                                        action: BYTE_EXPOSURE_ERR_MALFORMED,
                                         write_scope: BYTE_WRITE_SCOPE_VIEW
                                     },
                                 false ->
-                                    match parameter_byte_carrier == BYTE_CARRIER_BOUNDED_OWNED {
+                                    match parameter_byte_carrier == BYTE_CARRIER_BORROWED_VIEW {
                                         true -> ByteExposureResult {
                                                 action: BYTE_EXPOSURE_CAPTURE_MUTABLE_BUFFER,
-                                                write_scope: BYTE_WRITE_SCOPE_OWNER
-                                            },
-                                        false -> ByteExposureResult {
-                                                action: BYTE_EXPOSURE_ERR_MALFORMED,
                                                 write_scope: BYTE_WRITE_SCOPE_VIEW
+                                            },
+                                        false ->
+                                            match parameter_byte_carrier == BYTE_CARRIER_BOUNDED_OWNED {
+                                                true -> ByteExposureResult {
+                                                        action: BYTE_EXPOSURE_CAPTURE_MUTABLE_BUFFER,
+                                                        write_scope: BYTE_WRITE_SCOPE_OWNER
+                                                    },
+                                                false -> ByteExposureResult {
+                                                        action: BYTE_EXPOSURE_ERR_MALFORMED,
+                                                        write_scope: BYTE_WRITE_SCOPE_VIEW
+                                                    }
                                             }
                                     }
                             }

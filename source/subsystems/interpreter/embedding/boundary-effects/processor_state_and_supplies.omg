@@ -150,7 +150,11 @@ public machine read_segment_selector(
                                 false ->
                                     match segment_register == SEGMENT_FS {
                                         true -> state.fs_segment,
-                                        false -> state.gs_segment
+                                        false ->
+                                            match segment_register == SEGMENT_GS {
+                                                true -> state.gs_segment,
+                                                false -> 0u16
+                                            }
                                     }
                             }
                     }
@@ -200,6 +204,13 @@ public machine decode_gdtr_bytes(
     }
 }
 
+machine is_valid_processor_target(
+    target: u8
+) -> bool
+    reaches none {
+    target == TARGET_X86_64 || target == TARGET_AARCH64
+}
+
 // Mirrors `TerminalProcessorStateEnvironment::with_system_register` target & RFLAGS guards.
 public machine validate_processor_system_register_install(
     environment_target: u8,
@@ -210,7 +221,7 @@ public machine validate_processor_system_register_install(
     match is_rflags_register {
         true -> STATE_ERR_RFLAGS_VIA_SEPARATE_ENV,
         false ->
-            match environment_target != register_target {
+            match !is_valid_processor_target(environment_target) || environment_target != register_target {
                 true -> STATE_ERR_TARGET_MISMATCH,
                 false -> STATE_OK
             }
@@ -490,7 +501,7 @@ public machine processor_state_with_cpu_features(
     feature_mask: u64
 ) -> u8
     reaches none {
-    match env.target == feature_target {
+    match is_valid_processor_target(env.target) && env.target == feature_target {
         false -> STATE_ERR_TARGET_MISMATCH,
         true -> {
             env.has_cpu_features = true;
@@ -507,7 +518,7 @@ public machine processor_state_runtime_cpu_supports(
     feature_bit: u64
 ) -> CpuFeatureQueryResult
     reaches none {
-    match env.target == feature_target && env.has_cpu_features {
+    match is_valid_processor_target(env.target) && env.target == feature_target && env.has_cpu_features {
         false -> CpuFeatureQueryResult { known: false, supported: false },
         true -> CpuFeatureQueryResult {
                 known: true,
@@ -525,7 +536,7 @@ public machine processor_state_cpu_supports(
     feature_bit: u64
 ) -> CpuFeatureQueryResult
     reaches none {
-    match env.target == feature_target {
+    match is_valid_processor_target(env.target) && env.target == feature_target {
         false -> CpuFeatureQueryResult { known: false, supported: false },
         true ->
             match (policy_disabled_mask & feature_bit) != 0u64 {
