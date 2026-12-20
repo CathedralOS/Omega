@@ -1017,9 +1017,21 @@ fn linear_synchronization_primitives() {
         );
     }
 
+    let release = "|synchronization|::release::<u64>(move guard);";
+    let assertion = "require_true(protected == 7u64);";
+    let before_release = source.replacen(assertion, "", 1).replacen(
+        release,
+        &format!("{assertion}\n    {release}"),
+        1,
+    );
+    let report = compile(&before_release, false);
+    assert!(
+        report.contains("a recoverable crash can strand a live synchronization token"),
+        "{report}"
+    );
+
     // Even after erasing Held, the caller cannot discard the private debt
     // or name its case to consume it outside the core package.
-    let release = "|synchronization|::release::<u64>(move guard);";
     let erase = "let raw: |synchronization|::Guard<'storage, u64> = move guard as -Held<u64>;";
     let discard = format!("{erase} let |synchronization|::Guard {{ .. }} = move raw;");
     let report = compile(&source.replacen(release, &discard, 1), false);

@@ -35,10 +35,11 @@ machine check<'storage>(
     crashes? Abort {
     mutable guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(lock);
     let protected: u64 = |synchronization|::protected_value::<u64>(@guard);
-    require_true(protected == 7u64);
     |synchronization|::set_protected_value::<u64>(@mutable guard, 8u64);
-    require_true(|synchronization|::protected_value::<u64>(@guard) == 8u64);
+    let updated: u64 = |synchronization|::protected_value::<u64>(@guard);
     |synchronization|::release::<u64>(move guard);
+    require_true(protected == 7u64);
+    require_true(updated == 8u64);
     let permit: |synchronization|::Permit<'storage, u64> in |synchronization|::Permit::Reserved<u64> = blocks? |synchronization|::acquire_permit::<u64>(pool);
     |synchronization|::release_permit::<u64>(move permit);
 }

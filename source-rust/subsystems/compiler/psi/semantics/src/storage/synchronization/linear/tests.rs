@@ -1,0 +1,243 @@
+//! Exercise the Psi producer and diagnostics, including composition across an
+//! installed provider. Kernel-only tests cannot catch empty live snapshots.
+use super::*;
+use crate::module_analyses::tests::machine;
+use semantic_vocabulary::{BlockId, EdgeId, PlaceId, StructuralTypeId, Termination};
+use terminal_psi::{
+    Operation, OperationKind, OperationResult, StructuralAccess, StructuralArgument,
+    StructuralMultiplicity, StructuralOperationResult, StructuralParameterDeclaration,
+    StructuralTypeDeclaration, StructuralTypeShape, Terminator,
+};
+
+fn module_with_token(name: &str) -> TerminalModule {
+    let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+    let mut identities = module.identities.into_builder();
+    let mut body = machine(1, vec![]);
+    for (position, name) in [name, "toolchain::Lock"].into_iter().enumerate() {
+        let identity = identities.intern(name);
+        let raw = position as u64 + 1;
+        let structural_type = StructuralTypeId::new(raw).unwrap();
+        let multiplicity = if position == 0 {
+            StructuralMultiplicity::Linear
+        } else {
+            StructuralMultiplicity::Affine
+        };
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: identity,
+                identity,
+                id: structural_type,
+                owns_linear_claim: position == 0,
+                multiplicity,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                quotient_carrier: None,
+                scalar_restriction: None,
+                requires: vec![],
+                shape: StructuralTypeShape::Opaque,
+            });
+        body.contract
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place: PlaceId::new(raw).unwrap(),
+                position: position as u32,
+                structural_type,
+                multiplicity,
+                access: if position == 0 {
+                    StructuralAccess::Owned
+                } else {
+                    StructuralAccess::SharedBorrow
+                },
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+            });
+    }
+    module.identities = identities.build();
+    module.machines = vec![body, machine(2, vec![])];
+    module
+}
+
+fn verdict(module: &TerminalModule) -> Option<ProgressFailure> {
+    token_wait_failure(
+        module,
+        Some(module.machines[0].id.into()),
+        ProgressScope::Executable,
+        |_| None,
+    )
+    .map(|failure| failure.cause)
+}
+
+#[test]
+fn recoverable_crash_requires_an_actual_core_token() {
+    for (name, expected) in [
+        ("other::Guard", None),
+        ("toolchain::Guard", Some(ProgressFailure::TokenCrash)),
+    ] {
+        let mut module = module_with_token(name);
+        module.machines[0].blocks[0].terminator = Terminator::Crash {
+            edge: EdgeId::new(1).unwrap(),
+            cause: semantic_vocabulary::CrashCause::Trap,
+            site_guard: vec![],
+            frontier_lower_bound: vec![],
+        };
+        assert_eq!(verdict(&module), expected);
+    }
+}
+
+#[test]
+fn a_loop_cannot_keep_an_obligation_without_a_rank() {
+    let mut module = module_with_token("toolchain::Obligation");
+    module.machines[0].contract.termination = Termination::NoGuarantee;
+    module.machines[0].blocks[0].terminator = Terminator::Jump {
+        edge: EdgeId::new(1).unwrap(),
+        target: BlockId::new(1).unwrap(),
+        arguments: vec![],
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        structural_arguments: vec![],
+        cleanup_actions: vec![],
+    };
+    assert_eq!(verdict(&module), Some(ProgressFailure::TokenBackEdge));
+}
+
+fn acquire() -> Operation {
+    Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Structural(Box::new(StructuralOperationResult {
+            place: PlaceId::new(3).unwrap(),
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Linear,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+            qualification_establishments: vec![],
+            claims: vec![],
+        })),
+        OperationKind::CallStructural {
+            callee: MachineId::new(2).unwrap(),
+            structural_arguments: vec![StructuralArgument::whole(
+                PlaceId::new(2).unwrap(),
+                StructuralAccess::SharedBorrow,
+            )],
+            claim_transfers: vec![],
+            requirement_obligations: vec![],
+            crash_continuations: vec![],
+            selected_evidence: vec![],
+        },
+    )
+}
+
+#[test]
+fn only_a_receiving_call_can_bind_symbolic_resources() {
+    let mut module = module_with_token("toolchain::Guard");
+    module.machines[0].blocks[0].operations.push(acquire());
+    let summary = component_tokens(&module, module.machines[0].id);
+    assert_eq!(summary.invocation_scope(), ProgressScope::OpenInterface);
+    assert!(summary.verify(&module).is_none());
+    assert_eq!(verdict(&module), Some(ProgressFailure::TokenAlias));
+}
+
+#[test]
+fn an_imported_wait_is_checked_against_the_callers_mask() {
+    let mut provider = module_with_token("toolchain::Guard");
+    provider.machines[0].blocks[0].operations.push(acquire());
+    let summary = Arc::new(component_tokens(&provider, provider.machines[0].id));
+    let mut receiver = module_with_token("toolchain::InterruptMaskGuard");
+    receiver.machines[0].blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(7).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                arguments: vec![],
+                structural_arguments: vec![],
+                completion_receipts: vec![],
+                requirement_obligations: vec![],
+            },
+        ));
+    let failure = token_wait_failure(
+        &receiver,
+        Some(receiver.machines[0].id.into()),
+        ProgressScope::Executable,
+        |_| Some(TokenCall::Imported(summary.clone())),
+    )
+    .unwrap();
+    assert_eq!(failure.operation.get(), 7);
+    assert_eq!(failure.cause, ProgressFailure::MaskedWait);
+}
+
+#[test]
+fn a_sparse_callee_retains_the_callers_guard_until_consumption() {
+    let mut module = module_with_token("toolchain::Guard");
+    let mut callee = machine(29, vec![]);
+    callee.blocks[0].terminator = Terminator::Crash {
+        edge: EdgeId::new(1).unwrap(),
+        cause: semantic_vocabulary::CrashCause::Trap,
+        site_guard: vec![],
+        frontier_lower_bound: vec![],
+    };
+    let call = |operation, callee, structural_arguments| {
+        Operation::unsuspended(
+            OperationId::new(operation).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: MachineId::new(callee).unwrap(),
+                arguments: vec![],
+                erased_arguments: vec![],
+                erased_proof_arguments: vec![],
+                structural_arguments,
+                claim_transfers: vec![],
+                requirement_obligations: vec![],
+                crash_continuations: vec![],
+            },
+        )
+    };
+    module.machines.push(callee);
+    module.machines[0].blocks[0].operations = vec![call(2, 29, vec![])];
+    assert_eq!(verdict(&module), Some(ProgressFailure::TokenCrash));
+    module.machines[0].blocks[0].operations.insert(
+        0,
+        call(
+            1,
+            2,
+            vec![StructuralArgument::whole(
+                PlaceId::new(1).unwrap(),
+                StructuralAccess::Owned,
+            )],
+        ),
+    );
+    assert_eq!(verdict(&module), None);
+}
+
+#[test]
+fn an_ambiguous_import_fails_at_the_receiving_operation() {
+    let mut module = module_with_token("toolchain::Permit");
+    module.machines[0].blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(9).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                arguments: vec![],
+                structural_arguments: vec![],
+                completion_receipts: vec![],
+                requirement_obligations: vec![],
+            },
+        ));
+    let failure = token_wait_failure(
+        &module,
+        Some(module.machines[0].id.into()),
+        ProgressScope::Executable,
+        |_| Some(TokenCall::UnresolvedImport),
+    )
+    .unwrap();
+    assert_eq!(failure.operation.get(), 9);
+    assert_eq!(failure.cause, ProgressFailure::UnprovedImport);
+}

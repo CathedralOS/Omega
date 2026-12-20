@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("PROGRAM_IMAGE", &["process", "program_image.omg"]),
         ("PROGRAM_LAUNCH", &["process", "program_launch.omg"]),
         ("REPLY", &["concurrency", "reply.omg"]),
+        ("SYNCHRONIZATION", &["concurrency", "synchronization.omg"]),
         (
             "UEFI_HANDOFF_TERMINATION",
             &["process", "uefi_handoff_termination.omg"],

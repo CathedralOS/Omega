@@ -1,38 +1,31 @@
-// Anchor for `storage::synchronization`: verifies that activation-private
-// atomic waits, concurrent lock orders, interrupt preemption, and protocol
-// compositions make progress.
-//
-// Pipeline across submodules: `spin` derives `SpinWait` predicates from
-// retrying machines; `private_cells` follows definite execution from a selected
-// entry to catch waits on unchanged activation-private storage; `lock_order`
-// collects and checks lock-order and interrupt-preemption edges; `composition`
-// checks cooperating signal and finite-capacity pool protocols; `component` and
-// `selected` lift summaries across call boundaries; and `sync_model` supplies
-// the Layer 3 universal (`∀`) witness-checking kernel. This file also defines
-// `Scalar`, a compact copyable subset of `TerminalScalarValue` restricted to
-// machine-sized scalars because atomic cells and synchronization conditions
-// never operate on wide integers or host addresses.
+//! Selected entries and component providers share the linear Token-Wait DAG.
+//! Legacy extractors remain available only to their unit tests.
 
-// Scope boundary: definite-execution tracing stops wherever an operation might
-// publish an alias, mutate storage outside our model, or divert control flow.
-// `Scalar::from_terminal` returns `None` for wide integers, host addresses, and
-// undetermined NaNs so callers stay conservative.
-
-// `sync_executable` (`PSISYNC\x01`) and `sync_executable_v2` (`PSISYNC\x02`)
-// serialize standalone worker evidence streams and rank certificates for the
-// synchronization checker.
-
+mod verdict;
+pub use verdict::{PausedCall, PrivateWaitFailure, ProgressFailure, ProgressScope, ProgressStart};
+#[path = "linear/linear.rs"]
+mod linear;
+pub use linear::{TokenCall, TokenSummary, component_tokens, token_wait_failure};
+#[cfg(test)]
 mod async_workers;
+#[cfg(test)]
 mod component;
+#[cfg(test)]
 mod composition;
+#[cfg(test)]
 mod facts;
+#[cfg(test)]
 #[path = "lock_order/lock_order.rs"]
 mod lock_order;
+#[cfg(test)]
 #[path = "private_cells/private_cells.rs"]
 mod private_cells;
+#[cfg(test)]
 #[path = "progress/progress.rs"]
 mod progress;
+#[cfg(test)]
 mod selected;
+#[cfg(test)]
 #[path = "spin/spin.rs"]
 mod spin;
 pub mod sync_executable;
@@ -40,20 +33,26 @@ pub mod sync_executable_v2;
 #[path = "sync_model/sync_model.rs"]
 mod sync_model;
 
+#[cfg(test)]
 pub use component::{component_lock_order, component_normal_effects, component_spin_wait};
+#[cfg(test)]
 pub use composition::{
     CapacityPool, ParticipantProtocol, PoolId, ProtocolComposition, ProtocolStep, SignalId,
 };
+#[cfg(test)]
 pub use lock_order::{
     LockOrderEdge, LockOrderSummary, LockResource, LockSubject, check_concurrent_lock_order,
     check_installed_interrupts, check_interrupt_preemption, lock_order_summary,
     lock_order_summary_masked,
 };
-pub use private_cells::{NormalEffects, PausedCall, ProgressStart, private_wait_failure};
-pub use progress::{PrivateWaitFailure, ProgressFailure, ProgressScope};
+#[cfg(test)]
+pub use private_cells::{NormalEffects, private_wait_failure};
+#[cfg(test)]
 pub use selected::{SelectedCall, selected_spin_wait};
+#[cfg(test)]
 pub use spin::{SpinWait, spin_wait};
 
+#[cfg(test)]
 /// Compact, copyable scalar tracked by synchronization and progress analysis.
 /// Atomic cells and synchronization conditions operate on fixed machine-sized
 /// scalars, never on arbitrary-width multiword values.
@@ -71,6 +70,7 @@ enum Scalar {
     },
 }
 
+#[cfg(test)]
 impl Scalar {
     fn selected_machine(
         self,
