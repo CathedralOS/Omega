@@ -910,6 +910,20 @@ public machine test_logical_results_choose_width_without_converting_operands()
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
+public machine test_domain_arithmetic_keeps_the_selected_operator_result()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let wide: @[u8] = "domain u32::Small; machine + Small::wide(left: u32 in Small, right: u32 in Small) -> u64 { ((left as -Small) as u64) + ((right as -Small) as u64) } machine read(left: u32 in Small, right: u32 in Small) -> u64 { left + right }";
+    check(|envelope|::parse_resolve_and_type_text(wide, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let end: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(end > 0 && end <= workspace.typed.expr_types.length && end <= workspace.typed.call_targets.length);
+    check(workspace.typed.expr_types[end - 1] == |types|::TYPE_U64 && workspace.typed.call_targets[end - 1] != 0);
+    let narrow: @[u8] = "domain u32::Small; machine + Small::wide(left: u32 in Small, right: u32 in Small) -> u64 { ((left as -Small) as u64) + ((right as -Small) as u64) } machine read(left: u32 in Small, right: u32 in Small) -> u32 { left + right }";
+    check(|envelope|::parse_resolve_and_type_text(narrow, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
 public machine test_machine_widths_require_static_parameters()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
