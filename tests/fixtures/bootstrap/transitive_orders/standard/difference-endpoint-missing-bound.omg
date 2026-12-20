@@ -1,0 +1,17 @@
+machine suffix_length(values: @[u64], depth: u64) -> u64
+    requires depth > 0u64 {
+    let top: u64 = depth - 1u64;
+    length(@values[top..values.length])
+}
+
+machine length(values: @[u64]) -> u64 {
+    values.length
+}
+
+public machine main() -> u8 {
+    mutable values: [u64; 2] = [1u64, 2u64];
+    transition suffix_length(@values[..], 2u64) == 1u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

@@ -1915,3 +1915,5 @@ pr303_sentinel_match_wrong_excl_bad	refuse	2	0	<< 5u32
 weighted-frontier-bound	exit	42
 unbounded-product	refuse	2	0	* count
 unbounded-sum	refuse	2	0	+ extra
+difference-endpoint	exit	42
+difference-endpoint-missing-bound	refuse	2	0	..values.length
