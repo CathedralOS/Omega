@@ -2,6 +2,9 @@
 // ported 1:1 from `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs.rs`.
 
 public const SRC_MAX_FILES: u64 = 4096u64;
+// Each use occupies a binding in the selected batch, even when another
+// file imports the same declaration or uses the same local alias.
+public const SRC_MAX_IMPORTS: u64 = 16384u64;
 
 public const SEL_ALL: u8 = 0u8;
 public const SEL_EXPLICIT: u8 = 1u8;

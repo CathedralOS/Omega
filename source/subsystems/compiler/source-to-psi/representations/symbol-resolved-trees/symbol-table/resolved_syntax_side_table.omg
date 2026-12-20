@@ -22,7 +22,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 // One batch retains declarations, parameters and locals from every selected
 // page. Keep the symbol hash tables sized as a power of two above MAX_SYMBOLS.
 public const MAX_SYMBOLS: u64 = 1310720u64;
-public const MAX_FILE_ALIASES: u64 = 16384u64;
+public const MAX_FILE_ALIASES: u64 = |sources|::SRC_MAX_IMPORTS;
 public const MAX_IMPORTED_FILES: u64 = |sources|::SRC_MAX_FILES;
 public const MAX_DOMAINS: u64 = 4096u64;
 // The installed Build vocabulary and the imported modules share one pool.
