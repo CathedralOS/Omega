@@ -4,8 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{
-    SideTablePipelineRequest, check_syntax_via_side_tables, publish_modular_psi_via_side_tables,
-    publish_syntax_via_side_tables,
+    SideTablePipelineRequest, check_syntax_via_side_tables, publish_syntax_via_side_tables,
 };
 use crate::driver::frontend_stats::FrontendStageStats;
 use crate::test_support::frontend_fixture::Lexer;
@@ -391,7 +390,7 @@ machine main() {
 }
 
 #[test]
-fn publish_modular_psi_via_side_tables_emits_section6_and_opens_aligned_view() {
+fn portable_artifact_emits_section6_and_opens_aligned_view() {
     let source_text = "\
 public data Pair [copy] {
     first: u64;
@@ -422,16 +421,12 @@ public machine main() -> u64 {
     )
     .expect("overlay user source onto cached SideTableCoreSnapshot");
 
-    let published = publish_modular_psi_via_side_tables(request)
-        .expect("end-to-end Mark 3 side-table modular Psi publication should succeed");
-
-    // 1. Verify PSIMOD\0\0 modular container carries Section 6 summary and enforces host trust.
-    assert!(
-        published
-            .modular_bytes
-            .starts_with(terminal_codec::MODULAR_PSI_MAGIC),
-        "modular Psi bytes must start with PSIMOD\\0\\0"
-    );
+    let produced = publish_syntax_via_side_tables(request).expect("portable publication");
+    let artifact = produced.artifact().expect("portable artifact");
+    let (modular_bytes, published) = crate::Section6InterfaceBundle::emit_modular_psi(artifact)
+        .expect("emit the modular container and aligned summary");
+    assert!(modular_bytes.starts_with(terminal_codec::MODULAR_PSI_MAGIC));
+    assert!(modular_bytes.ends_with(artifact.semantic_bytes()));
     assert!(
         !published.summary.machine_summaries.is_empty(),
         "Section 6 summary must record published machines"
@@ -442,7 +437,7 @@ public machine main() -> u64 {
     };
     assert!(
         terminal_codec::load_psi_interface_summary(
-            &published.modular_bytes,
+            &modular_bytes,
             &untrusted_policy,
             terminal_codec::PsiLoadLimits::default(),
         )
@@ -453,7 +448,7 @@ public machine main() -> u64 {
     let summary_policy =
         terminal_codec::InterfaceSummaryTrustPolicy::authorize_summary(&published.summary);
     let admitted = terminal_codec::load_psi_interface_summary(
-        &published.modular_bytes,
+        &modular_bytes,
         &summary_policy,
         terminal_codec::PsiLoadLimits::default(),
     )

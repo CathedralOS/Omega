@@ -272,43 +272,6 @@ machine main() -> u64 { helper(41u64) }
     }
 
     #[test]
-    fn standalone_side_table_check_and_modular_publication_skip_legacy_typed_trees() {
-        let source_text = "machine main() -> u64 { 42 }\n";
-        let parsed = parse_standalone_stage(source_text);
-        let stage = StageSource {
-            parsed: Box::new(parsed),
-            product: standalone_product_inputs(),
-        };
-
-        let mut timings = CompileTimings::default();
-        let checked = side_table_pipeline::SideTablePipelineRequest::check_stage_source(
-            &stage,
-            None,
-            None,
-            &mut timings,
-        )
-        .expect("side-table check_stage_source succeeds");
-        assert!(checked.stats.resolved.symbol_count > 0);
-        assert!(checked.stats.lowered_psi.machine_count > 0);
-
-        let modular = side_table_pipeline::SideTablePipelineRequest::publish_stage_modular_psi(
-            &stage,
-            None,
-            None,
-            &mut timings,
-        )
-        .expect("side-table publish_stage_modular_psi succeeds");
-        assert!(modular.modular_bytes.starts_with(b"PSIMOD\0\0"));
-        let aligned_policy = terminal_codec::InterfaceSummaryTrustPolicy::authorize_exact(
-            modular.aligned_summaries.trusted_artifact(),
-        );
-        let view = modular
-            .open_aligned_view(&aligned_policy)
-            .expect("open 64-byte-aligned Section 6 summary view");
-        assert!(!view.is_empty());
-    }
-
-    #[test]
     fn published_target_and_package_review_cutover_work_without_legacy_stubs() {
         let source_text = "\
 machine helper(value: u64) -> u64 requires value < 1000u64 { value + 1u64 }

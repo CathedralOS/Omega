@@ -290,28 +290,6 @@ impl ReviewedProduct {
     }
 }
 
-pub(super) fn admit_side_table_services(
-    summary: &checked_program_to_psi::AcceptedTerminalSummary,
-    product: &ProductSourceInputs<'_>,
-) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
-    let unsafe_services = summary.unsafe_services()?;
-    let enabled = product.reach_policy.enabled_unsafe_for(product.subject);
-    for (_, atom) in unsafe_services.iter() {
-        if let Some(required) = atom
-            && !enabled.contains(*required)
-        {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "side-table Product uses unsafe atom `{}` without Build admission",
-                    required.name()
-                ))
-                .with_refusal_kind(DriverRefusalKind::CompilerOrchestrationFailed),
-            ]);
-        }
-    }
-    Ok(unsafe_services)
-}
-
 /// Compile a settled [`crate::StageSource`] end-to-end through
 /// `prepare_product_from_side_tables` -> Stage 03/04 side-tables -> Stage 05
 /// lowering -> Stage 06 checking -> Stage 07 [`checked_program_to_psi::AcceptedTerminalSummary`]

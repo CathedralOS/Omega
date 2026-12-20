@@ -116,7 +116,6 @@ pub use build_requests::{
 };
 pub use production::custody::{
     ProducedTerminalProgram, Section6InterfaceBundle, TerminalProductionCustody,
-    derive_interface_summary_from_checked_program, emit_modular_psi_from_checked_program,
     emit_section6_interface_bundle_from_checked_program,
 };
 pub use provider_supply::{
