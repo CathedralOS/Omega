@@ -11101,7 +11101,21 @@ machine OmegaScalarCompiler::prove_call_slice_term(
     machine try_sub_cancel_a(a_arg: i32, b_arg: i32) {
         transition self.prove_sub_add_cancel_le_slice(source, state_index, before, a_arg, b_arg, slice, guard, truth) {
             1 -> 1
-            _ -> self.prove_sub_add_cancel_le_slice(source, state_index, before, b_arg, a_arg, slice, guard, truth)
+            _ -> try_sub_cancel_b(a_arg, b_arg)
+        }
+    }
+    machine try_sub_cancel_b(a_arg: i32, b_arg: i32) {
+        transition self.prove_sub_add_cancel_le_slice(source, state_index, before, b_arg, a_arg, slice, guard, truth) {
+            1 -> 1
+            _ -> try_assoc_add(a_arg, b_arg, self.slice_descriptor_slot(slice))
+        }
+    }
+    machine try_assoc_add(a_arg: i32, b_arg: i32, rslot: i32) {
+        transition (rslot >= 0) &&
+            ((self.prove_assoc_add_le_slice(state_index, before, a_arg, b_arg, rslot, guard, truth) == 1) ||
+             (self.prove_assoc_add_le_slice(state_index, before, b_arg, a_arg, rslot, guard, truth) == 1)) {
+            true -> 1
+            _ -> 0
         }
     }
     machine check_diff_cancel(dt: i32, ot: i32, retry: i32) {
@@ -14459,5 +14473,160 @@ machine OmegaScalarCompiler::entry_slice_len_equal(
             true -> 1
             _ -> scan(idx + 1)
         }
+    }
+}
+
+// Associative exact-add proof: prove (off + inner) + other <= slice.length from an
+// active guard or unchanged enclosing match edge proving sum <= slice.length - off
+// where sum is an exact unsigned addition of (inner, other).
+machine OmegaScalarCompiler::prove_assoc_add_le_slice(
+    @mutable self, state_index: i32, before: i32,
+    add_arg: i32, other_arg: i32, rslot: i32, guard: i32, truth: i32
+) -> i32 {
+    let asrc: i32 = self.immutable_value_source(add_arg);
+    transition (asrc >= 0) && (other_arg >= 0) &&
+        (omega_unsigned_width(self.cell_types[98304 + asrc]) > 0) {
+        true -> check_kind(asrc)
+        _ -> 0
+    }
+    machine check_kind(asrc: i32) {
+        transition self.value_kinds[asrc] {
+            OmegaCheckedValueKind::ExactAddition -> try_pair(self.parser.binary_expressions[self.value_payloads[asrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[asrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[asrc].payload0])
+            _ -> 0
+        }
+    }
+    machine check_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> try_pair(row)
+            _ -> 0
+        }
+    }
+    machine try_pair(row: OmegaBinaryExpressionSyntax) {
+        transition guard >= 0 {
+            true -> try_pair_guard(row)
+            _ -> try_enc_start(row)
+        }
+    }
+    machine try_pair_guard(row: OmegaBinaryExpressionSyntax) {
+        transition (self.guard_proves_add_le_slice_minus(row.right, other_arg, row.left, rslot, guard, truth, 0) == 1) ||
+            (self.guard_proves_add_le_slice_minus(row.left, other_arg, row.right, rslot, guard, truth, 0) == 1) {
+            true -> 1
+            _ -> try_enc_start(row)
+        }
+    }
+    machine try_enc_start(row: OmegaBinaryExpressionSyntax) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(row, body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(row: OmegaBinaryExpressionSyntax, fstmt: i32, edge: i32) {
+        transition edge > 0 {
+            true -> enc_test(row, fstmt, edge - 1, 1)
+            _ -> enc_neg(row, fstmt, edge)
+        }
+    }
+    machine enc_neg(row: OmegaBinaryExpressionSyntax, fstmt: i32, edge: i32) {
+        transition edge < 0 {
+            true -> enc_test(row, fstmt, -1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine enc_test(row: OmegaBinaryExpressionSyntax, fstmt: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state_index, test - fstmt, before, cond) == 1) &&
+            ((self.guard_proves_add_le_slice_minus(row.right, other_arg, row.left, rslot, cond, ctruth, 0) == 1) ||
+             (self.guard_proves_add_le_slice_minus(row.left, other_arg, row.right, rslot, cond, ctruth, 0) == 1)) {
+            true -> 1
+            _ -> enc_next(row, fstmt, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_proves_add_le_slice_minus(
+    @mutable self, x_expr: i32, y_expr: i32, off_expr: i32, slice_slot: i32,
+    cond: i32, want: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth < 12) {
+        true -> inspect(self.parser.expressions[cond])
+        _ -> 0
+    }
+    machine inspect(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> bin(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Unary -> un(self.parser.unary_expressions[row.payload0])
+            _ -> 0
+        }
+    }
+    machine un(urow: OmegaUnaryExpressionSyntax) {
+        transition urow.operator {
+            OmegaUnaryOperatorKind::LogicalNot ->
+                self.guard_proves_add_le_slice_minus(x_expr, y_expr, off_expr, slice_slot, urow.operand, 1 - want, depth + 1)
+            _ -> 0
+        }
+    }
+    machine bin(brow: OmegaBinaryExpressionSyntax) {
+        transition want {
+            1 -> bin_pos(brow)
+            _ -> bin_neg(brow)
+        }
+    }
+    machine bin_pos(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And ->
+                (self.guard_proves_add_le_slice_minus(x_expr, y_expr, off_expr, slice_slot, brow.left, 1, depth + 1) == 1) ||
+                (self.guard_proves_add_le_slice_minus(x_expr, y_expr, off_expr, slice_slot, brow.right, 1, depth + 1) == 1)
+            OmegaBinaryOperatorKind::LessEqual -> match_sum(brow.left, brow.right)
+            OmegaBinaryOperatorKind::Less -> match_sum(brow.left, brow.right)
+            OmegaBinaryOperatorKind::GreaterEqual -> match_sum(brow.right, brow.left)
+            OmegaBinaryOperatorKind::Greater -> match_sum(brow.right, brow.left)
+            _ -> 0
+        }
+    }
+    machine bin_neg(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Or ->
+                (self.guard_proves_add_le_slice_minus(x_expr, y_expr, off_expr, slice_slot, brow.left, 0, depth + 1) == 1) ||
+                (self.guard_proves_add_le_slice_minus(x_expr, y_expr, off_expr, slice_slot, brow.right, 0, depth + 1) == 1)
+            OmegaBinaryOperatorKind::Greater -> match_sum(brow.left, brow.right)
+            OmegaBinaryOperatorKind::GreaterEqual -> match_sum(brow.left, brow.right)
+            OmegaBinaryOperatorKind::Less -> match_sum(brow.right, brow.left)
+            OmegaBinaryOperatorKind::LessEqual -> match_sum(brow.right, brow.left)
+            _ -> 0
+        }
+    }
+    machine match_sum(lo: i32, hi: i32) {
+        transition self.expr_is_slice_minus(self.immutable_value_source(hi), slice_slot, off_expr) {
+            1 -> match_add_src(self.immutable_value_source(lo))
+            _ -> 0
+        }
+    }
+    machine match_add_src(lsrc: i32) {
+        transition (lsrc >= 0) && (omega_unsigned_width(self.cell_types[98304 + lsrc]) > 0) {
+            true -> match_add_kind(lsrc)
+            _ -> 0
+        }
+    }
+    machine match_add_kind(lsrc: i32) {
+        transition self.value_kinds[lsrc] {
+            OmegaCheckedValueKind::ExactAddition -> match_add_pair(self.parser.binary_expressions[self.value_payloads[lsrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> match_add_word(self.parser.binary_expressions[self.parser.expressions[lsrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> match_add_word(self.parser.binary_expressions[self.parser.expressions[lsrc].payload0])
+            _ -> 0
+        }
+    }
+    machine match_add_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> match_add_pair(row)
+            _ -> 0
+        }
+    }
+    machine match_add_pair(row: OmegaBinaryExpressionSyntax) {
+        return ((self.same_scalar_expr(row.left, x_expr) == 1) && (self.same_scalar_expr(row.right, y_expr) == 1)) ||
+            ((self.same_scalar_expr(row.left, y_expr) == 1) && (self.same_scalar_expr(row.right, x_expr) == 1));
     }
 }
