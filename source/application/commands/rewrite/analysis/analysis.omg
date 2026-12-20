@@ -262,7 +262,7 @@ machine scan_block_instructions(
                             // OP_CALL carries a specialization ID. Only the lowered
                             // program's index maps it to a one-based machine ID.
                             let callee: u32 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a);
-                            transition callee == |lowered_ir|::MACHINE_NONE || callee > program.machine_count {
+                            match callee == |lowered_ir|::MACHINE_NONE || callee > program.machine_count {
                                 true -> incomplete_scan(state.edge_count),
                                 false -> {
                                     let callee_slot: u64 = (callee as u64) - 1;
