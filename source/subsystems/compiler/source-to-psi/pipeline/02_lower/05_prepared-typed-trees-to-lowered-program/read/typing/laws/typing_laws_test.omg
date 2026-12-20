@@ -550,3 +550,79 @@ public machine test_wired_all_typing_laws_entrypoints()
     assert_eq_u64(|ep|::check_quotient_theorem(|ti|::TheoremSignature { present: true, has_result: true }), |ti|::STATUS_VIOLATION);
     assert_eq_u64(|ep|::check_quotient_theorem(|ti|::TheoremSignature { present: false, has_result: false }), |ti|::STATUS_FOREIGN_IDENTITY);
 }
+
+// #23886 & #23997: Mathematical evidence citation verification, strict pointwise
+// premise squashing, and selected proof-law retention twins.
+public machine test_evidence_citations_and_strict_pointwise_premises()
+    satisfies Stage05TypingLawsTests::run
+    crashes? Trap {
+    // #23886 evidence citation positive twin.
+    let valid_citation: |ti|::EvidenceCitationInput = |ti|::EvidenceCitationInput {
+        initializer_is_machine: true,
+        is_pure: true,
+        returns_unit: true,
+        has_mutable_params: false,
+        has_premises: false,
+        establishes_unfolded_proposition: true
+    };
+    assert_eq_u64(|ti|::validate_evidence_citation_machine(valid_citation), |ti|::STATUS_OK);
+
+    // #23886 evidence citation negative twins.
+    mutable non_machine_init: |ti|::EvidenceCitationInput = valid_citation;
+    non_machine_init.initializer_is_machine = false;
+    assert_eq_u64(|ti|::validate_evidence_citation_machine(non_machine_init), |ti|::STATUS_VIOLATION);
+
+    mutable impure_proof: |ti|::EvidenceCitationInput = valid_citation;
+    impure_proof.is_pure = false;
+    assert_eq_u64(|ti|::validate_evidence_citation_machine(impure_proof), |ti|::STATUS_VIOLATION);
+
+    mutable mutable_param_proof: |ti|::EvidenceCitationInput = valid_citation;
+    mutable_param_proof.has_mutable_params = true;
+    assert_eq_u64(|ti|::validate_evidence_citation_machine(mutable_param_proof), |ti|::STATUS_VIOLATION);
+
+    mutable premised_proof: |ti|::EvidenceCitationInput = valid_citation;
+    premised_proof.has_premises = true;
+    assert_eq_u64(|ti|::validate_evidence_citation_machine(premised_proof), |ti|::STATUS_VIOLATION);
+
+    // #23997 strict pointwise premise & goal planning twins.
+    let direct_pointwise: |ti|::PointwisePremiseOutcome = |ti|::plan_pointwise_premise_and_goal(|ti|::PointwisePremiseInput {
+        carrier_matches: true,
+        has_citation: false,
+        predicate_is_strict: false,
+        premise_is_stored: false
+    });
+    assert_eq_u64(direct_pointwise.status, |ti|::STATUS_OK);
+    assert_true(direct_pointwise.add_premise && !direct_pointwise.premise_is_squashed && !direct_pointwise.goal_is_squashed);
+
+    let cited_strict_stored: |ti|::PointwisePremiseOutcome = |ti|::plan_pointwise_premise_and_goal(|ti|::PointwisePremiseInput {
+        carrier_matches: true,
+        has_citation: true,
+        predicate_is_strict: true,
+        premise_is_stored: true
+    });
+    assert_eq_u64(cited_strict_stored.status, |ti|::STATUS_OK);
+    assert_true(cited_strict_stored.add_premise && cited_strict_stored.premise_is_squashed && cited_strict_stored.goal_is_squashed);
+
+    let cited_non_strict_unstored: |ti|::PointwisePremiseOutcome = |ti|::plan_pointwise_premise_and_goal(|ti|::PointwisePremiseInput {
+        carrier_matches: true,
+        has_citation: true,
+        predicate_is_strict: false,
+        premise_is_stored: false
+    });
+    assert_eq_u64(cited_non_strict_unstored.status, |ti|::STATUS_OK);
+    assert_true(!cited_non_strict_unstored.add_premise && !cited_non_strict_unstored.premise_is_squashed && !cited_non_strict_unstored.goal_is_squashed);
+
+    let mismatched_carrier: |ti|::PointwisePremiseOutcome = |ti|::plan_pointwise_premise_and_goal(|ti|::PointwisePremiseInput {
+        carrier_matches: false,
+        has_citation: true,
+        predicate_is_strict: true,
+        premise_is_stored: true
+    });
+    assert_eq_u64(mismatched_carrier.status, |ti|::STATUS_VIOLATION);
+
+    // #23997 selected declaration-product law retention twins.
+    assert_true(|ti|::should_retain_proof_law(true, true, false, true));
+    assert_true(!|ti|::should_retain_proof_law(true, false, false, false));
+    assert_true(!|ti|::should_retain_proof_law(false, true, false, false));
+    assert_true(|ti|::should_retain_proof_law(false, true, true, false));
+}

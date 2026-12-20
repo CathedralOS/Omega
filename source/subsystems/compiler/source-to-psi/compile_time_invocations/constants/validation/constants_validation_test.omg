@@ -480,3 +480,79 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
         }
     }
 }
+
+// #23992: Constant domain authority (`Issuance::Only`), crash-free evaluation,
+// and cross-demand cycle detection positive/negative twins.
+public machine test_constant_issuance_crash_freedom_and_demand_cycles()
+    satisfies CompileTimeConstantsValidationTests::run
+    crashes? Trap {
+    // Domain issuance twins.
+    let unrestricted_policies: [|cv|::ConstantDomainPolicyRow; 2] = [
+        |cv|::ConstantDomainPolicyRow {
+            is_carrier_or_element: true,
+            has_domain: true,
+            issuance_policy: |cv|::ISSUANCE_UNRESTRICTED
+        },
+        |cv|::ConstantDomainPolicyRow {
+            is_carrier_or_element: true,
+            has_domain: false,
+            issuance_policy: |cv|::ISSUANCE_ONLY
+        }
+    ];
+    require_true(|cv|::validate_constant_domain_issuance(@unrestricted_policies[..], 2u64) == |cv|::CONST_VAL_OK);
+
+    let restricted_element_policies: [|cv|::ConstantDomainPolicyRow; 2] = [
+        |cv|::ConstantDomainPolicyRow {
+            is_carrier_or_element: true,
+            has_domain: true,
+            issuance_policy: |cv|::ISSUANCE_UNRESTRICTED
+        },
+        |cv|::ConstantDomainPolicyRow {
+            is_carrier_or_element: true,
+            has_domain: true,
+            issuance_policy: |cv|::ISSUANCE_ONLY
+        }
+    ];
+    require_true(|cv|::validate_constant_domain_issuance(@restricted_element_policies[..], 2u64) == |cv|::CONST_VAL_ERR_RESTRICTED_ISSUANCE);
+
+    // Crash-free evaluation twins.
+    let pure_reached: [bool; 3] = [false, false, false];
+    require_true(|cv|::validate_constant_evaluation_crash_freedom(@pure_reached[..], 3u64) == |cv|::CONST_VAL_OK);
+
+    let crashing_reached: [bool; 3] = [false, true, false];
+    require_true(|cv|::validate_constant_evaluation_crash_freedom(@crashing_reached[..], 3u64) == |cv|::CONST_VAL_ERR_CRASHING_EVALUATION);
+
+    // Cross-demand cycle detection twins (DAG passes; 3-node cycle fails with cycle entry).
+    let dag_edges: [|cv|::DemandEdge; 3] = [
+        |cv|::DemandEdge { from_node: 0u64, to_node: 1u64 },
+        |cv|::DemandEdge { from_node: 1u64, to_node: 2u64 },
+        |cv|::DemandEdge { from_node: 0u64, to_node: 2u64 }
+    ];
+    mutable visit_state: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable stack_nodes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable stack_edges: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let dag_res: |cv|::DemandCycleResult = |cv|::detect_constant_demand_cycle(
+        3u64,
+        @dag_edges[..],
+        3u64,
+        @mutable visit_state[..],
+        @mutable stack_nodes[..],
+        @mutable stack_edges[..]
+    );
+    require_true(dag_res.status == |cv|::CONST_VAL_OK);
+
+    let cyclic_edges: [|cv|::DemandEdge; 3] = [
+        |cv|::DemandEdge { from_node: 0u64, to_node: 1u64 },
+        |cv|::DemandEdge { from_node: 1u64, to_node: 2u64 },
+        |cv|::DemandEdge { from_node: 2u64, to_node: 0u64 }
+    ];
+    let cycle_res: |cv|::DemandCycleResult = |cv|::detect_constant_demand_cycle(
+        3u64,
+        @cyclic_edges[..],
+        3u64,
+        @mutable visit_state[..],
+        @mutable stack_nodes[..],
+        @mutable stack_edges[..]
+    );
+    require_true(cycle_res.status == |cv|::CONST_VAL_ERR_DEMAND_CYCLE && cycle_res.cycle_node == 0u64);
+}

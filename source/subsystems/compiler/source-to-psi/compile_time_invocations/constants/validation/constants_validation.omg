@@ -19,6 +19,28 @@ public const CONST_VAL_ERR_SWAPPED_CUSTODY: u8 = 9u8;
 public const CONST_VAL_ERR_VALUE_MISMATCH: u8 = 10u8;
 public const CONST_VAL_ERR_MATERIALIZATION_MISMATCH: u8 = 11u8;
 public const CONST_VAL_ERR_CAPACITY: u8 = 12u8;
+public const CONST_VAL_ERR_RESTRICTED_ISSUANCE: u8 = 13u8;
+public const CONST_VAL_ERR_CRASHING_EVALUATION: u8 = 14u8;
+public const CONST_VAL_ERR_DEMAND_CYCLE: u8 = 15u8;
+
+public const ISSUANCE_UNRESTRICTED: u8 = 0u8;
+public const ISSUANCE_ONLY: u8 = 1u8;
+
+public data ConstantDomainPolicyRow [copy] {
+    is_carrier_or_element: bool;
+    has_domain: bool;
+    issuance_policy: u8;
+}
+
+public data DemandEdge [copy] {
+    from_node: u64;
+    to_node: u64;
+}
+
+public data DemandCycleResult [copy] {
+    status: u8;
+    cycle_node: u64;
+}
 
 public data SymbolKey [copy] {
     arena_index: u32;
@@ -1826,6 +1848,277 @@ public machine filter_reached_providers(
                             }
                         }
                     }
+                }
+            }
+    }
+}
+
+// --- #23992 Constant domain authority, crash freedom, and cross-demand cycle detection ---
+
+machine check_domain_issuance_loop(
+    policies: @[ConstantDomainPolicyRow],
+    policy_count: u64,
+    policy_index: u64
+) -> u8
+    requires policy_count <= policies.length
+    requires policy_index <= policy_count
+    terminates by policy_count - policy_index {
+    match policy_index < policy_count {
+        false -> CONST_VAL_OK,
+        true -> {
+            let row: ConstantDomainPolicyRow = policies[policy_index];
+            match row.is_carrier_or_element && row.has_domain && row.issuance_policy == ISSUANCE_ONLY {
+                true -> CONST_VAL_ERR_RESTRICTED_ISSUANCE,
+                false -> check_domain_issuance_loop(policies, policy_count, policy_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `#23992` `constants/side_table.rs`: reject constants whose declared
+// carrier or nested element type carries a domain restricting issuance (`Issuance::Only`).
+public machine validate_constant_domain_issuance(
+    policies: @[ConstantDomainPolicyRow],
+    policy_count: u64
+) -> u8
+    requires policy_count <= policies.length {
+    check_domain_issuance_loop(policies, policy_count, 0u64)
+}
+
+machine check_crash_free_loop(
+    reached_can_crash: @[bool],
+    reached_count: u64,
+    machine_index: u64
+) -> u8
+    requires reached_count <= reached_can_crash.length
+    requires machine_index <= reached_count
+    terminates by reached_count - machine_index {
+    match machine_index < reached_count {
+        false -> CONST_VAL_OK,
+        true ->
+            match reached_can_crash[machine_index] {
+                true -> CONST_VAL_ERR_CRASHING_EVALUATION,
+                false -> check_crash_free_loop(reached_can_crash, reached_count, machine_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `#23992` `require_crash_free_evaluation`: build-time constant
+// evaluation refuses any reached machine with a possible crash route.
+public machine validate_constant_evaluation_crash_freedom(
+    reached_can_crash: @[bool],
+    reached_count: u64
+) -> u8
+    requires reached_count <= reached_can_crash.length {
+    check_crash_free_loop(reached_can_crash, reached_count, 0u64)
+}
+
+machine clear_visit_state_loop(
+    visit_state: @mutable [u8],
+    node_count: u64,
+    node_index: u64
+)
+    requires node_count <= visit_state.length
+    requires node_index <= node_count
+    terminates by node_count - node_index {
+    match node_index < node_count {
+        false -> {},
+        true -> {
+            visit_state[node_index] = 0u8;
+            clear_visit_state_loop(visit_state, node_count, node_index + 1u64)
+        }
+    }
+}
+
+machine find_next_outgoing_edge_loop(
+    edges: @[DemandEdge],
+    edge_count: u64,
+    from_node: u64,
+    edge_cursor: u64
+) -> u64
+    requires edge_count <= edges.length
+    requires edge_cursor <= edge_count
+    ensures result <= edge_count
+    terminates by edge_count - edge_cursor {
+    match edge_cursor < edge_count {
+        false -> edge_count,
+        true ->
+            match edges[edge_cursor].from_node == from_node {
+                true -> edge_cursor,
+                false -> find_next_outgoing_edge_loop(edges, edge_count, from_node, edge_cursor + 1u64)
+            }
+    }
+}
+
+machine demand_dfs_loop(
+    node_count: u64,
+    edges: @[DemandEdge],
+    edge_count: u64,
+    visit_state: @mutable [u8],
+    stack_nodes: @mutable [u64],
+    stack_edge_cursor: @mutable [u64],
+    stack_depth: u64,
+    step_budget: u64
+) -> DemandCycleResult
+    requires node_count <= visit_state.length
+    requires edge_count <= edges.length
+    requires stack_depth <= stack_nodes.length
+    requires stack_depth <= stack_edge_cursor.length
+    terminates by step_budget {
+    match stack_depth == 0u64 {
+        true -> DemandCycleResult { status: CONST_VAL_OK, cycle_node: 0u64 },
+        false ->
+            match step_budget == 0u64 {
+                true -> DemandCycleResult { status: CONST_VAL_ERR_CAPACITY, cycle_node: 0u64 },
+                false -> {
+                    let top_index: u64 = stack_depth - 1u64;
+                    let current_node: u64 = stack_nodes[top_index];
+                    let cursor: u64 = stack_edge_cursor[top_index];
+                    match cursor <= edge_count {
+                        false -> DemandCycleResult { status: CONST_VAL_ERR_CAPACITY, cycle_node: 0u64 },
+                        true -> {
+                            let found_edge: u64 = find_next_outgoing_edge_loop(edges, edge_count, current_node, cursor);
+                            match found_edge < edge_count {
+                                false -> {
+                                    match current_node < node_count {
+                                        true -> {
+                                            visit_state[current_node] = 2u8;
+                                        },
+                                        false -> {}
+                                    };
+                                    demand_dfs_loop(node_count, edges, edge_count, visit_state, stack_nodes, stack_edge_cursor, top_index, step_budget - 1u64)
+                                },
+                                true -> {
+                                    stack_edge_cursor[top_index] = found_edge + 1u64;
+                                    let target_node: u64 = edges[found_edge].to_node;
+                                    match target_node >= node_count {
+                                        true -> DemandCycleResult { status: CONST_VAL_ERR_CAPACITY, cycle_node: target_node },
+                                        false -> {
+                                            let target_color: u8 = visit_state[target_node];
+                                            match target_color == 1u8 {
+                                                true -> DemandCycleResult { status: CONST_VAL_ERR_DEMAND_CYCLE, cycle_node: target_node },
+                                                false ->
+                                                    match target_color == 2u8 {
+                                                        true ->
+                                                            demand_dfs_loop(
+                                                                node_count,
+                                                                edges,
+                                                                edge_count,
+                                                                visit_state,
+                                                                stack_nodes,
+                                                                stack_edge_cursor,
+                                                                stack_depth,
+                                                                step_budget - 1u64
+                                                            ),
+                                                        false ->
+                                                            match stack_depth < stack_nodes.length && stack_depth < stack_edge_cursor.length {
+                                                                false -> DemandCycleResult { status: CONST_VAL_ERR_CAPACITY, cycle_node: target_node },
+                                                                true -> {
+                                                                    visit_state[target_node] = 1u8;
+                                                                    stack_nodes[stack_depth] = target_node;
+                                                                    stack_edge_cursor[stack_depth] = 0u64;
+                                                                    demand_dfs_loop(
+                                                                        node_count,
+                                                                        edges,
+                                                                        edge_count,
+                                                                        visit_state,
+                                                                        stack_nodes,
+                                                                        stack_edge_cursor,
+                                                                        stack_depth + 1u64,
+                                                                        step_budget - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine scan_demand_roots_loop(
+    node_count: u64,
+    edges: @[DemandEdge],
+    edge_count: u64,
+    visit_state: @mutable [u8],
+    stack_nodes: @mutable [u64],
+    stack_edge_cursor: @mutable [u64],
+    root_index: u64,
+    step_budget: u64
+) -> DemandCycleResult
+    requires node_count <= visit_state.length
+    requires edge_count <= edges.length
+    requires root_index <= node_count
+    terminates by node_count - root_index {
+    match root_index < node_count {
+        false -> DemandCycleResult { status: CONST_VAL_OK, cycle_node: 0u64 },
+        true ->
+            match visit_state[root_index] != 0u8 {
+                true -> scan_demand_roots_loop(node_count, edges, edge_count, visit_state, stack_nodes, stack_edge_cursor, root_index + 1u64, step_budget),
+                false ->
+                    match stack_nodes.length == 0u64 || stack_edge_cursor.length == 0u64 {
+                        true -> DemandCycleResult { status: CONST_VAL_ERR_CAPACITY, cycle_node: root_index },
+                        false -> {
+                            visit_state[root_index] = 1u8;
+                            stack_nodes[0u64] = root_index;
+                            stack_edge_cursor[0u64] = 0u64;
+                            let dfs_result: DemandCycleResult = demand_dfs_loop(
+                                node_count,
+                                edges,
+                                edge_count,
+                                visit_state,
+                                stack_nodes,
+                                stack_edge_cursor,
+                                1u64,
+                                step_budget
+                            );
+                            match dfs_result.status != CONST_VAL_OK {
+                                true -> dfs_result,
+                                false ->
+                                    scan_demand_roots_loop(
+                                        node_count,
+                                        edges,
+                                        edge_count,
+                                        visit_state,
+                                        stack_nodes,
+                                        stack_edge_cursor,
+                                        root_index + 1u64,
+                                        step_budget
+                                    )
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `#23992` cross-demand cycle detection across `Item::Const`, inline
+// computed array extents, and const generic arguments before evaluation.
+public machine detect_constant_demand_cycle(
+    node_count: u64,
+    edges: @[DemandEdge],
+    edge_count: u64,
+    visit_state: @mutable [u8],
+    stack_nodes: @mutable [u64],
+    stack_edge_cursor: @mutable [u64]
+) -> DemandCycleResult
+    requires edge_count <= edges.length {
+    match node_count == 0u64 {
+        true -> DemandCycleResult { status: CONST_VAL_OK, cycle_node: 0u64 },
+        false ->
+            match node_count <= visit_state.length && node_count <= stack_nodes.length && node_count <= stack_edge_cursor.length && node_count <= 65536u64
+                    && edge_count <= 65536u64 {
+                false -> DemandCycleResult { status: CONST_VAL_ERR_CAPACITY, cycle_node: 0u64 },
+                true -> {
+                    clear_visit_state_loop(visit_state, node_count, 0u64);
+                    let step_budget: u64 = node_count * 2u64 + edge_count + 1u64;
+                    scan_demand_roots_loop(node_count, edges, edge_count, visit_state, stack_nodes, stack_edge_cursor, 0u64, step_budget)
                 }
             }
     }

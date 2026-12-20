@@ -766,3 +766,91 @@ public machine lower_integer_propositions(
 ) -> PropLoweringResult {
     lower_props_range_loop(vocab, props, scalars, math_terms, indices, has_payload, own_case_id, payload, 0u64, props.length, out_components, 0u64)
 }
+
+// --- #23886 Mathematical evidence citation verification ---
+
+public data EvidenceCitationInput [copy] {
+    initializer_is_machine: bool;
+    is_pure: bool;
+    returns_unit: bool;
+    has_mutable_params: bool;
+    has_premises: bool;
+    establishes_unfolded_proposition: bool;
+}
+
+// Mirrors `#23886` `bodies/generics_and_consts.rs`: cited mathematical evidence
+// proof machines must be machine initializers that are pure, unit-returning,
+// non-mutable, premise-free, and establish the unfolded declared proposition.
+public machine validate_evidence_citation_machine(
+    input: EvidenceCitationInput
+) -> u64 {
+    let valid: bool = input.initializer_is_machine && input.is_pure && input.returns_unit && !input.has_mutable_params && !input.has_premises
+        && input.establishes_unfolded_proposition;
+    match valid {
+        true -> STATUS_OK,
+        false -> STATUS_VIOLATION
+    }
+}
+
+// --- #23997 Strict pointwise premises & selected declaration-product law retention ---
+
+public data PointwisePremiseInput [copy] {
+    carrier_matches: bool;
+    has_citation: bool;
+    predicate_is_strict: bool;
+    premise_is_stored: bool;
+}
+
+public data PointwisePremiseOutcome [copy] {
+    status: u64;
+    add_premise: bool;
+    premise_is_squashed: bool;
+    goal_is_squashed: bool;
+}
+
+// Mirrors `#23997` `structural_laws/pointwise.rs`: direct pointwise premises
+// use an unsquashed arrow, while cited strict predicates squash stored
+// premises and squash the goal iff `predicate_is_strict`.
+public machine plan_pointwise_premise_and_goal(
+    input: PointwisePremiseInput
+) -> PointwisePremiseOutcome {
+    match !input.carrier_matches {
+        true -> PointwisePremiseOutcome {
+                status: STATUS_VIOLATION,
+                add_premise: false,
+                premise_is_squashed: false,
+                goal_is_squashed: false
+            },
+        false ->
+            match !input.has_citation {
+                true -> PointwisePremiseOutcome {
+                        status: STATUS_OK,
+                        add_premise: true,
+                        premise_is_squashed: false,
+                        goal_is_squashed: false
+                    },
+                false ->
+                    PointwisePremiseOutcome {
+                        status: STATUS_OK,
+                        add_premise: input.premise_is_stored,
+                        premise_is_squashed: input.premise_is_stored,
+                        goal_is_squashed: input.predicate_is_strict
+                    }
+            }
+    }
+}
+
+// Mirrors `#23997` `declarations.rs::lower_declarations_and_signatures`:
+// an explicitly selected proof law remains an obligation even when imported
+// from another file or classified as a non-entry quotient proof machine.
+public machine should_retain_proof_law(
+    is_imported_proof_machine: bool,
+    is_quotient_proof_machine: bool,
+    is_entry_specialization: bool,
+    is_selected_law: bool
+) -> bool {
+    match is_selected_law {
+        true -> true,
+        false -> !is_imported_proof_machine && (is_entry_specialization || !is_quotient_proof_machine)
+    }
+}
