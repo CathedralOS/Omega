@@ -1,6 +1,6 @@
 // A static callback is still a Unit operation over mutable fixtures. A
 // concrete trait requirement can also borrow shared inputs, receive plain
-// scalars and return a scalar. Check both against the same effect ceiling.
+// scalars and return a copyable value. Check both against the same effect ceiling.
 machine OmegaScalarCompiler::concrete_unit_signature(@mutable self, source: @[u8], row: OmegaCallableSignatureSyntax) -> i32 {
     return (row.has_return_type == 0) && (self.concrete_signature(source, row, 1, 0) == 1);
 }
@@ -17,10 +17,11 @@ machine OmegaScalarCompiler::concrete_signature(@mutable self, source: @[u8],
 machine OmegaScalarCompiler::signature_result(@mutable self, source: @[u8], row: OmegaCallableSignatureSyntax) -> i32 {
     transition row.has_return_type {
         0 -> 2
-        _ -> scalar(self.scalar_type(source, row.return_type))
+        _ -> value(self.scalar_type(source, row.return_type))
     }
-    machine scalar(kind: i32) {
-        transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) {
+    machine value(kind: i32) {
+        transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) ||
+            ((kind >= 100000) && (kind < 104096) && (self.type_copy(source, kind) == 1)) {
             true -> kind
             _ -> 0
         }

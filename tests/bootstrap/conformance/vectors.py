@@ -1051,6 +1051,34 @@ def ocreq_multifile_cases():
         }])
         yield label, payload, expected
 
+    # A member returns the declared type, even across files and local aliases.
+    response = b'public data Response [copy]{case Empty;case Value(byte:u8);}'
+    interface = (response + b'public boundary trait Reader{machine read()->Response reaches none;}'
+                 b'public machine query()->u8 reaches none{let x:Response=Reader::read();'
+                 b'match x{Response::Value{byte as answer} -> answer,_ -> 1}}')
+    responder = (b'use env.omg;public Local satisfies |env|::Reader{'
+                 b'machine read()->|env|::Response reaches none{|env|::Response::Value{byte:42}}}')
+    invoke = b'use env.omg;public machine start()->u8 reaches none{|env|::query()}'
+    record = b'public data Response [copy]{byte:u8;}'
+    record_slot = interface.replace(response, record).replace(
+        b'match x{Response::Value{byte as answer} -> answer,_ -> 1}', b'x.byte')
+    record_body = responder.replace(b'::Value{', b'{')
+    for label, header, impl, expected in (
+        ("provider-result", interface, responder, 42),
+        ("provider-result-indexed", interface, responder + b" " * 32768, 42),
+        ("provider-result-record", record_slot, record_body, 42),
+        ("refuse-provider-result-other", interface, responder.replace(b'|env|::Response', b'Response') + response, None),
+        ("refuse-provider-result-record", record_slot, record_body.replace(b'|env|::Response', b'Response') + record, None),
+        ("refuse-provider-result-payload", interface, responder.replace(b'Value{byte:42}', b'Value{byte:true}'), None),
+        ("refuse-provider-result-private", interface.replace(b'public data', b'data'), responder, None),
+    ):
+        payload, _ = ocreq_multi_package_request([{
+            "name": b"app", "lineage_payload": ws_lineage(b"app"), "build": 1,
+            "snapshots": [(2, b"adapter.omg", (0, impl)), (2, b"build.omg", (0, selection)),
+                          (2, b"env.omg", (0, header)), (2, b"run.omg", (0, invoke))],
+        }])
+        yield label, payload, expected
+
     def prepare(path, extra=b""):
         return (b"machine build(builder:@mutable BuildPlan){" + extra
                 + b' builder.product=BuildProduct::InterpretedBuild{entry:"' + path + b'"};}')

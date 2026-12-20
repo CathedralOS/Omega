@@ -39,7 +39,7 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
         }
     }
     machine binding(index: i32, row: OmegaMachineParameterSyntax) {
-        transition (row.is_const == 0) && (row.is_mutable == 0) && (self.abstract_service_type(source, row.type_reference, exposed) == 1) {
+        transition (row.is_const == 0) && (row.is_mutable == 0) && (self.abstract_service_type(source, row.type_reference, exposed, 0) == 1) {
             true -> prior(index, row.name, 0)
             _ -> borrowed(index, row, self.required_signature_parameter(source, req.first_parameter + index, 0))
         }
@@ -78,7 +78,7 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
         }
     }
     machine result() {
-        transition (req.has_return_type == 0) || (self.abstract_service_type(source, req.return_type, exposed) == 1) {
+        transition (req.has_return_type == 0) || (self.abstract_service_type(source, req.return_type, exposed, 1) == 1) {
             true -> clause(0, 0)
             _ -> unsupported(req.name.start)
         }
@@ -137,11 +137,12 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
     machine rejected(site: i32) { self.record_reject(-1, 4, site); return 0; }
 }
 
-// Restrict the callable surface to primitive scalars and shared slices of
-// primitive scalars until the full provider type and lifetime contract is checked.
-machine OmegaScalarCompiler::abstract_service_type(@mutable self, source: @[u8], index: i32, exposed: i32) -> i32 {
+// Resolve named results in the requirement's own file. The selected
+// member must later return that exact type with a checked copy layout.
+machine OmegaScalarCompiler::abstract_service_type(@mutable self, source: @[u8], index: i32, exposed: i32, result: i32) -> i32 {
     let kind: i32 = self.signature_type(source, index);
-    transition (omega_plain_zero_scalar(kind) == 1) || (omega_plain_zero_scalar(omega_shared_slice_element(kind)) == 1) {
+    transition (omega_plain_zero_scalar(kind) == 1) || (omega_plain_zero_scalar(omega_shared_slice_element(kind)) == 1) ||
+        ((result == 1) && (kind >= 100000) && (kind < 104096)) {
         true -> visibility()
         _ -> 0
     }
