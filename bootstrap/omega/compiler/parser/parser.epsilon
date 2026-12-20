@@ -526,9 +526,9 @@ machine OmegaParser::type_rows_fit(@mutable self, needed: i32) -> i32 {
 // earlier paths, so every append must fit the shared arena independently.
 machine OmegaParser::path_rows_fit(@mutable self, needed: i32) -> i32 {
     return (needed >= 0) && (needed <= 16384) &&
-        ((self.body_row_limit == 32768) ||
+        (((self.body_row_limit == 32768) && (self.member_count <= 32768 - needed)) ||
          (self.member_count - self.unit_first_path_member <= 16384 - needed)) &&
-        (self.member_count <= 32768 - needed);
+        (self.member_count <= 131072 - needed);
 }
 
 // A field and a case each consume one shared member row and one row in
@@ -2337,11 +2337,21 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_machine(is_public: i32) {
-        transition (self.root_count < 4096) && (self.machine_count < 16384) &&
+        transition (self.root_count < 4096) &&
             (((self.in_implementation == 0) && (self.machine_is_boundary == 0)) ||
              (self.owned_machine_count < 4096)) {
-            true -> begin_machine_bounded(is_public)
+            true -> machine_slot(is_public)
             _ -> roots_full()
+        }
+    }
+
+    // Imported signatures and local Build helpers share these indices.
+    // Owned declarations also use the next free slot before moving out.
+    machine machine_slot(is_public: i32) {
+        let limit: i32 = 16384 + self.build_type_pool_active * 49152;
+        transition self.machine_count < limit {
+            true -> begin_machine_bounded(is_public)
+            _ -> resource_failure(OmegaParserResource::Roots, limit, self.machine_count + 1)
         }
     }
 
@@ -13084,9 +13094,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine pooled_state(continuation: i32, explicit: i32) {
-        transition self.machine_state_count < 32768 {
+        transition self.machine_state_count < 65536 {
             true -> state_kind(continuation, explicit)
-            _ -> resource_failure(OmegaParserResource::States, 32768, self.machine_state_count + 1)
+            _ -> resource_failure(OmegaParserResource::States, 65536, self.machine_state_count + 1)
         }
     }
     machine state_kind(continuation: i32, explicit: i32) {
@@ -17924,7 +17934,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let local: i32 = self.member_count - self.unit_first_path_member + needed;
         transition local > self.body_row_limit {
             true -> resource_failure(OmegaParserResource::PathMembers, self.body_row_limit, local)
-            _ -> resource_failure(OmegaParserResource::PathMembers, 32768, self.member_count + needed)
+            _ -> resource_failure(OmegaParserResource::PathMembers, 131072, self.member_count + needed)
         }
     }
     machine type_rows_exhausted(needed: i32) {

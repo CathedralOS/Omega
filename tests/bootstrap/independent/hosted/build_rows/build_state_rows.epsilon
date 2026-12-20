@@ -7,7 +7,7 @@ boundary trait Console {
 
 data Main {
     console: Console;
-    parser: OmegaParser;
+    compiler: OmegaScalarCompiler;
 }
 
 // Seed the retained prefix counts just before a boundary. Each append
@@ -15,72 +15,105 @@ data Main {
 machine Main::main(@mutable self) {
     let source: @[u8] = "public machine f() {}";
     let nested: @[u8] = "machine outer() -> u8 { inner() machine inner() -> u8 { 42 } }";
-    self.parser.sources.single(source.len);
-    self.parser.parse_build_designators(source);
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.parser.parse_build_designators(source);
     self.complete();
-    self.parser.machine_count = 4096;
-    self.parser.machine_state_count = 4096;
-    self.parser.defer_free_bodies = 1;
-    self.parser.append_unit(source, 0);
+    self.compiler.parser.machine_count = 4096;
+    self.compiler.parser.machine_state_count = 4096;
+    self.compiler.parser.defer_free_bodies = 1;
+    self.compiler.parser.append_unit(source, 0);
     self.complete();
-    assert self.parser.machine_items[0].first_state == 0;
-    assert self.parser.machine_items[4096].first_state == 4096;
-    assert self.parser.machine_items[4096].deferred_body.end == source.len;
-    assert self.parser.machine_state_count == 4097;
+    assert self.compiler.parser.machine_items[0].first_state == 0;
+    assert self.compiler.parser.machine_items[4096].first_state == 4096;
+    assert self.compiler.parser.machine_items[4096].deferred_body.end == source.len;
+    assert self.compiler.parser.machine_state_count == 4097;
 
     // Deferred Product signatures can cross the old state limit even
     // while the free machine table still has room for Build helpers.
-    self.parser.machine_state_count = 16384;
-    self.parser.append_unit(source, 0);
+    self.compiler.parser.machine_state_count = 16384;
+    self.compiler.parser.append_unit(source, 0);
     self.complete();
-    assert self.parser.machine_items[4097].first_state == 16384;
-    assert self.parser.machine_items[4097].deferred_body.end == source.len;
-    assert self.parser.machine_state_count == 16385;
+    assert self.compiler.parser.machine_items[4097].first_state == 16384;
+    assert self.compiler.parser.machine_items[4097].deferred_body.end == source.len;
+    assert self.compiler.parser.machine_state_count == 16385;
 
-    self.parser.defer_free_bodies = 0;
-    self.parser.machine_state_count = 32766;
-    self.parser.append_unit(nested, 0);
+    self.compiler.parser.defer_free_bodies = 0;
+    self.compiler.parser.machine_state_count = 65534;
+    self.compiler.parser.append_unit(nested, 0);
     self.complete();
-    assert self.parser.machine_items[4098].first_state == 32766;
-    assert self.parser.machine_items[4098].state_count == 2;
-    assert self.parser.machine_state_count == 32768;
-    assert self.parser.machine_states[32767].name.end - self.parser.machine_states[32767].name.start == 5;
-    self.parser.append_unit(source, 0);
-    self.full(32768);
+    assert self.compiler.parser.machine_items[4098].first_state == 65534;
+    assert self.compiler.parser.machine_items[4098].state_count == 2;
+    assert self.compiler.parser.machine_state_count == 65536;
+    assert self.compiler.parser.machine_states[65535].name.end - self.compiler.parser.machine_states[65535].name.start == 5;
+    self.compiler.parser.append_unit(source, 0);
+    self.full(65536);
 
-    self.parser.reset_syntax();
-    self.parser.build_type_pool_active = 1;
-    self.parser.machine_state_count = 32767;
-    self.parser.append_unit(nested, 0);
-    self.full(32768);
+    self.compiler.parser.reset_syntax();
+    self.compiler.parser.build_type_pool_active = 1;
+    self.compiler.parser.machine_state_count = 65535;
+    self.compiler.parser.append_unit(nested, 0);
+    self.full(65536);
 
-    self.parser.reset_syntax();
-    self.parser.machine_state_count = 4095;
-    self.parser.append_unit(nested, 0);
+    self.compiler.parser.reset_syntax();
+    self.compiler.parser.machine_state_count = 4095;
+    self.compiler.parser.append_unit(nested, 0);
     self.full(4096);
+    self.last_helper("machine build(builder:@mutable BuildPlan){}");
     self.console.exit_process(42);
 }
 
+// The appended helper has a high signature index as well as a high state.
+// Call tracking uses the signature index, including the recursion guard.
+machine Main::last_helper(@mutable self, source: @[u8]) {
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.parser.begin_unit_set(1);
+    self.compiler.parser.defer_free_bodies = 0;
+    self.compiler.parser.machine_count = 65535;
+    self.compiler.parser.machine_state_count = 65534;
+    self.compiler.parser.member_count = 65535;
+    self.compiler.parser.append_unit(source, 0);
+    self.complete();
+    assert self.compiler.parser.machine_count == 65536;
+    assert self.compiler.parser.machine_items[65535].first_state == 65534;
+    assert self.compiler.parser.machine_items[65535].first_path_member == 65535;
+    self.compiler.build.calls_active[65535] = 1;
+    assert self.compiler.run_build_body(source, 0, 65535, 1) == 0;
+    self.compiler.build.calls_active[65535] = 0;
+    assert self.compiler.run_build_body(source, 0, 65535, 1) == 1;
+    assert self.compiler.build.calls_active[65535] == 0;
+    self.compiler.parser.append_unit(source, 0);
+    transition self.compiler.parser.status {
+        OmegaParserStatus::ResourceFailure -> full()
+        _ -> self.console.exit_process(13)
+    }
+    machine full() {
+        assert self.compiler.parser.resource_limit == 65536;
+        assert self.compiler.parser.resource_requested == 65537;
+        assert self.compiler.parser.machine_count == 65536;
+        assert self.compiler.parser.machine_state_count == 65535;
+    }
+}
+
 machine Main::complete(@mutable self) {
-    transition self.parser.status {
+    transition self.compiler.parser.status {
         OmegaParserStatus::Complete -> {}
         _ -> self.console.exit_process(10)
     }
 }
 
 machine Main::full(@mutable self, limit: i32) {
-    transition self.parser.status {
+    transition self.compiler.parser.status {
         OmegaParserStatus::ResourceFailure -> check()
         _ -> self.console.exit_process(11)
     }
     machine check() {
-        transition self.parser.resource {
+        transition self.compiler.parser.resource {
             OmegaParserResource::States -> extent()
             _ -> self.console.exit_process(12)
         }
     }
     machine extent() {
-        assert self.parser.resource_limit == limit;
-        assert self.parser.resource_requested == limit + 1;
+        assert self.compiler.parser.resource_limit == limit;
+        assert self.compiler.parser.resource_requested == limit + 1;
     }
 }
