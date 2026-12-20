@@ -945,20 +945,58 @@ machine append_system_package_row(
     }
 }
 
+// Reconstruct the length and digest independently from the control
+// fixture bytes, for both the core appendix and installed suppliers.
+machine deployment_record(
+    bytes: @[u8]
+) -> [u8; 36]
+    requires bytes.length <= 4294967295u64
+    terminates?
+    reaches none {
+    mutable record: [u8; 36];
+    record[0] = (bytes.length & 255u64) as u8;
+    record[1] = ((bytes.length >> 8u64) & 255u64) as u8;
+    record[2] = ((bytes.length >> 16u64) & 255u64) as u8;
+    record[3] = ((bytes.length >> 24u64) & 255u64) as u8;
+    mutable digest: [u8; 32];
+    |blake3_mod|::compute_blake3_256(bytes, @mutable digest);
+    fill(@mutable record[..], @digest[..], 0u64);
+    record
+
+    machine fill(
+        target: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires target.length == 36u64 && source.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches none {
+        transition index < 32u64 {
+            true -> {
+                target [index + 4u64] = source[index];
+                fill(target, source, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 machine build_driver_from_image_and_catalog(
     entry_epsilon: @[u8],
     image_bytes: @[u8],
     catalog_bytes: @[u8],
     driver_out: |bytes_mod|::ByteBuffer
 ) -> |bytes_mod|::BufferGrowOutcome
+    terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     let hook: @[u8] = "self.run(self.console.remaining_input, \"\", \"\");";
     let hook_count: u64 = |bytes_mod|::bytes_count(entry_epsilon, hook);
-    transition hook_count == 1u64 {
+    transition hook_count == 1u64 && image_bytes.length <= 2147483647u64 {
         false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move driver_out },
-        true ->
+        true -> {
+            let pin: [u8; 36] = deployment_record(image_bytes);
             match |bytes_mod|::buffer_open(4096u64) {
                 |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move driver_out },
                 |bytes_mod|::BufferOpenOutcome::Ok { buffer as c_init } ->
@@ -968,7 +1006,7 @@ machine build_driver_from_image_and_catalog(
                             |bytes_mod|::BufferGrowOutcome::Failed { buffer: move driver_out }
                         },
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as c0 } ->
-                            match |ocreq_mod|::append_epsilon_literal(image_bytes, move c0) {
+                            match |ocreq_mod|::append_epsilon_literal(@pin[..], move c0) {
                                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     |bytes_mod|::buffer_close(move kept);
                                     |bytes_mod|::BufferGrowOutcome::Failed { buffer: move driver_out }
@@ -1009,6 +1047,7 @@ machine build_driver_from_image_and_catalog(
                             }
                     }
             }
+        }
     }
 }
 
@@ -1904,61 +1943,38 @@ machine run_with_driver_ready(
     crashes? Abort {
     let sr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sys_row_buf.run);
     let sys_row: @[u8] = @sr_raw[0..|bytes_mod|::min_u64(sys_row_buf.length, sr_raw.length)];
-    mutable row_hash: [u8; 32];
-    |blake3_mod|::compute_blake3_256(sys_row, @mutable row_hash);
     transition sys_row.length <= 4294967295u64 {
         false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
-        true ->
-            match |bytes_mod|::buffer_open(64u64) {
-                |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
-                |bytes_mod|::BufferOpenOutcome::Ok { buffer as cat_init } ->
-                    match |bytes_mod|::buffer_push_u32_le(move cat_init, sys_row.length as u32) {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                            |bytes_mod|::buffer_close(move kept);
-                            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                        },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as c0 } ->
-                            match |bytes_mod|::buffer_push_slice(move c0, @row_hash[..]) {
-                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                    |bytes_mod|::buffer_close(move kept);
-                                    |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                                },
-                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as cat_buf } -> {
-                                    let cat_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@cat_buf.run);
-                                    let cat_slice: @[u8] = @cat_raw[0..|bytes_mod|::min_u64(cat_buf.length, cat_raw.length)];
-                                    let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_with_catalog(
-                                        work_dir,
-                                        evaluator_exe,
-                                        evaluator_delta,
-                                        closure,
-                                        entry_epsilon,
-                                        host_kind,
-                                        core_id,
-                                        default_id,
-                                        image,
-                                        sys_lineage,
-                                        sys_row,
-                                        sys_key,
-                                        cat_slice,
-                                        core_defaults_build,
-                                        core_pe,
-                                        core_pen,
-                                        core_never,
-                                        sys_pe,
-                                        sys_build_drift,
-                                        sys_clock,
-                                        pure_prog,
-                                        caller_prog,
-                                        effect_prog,
-                                        move reports_json,
-                                        case_counter
-                                    );
-                                    |bytes_mod|::buffer_close(move cat_buf);
-                                    outcome
-                                }
-                            }
-                    }
-            }
+        true -> {
+            let record: [u8; 36] = deployment_record(sys_row);
+            blocks? run_with_catalog(
+                work_dir,
+                evaluator_exe,
+                evaluator_delta,
+                closure,
+                entry_epsilon,
+                host_kind,
+                core_id,
+                default_id,
+                image,
+                sys_lineage,
+                sys_row,
+                sys_key,
+                @record[..],
+                core_defaults_build,
+                core_pe,
+                core_pen,
+                core_never,
+                sys_pe,
+                sys_build_drift,
+                sys_clock,
+                pure_prog,
+                caller_prog,
+                effect_prog,
+                move reports_json,
+                case_counter
+            )
+        }
     }
 }
 
@@ -2414,55 +2430,32 @@ machine run_single_installed_round(
         crashes? Abort {
         let sr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sys_row_buf.run);
         let sys_row: @[u8] = @sr_raw[0..|bytes_mod|::min_u64(sys_row_buf.length, sr_raw.length)];
-        mutable row_hash: [u8; 32];
-        |blake3_mod|::compute_blake3_256(sys_row, @mutable row_hash);
         transition sys_row.length <= 4294967295u64 {
             false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
-            true ->
-                match |bytes_mod|::buffer_open(64u64) {
-                    |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
-                    |bytes_mod|::BufferOpenOutcome::Ok { buffer as cat_init } ->
-                        match |bytes_mod|::buffer_push_u32_le(move cat_init, sys_row.length as u32) {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                |bytes_mod|::buffer_close(move kept);
-                                |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                            },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as c0 } ->
-                                match |bytes_mod|::buffer_push_slice(move c0, @row_hash[..]) {
-                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                        |bytes_mod|::buffer_close(move kept);
-                                        |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                                    },
-                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as cat_buf } -> {
-                                        let cat_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@cat_buf.run);
-                                        let cat_slice: @[u8] = @cat_raw[0..|bytes_mod|::min_u64(cat_buf.length, cat_raw.length)];
-                                        let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_single_with_cat(
-                                            work_dir,
-                                            evaluator_exe,
-                                            evaluator_delta,
-                                            closure,
-                                            entry_epsilon,
-                                            host_kind,
-                                            core_id,
-                                            default_id,
-                                            image,
-                                            sys_lineage,
-                                            sys_row,
-                                            sys_key,
-                                            cat_slice,
-                                            label,
-                                            program_source,
-                                            has_expected_exit,
-                                            expected_guest_exit,
-                                            move reports_json,
-                                            case_counter
-                                        );
-                                        |bytes_mod|::buffer_close(move cat_buf);
-                                        outcome
-                                    }
-                                }
-                        }
-                }
+            true -> {
+                let record: [u8; 36] = deployment_record(sys_row);
+                blocks? run_single_with_cat(
+                    work_dir,
+                    evaluator_exe,
+                    evaluator_delta,
+                    closure,
+                    entry_epsilon,
+                    host_kind,
+                    core_id,
+                    default_id,
+                    image,
+                    sys_lineage,
+                    sys_row,
+                    sys_key,
+                    @record[..],
+                    label,
+                    program_source,
+                    has_expected_exit,
+                    expected_guest_exit,
+                    move reports_json,
+                    case_counter
+                )
+            }
         }
     }
 
