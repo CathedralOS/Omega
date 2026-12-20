@@ -1629,6 +1629,19 @@ mod tests {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
+    fn unique_test_scratch(prefix: &str) -> std::path::PathBuf {
+        static NEXT_SCRATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = NEXT_SCRATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "{prefix}-{}-{unique}-{sequence}",
+            std::process::id()
+        ))
+    }
+
     #[test]
     fn recycled_worker_restores_tracked_inputs_without_removing_its_build() {
         struct Scratch(std::path::PathBuf);
@@ -1661,14 +1674,7 @@ mod tests {
             );
             String::from_utf8_lossy(&output.stdout).trim().to_owned()
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = Scratch(std::env::temp_dir().join(format!(
-            "omega-worker-inputs-{}-{unique}",
-            std::process::id(),
-        )));
+        let scratch = Scratch(unique_test_scratch("omega-worker-inputs"));
         let repository = scratch.0.join("repository");
         let worker = scratch.0.join("worker-1");
         fs::create_dir_all(repository.join("src")).unwrap();
@@ -1755,13 +1761,8 @@ mod tests {
     #[test]
     fn recycled_target_keeps_live_storage_and_discards_only_a_dangling_link() {
         use std::os::unix::fs::symlink;
-        use std::time::{SystemTime, UNIX_EPOCH};
 
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = std::env::temp_dir().join(format!("omega-worktree-target-{unique}"));
+        let scratch = unique_test_scratch("omega-worktree-target");
         let cached = scratch.join("cache");
         let target = scratch.join("target");
         fs::create_dir_all(&cached).unwrap();
@@ -1807,13 +1808,7 @@ mod tests {
                 let _ = fs::remove_dir_all(&self.0);
             }
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = Scratch(
-            std::env::temp_dir().join(format!("omega-warm-start-{}-{unique}", std::process::id(),)),
-        );
+        let scratch = Scratch(unique_test_scratch("omega-warm-start"));
         let root = &scratch.0;
         for slot in ["target", ".agents/worktree/worker-1/target"] {
             fs::create_dir_all(root.join(slot)).unwrap();
@@ -1906,14 +1901,7 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = Scratch(std::env::temp_dir().join(format!(
-            "omega-worktree-topic-{}-{unique}",
-            std::process::id(),
-        )));
+        let scratch = Scratch(unique_test_scratch("omega-worktree-topic"));
         fs::create_dir(&scratch.0).unwrap();
         let repository = scratch.0.join("repository");
         fs::create_dir(&repository).unwrap();
@@ -2068,14 +2056,7 @@ mod tests {
             );
             String::from_utf8_lossy(&output.stdout).trim().to_owned()
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = Scratch(std::env::temp_dir().join(format!(
-            "omega-worktree-base-{}-{unique}",
-            std::process::id(),
-        )));
+        let scratch = Scratch(unique_test_scratch("omega-worktree-base"));
         let repository = scratch.0.join("repository");
         fs::create_dir_all(&repository).unwrap();
         git(&repository, &["init"]);
@@ -2128,14 +2109,7 @@ mod tests {
     // it immediately for the next caller.
     #[test]
     fn pool_lock_admits_one_holder_and_never_steals_live_lock() {
-        let path = std::env::temp_dir().join(format!(
-            "omega-worktree-pool-lock-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        ));
+        let path = unique_test_scratch("omega-worktree-pool-lock");
         let held = lock_pool_at(&path, Duration::ZERO).unwrap();
         std::thread::sleep(Duration::from_millis(50));
         let error = lock_pool_at(&path, Duration::from_millis(100))
@@ -2181,14 +2155,7 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = Scratch(std::env::temp_dir().join(format!(
-            "omega-worktree-prunable-{}-{unique}",
-            std::process::id(),
-        )));
+        let scratch = Scratch(unique_test_scratch("omega-worktree-prunable"));
         let repository = scratch.0.join("repository");
         fs::create_dir_all(&repository).unwrap();
         git(&repository, &["init", "-b", "main"]);
@@ -2256,14 +2223,7 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = Scratch(std::env::temp_dir().join(format!(
-            "omega-worktree-concurrent-{}-{unique}",
-            std::process::id(),
-        )));
+        let scratch = Scratch(unique_test_scratch("omega-worktree-concurrent"));
         let repository = scratch.0.join("repository");
         fs::create_dir_all(&repository).unwrap();
         git(&repository, &["init", "-b", "main"]);
@@ -2371,14 +2331,7 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = Scratch(std::env::temp_dir().join(format!(
-            "omega-worktree-fast-reserve-{}-{unique}",
-            std::process::id(),
-        )));
+        let scratch = Scratch(unique_test_scratch("omega-worktree-fast-reserve"));
         let repository = scratch.0.join("repository");
         fs::create_dir_all(&repository).unwrap();
         git(&repository, &["init", "-b", "main"]);
@@ -2531,14 +2484,7 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = Scratch(std::env::temp_dir().join(format!(
-            "omega-worktree-dirty-rollback-{}-{unique}",
-            std::process::id(),
-        )));
+        let scratch = Scratch(unique_test_scratch("omega-worktree-dirty-rollback"));
         let repository = scratch.0.join("repository");
         fs::create_dir_all(&repository).unwrap();
         git(&repository, &["init", "-b", "main"]);
@@ -2626,14 +2572,7 @@ mod tests {
             );
             String::from_utf8_lossy(&output.stdout).trim().to_owned()
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let scratch = Scratch(std::env::temp_dir().join(format!(
-            "omega-worktree-publication-{}-{unique}",
-            std::process::id(),
-        )));
+        let scratch = Scratch(unique_test_scratch("omega-worktree-publication"));
         fs::create_dir_all(&scratch.0).unwrap();
         let root = scratch.0.join("checkout");
         let origin = scratch.0.join("origin.git");
@@ -2839,14 +2778,7 @@ mod tests {
 
     #[test]
     fn has_unsaved_commits_recognizes_squash_merged_branch_after_remote_delete() {
-        let scratch = std::env::temp_dir().join(format!(
-            "omega-wt-squash-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let scratch = unique_test_scratch("omega-wt-squash");
         fs::create_dir_all(&scratch).unwrap();
         let run_git = |args: &[&str]| -> String {
             let out = Command::new("git")

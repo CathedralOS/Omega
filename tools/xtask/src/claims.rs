@@ -791,15 +791,17 @@ fn write_held_claims(repo: &Path, held: &[HeldClaim]) {
 }
 
 fn generate_ticket_id() -> String {
+    static NEXT_TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = NEXT_TICKET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let pid = std::process::id() as u128;
     format!(
-        "{:016x}{:016x}",
+        "{:016x}{:08x}{:08x}",
         nanos as u64,
-        (nanos >> 32) as u64 ^ pid as u64
+        std::process::id(),
+        sequence as u32
     )
 }
 
@@ -1486,14 +1488,20 @@ mod tests {
 
     impl RegistryFixture {
         fn new() -> Self {
+            static NEXT_FIXTURE: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let sequence = NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let unique = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let root = std::env::temp_dir()
-                .join(format!("omega-claims-read-{}-{unique}", std::process::id()));
+            let root = std::env::temp_dir().join(format!(
+                "omega-claims-read-{}-{unique}-{sequence}",
+                std::process::id()
+            ));
             let reader = root.join("reader");
             let remote = root.join("remote");
+            std::fs::create_dir(&root).unwrap();
             std::fs::create_dir_all(&reader).unwrap();
             std::fs::create_dir_all(&remote).unwrap();
             let fixture = Self {
@@ -2202,5 +2210,19 @@ mod tests {
             RegistryFixture::git(&fixture.remote, &["rev-parse", &format!("{next}^")]),
             branch
         );
+    }
+
+    #[test]
+    fn ticket_ids_are_unique_across_tight_consecutive_calls() {
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..256 {
+            let ticket = generate_ticket_id();
+            assert_eq!(ticket.len(), 32, "{ticket}");
+            assert!(
+                ticket.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{ticket}"
+            );
+            assert!(seen.insert(ticket), "duplicate ticket id generated");
+        }
     }
 }

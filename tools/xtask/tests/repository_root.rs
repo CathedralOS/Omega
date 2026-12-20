@@ -13,14 +13,17 @@ struct Invocation(PathBuf);
 
 impl Invocation {
     fn new(workspace: bool) -> Self {
+        static NEXT_INVOCATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = NEXT_INVOCATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let directory = std::env::temp_dir().join(format!(
-            "omega-xtask-invocation-{}-{unique}",
+            "omega-xtask-invocation-{}-{unique}-{sequence}",
             std::process::id()
         ));
+        fs::create_dir(&directory).unwrap();
         fs::create_dir_all(directory.join("nested")).unwrap();
         if workspace {
             fs::create_dir_all(directory.join("tools/xtask")).unwrap();
