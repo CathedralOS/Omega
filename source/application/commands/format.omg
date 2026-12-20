@@ -1,5 +1,5 @@
 // Hosted console adapter for `omega source format [--check] [--] <path>...`.
-// Mirrors `source-rust/application/src/main.rs` (`Invocation::FormatSource`)
+// Mirrors `source-rust/application/src/commands/format.rs`
 // and `source-rust/subsystems/source/format/format.rs` (`format_paths`):
 // formats one or more files or directories iteratively using `{omega_source}`'s
 // pure formatter with all working tables and the directory worklist allocated

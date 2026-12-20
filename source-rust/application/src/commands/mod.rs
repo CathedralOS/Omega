@@ -15,10 +15,12 @@
 pub(crate) mod analyze;
 #[path = "compile/compile.rs"]
 pub(crate) mod compile;
+pub(crate) mod format;
 #[path = "inspect/inspect.rs"]
 pub(crate) mod inspect;
 #[path = "packages/packages.rs"]
 pub(crate) mod packages;
+pub(crate) mod parse;
 pub(crate) mod rewrite;
 #[path = "run/run.rs"]
 pub(crate) mod run;
