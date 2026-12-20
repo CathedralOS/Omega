@@ -69,11 +69,11 @@ impl TerminalExecution<'_> {
         }
         // Overwriting an existing destination place is only valid when the previous value was an
         // unqualified minted descriptor whose home matches the stored binding.
-        match (
+        let replacing = match (
             self.structural_values.get(&result.place),
             self.byte_sequence_values.get(&result.place),
         ) {
-            (None, None) => {}
+            (None, None) => false,
             (Some(previous), Some(ByteSequenceBinding::Immutable(bytes)))
                 if *previous
                     == TerminalStructuralValue::minted(
@@ -81,7 +81,10 @@ impl TerminalExecution<'_> {
                         result.structural_type,
                         Vec::new(),
                     )
-                    && bytes.matches_bound_descriptor_home(previous, previous) => {}
+                    && bytes.matches_bound_descriptor_home(previous, previous) =>
+            {
+                true
+            }
             (Some(previous), Some(binding @ ByteSequenceBinding::Representation(_)))
                 if *previous
                     == TerminalStructuralValue::minted(
@@ -89,9 +92,12 @@ impl TerminalExecution<'_> {
                         result.structural_type,
                         Vec::new(),
                     )
-                    && binding.matches_shared_home(previous) => {}
+                    && binding.matches_shared_home(previous) =>
+            {
+                true
+            }
             _ => return Err(malformed()),
-        }
+        };
         // Stage identity minting on a cursor so a failing narrow never consumes a structural identity.
         let mut identity_cursor = self.local_structural_identities.cursor();
         let destination = self.mint_staged(&mut identity_cursor, result.structural_type)?;
@@ -106,10 +112,25 @@ impl TerminalExecution<'_> {
             },
             destination,
         )?;
+        if replacing {
+            self.byte_sequence_values.insert(result.place, view)?;
+            self.structural_values.insert(result.place, destination)?;
+        } else {
+            let mut staged_bytes = crate::storage::runtime_rows::RuntimeRows::from_rows(
+                self.account.as_ref(),
+                [(result.place, view)],
+            )?;
+            let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
+                self.account.as_ref(),
+                [(result.place, destination)],
+            )?;
+            self.byte_sequence_values.validate_append(&staged_bytes)?;
+            self.structural_values.validate_append(&staged_value)?;
+            self.byte_sequence_values.append(&mut staged_bytes)?;
+            self.structural_values.append(&mut staged_value)?;
+        }
         self.local_structural_identities
             .commit_cursor(identity_cursor);
-        self.byte_sequence_values.insert(result.place, view)?;
-        self.structural_values.insert(result.place, destination)?;
         self.track_affine_result(result);
         Ok(())
     }
