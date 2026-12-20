@@ -36,6 +36,7 @@ mod context;
 mod contracts;
 mod declarations;
 mod native_services;
+mod wasm_providers;
 pub use native_services::complete_receiver;
 pub use native_services::{
     BoundaryRequirement, BoundaryServiceFact, ClosedNativeSpecialization, DeclaredBoundaryMethod,
@@ -2869,7 +2870,7 @@ fn attach_provider_contracts(
                 surface.methods.push(service_surface::ServiceMethod {
                     name: method.method_name.to_owned(),
                     requirement_owner: method.requirement_owner.to_owned(),
-                    requirement_owner_package_identity: selection.package,
+                    requirement_owner_package_identity: surface.trait_package_identity,
                     requirement_identity: req_id,
                     parameter_count: method.parameter_types.len(),
                     has_result: method.result_type.is_some(),
@@ -4353,6 +4354,8 @@ fn lower_from_side_tables_internal(
         closed_native_specializations,
         matches!(scope, EntryScope::PrimaryFile),
     )?;
+    let wasm_members =
+        wasm_providers::lower_members(&mut context, entry_fallback, prepared_provider_selections)?;
     contracts::propagate_conformance_trait_bound_contracts(&context, &mut signatures)?;
     contracts::collect_theorem_parameters(&mut context)?;
     let is_declaration_product = publication == terminal_codec::TerminalPublication::Portable
@@ -7425,6 +7428,12 @@ fn lower_from_side_tables_internal(
         &roots,
         sources,
     )?;
+    wasm_providers::attach(
+        &mut elaboration,
+        prepared_provider_selections,
+        &wasm_members,
+    )
+    .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Declaration(reason)))?;
     queue_native_callback_conformances(
         entry,
         &mut elaboration,

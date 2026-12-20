@@ -10,6 +10,26 @@ use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::DenseSyntaxIndex;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
+pub(super) fn declared_types(
+    syntax: &SyntaxTrees,
+    parameters: arena::HandleSpan<syntax_trees::item::StateParameterHandle>,
+    result: TypeReferenceHandle,
+) -> Result<(Vec<String>, Option<String>), &'static str> {
+    let parameter_types = syntax
+        .items
+        .state_parameters(parameters)
+        .iter()
+        .map(|&handle| syntax.items.state_parameter(handle))
+        .filter(|parameter| parameter.relevance != language_core::BindingRelevance::Erased)
+        .map(|parameter| declared_type(syntax, parameter.type_reference))
+        .collect::<Result<Vec<_>, _>>()?;
+    let result_type = result
+        .is_valid()
+        .then(|| declared_type(syntax, result))
+        .transpose()?;
+    Ok((parameter_types, result_type))
+}
+
 pub(super) fn declared_type(
     syntax: &SyntaxTrees,
     reference: TypeReferenceHandle,
@@ -222,21 +242,8 @@ impl DeclaredBoundaryMethod {
                 let requirement = BoundaryRequirement { owner, signature };
                 let declaration = syntax.items.state_signature(signature);
                 let method_name = declaration.name.as_str(syntax);
-                let parameter_types = syntax
-                    .items
-                    .state_parameters(declaration.parameters)
-                    .iter()
-                    .map(|&handle| syntax.items.state_parameter(handle))
-                    .filter(|parameter| {
-                        parameter.relevance != language_core::BindingRelevance::Erased
-                    })
-                    .map(|parameter| declared_type(syntax, parameter.type_reference))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let result_type = declaration
-                    .return_type
-                    .is_valid()
-                    .then(|| declared_type(syntax, declaration.return_type))
-                    .transpose()?;
+                let (parameter_types, result_type) =
+                    declared_types(syntax, declaration.parameters, declaration.return_type)?;
                 let requirement_name = Self::requirement_identity_for_signature(
                     syntax,
                     definition,
