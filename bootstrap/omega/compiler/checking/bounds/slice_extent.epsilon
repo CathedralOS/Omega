@@ -1553,7 +1553,9 @@ machine OmegaScalarCompiler::slice_term_proves_order(@mutable self, source: @[u8
     machine compare(value: i32, index: i32, term: i32, is_strict: i32) {
         transition ((((strict == 0) || (is_strict == 1)) &&
             ((self.match_equation_term(state, term, OmegaEquationValue::Checked(value), OmegaEquationBindings::Current) == 1) ||
-             (self.offset_order_matches_term(source, state, before, value, term) == 1))) ||
+             (self.offset_order_matches_term(source, state, before, value, term, 0) == 1))) ||
+            ((strict == 1) && (is_strict == 0) &&
+             (self.offset_order_matches_term(source, state, before, value, term, 1) == 1)) ||
             (self.offset_index_fits(source, state, before, value, term, is_strict, strict) == 1)) {
             true -> 1
             _ -> next(value, index + 1)
@@ -2577,11 +2579,12 @@ machine OmegaScalarCompiler::equation_term_proves_positive(
     }
 }
 
-// Chain an `OffsetOrder` entry bound (`x <= base + shift`) with a `SliceExtent`
-// term `base + limit` (`shift <= limit`, `base + limit <= slot.length`), proving
-// `x <= slot.length` (e.g., `sp <= count + 1` and `count + 1 <= stack_parent.length`).
+// Chain an `OffsetOrder` entry bound (`x <= mid + shift`) with a `SliceExtent`
+// term `base + limit` (`base` a parameter or slice length, `base + limit <= slot.length`),
+// directly (`mid == base`) or via one preserved order hop (`mid <=/< base`), proving
+// `x <=/< slot.length`.
 machine OmegaScalarCompiler::offset_order_matches_term(
-    @mutable self, source: @[u8], state: i32, before: i32, value: i32, term: i32
+    @mutable self, source: @[u8], state: i32, before: i32, value: i32, term: i32, need_strict: i32
 ) -> i32 {
     let x_cell: i32 = self.ordered_scalar_cell(source, state, before, value, 1, 1);
     transition (term >= 0) && (x_cell >= 0) && (self.preserve_entry_place(state, before, x_cell, 0) == 1) {
@@ -2602,41 +2605,73 @@ machine OmegaScalarCompiler::offset_order_matches_term(
     }
     machine check_ab(xcell: i32, a: i32, b: i32, bn: OmegaEquationTerm) {
         transition bn {
-            OmegaEquationTerm::Constant{limit} -> check_base(xcell, self.term_slot(a), limit)
+            OmegaEquationTerm::Constant{limit} -> check_base_term(xcell, a, limit)
             _ -> check_ba(xcell, b, self.equation_terms[a])
         }
     }
     machine check_ba(xcell: i32, b: i32, an: OmegaEquationTerm) {
         transition an {
-            OmegaEquationTerm::Constant{limit} -> check_base(xcell, self.term_slot(b), limit)
+            OmegaEquationTerm::Constant{limit} -> check_base_term(xcell, b, limit)
             _ -> 0
         }
     }
-    machine check_base(xcell: i32, base_slot: i32, limit: i32) {
+    machine check_base_term(xcell: i32, base_term: i32, limit: i32) {
+        transition self.equation_terms[base_term] {
+            OmegaEquationTerm::Parameter{slot} -> check_base(xcell, slot, 0, limit)
+            OmegaEquationTerm::SliceLength{slot} -> check_base(xcell, slot, 8, limit)
+            _ -> 0
+        }
+    }
+    machine check_base(xcell: i32, base_slot: i32, base_off: i32, limit: i32) {
         transition (base_slot >= 0) && (limit >= 0) &&
-            (self.preserve_entry_place(state, before, base_slot, 0) == 1) {
-            true -> scan(xcell, base_slot, limit, 0)
+            (self.preserve_entry_place(state, before, base_slot, base_off) == 1) {
+            true -> scan(xcell, base_slot, base_off, limit, 0)
             _ -> 0
         }
     }
-    machine scan(xcell: i32, base_slot: i32, limit: i32, cursor: i32) {
+    machine scan(xcell: i32, base_slot: i32, base_off: i32, limit: i32, cursor: i32) {
         transition cursor < self.bound_count[state] {
-            true -> check_bound(xcell, base_slot, limit, cursor, self.entry_bounds[self.bound_first[state] + cursor])
+            true -> check_bound(xcell, base_slot, base_off, limit, cursor, self.entry_bounds[self.bound_first[state] + cursor])
             _ -> 0
         }
     }
-    machine check_bound(xcell: i32, base_slot: i32, limit: i32, cursor: i32, row: OmegaEntryBound) {
+    machine check_bound(xcell: i32, base_slot: i32, base_off: i32, limit: i32, cursor: i32, row: OmegaEntryBound) {
         transition row.kind {
-            OmegaEntryBoundKind::OffsetOrder{shift} -> check_offset(xcell, base_slot, limit, cursor, row, shift)
-            _ -> scan(xcell, base_slot, limit, cursor + 1)
+            OmegaEntryBoundKind::OffsetOrder{shift} -> check_offset(xcell, base_slot, base_off, limit, cursor, row, shift)
+            _ -> scan(xcell, base_slot, base_off, limit, cursor + 1)
         }
     }
-    machine check_offset(xcell: i32, base_slot: i32, limit: i32, cursor: i32, row: OmegaEntryBound, shift: i32) {
+    machine check_offset(xcell: i32, base_slot: i32, base_off: i32, limit: i32, cursor: i32, row: OmegaEntryBound, shift: i32) {
         transition (row.root == xcell) && (row.offset == 0) && (row.field < 0) &&
-            (row.right == base_slot) && (row.right_offset == 0) && (row.right_field < 0) &&
-            (shift >= 0) && (shift <= limit) {
+            (row.right >= 0) && (row.right_field < 0) && (shift >= 0) && (shift <= limit) {
+            true -> check_offset_direct(xcell, base_slot, base_off, limit, cursor, row, shift)
+            _ -> scan(xcell, base_slot, base_off, limit, cursor + 1)
+        }
+    }
+    machine check_offset_direct(xcell: i32, base_slot: i32, base_off: i32, limit: i32, cursor: i32, row: OmegaEntryBound, shift: i32) {
+        transition (row.right == base_slot) && (row.right_offset == base_off) &&
+            ((need_strict == 0) || (shift < limit)) {
             true -> 1
-            _ -> scan(xcell, base_slot, limit, cursor + 1)
+            _ -> check_offset_hop(xcell, base_slot, base_off, limit, cursor, row, shift)
+        }
+    }
+    machine check_offset_hop(xcell: i32, base_slot: i32, base_off: i32, limit: i32, cursor: i32, row: OmegaEntryBound, shift: i32) {
+        let hop_strict: i32 = (need_strict == 1) && (shift == limit);
+        transition (self.derived_order_depth < 3) &&
+            (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) {
+            true -> check_offset_hop_run(xcell, base_slot, base_off, limit, cursor, row, hop_strict)
+            _ -> scan(xcell, base_slot, base_off, limit, cursor + 1)
+        }
+    }
+    machine check_offset_hop_run(xcell: i32, base_slot: i32, base_off: i32, limit: i32, cursor: i32,
+        row: OmegaEntryBound, hop_strict: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.parameter_order(source, state, before, row.right, row.right_offset,
+            base_slot, base_off, self.value_guard.condition, self.value_guard.truth, hop_strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> scan(xcell, base_slot, base_off, limit, cursor + 1)
         }
     }
 }

@@ -5336,13 +5336,108 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine slice_eq_res_check() {
         transition (strict == 1) && (self.derived_order_depth < 3) {
             true -> slice_eq_res_run()
-            _ -> 0
+            _ -> disj_split_start()
         }
     }
     machine slice_eq_res_run() {
         self.derived_order_depth = self.derived_order_depth + 1;
         let ok: i32 = (self.prove_index_at_length(source, state_index, before, index, slot, guard, truth, 0) == 1) &&
             (self.slice_eq_resolved_ne(source, state_index, before, index, slot, guard, truth) == 1);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> disj_split_start()
+        }
+    }
+    // If an active pure disjunction `A || B` holds (in `guard` or `operand_facts`),
+    // `index <=/< slot.length` holds when BOTH `A` and `B` independently establish it
+    // (e.g. combining one disjunct with a prior negated conjunction via modus tollens).
+    machine disj_split_start() {
+        transition self.derived_order_depth < 3 {
+            true -> disj_split_guard()
+            _ -> 0
+        }
+    }
+    machine disj_split_guard() {
+        transition (guard >= 0) && (truth == 1) && (self.pure_value(guard) == 1) {
+            true -> disj_split_guard_kind()
+            _ -> disj_split_scan(self.first_operand_fact)
+        }
+    }
+    machine disj_split_guard_kind() {
+        transition self.value_kinds[guard] {
+            OmegaCheckedValueKind::BooleanBinary ->
+                disj_split_guard_op(self.parser.binary_expressions[self.value_payloads[guard]])
+            _ -> disj_split_scan(self.first_operand_fact)
+        }
+    }
+    machine disj_split_guard_op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Or -> disj_split_try_guard(row)
+            _ -> disj_split_scan(self.first_operand_fact)
+        }
+    }
+    machine disj_split_try_guard(row: OmegaBinaryExpressionSyntax) {
+        transition self.prove_index_disj_pair(source, state_index, before, index, slot, row.left, row.right, strict) {
+            1 -> 1
+            _ -> disj_split_scan(self.first_operand_fact)
+        }
+    }
+    machine disj_split_scan(cursor: i32) {
+        transition cursor < self.operand_fact_count {
+            true -> disj_split_fact(cursor, self.operand_facts[cursor])
+            _ -> 0
+        }
+    }
+    machine disj_split_fact(cursor: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) && (fact.condition != guard) && (fact.truth == 1) &&
+            (self.pure_value(fact.condition) == 1) {
+            true -> disj_split_fact_kind(cursor, fact.condition)
+            _ -> disj_split_scan(cursor + 1)
+        }
+    }
+    machine disj_split_fact_kind(cursor: i32, cond: i32) {
+        transition self.value_kinds[cond] {
+            OmegaCheckedValueKind::BooleanBinary ->
+                disj_split_fact_op(cursor, self.parser.binary_expressions[self.value_payloads[cond]])
+            _ -> disj_split_scan(cursor + 1)
+        }
+    }
+    machine disj_split_fact_op(cursor: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Or -> disj_split_try_fact(cursor, row)
+            _ -> disj_split_scan(cursor + 1)
+        }
+    }
+    machine disj_split_try_fact(cursor: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.prove_index_disj_pair(source, state_index, before, index, slot, row.left, row.right, strict) {
+            1 -> 1
+            _ -> disj_split_scan(cursor + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_index_disj_pair(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, left_disj: i32, right_disj: i32, strict: i32
+) -> i32 {
+    let outer: OmegaBranchFact = self.value_guard;
+    self.derived_order_depth = self.derived_order_depth + 1;
+    self.value_guard.condition = left_disj;
+    self.value_guard.truth = 1;
+    let ok_l: i32 = self.prove_index_at_length(source, state_index, before, index, slot, left_disj, 1, strict);
+    transition ok_l {
+        1 -> check_right(outer)
+        _ -> done(outer, 0)
+    }
+    machine check_right(saved: OmegaBranchFact) {
+        self.value_guard.condition = right_disj;
+        self.value_guard.truth = 1;
+        let ok_r: i32 = self.prove_index_at_length(source, state_index, before, index, slot, right_disj, 1, strict);
+        transition true { true -> done(saved, ok_r) }
+    }
+    machine done(saved: OmegaBranchFact, ok: i32) {
+        self.value_guard = saved;
         self.derived_order_depth = self.derived_order_depth - 1;
         return ok;
     }

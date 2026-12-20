@@ -12281,7 +12281,9 @@ machine OmegaScalarCompiler::prove_bound(
                 (self.statement_arm_indexed_goal(state_index, before, expression, OmegaGuardGoal::IndexedCeiling(expression, maximum)) == 1));
     }
     machine literal(value: i32) {
-        return (value >= 0) && (value >= minimum) && ((maximum < 0) || (value <= maximum));
+        return ((value >= 0) && (value >= minimum) && ((maximum < 0) || (value <= maximum))) ||
+            ((value < 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) >= 32) &&
+             (maximum < 0));
     }
     machine wide_literal(low: i32, high: i32) {
         return (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
