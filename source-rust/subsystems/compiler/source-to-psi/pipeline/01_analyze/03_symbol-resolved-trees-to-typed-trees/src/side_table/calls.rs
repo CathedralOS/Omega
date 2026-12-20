@@ -1757,6 +1757,137 @@ impl<'input> SideTableTyper<'input> {
         result
     }
 
+    fn overloads_for_arity(
+        &self,
+        group: SymbolId,
+        arity: usize,
+    ) -> impl Iterator<Item = (SymbolId, &[u32])> {
+        let pool = &self.typed.type_pool;
+        self.resolved
+            .machine_overloads
+            .iter()
+            .filter(move |entry| entry.group == group)
+            .filter_map(move |entry| {
+                let symbol = entry.machine_symbol;
+                let row = pool.row(self.symbol_type(symbol)?)?;
+                if row.kind != TypeKind::Machine || row.data_second as usize != arity {
+                    return None;
+                }
+                Some((
+                    symbol,
+                    pool.arguments_slice(row.data_first, row.data_second),
+                ))
+            })
+    }
+
+    fn overload_parameters_match(
+        &self,
+        parameters: &[u32],
+        arguments: &[OverloadArgument],
+    ) -> bool {
+        parameters.iter().zip(arguments).all(|(&raw, &argument)| {
+            let Some(formal) = TypeId::new(raw) else {
+                return false;
+            };
+            match argument {
+                OverloadArgument::Truth => {
+                    self.is_boolean_carrier(formal) || self.is_generic_parameter_type(formal)
+                }
+                OverloadArgument::Fixed(actual) => {
+                    self.overload_argument_compatible(formal, actual, 0)
+                }
+            }
+        })
+    }
+
+    fn overload_result_domain(&self, symbol: SymbolId) -> Option<SymbolId> {
+        let machine = self.find_machine_for_symbol(symbol)?;
+        let &entry = self.ast.items.state_handles(machine.states).first()?;
+        self.binding_domain(self.ast.items.state(entry).return_type)
+    }
+
+    fn expected_result_domain(&self, destination: Destination) -> Option<SymbolId> {
+        match destination {
+            Destination::Result => self.binding_domain(self.state_return_type_ref),
+            Destination::Local(reference) => self.binding_domain(reference),
+            Destination::RemovedDomain(domain) => Some(domain),
+            Destination::Value
+            | Destination::ArrayElement
+            | Destination::Field { .. }
+            | Destination::Assignment
+            | Destination::Argument
+            | Destination::Pattern
+            | Destination::RecordPattern
+            | Destination::Arm(_)
+            | Destination::DomainMembership => None,
+        }
+    }
+
+    fn select_direct_call(
+        &mut self,
+        target: SymbolId,
+        argument_handles: &[ExpressionHandle],
+        destination: Destination,
+        span: SourceSpan,
+    ) -> Option<SymbolId> {
+        let Some(entry) = self.resolved.machine_overload(target) else {
+            return Some(target);
+        };
+        let arity = argument_handles.len();
+        {
+            let mut candidates = self.overloads_for_arity(entry.group, arity);
+            let Some((first, _)) = candidates.next() else {
+                // Keep the resolved target for the ordinary arity diagnostic.
+                return Some(target);
+            };
+            if candidates.next().is_none() {
+                return Some(first);
+            }
+        }
+
+        // Type each argument once. Fresh truth values take their width from the winner.
+        let arguments: Vec<_> = argument_handles
+            .iter()
+            .map(|&handle| self.overload_argument(handle))
+            .collect::<Option<_>>()?;
+        let contextual = arguments
+            .iter()
+            .any(|argument| matches!(argument, OverloadArgument::Truth));
+        let (first, second) = {
+            let mut compatible = self
+                .overloads_for_arity(entry.group, arity)
+                .filter(|(_, parameters)| self.overload_parameters_match(parameters, &arguments))
+                .map(|(symbol, _)| symbol)
+                .peekable();
+            if compatible.peek().is_none() && !contextual {
+                // Let ordinary argument checking report the mismatched parameter.
+                return Some(target);
+            }
+
+            // No domain expectation selects the empty key, even for fixed arguments.
+            let required_domain = self.expected_result_domain(destination);
+            let mut exact =
+                compatible.filter(|&symbol| self.overload_result_domain(symbol) == required_domain);
+            (exact.next(), exact.next())
+        };
+        let message = match (first, second) {
+            (None, _) if contextual => "no matching overload accepts this truth argument",
+            (None, _) => "no matching overload has the expected result domain",
+            (Some(_), Some(_)) if contextual => {
+                "ambiguous call: multiple overloads accept this truth argument"
+            }
+            (Some(selected), _) => return Some(selected),
+        };
+        self.record_diagnostic(
+            TypeRefusalKind::UnresolvedSymbol,
+            span,
+            None,
+            None,
+            message.to_owned(),
+        );
+        None
+    }
+
     pub(super) fn type_call_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -2266,139 +2397,9 @@ impl<'input> SideTableTyper<'input> {
             return None;
         }
 
-        // Disambiguate same-arity free machine overloads by argument types when needed.
-        if let Some(sym) = target_symbol
-            && let Some(overload_entry) = self.resolved.machine_overload(sym)
-        {
-            let candidates: Vec<SymbolId> = self
-                .resolved
-                .machine_overloads
-                .iter()
-                .filter(|entry| entry.group == overload_entry.group)
-                .map(|entry| entry.machine_symbol)
-                .collect();
-            if candidates.len() > 1 {
-                let mut same_arity_candidates = Vec::new();
-                for &candidate in &candidates {
-                    if let Some(sig) = self.symbol_type(candidate)
-                        && let Some(row) = self.typed.type_pool.row(sig)
-                        && row.kind == TypeKind::Machine
-                        && row.data_second as usize == argument_handles.len()
-                    {
-                        same_arity_candidates.push((candidate, sig));
-                    }
-                }
-                if same_arity_candidates.len() == 1 {
-                    target_symbol = Some(same_arity_candidates[0].0);
-                } else if same_arity_candidates.len() > 1 {
-                    let arg_types: Vec<_> = argument_handles
-                        .iter()
-                        .map(|&arg| self.overload_argument(arg))
-                        .collect::<Option<_>>()?;
-                    let contextual = arg_types
-                        .iter()
-                        .any(|arg| matches!(arg, OverloadArgument::Truth));
-                    let destination_type = match destination {
-                        Destination::Result => Some(self.state_return_type_ref),
-                        Destination::Local(reference) => Some(reference),
-                        Destination::Value
-                        | Destination::ArrayElement
-                        | Destination::Field { .. }
-                        | Destination::Assignment
-                        | Destination::Argument
-                        | Destination::Pattern
-                        | Destination::RecordPattern
-                        | Destination::Arm(_)
-                        | Destination::DomainMembership
-                        | Destination::RemovedDomain(_) => None,
-                    };
-                    let required_domain = match destination {
-                        Destination::RemovedDomain(domain) => Some(domain),
-                        Destination::Value
-                        | Destination::Local(_)
-                        | Destination::ArrayElement
-                        | Destination::Field { .. }
-                        | Destination::Assignment
-                        | Destination::Result
-                        | Destination::Argument
-                        | Destination::Pattern
-                        | Destination::RecordPattern
-                        | Destination::Arm(_)
-                        | Destination::DomainMembership => {
-                            destination_type.and_then(|reference| self.binding_domain(reference))
-                        }
-                    };
-                    let mut compatible = same_arity_candidates
-                        .iter()
-                        .filter(|&&(_, sig)| {
-                            let Some(row) = self.typed.type_pool.row(sig) else {
-                                return false;
-                            };
-                            let params = self
-                                .typed
-                                .type_pool
-                                .arguments_slice(row.data_first, row.data_second);
-                            params.iter().zip(&arg_types).all(|(&raw, &argument)| {
-                                let Some(formal) = TypeId::new(raw) else {
-                                    return false;
-                                };
-                                match argument {
-                                    OverloadArgument::Truth => {
-                                        self.is_boolean_carrier(formal)
-                                            || self.is_generic_parameter_type(formal)
-                                    }
-                                    OverloadArgument::Fixed(actual) => {
-                                        self.overload_argument_compatible(formal, actual, 0)
-                                    }
-                                }
-                            })
-                        })
-                        .map(|&(symbol, _)| symbol);
-                    let first = compatible.next();
-                    let second = compatible.next();
-                    let selected = if let (Some(first), Some(second)) = (first, second)
-                        && (required_domain.is_some() || contextual)
-                    {
-                        let mut exact =
-                            [first, second]
-                                .into_iter()
-                                .chain(compatible)
-                                .filter(|&symbol| {
-                                    self.find_machine_for_symbol(symbol)
-                                        .and_then(|machine| {
-                                            self.ast.items.state_handles(machine.states).first()
-                                        })
-                                        .is_some_and(|&entry| {
-                                            self.binding_domain(
-                                                self.ast.items.state(entry).return_type,
-                                            ) == required_domain
-                                        })
-                                });
-                        match (exact.next(), exact.next()) {
-                            (Some(only), None) => Some(only),
-                            _ => None,
-                        }
-                    } else {
-                        first
-                    };
-                    if contextual && selected.is_none() {
-                        let message = if second.is_some() {
-                            "ambiguous call: multiple overloads accept this truth argument"
-                        } else {
-                            "no matching overload accepts this truth argument"
-                        };
-                        self.record_diagnostic(
-                            TypeRefusalKind::UnresolvedSymbol,
-                            span,
-                            None,
-                            None,
-                            message.to_owned(),
-                        );
-                        return None;
-                    }
-                    target_symbol = selected.or(first).or(target_symbol);
-                }
-            }
+        if let Some(target) = target_symbol {
+            target_symbol =
+                Some(self.select_direct_call(target, argument_handles, destination, span)?);
         }
 
         if let (Some(expression_slot), Some(symbol)) =

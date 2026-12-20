@@ -5851,6 +5851,72 @@ fn overloaded_truth_arguments_use_the_selected_parameter() {
 }
 
 #[test]
+fn typed_arguments_select_the_exact_result_domain_in_either_order() {
+    let marked = "machine pick(value: u32) -> u8 in Marked { 2u8 as +Marked }";
+    let plain = "machine pick(value: u32) -> u8 { 1u8 }";
+    for (first, second, marked_index, plain_index) in [(marked, plain, 1, 2), (plain, marked, 2, 1)]
+    {
+        for (result, selected_index) in [("u8 in Marked", marked_index), ("u8", plain_index)] {
+            let source = format!(
+                "domain u8::Marked;
+                 {first}
+                 {second}
+                 machine read(payload: u32) -> {result} {{ pick(payload) }}"
+            );
+            let program = parse_resolve_and_type(&source);
+            assert!(
+                program.is_ok(),
+                "{source}: {:?}",
+                program.typing_diagnostics()
+            );
+            let call = program
+                .ast
+                .expressions
+                .iter_expressions()
+                .find_map(|(handle, node)| {
+                    matches!(node, ExpressionNode::Call(_)).then_some(handle)
+                })
+                .unwrap();
+            let expected = program
+                .resolved
+                .item_symbol(
+                    &program.dense_index,
+                    program.ast.roots.items[selected_index],
+                )
+                .unwrap();
+            assert_eq!(
+                program.call_target_for_expression(call),
+                Some(expected.raw()),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn typed_arguments_reject_an_unavailable_result_domain() {
+    for alternative in ["u32", "bool8"] {
+        let source = format!(
+            "domain u8::Marked;
+             domain u8::Other;
+             machine pick(value: u32) -> u8 in Marked {{ 2u8 as +Marked }}
+             machine pick(value: {alternative}) -> u8 {{ 1u8 }}
+             machine read(payload: u32) -> u8 in Other {{ pick(payload) }}"
+        );
+        let program = parse_resolve_and_type(&source);
+        assert!(program.resolved.is_ok());
+        assert!(
+            program
+                .typing_diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("no matching overload")),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
 fn overloaded_truth_arguments_respect_result_domains() {
     for (result, width) in [("u8 in Marked", 8), ("u8", 1)] {
         let source = format!(
