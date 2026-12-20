@@ -1378,3 +1378,116 @@ public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
     bufs.out_edges[0u64].target_node_index = |rec|::NONE_IDX;
     require_true(!|rec|::build_dependency_request_paths(@bufs.nodes[..], 3u64, @bufs.out_edges[0u64..2u64], 1u32, false, 0u32, @mutable bufs.preds));
 }
+
+public machine test_dependency_path_extraction_bounds_and_atomic_output(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap {
+    let sentinel: |rec|::ResolvedEdge = |rec|::ResolvedEdge {
+        requester_key: 777u32,
+        purpose: |rec|::PURPOSE_BUILD,
+        dependency_index: 99u64,
+        alias_id: 888u32,
+        target_key: 999u32,
+        target_node_index: 55u64
+    };
+    bufs.out_edges[0u64] = |rec|::ResolvedEdge {
+        requester_key: 1u32,
+        purpose: |rec|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 2u32,
+        target_key: 2u32,
+        target_node_index: 1u64
+    };
+    bufs.out_edges[1u64] = |rec|::ResolvedEdge {
+        requester_key: 2u32,
+        purpose: |rec|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 3u32,
+        target_key: 3u32,
+        target_node_index: 2u64
+    };
+
+    // 1. Valid 2-step chain 0 -> 1 -> 2 succeeds for both fixed and CSR extractors.
+    bufs.preds[1u64] = |rec|::PredecessorEntry { present: true, requester_pos: 0u64, edge_idx: 0u64 };
+    bufs.preds[2u64] = |rec|::PredecessorEntry { present: true, requester_pos: 1u64, edge_idx: 1u64 };
+    let ok_fixed: |rec|::PathExtractResult = |rec|::extract_dependency_path_at(
+        3u64,
+        @bufs.out_edges[0u64..2u64],
+        @bufs.preds,
+        0u64,
+        2u64,
+        @mutable bufs.path_steps
+    );
+    require_true(ok_fixed.found && ok_fixed.step_count == 2u64);
+    require_true(bufs.path_steps[0u64].target_key == 2u32 && bufs.path_steps[1u64].target_key == 3u32);
+
+    // 2. Corrupt requester_pos >= pkg_count must NOT walk into stale slots beyond pkg_count.
+    bufs.path_steps[0u64] = sentinel;
+    bufs.path_steps[1u64] = sentinel;
+    bufs.preds[5u64] = |rec|::PredecessorEntry { present: true, requester_pos: 0u64, edge_idx: 0u64 };
+    bufs.preds[2u64] = |rec|::PredecessorEntry { present: true, requester_pos: 5u64, edge_idx: 1u64 };
+    let stale_slot: |rec|::PathExtractResult = |rec|::extract_dependency_path_at(
+        3u64,
+        @bufs.out_edges[0u64..2u64],
+        @bufs.preds,
+        0u64,
+        2u64,
+        @mutable bufs.path_steps
+    );
+    require_true(!stale_slot.found && stale_slot.step_count == 0u64);
+    require_true(bufs.path_steps[0u64].requester_key == 777u32 && bufs.path_steps[1u64].requester_key == 777u32);
+
+    // 3. Out-of-bounds edge_idx on step 2 (with valid step 1 edge_idx) fails atomically without mutating path_steps[0].
+    bufs.preds[1u64] = |rec|::PredecessorEntry { present: true, requester_pos: 0u64, edge_idx: 0u64 };
+    bufs.preds[2u64] = |rec|::PredecessorEntry { present: true, requester_pos: 1u64, edge_idx: 9u64 };
+    let bad_edge_fixed: |rec|::PathExtractResult = |rec|::extract_dependency_path_at(
+        3u64,
+        @bufs.out_edges[0u64..2u64],
+        @bufs.preds,
+        0u64,
+        2u64,
+        @mutable bufs.path_steps
+    );
+    require_true(!bad_edge_fixed.found && bad_edge_fixed.step_count == 0u64);
+    require_true(bufs.path_steps[0u64].requester_key == 777u32 && bufs.path_steps[1u64].requester_key == 777u32);
+
+    // 4. CSR extractor also validates edge_idx before mutating out_steps.
+    mutable compact_preds: [|rec|::CompactPredecessor; 4] = [
+        |rec|::CompactPredecessor {
+            requester_pos: |rec|::NO_PREDECESSOR_U32,
+            edge_idx: |rec|::NO_PREDECESSOR_U32
+        },
+        |rec|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 },
+        |rec|::CompactPredecessor { requester_pos: 1u32, edge_idx: 9u32 },
+        |rec|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 }
+    ];
+    mutable rev_u32: [u32; 4];
+    mutable csr_steps: [|rec|::ResolvedEdge; 4] = [sentinel, sentinel, sentinel, sentinel];
+    let bad_edge_csr: |rec|::PathExtractResult = |rec|::extract_dependency_path_at_csr(
+        3u64,
+        @bufs.out_edges[0u64..2u64],
+        @compact_preds[..],
+        0u64,
+        2u64,
+        @mutable rev_u32[..],
+        @mutable csr_steps[..]
+    );
+    require_true(!bad_edge_csr.found && bad_edge_csr.step_count == 0u64);
+    require_true(csr_steps[0u64].requester_key == 777u32 && csr_steps[1u64].requester_key == 777u32);
+
+    // Repair step 2 edge_idx -> CSR extractor succeeds cleanly.
+    compact_preds[2u64].edge_idx = 1u32;
+    let ok_csr: |rec|::PathExtractResult = |rec|::extract_dependency_path_at_csr(
+        3u64,
+        @bufs.out_edges[0u64..2u64],
+        @compact_preds[..],
+        0u64,
+        2u64,
+        @mutable rev_u32[..],
+        @mutable csr_steps[..]
+    );
+    require_true(ok_csr.found && ok_csr.step_count == 2u64);
+    require_true(csr_steps[0u64].target_key == 2u32 && csr_steps[1u64].target_key == 3u32);
+}
