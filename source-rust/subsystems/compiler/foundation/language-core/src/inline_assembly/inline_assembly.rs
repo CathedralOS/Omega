@@ -68,6 +68,15 @@ impl AsmRegisterView {
             AsmTargetApplicability::Aarch64
         }
     }
+
+    /// Whether this 32-bit scratch register view is the ordinary scalar integer
+    /// result register for its architecture (`eax` on x86-64, `w0` on AArch64).
+    pub const fn is_ordinary_scalar_result(self) -> bool {
+        matches!(
+            self.0 as usize,
+            0 | scratch_registers::ASM_ARM_REGISTER_START
+        )
+    }
 }
 
 mod scratch_registers;

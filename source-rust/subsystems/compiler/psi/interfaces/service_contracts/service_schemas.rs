@@ -11,6 +11,30 @@ pub enum TerminalSealedNativeIntrinsic {
     Wasm(language_core::sealed_intrinsics::WasmOperation),
 }
 
+impl TerminalSealedNativeIntrinsic {
+    /// Target-neutral provider target class required by this sealed intrinsic.
+    pub const fn required_target_class(
+        self,
+    ) -> language_core::sealed_intrinsics::SealedProviderTargetClass {
+        use language_core::sealed_intrinsics::SealedProviderTargetClass;
+        match self {
+            Self::Hosted(_) => SealedProviderTargetClass::Hosted,
+            Self::FixedImage(_) => SealedProviderTargetClass::FixedImage,
+            Self::Wasm(_) => SealedProviderTargetClass::WebAssembly,
+        }
+    }
+
+    /// Whether the external provider conformance itself must pin the selected
+    /// target (`true` for fixed-image operations, `false` for target-family
+    /// operations).
+    pub const fn requires_pinned_supply_target(self) -> bool {
+        match self {
+            Self::FixedImage(_) => true,
+            Self::Hosted(_) | Self::Wasm(_) => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalServiceSchema {
     pub declaration: TerminalIdentityIndex,
@@ -19,6 +43,15 @@ pub struct TerminalServiceSchema {
 }
 
 impl TerminalServiceSchema {
+    /// Returns whether this entry schema's semantic arrival method declares a
+    /// non-Unit return value (such as a structural image descriptor).
+    pub fn declares_entry_result(&self) -> bool {
+        self.surface
+            .methods
+            .first()
+            .is_some_and(|method| method.has_result)
+    }
+
     /// Several source consumers can retain the same application. Coalesce only
     /// equal complete surfaces; an existing duplicate or a changed contract is
     /// an inconsistent namespace, not another available implementation.

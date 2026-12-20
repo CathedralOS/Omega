@@ -335,6 +335,29 @@ impl WasmOperation {
     }
 }
 
+/// Target-neutral provider target class for authenticating sealed native
+/// intrinsic selections without matching concrete target profile names
+/// inside target-neutral Psi semantics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SealedProviderTargetClass {
+    Hosted,
+    FixedImage,
+    WebAssembly,
+}
+
+impl SealedProviderTargetClass {
+    /// Classifies a concrete target profile name into its provider target class.
+    pub fn for_target_name(target: &str) -> Self {
+        if target == FixedImageOperation::TARGET {
+            Self::FixedImage
+        } else if WasmOperation::is_wasm_target(target) {
+            Self::WebAssembly
+        } else {
+            Self::Hosted
+        }
+    }
+}
+
 /// AlphaBootstrapV5 scalar stream primitives implemented by the compiler for `alpha_bootstrap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AlphaOperation {

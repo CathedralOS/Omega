@@ -9,7 +9,8 @@ use application_identity::type_identity::encoding::{
 use application_identity::type_identity::vocabulary::{Label, NameForm, OwnerForm};
 use language_core::bundled_files::{BundledFile, core_revision};
 use language_core::sealed_intrinsics::{
-    FixedImageOperation, SealedIntrinsic, SealedIntrinsicCatalog, WasmOperation,
+    FixedImageOperation, SealedIntrinsic, SealedIntrinsicCatalog, SealedProviderTargetClass,
+    WasmOperation,
 };
 use semantic_vocabulary::{
     BoundaryRequirementKind, ExternalBindingIdentity, IntegerType, ScalarType,
@@ -52,12 +53,21 @@ pub(super) fn selected<'m>(
                 "a sealed fixed-image supply requires its exact bundled implementation".into(),
             );
         }
-        let operation = match supply.sealed_intrinsic {
-            Some(TerminalSealedNativeIntrinsic::FixedImage(operation)) => {
-                if supply.target.as_deref() != Some(FixedImageOperation::TARGET)
-                    || choice.target != FixedImageOperation::TARGET
-                {
-                    return Err("the selected fixed-image operation requires uefi_x86_64".into());
+        let Some(intrinsic) = supply.sealed_intrinsic else {
+            continue;
+        };
+        let target_class = SealedProviderTargetClass::for_target_name(&choice.target);
+        let supply_target_matches = if intrinsic.requires_pinned_supply_target() {
+            supply.target.as_deref() == Some(choice.target.as_str())
+        } else {
+            supply.target.is_none()
+        };
+        let operation = match intrinsic {
+            TerminalSealedNativeIntrinsic::FixedImage(operation) => {
+                if !supply_target_matches || target_class != intrinsic.required_target_class() {
+                    return Err(
+                        "the selected fixed-image operation requires a fixed-image target".into(),
+                    );
                 }
                 if matched.is_some() {
                     return Err(
@@ -70,18 +80,17 @@ pub(super) fn selected<'m>(
                 matched = Some((position, supply));
                 continue;
             }
-            Some(TerminalSealedNativeIntrinsic::Wasm(operation)) => operation,
+            TerminalSealedNativeIntrinsic::Wasm(operation) => operation,
             // Hosted intrinsics are realized by the host runtime, not as
             // logical providers in this table, so fail closed here.
-            Some(TerminalSealedNativeIntrinsic::Hosted(_)) => {
+            TerminalSealedNativeIntrinsic::Hosted(_) => {
                 return Err(
                     "selected external operation has no admitted logical provider realization"
                         .into(),
                 );
             }
-            None => continue,
         };
-        if supply.target.is_some() || !WasmOperation::is_wasm_target(&choice.target) {
+        if !supply_target_matches || target_class != intrinsic.required_target_class() {
             return Err("the selected Wasm primitive requires a WebAssembly target".into());
         }
         if matched.is_some() {
