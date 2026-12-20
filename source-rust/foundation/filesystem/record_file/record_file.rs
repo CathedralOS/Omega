@@ -129,8 +129,10 @@ impl RecordFileRoot {
                 path: display_path.to_owned(),
             });
         }
+        // `nonblock(true)` prevents hanging indefinitely if a FIFO is raced into
+        // place between `symlink_metadata` and `open_with`, before regular-file verification.
         let mut options = CapabilityOpenOptions::new();
-        options.read(true).follow(FollowSymlinks::No);
+        options.read(true).follow(FollowSymlinks::No).nonblock(true);
         let file = io_at(self.directory.open_with(file_name, &options), display_path)?;
         let metadata = self.verify_regular_with_metadata(file_name, &file, display_path)?;
         Ok(Some((file, metadata)))
@@ -236,11 +238,11 @@ impl RecordFileRoot {
         enforce_byte_limit(bytes.len(), limits)?;
         let file_name = single_file_name(relative_path)?;
         let display_path = self.display_path.join(file_name);
-        let (previous_file, _) = self
+        let (previous_file, previous_metadata) = self
             .open_regular_optional(file_name, &display_path)?
             .ok_or_else(|| io_error(&display_path, std::io::ErrorKind::NotFound.into()))?;
 
-        let stage = stage::prepare(self, bytes, limits, None)?;
+        let stage = stage::prepare(self, bytes, limits, Some(previous_metadata.permissions()))?;
         self.verify_regular(file_name, &previous_file, &display_path)?;
         stage::replace(self, stage, file_name, &display_path, bytes, limits, true)
     }
@@ -623,5 +625,50 @@ mod tests {
                 b"orig"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_existing_preserves_permissions_and_rejects_fifos_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TemporaryDirectory::create("record-file-perms-fifo", false).unwrap();
+        let root = RecordFileRoot::open_directory(dir.path()).unwrap();
+        let limits = RecordFileLimits { maximum_bytes: 64 };
+        let target_name = Path::new("config.rec");
+        let target_path = dir.path().join(target_name);
+
+        root.write_new(target_name, b"first", limits).unwrap();
+        std::fs::set_permissions(&target_path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        root.replace_existing(target_name, b"second", limits)
+            .unwrap();
+        assert_eq!(root.read(target_name, limits).unwrap().bytes(), b"second");
+        assert_eq!(
+            std::fs::symlink_metadata(&target_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640
+        );
+
+        let fifo_path = dir.path().join("pipe.rec");
+        let c_fifo = CString::new(fifo_path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        let fifo_name = Path::new("pipe.rec");
+        assert!(matches!(
+            root.read_optional(fifo_name, limits),
+            Err(RecordFileError::NotRegularFile { .. })
+        ));
+        assert!(matches!(
+            root.replace_existing(fifo_name, b"data", limits),
+            Err(RecordFileError::NotRegularFile { .. })
+        ));
+        assert!(matches!(
+            root.publish_output(fifo_name, b"data"),
+            Err(RecordFileError::NotRegularFile { .. })
+        ));
     }
 }

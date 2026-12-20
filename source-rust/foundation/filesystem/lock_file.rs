@@ -34,6 +34,40 @@ pub fn open_or_create_lock_file(
         created_or_failed => return created_or_failed,
     }
     let mut existing = OpenOptions::new();
-    existing.read(true).write(true).follow(FollowSymlinks::No);
+    existing
+        .read(true)
+        .write(true)
+        .nonblock(true)
+        .follow(FollowSymlinks::No);
     directory.open_with(name, &existing)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::open_or_create_lock_file;
+    use crate::capability::ambient_authority;
+    use crate::capability::fs::Dir;
+    use crate::temporary_directory::TemporaryDirectory;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn open_or_create_lock_file_reopens_regular_files_and_refuses_symlinks() {
+        let dir = TemporaryDirectory::create("lock-file-nofollow", false).unwrap();
+        let cap_dir = Dir::open_ambient_dir(dir.path(), ambient_authority()).unwrap();
+
+        let first = open_or_create_lock_file(&cap_dir, "state.lock").unwrap();
+        let second = open_or_create_lock_file(&cap_dir, "state.lock").unwrap();
+        assert!(
+            first
+                .metadata()
+                .unwrap()
+                .same_identity(&second.metadata().unwrap())
+        );
+
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, b"untouched").unwrap();
+        symlink(&victim, dir.path().join("link.lock")).unwrap();
+        assert!(open_or_create_lock_file(&cap_dir, "link.lock").is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+    }
 }
