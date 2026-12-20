@@ -58,7 +58,8 @@ pub fn validate_inline_carriers(
         match &declaration.shape {
             StructuralTypeShape::Record { fields, .. } => (fields, &[]),
             StructuralTypeShape::Sum { cases } => (&[], cases),
-            StructuralTypeShape::Mixed { fields, cases, .. } => (fields, cases),
+            StructuralTypeShape::Mixed { fields, cases, .. }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => (fields, cases),
             _ => (&[], &[]),
         };
     for field in fields
@@ -136,3 +137,81 @@ pub fn inline_field_presentation<'a>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod target_sum_tests {
+    use super::*;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, ScalarType, StructuralCaseId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        BindingRelevance, LayoutApplicationId, StructuralMultiplicity, StructuralSumStorage,
+        TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn validate_inline_carriers_checks_target_sum_direct_and_case_fields() {
+        let decl = |id, shape| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let u8_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let u16_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap());
+        let u8_carrier = decl(1, StructuralTypeShape::PrimitiveScalar(u8_ty));
+        let u16_carrier = decl(2, StructuralTypeShape::PrimitiveScalar(u16_ty));
+        let field = |id, carrier| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: Some(carrier),
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(u8_ty),
+            storage: None,
+        };
+        let make_target_sum = |direct_carrier, case_carrier| {
+            decl(
+                3,
+                StructuralTypeShape::TargetSum {
+                    storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                    fields: vec![field(1, direct_carrier)],
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(10),
+                        fields: vec![field(2, case_carrier)],
+                    }],
+                },
+            )
+        };
+        let types = [u8_carrier.clone(), u16_carrier.clone()];
+        assert_eq!(
+            validate_inline_carriers(&types, &make_target_sum(u8_carrier.id, u8_carrier.id)),
+            Ok(())
+        );
+        assert_eq!(
+            validate_inline_carriers(&types, &make_target_sum(u16_carrier.id, u8_carrier.id)),
+            Err(InlineCarrierError {
+                field: StructuralFieldId::new(1).unwrap(),
+                reason: "inline field does not establish its declared carrier contract",
+            })
+        );
+        assert_eq!(
+            validate_inline_carriers(&types, &make_target_sum(u8_carrier.id, u16_carrier.id)),
+            Err(InlineCarrierError {
+                field: StructuralFieldId::new(2).unwrap(),
+                reason: "inline field does not establish its declared carrier contract",
+            })
+        );
+    }
+}

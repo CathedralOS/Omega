@@ -201,7 +201,8 @@ impl<'types, F: Fn(StructuralTypeId) -> Result<&'types StructuralTypeDeclaration
                 }
             }
             StructuralTypeShape::Record { fields, .. }
-            | StructuralTypeShape::Mixed { fields, .. } => self.fields(fields, path)?,
+            | StructuralTypeShape::Mixed { fields, .. }
+            | StructuralTypeShape::TargetSum { fields, .. } => self.fields(fields, path)?,
             _ => {}
         }
         if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
@@ -238,5 +239,119 @@ impl<'types, F: Fn(StructuralTypeId) -> Result<&'types StructuralTypeDeclaration
             path.pop();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, ScalarType, StructuralCaseId, StructuralFieldId,
+    };
+    use terminal_psi::{
+        BindingRelevance, LayoutApplicationId, StructuralCaseDeclaration, StructuralFieldType,
+        StructuralSumStorage, TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn borrowed_result_leaves_enumerates_target_sum_direct_fields_and_cases() {
+        let decl = |id, shape| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let scalar = decl(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            )),
+        );
+        let shared_ref = decl(
+            2,
+            StructuralTypeShape::Reference {
+                referent: scalar.id,
+                access: StructuralAccess::SharedBorrow,
+            },
+        );
+        let mut_ref = decl(
+            3,
+            StructuralTypeShape::Reference {
+                referent: scalar.id,
+                access: StructuralAccess::MutableBorrow,
+            },
+        );
+        let direct_field_id = TerminalIdentityIndex(10);
+        let case_field_id = TerminalIdentityIndex(11);
+        let case_id = StructuralCaseId::new(1).unwrap();
+        let target_sum = decl(
+            4,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: direct_field_id,
+                    relevance: BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(shared_ref.id),
+                    storage: None,
+                }],
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: case_id,
+                    identity: TerminalIdentityIndex(20),
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: StructuralFieldId::new(2).unwrap(),
+                        identity: case_field_id,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Structural(mut_ref.id),
+                        storage: None,
+                    }],
+                }],
+            },
+        );
+        let types = [scalar, shared_ref, mut_ref, target_sum];
+        let leaves = borrowed_result_leaves(
+            types.iter(),
+            StructuralTypeId::new(4).unwrap(),
+            StructuralMultiplicity::Affine,
+            4,
+        )
+        .expect("both direct and case borrowed leaves must be enumerated");
+        assert_eq!(leaves.len(), 2);
+        assert!(leaves.iter().any(|leaf| {
+            leaf.path == [StructuralPathSegment::Field(direct_field_id)]
+                && leaf.access == StructuralAccess::SharedBorrow
+        }));
+        assert!(leaves.iter().any(|leaf| {
+            leaf.path
+                == [
+                    StructuralPathSegment::Case(case_id),
+                    StructuralPathSegment::Field(case_field_id),
+                ]
+                && leaf.access == StructuralAccess::MutableBorrow
+        }));
+        // Negative: insufficient region budget must reject when TargetSum direct field pushes count over limit.
+        assert!(
+            borrowed_result_leaves(
+                types.iter(),
+                StructuralTypeId::new(4).unwrap(),
+                StructuralMultiplicity::Affine,
+                1,
+            )
+            .is_err()
+        );
     }
 }

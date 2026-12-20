@@ -983,7 +983,8 @@ fn validate_field_types(module: &TerminalModule) -> Result<(), ScalarQualificati
             let (fields, cases) = match &owner.shape {
                 StructuralTypeShape::Record { fields, .. } => (fields.as_slice(), &[][..]),
                 StructuralTypeShape::Sum { cases } => (&[][..], cases.as_slice()),
-                StructuralTypeShape::Mixed { fields, cases } => {
+                StructuralTypeShape::Mixed { fields, cases }
+                | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                     (fields.as_slice(), cases.as_slice())
                 }
                 _ => continue,
@@ -2997,5 +2998,107 @@ mod tests {
             ),
             "unexpected error: {err:?}"
         );
+    }
+
+    #[test]
+    fn validate_field_types_handles_target_sum_fields_and_rejects_mismatched_carriers() {
+        use semantic_vocabulary::{
+            DomainSemanticId, IntegerSign, IntegerType, ScalarDomainId, ScalarQualificationSetId,
+            ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId,
+        };
+        use terminal_psi::{
+            BindingRelevance, LayoutApplicationId, ScalarDomainDeclaration,
+            ScalarFieldQualification, ScalarQualificationSet, StructuralCaseDeclaration,
+            StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+            StructuralSumStorage, StructuralTypeDeclaration, StructuralTypeShape,
+            TerminalIdentityIndex, TerminalModule,
+        };
+
+        let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let domain = ScalarDomainId::new(1).unwrap();
+        let set = ScalarQualificationSetId::new(1);
+        let direct_field = StructuralFieldId::new(1).unwrap();
+        let case_field = StructuralFieldId::new(2).unwrap();
+
+        let make_module = |direct_scalar: ScalarType, case_scalar: ScalarType| {
+            let mut module = TerminalModule::declarations();
+            let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+            let domain_name = identities.intern("test::Qualified");
+            module.identities = identities.build();
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralTypeId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(1),
+                    quotient_carrier: None,
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::TargetSum {
+                        storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                        fields: vec![StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: direct_field,
+                            identity: TerminalIdentityIndex(2),
+                            relevance: BindingRelevance::Relevant,
+                            field_type: StructuralFieldType::Scalar(direct_scalar),
+                            storage: None,
+                        }],
+                        cases: vec![StructuralCaseDeclaration {
+                            declaration_identity: Default::default(),
+                            id: StructuralCaseId::new(1).unwrap(),
+                            identity: TerminalIdentityIndex(3),
+                            fields: vec![StructuralFieldDeclaration {
+                                declaration_identity: Default::default(),
+                                inline_carrier: None,
+                                id: case_field,
+                                identity: TerminalIdentityIndex(4),
+                                relevance: BindingRelevance::Relevant,
+                                field_type: StructuralFieldType::Scalar(case_scalar),
+                                storage: None,
+                            }],
+                        }],
+                    },
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                });
+            let catalog = &mut module.types.scalar_qualifications;
+            catalog.domains.push(ScalarDomainDeclaration {
+                id: domain,
+                semantic_domain: DomainSemanticId::new(1).unwrap(),
+                identity: domain_name,
+                carrier: u64_ty,
+                predicate: None,
+                establishment_routes: None,
+                required_memberships: None,
+                access_policy: None,
+            });
+            catalog.sets.push(ScalarQualificationSet {
+                id: set,
+                domains: vec![domain],
+            });
+            for field in [direct_field, case_field] {
+                catalog.fields.push(ScalarFieldQualification {
+                    field,
+                    value_type: semantic_vocabulary::QualifiedScalarType {
+                        scalar_type: u64_ty,
+                        qualifications: set,
+                    },
+                });
+            }
+            module
+        };
+
+        validate_field_types(&make_module(u64_ty, u64_ty))
+            .expect("matching TargetSum direct and case scalar qualifications pass");
+        assert!(validate_field_types(&make_module(u32_ty, u64_ty)).is_err());
+        assert!(validate_field_types(&make_module(u64_ty, u32_ty)).is_err());
     }
 }

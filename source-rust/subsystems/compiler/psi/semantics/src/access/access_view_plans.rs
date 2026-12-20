@@ -475,14 +475,17 @@ pub(crate) fn validate_access_view_catalog(
             let view_field = view_fields
                 .iter()
                 .find(|row| {
-                    row.identity == field.view_field
+                    !row.relevance.is_erased()
+                        && row.identity == field.view_field
                         && row.field_type.as_structural() == Some(field.accessor)
                 })
                 .ok_or(AccessViewPlanError::ViewFieldMismatch)?;
-            let schema_field = schema_fields
+            let mut schema_matches = schema_fields
                 .iter()
-                .find(|row| row.identity == field.schema_field)
-                .ok_or(AccessViewPlanError::SchemaFieldMismatch)?;
+                .filter(|row| !row.relevance.is_erased() && row.identity == field.schema_field);
+            let (Some(schema_field), None) = (schema_matches.next(), schema_matches.next()) else {
+                return Err(AccessViewPlanError::SchemaFieldMismatch);
+            };
             if view_field.identity != schema_field.identity {
                 return Err(AccessViewPlanError::SchemaFieldMismatch);
             }
@@ -837,6 +840,11 @@ pub(crate) fn contains_access_carrier_in_catalog(
             StructuralTypeShape::Mixed {
                 fields: rows,
                 cases,
+            }
+            | StructuralTypeShape::TargetSum {
+                fields: rows,
+                cases,
+                ..
             } => {
                 push_non_erased_structural_fields(rows, &mut pending);
                 for case in cases {
@@ -851,7 +859,15 @@ pub(crate) fn contains_access_carrier_in_catalog(
             StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
                 pending.push(*element)
             }
-            _ => {}
+            StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::TypeParameter => {}
         }
     }
     false
@@ -883,5 +899,276 @@ mod small_u64_set_tests {
         assert_eq!(set.len(), 0);
         assert!(set.insert(128));
         assert!(set.insert(1_000 + 20 * 5));
+    }
+}
+
+#[cfg(test)]
+mod target_sum_access_tests {
+    use super::*;
+    use semantic_vocabulary::{
+        AuthoredRecordStorage, IntegerSign, IntegerType, ScalarType, StructuralCaseId,
+        StructuralFieldId,
+    };
+    use terminal_psi::{
+        BindingRelevance, LayoutApplicationId, StructuralCaseDeclaration,
+        StructuralFieldDeclaration, StructuralMultiplicity, StructuralRecordStorage,
+        StructuralSumStorage, StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    fn decl(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    fn struct_field(id: u64, child: u64, erased: bool) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: if erased {
+                BindingRelevance::Erased
+            } else {
+                BindingRelevance::Relevant
+            },
+            field_type: StructuralFieldType::Structural(StructuralTypeId::new(child).unwrap()),
+            storage: None,
+        }
+    }
+
+    #[test]
+    fn contains_access_carrier_inspects_target_sum_fields_and_cases() {
+        let plain = decl(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            )),
+        );
+        let access_carrier = decl(
+            2,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::AccessView(AuthoredRecordStorage {
+                    byte_size: 4,
+                    byte_alignment: 4,
+                }),
+            },
+        );
+        let plain_target_sum = decl(
+            3,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: vec![struct_field(1, 1, false)],
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(10),
+                    fields: vec![struct_field(2, 1, false)],
+                }],
+            },
+        );
+        let direct_field_carrier = decl(
+            4,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: vec![struct_field(3, 2, false)],
+                cases: Vec::new(),
+            },
+        );
+        let case_field_carrier = decl(
+            5,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: Vec::new(),
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(11),
+                    fields: vec![struct_field(4, 2, false)],
+                }],
+            },
+        );
+        let erased_only = decl(
+            6,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: vec![struct_field(5, 2, true)],
+                cases: Vec::new(),
+            },
+        );
+        let declarations = [
+            plain,
+            access_carrier,
+            plain_target_sum,
+            direct_field_carrier,
+            case_field_carrier,
+            erased_only,
+        ];
+        assert!(!contains_access_carrier_in_catalog(
+            &declarations,
+            &[],
+            StructuralTypeId::new(3).unwrap()
+        ));
+        assert!(contains_access_carrier_in_catalog(
+            &declarations,
+            &[],
+            StructuralTypeId::new(4).unwrap()
+        ));
+        assert!(contains_access_carrier_in_catalog(
+            &declarations,
+            &[],
+            StructuralTypeId::new(5).unwrap()
+        ));
+        assert!(!contains_access_carrier_in_catalog(
+            &declarations,
+            &[],
+            StructuralTypeId::new(6).unwrap()
+        ));
+    }
+
+    #[test]
+    fn validate_access_view_catalog_rejects_erased_view_and_schema_fields() {
+        use access_vocabulary::{BoundaryReach, FieldAccess, StablePermissions};
+        use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
+        use terminal_psi::{
+            TerminalAccessFieldPlan, TerminalAccessViewPlan, TerminalIdentityTableBuilder,
+        };
+
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let policy_id = identities.intern("Policy");
+        let schema_id = identities.intern("Schema");
+        let view_id = identities.intern(&terminal_psi::canonical_access_view_identity(
+            "Policy", "Schema",
+        ));
+        let plan_machine_id = identities.intern("plan_machine");
+        let field_name = identities.intern("word");
+        let identities = identities.build();
+
+        let layout = LayoutPlanReport {
+            schema_report_fingerprint: 1,
+            entries: vec![LayoutFieldEntryReport {
+                field: "word".into(),
+                member_identity: None,
+                placement: LayoutPlacementReport::At { offset: 0 },
+            }],
+            offsets: None,
+            size: Some(4),
+            align: 4,
+        };
+        let mut access = access_admission::AccessFields::inaccessible(&layout).unwrap();
+        access
+            .set(
+                access.key_at(0).unwrap(),
+                FieldAccess::Stable {
+                    transfer_width_bits: 32,
+                    operations: StablePermissions {
+                        read: true,
+                        ..Default::default()
+                    },
+                    exposure: access_vocabulary::AccessExposure::Exported,
+                },
+            )
+            .unwrap();
+        let placement =
+            access_admission::validate_placement(layout, access, BoundaryReach::default()).unwrap();
+        let accessor_id = StructuralTypeId::new(3).unwrap();
+        let base_decls = |view_erased: bool, schema_erased: bool| {
+            vec![
+                decl(
+                    1,
+                    StructuralTypeShape::Record {
+                        fields: vec![StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: StructuralFieldId::new(1).unwrap(),
+                            identity: field_name,
+                            relevance: if schema_erased {
+                                BindingRelevance::Erased
+                            } else {
+                                BindingRelevance::Relevant
+                            },
+                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+                            )),
+                            storage: None,
+                        }],
+                        storage: StructuralRecordStorage::Packed,
+                    },
+                ),
+                decl(
+                    2,
+                    StructuralTypeShape::Record {
+                        fields: vec![StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: StructuralFieldId::new(2).unwrap(),
+                            identity: field_name,
+                            relevance: if view_erased {
+                                BindingRelevance::Erased
+                            } else {
+                                BindingRelevance::Relevant
+                            },
+                            field_type: StructuralFieldType::Structural(accessor_id),
+                            storage: Some(AuthoredFieldStorage::Direct { byte_offset: 0 }),
+                        }],
+                        storage: StructuralRecordStorage::AccessView(AuthoredRecordStorage {
+                            byte_size: 4,
+                            byte_alignment: 4,
+                        }),
+                    },
+                ),
+                decl(
+                    3,
+                    StructuralTypeShape::Record {
+                        fields: Vec::new(),
+                        storage: StructuralRecordStorage::Accessor(AuthoredRecordStorage {
+                            byte_size: 4,
+                            byte_alignment: 1,
+                        }),
+                    },
+                ),
+            ]
+        };
+        let plans = [TerminalAccessViewPlan {
+            carrier: StructuralTypeId::new(2).unwrap(),
+            schema: StructuralTypeId::new(1).unwrap(),
+            view_identity: view_id,
+            policy_identity: policy_id,
+            policy_plan_machine_identity: plan_machine_id,
+            schema_identity: schema_id,
+            placement,
+            fields: vec![TerminalAccessFieldPlan {
+                access_slot: 0,
+                view_field: field_name,
+                schema_field: field_name,
+                accessor: accessor_id,
+                operations: Vec::new(),
+            }],
+        }];
+        assert_eq!(
+            validate_access_view_catalog(&base_decls(false, false), &identities, &plans, &[]),
+            Ok(())
+        );
+        assert_eq!(
+            validate_access_view_catalog(&base_decls(true, false), &identities, &plans, &[]),
+            Err(AccessViewPlanError::ViewFieldMismatch)
+        );
+        assert_eq!(
+            validate_access_view_catalog(&base_decls(false, true), &identities, &plans, &[]),
+            Err(AccessViewPlanError::SchemaFieldMismatch)
+        );
     }
 }

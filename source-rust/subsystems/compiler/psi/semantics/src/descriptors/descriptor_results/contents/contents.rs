@@ -622,7 +622,8 @@ impl DescriptorContentsQuery {
                     matches!(path.last(), Some(DescriptorPathSegment::Case(_)))
                         || container().is_some_and(|shape| match shape {
                             StructuralTypeShape::Record { .. } => !shape.is_access_record(),
-                            StructuralTypeShape::Mixed { .. } => true,
+                            StructuralTypeShape::Mixed { .. }
+                            | StructuralTypeShape::TargetSum { .. } => true,
                             _ => false,
                         })
                 }
@@ -2440,4 +2441,71 @@ pub(crate) fn element_payload_memberships_in(
     }
     let contract = payload_memberships(types, domains, targets, source_contract)?;
     (contract.carrier == element).then_some(ElementPayloadMemberships::Present(contract))
+}
+
+#[cfg(test)]
+#[test]
+fn inline_layout_treats_target_sum_direct_fields_as_inline_storage() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, StructuralFieldId};
+    use terminal_psi::{
+        BindingRelevance, LayoutApplicationId, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralSumStorage, TerminalIdentityIndex,
+    };
+
+    let field_id = StructuralFieldId::new(1).unwrap();
+    let field_identity = TerminalIdentityIndex(10);
+    let scalar_id = StructuralTypeId::new(1).unwrap();
+    let target_sum_id = StructuralTypeId::new(2).unwrap();
+    let decl = |id, shape| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        id,
+        identity: TerminalIdentityIndex(id.get() as u32),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+        requires: Vec::new(),
+    };
+    let types = [
+        decl(
+            scalar_id,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            )),
+        ),
+        decl(
+            target_sum_id,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: field_id,
+                    identity: field_identity,
+                    relevance: BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(scalar_id),
+                    storage: None,
+                }],
+                cases: Vec::new(),
+            },
+        ),
+    ];
+    let index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let query = DescriptorContentsQuery {
+        root: PlaceId::new(1).unwrap(),
+        steps: vec![DescriptorContentsStep::Address(
+            DescriptorPathSegment::Field(field_id),
+        )],
+    };
+    let layout = query
+        .inline_layout_indexed(&index, target_sum_id)
+        .expect("TargetSum direct field layout resolves");
+    assert_eq!(layout.tail_start, 0);
+    assert!(!layout.crosses_other_address);
+    assert!(!layout.crosses_referent);
 }
