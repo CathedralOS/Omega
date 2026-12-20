@@ -161,19 +161,24 @@ pub(crate) fn unproved(
                         names.machine, callee_names.machine
                     )
                 }
-                (Some(names), Some(callee_names), Some((text, fact, true))) => format!(
-                    "cannot prove requires clause `{fact}` for call {} from {}: {text} (obligation {}) in state `{}`",
-                    callee_names.machine,
-                    names.machine,
-                    u64::from(clause) + 1,
-                    names.state
-                ),
-                (Some(names), Some(callee_names), Some((text, fact, false))) => format!(
-                    "cannot prove requires contract for call {} from {}: {text} (needs fact \
-                     `{fact}` here; establish it before the call via a prior contract \
-                     guarantee, domain membership, or guard) in state `{}`",
-                    callee_names.machine, names.machine, names.state
-                ),
+                (Some(names), Some(callee_names), Some((text, fact, split))) => {
+                    let mut statement = format!(
+                        "cannot prove requires contract for call {} from {}: {text} (needs fact \
+                         `{fact}` here; establish it before the call via a prior contract \
+                         guarantee, domain membership, or guard)",
+                        callee_names.machine, names.machine
+                    );
+                    if !names.state.is_empty() {
+                        statement.push_str(" in state `");
+                        statement.push_str(&names.state);
+                        statement.push('`');
+                    }
+                    // Several proof obligations can refer to the same authored conjunction.
+                    if split {
+                        statement.push_str(&format!(" (obligation {})", u64::from(clause) + 1));
+                    }
+                    statement
+                }
                 (Some(caller), Some(callee), None)
                     if !caller.machine.is_empty()
                         && !callee.machine.is_empty()

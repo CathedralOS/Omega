@@ -19,10 +19,12 @@ fn lifetime_callback_contracts_run_when_interpreted_and_built() {
 fn a_callback_does_not_supply_a_missing_scalar_requirement() {
     let (output, report) = program::check_fixture(&fixture_path("fail"));
     assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains(
-            "cannot prove requires clause `context.count <= context.storage.length && steps > 0` for call checked_remaining from forward",
-        ),
-        "{report}"
-    );
+    for detail in [
+        "cannot prove requires contract for call checked_remaining from forward",
+        "@mutable context.count <= @mutable context.storage.length && steps > 0",
+        "needs fact `context.count <= context.storage.length && steps > 0`",
+        "(obligation 1)",
+    ] {
+        assert!(report.contains(detail), "missing {detail} in {report}");
+    }
 }

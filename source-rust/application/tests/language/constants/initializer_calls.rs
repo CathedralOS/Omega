@@ -15,5 +15,10 @@ fn imported_table_initializers_keep_distinct_extents_and_call_contracts() {
         &["--check"],
     );
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("cannot prove requires clause"), "{report}");
+    assert!(
+        report
+            .contains("cannot prove requires contract for call values from LONG: 4 >= 1 && 4 < 4"),
+        "{report}"
+    );
+    assert!(!report.contains("in state ``"), "{report}");
 }
