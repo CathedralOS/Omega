@@ -4324,7 +4324,13 @@ machine OmegaScalarCompiler::guard_diff_upper_in_unchanged_for_slice(
     }
     machine check_whole() {
         transition self.expr_unchanged_between(state, from_before, before, g) {
-            1 -> self.guard_diff_upper_in_expr_for_slice(left, right, g, t, strict, depth, target_slice)
+            1 -> check_whole_try(self.guard_diff_upper_in_expr_for_slice(left, right, g, t, strict, depth, target_slice))
+            _ -> split_kind()
+        }
+    }
+    machine check_whole_try(found: i32) {
+        transition found >= 0 {
+            true -> found
             _ -> split_kind()
         }
     }
@@ -4336,6 +4342,26 @@ machine OmegaScalarCompiler::guard_diff_upper_in_unchanged_for_slice(
             OmegaCheckedValueKind::BooleanBinary -> split_bin(
                 self.parser.binary_expressions[self.parser.expressions[g].payload0])
             OmegaCheckedValueKind::MatchPatternTest -> split_pat(self.parser.expressions[g])
+            OmegaCheckedValueKind::Place -> split_place(self.immutable_value_source(g))
+            _ -> -1
+        }
+    }
+    machine split_place(orig: i32) {
+        let root: i32 = self.place_roots[g];
+        transition (orig != g) && (self.cell_types[98304 + g] == 1) &&
+            (root >= 65536) && (root < 81920) &&
+            (self.parser.local_data_statements[root - 65536].is_mutable == 0) &&
+            (self.value_states[orig] >= 0) && (self.value_states[orig] == self.value_states[g]) &&
+            (self.pure_value(orig) == 1) {
+            true -> split_place_decl(orig, self.find_local_decl_offset(state, from_before, root - 65536))
+            _ -> -1
+        }
+    }
+    machine split_place_decl(orig: i32, decl_off: i32) {
+        transition (decl_off >= 0) && (decl_off <= before) &&
+            (self.expr_unchanged_between(state, decl_off, before, orig) == 1) {
+            true -> self.guard_diff_upper_in_unchanged_for_slice(
+                state, decl_off, before, left, right, orig, t, strict, depth - 1, target_slice)
             _ -> -1
         }
     }
@@ -5517,6 +5543,32 @@ machine OmegaScalarCompiler::guard_idx_cap_for_add(
             (self.guard_diff_for_cap_cell(state, ubase, c_root, c_off, c_fld, width, cond, ctruth, 8) == 1) {
             true -> 1
             _ -> inner_next(c_root, c_off, c_fld, fstmt, self.enclosing_match_edges[test])
+// Return the statement offset of immutable LocalData declaration `local_idx`
+// at or before `cursor` within `state`, or -1 if not found.
+machine OmegaScalarCompiler::find_local_decl_offset(
+    @mutable self, state: i32, cursor: i32, local_idx: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (local_idx >= 0) && (cursor >= 0) && (cursor < body.statement_count) {
+        true -> scan(body.first_statement, cursor)
+        _ -> -1
+    }
+    machine scan(base: i32, idx: i32) {
+        transition idx >= 0 {
+            true -> check(base, idx, self.parser.statements[base + idx])
+            _ -> -1
+        }
+    }
+    machine check(base: i32, idx: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> match_local(base, idx, row.item_index)
+            _ -> scan(base, idx - 1)
+        }
+    }
+    machine match_local(base: i32, idx: i32, item: i32) {
+        transition item == local_idx {
+            true -> idx
+            _ -> scan(base, idx - 1)
         }
     }
 }
