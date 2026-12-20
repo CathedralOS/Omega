@@ -441,6 +441,7 @@ machine validate_host_slice_loop(
 ) -> bool
     requires end <= src.length
     requires idx <= end
+    requires label_len <= idx
     terminates by end - idx {
     transition (idx >= end) {
         true -> {
@@ -460,16 +461,11 @@ machine validate_host_slice_loop(
                         true -> {
                             transition (label_len == 0u64) {
                                 true -> false,
-                                false -> {
-                                    transition (label_len < 64u64) {
-                                        true -> validate_host_slice_loop(src, idx + 1u64, end, label_len + 1u64, true),
-                                        false -> false
-                                    }
-                                }
+                                false -> validate_host_slice_loop(src, idx + 1u64, end, label_len + 1u64, true)
                             }
                         },
                         false -> {
-                            transition (is_ascii_alnum(b) && label_len < 64u64) {
+                            transition (is_ascii_alnum(b)) {
                                 true -> validate_host_slice_loop(src, idx + 1u64, end, label_len + 1u64, false),
                                 false -> false
                             }
@@ -972,7 +968,7 @@ machine is_github_repo_slice(
             let rlen: u64 = end - start;
             let is_dot: bool = rlen == 1u64 && src[start] == 46u8;
             let is_dotdot: bool = rlen == 2u64 && start + 1u64 < end && src[start] == 46u8 && src[start + 1u64] == 46u8;
-            !is_dot && !is_dotdot && is_github_repo_slice_loop(src, start, end)
+            rlen <= 100u64 && !is_dot && !is_dotdot && is_github_repo_slice_loop(src, start, end)
         },
         false -> false
     }
@@ -1059,7 +1055,7 @@ machine normalize_github_slice(
                                                     transition (slash2 != POS_NOT_FOUND) {
                                                         true -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
                                                         false -> {
-                                                            let repo_end: u64 = strip_git_end_slice(src, pstart, pend, repo_start);
+                                                            let repo_end: u64 = strip_git_end_slice(src, repo_start, pend, repo_start);
                                                             transition (repo_end < repo_start || !is_github_owner_slice(src, pstart, slash1) || !is_github_repo_slice(
                                                                     src,
                                                                     repo_start,

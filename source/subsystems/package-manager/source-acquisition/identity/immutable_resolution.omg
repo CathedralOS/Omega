@@ -287,11 +287,16 @@ machine alg_hex_len(
 public machine derive_git_tree_content_digest(
     tree: GitObjectId
 ) -> u64 {
-    let alg_tag: u8 = alg_tag_byte(tree.algorithm);
-    let seed: u64 = mix_byte_safe(2166136261u64, alg_tag);
-    transition (tree.byte_len <= 32u64) {
-        true -> hash_tree_hex_slice_loop(@tree.bytes[..], 0u64, tree.byte_len, seed),
-        false -> seed
+    transition (!git_oid_well_formed(tree)) {
+        true -> 0u64,
+        false -> {
+            let alg_tag: u8 = alg_tag_byte(tree.algorithm);
+            let seed: u64 = mix_byte_safe(2166136261u64, alg_tag);
+            transition (tree.byte_len <= 32u64) {
+                true -> hash_tree_hex_slice_loop(@tree.bytes[..], 0u64, tree.byte_len, seed),
+                false -> 0u64
+            }
+        }
     }
 }
 
