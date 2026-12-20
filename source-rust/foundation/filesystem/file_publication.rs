@@ -92,6 +92,11 @@ fn stage_path_for_sequence(
     Ok(parent.join(staged_name))
 }
 
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
 fn open_for_exact_replay(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -100,7 +105,23 @@ fn open_for_exact_replay(path: &std::path::Path) -> std::io::Result<std::fs::Fil
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     options.open(path)
+}
+
+fn is_plain_regular_file(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    metadata.is_file()
 }
 
 fn verify_exact_file_contents(
@@ -113,7 +134,7 @@ fn verify_exact_file_contents(
     let metadata = file
         .metadata()
         .map_err(|error| format!("failed to replay {}: {error}", path.display()))?;
-    if !metadata.is_file() || metadata.len() != expected_bytes.len() as u64 {
+    if !is_plain_regular_file(&metadata) || metadata.len() != expected_bytes.len() as u64 {
         return Err(mismatch_message.to_owned());
     }
     let mut replay_buffer = [0u8; 8192];

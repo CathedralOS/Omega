@@ -16,6 +16,8 @@ use std::{io, path::Path};
 // returns `AlreadyExists`; the second `open_with` (without `O_CREAT` and with
 // `FollowSymlinks::No`) then opens the winner's regular file or rejects a
 // symlink at that name.
+const MAXIMUM_OPEN_ATTEMPTS: usize = 8;
+
 pub fn open_or_create_lock_file(
     directory: &CapabilityDirectory,
     name: impl AsRef<Path>,
@@ -29,17 +31,37 @@ pub fn open_or_create_lock_file(
         .follow(FollowSymlinks::No);
     #[cfg(unix)]
     create.mode(0o600);
-    match directory.open_with(name, &create) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        created_or_failed => return created_or_failed,
-    }
     let mut existing = OpenOptions::new();
     existing
         .read(true)
         .write(true)
         .nonblock(true)
         .follow(FollowSymlinks::No);
-    directory.open_with(name, &existing)
+    for _ in 0..MAXIMUM_OPEN_ATTEMPTS {
+        match directory.open_with(name, &create) {
+            Ok(file) => return Ok(file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        match directory.open_with(name, &existing) {
+            Ok(file) => {
+                if !file.metadata()?.is_file() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "lock file must be a regular file",
+                    ));
+                }
+                return Ok(file);
+            }
+            // Retry if a peer unlinked the lock file between `AlreadyExists` and reopen.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "lock file disappeared during open retry",
+    ))
 }
 
 #[cfg(all(test, unix))]
@@ -48,10 +70,13 @@ mod tests {
     use crate::capability::ambient_authority;
     use crate::capability::fs::Dir;
     use crate::temporary_directory::TemporaryDirectory;
+    use std::ffi::CString;
+    use std::io;
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
 
     #[test]
-    fn open_or_create_lock_file_reopens_regular_files_and_refuses_symlinks() {
+    fn open_or_create_lock_file_reopens_regular_files_and_refuses_symlinks_and_fifos() {
         let dir = TemporaryDirectory::create("lock-file-nofollow", false).unwrap();
         let cap_dir = Dir::open_ambient_dir(dir.path(), ambient_authority()).unwrap();
 
@@ -69,5 +94,18 @@ mod tests {
         symlink(&victim, dir.path().join("link.lock")).unwrap();
         assert!(open_or_create_lock_file(&cap_dir, "link.lock").is_err());
         assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+
+        let fifo = dir.path().join("fifo.lock");
+        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        assert_eq!(
+            open_or_create_lock_file(&cap_dir, "fifo.lock")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+
+        std::fs::create_dir(dir.path().join("dir.lock")).unwrap();
+        assert!(open_or_create_lock_file(&cap_dir, "dir.lock").is_err());
     }
 }
