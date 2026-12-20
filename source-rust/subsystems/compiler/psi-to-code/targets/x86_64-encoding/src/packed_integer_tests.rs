@@ -4,6 +4,66 @@ use super::Instruction::*;
 use super::*;
 
 #[test]
+fn signed_byte_ymm_operations_round_trip_extended_registers() {
+    for (instruction, expected) in [
+        (
+            VpaddsbYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x41, 0x2d, 0xec, 0xcb],
+        ),
+        (
+            VpsubsbYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x41, 0x2d, 0xe8, 0xcb],
+        ),
+        (
+            VpminsbYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x42, 0x2d, 0x38, 0xcb],
+        ),
+        (
+            VpmaxsbYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x42, 0x2d, 0x3c, 0xcb],
+        ),
+        (
+            VpcmpgtbYmm {
+                destination_ymm: 9,
+                left_ymm: 10,
+                right_ymm: 11,
+            },
+            [0xc4, 0x41, 0x2d, 0x64, 0xcb],
+        ),
+        (
+            VpabsbYmm {
+                destination_ymm: 9,
+                source_ymm: 11,
+            },
+            [0xc4, 0x42, 0x7d, 0x1c, 0xcb],
+        ),
+    ] {
+        let mut bytes = Vec::new();
+        instruction.encode(&mut bytes).unwrap();
+        assert_eq!(bytes, expected);
+        assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
+    }
+    // VPABSB reserves VEX.vvvv.
+    assert!(Instruction::decode(&[0xc4, 0x42, 0x2d, 0x1c, 0xcb]).is_none());
+}
+
+#[test]
 fn streaming_stores_encode_exact_vex_forms() {
     for (instruction, expected) in [
         (

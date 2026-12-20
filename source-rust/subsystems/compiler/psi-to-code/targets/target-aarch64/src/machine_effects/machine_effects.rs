@@ -2110,6 +2110,7 @@ fn encoded_effects(
         | S::PackedSseMaterializeZero
         | S::PackedLoad32ScaledIndexed
         | S::PackedSadU8x32Reg
+        | S::PackedAbsI8x32Reg
         | S::PackedAbsI16x16Reg
         | S::PackedAbsI32x8Reg
         | S::PackedMinU16x16Reg
@@ -2190,6 +2191,11 @@ fn encoded_effects(
         | S::PackedXorU8x32Reg
         | S::PackedAndU8x32Reg
         | S::PackedOrU8x32Reg
+        | S::PackedSaturatingAddI8x32Reg
+        | S::PackedSaturatingSubI8x32Reg
+        | S::PackedMinI8x32Reg
+        | S::PackedMaxI8x32Reg
+        | S::PackedCmpGtI8x32Reg
         | S::PackedMinU8x32Reg
         | S::PackedShuffleBytesU8x32Reg
         | S::PackedMaxU8x32Reg

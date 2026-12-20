@@ -2565,6 +2565,66 @@ fn avx2_f32x8_min_max_and_converts_encode_validate_and_reject_bit_flips() {
 }
 
 #[test]
+fn signed_byte_ymm_forms_emit_one_instruction_with_exact_operands() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let cases: &[(Kind, Family, &[&str], &[u8])] = &[
+        (
+            Kind::PackedSaturatingAddI8x32Reg,
+            Family::PackedSaturatingAddI8x32Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xec, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingSubI8x32Reg,
+            Family::PackedSaturatingSubI8x32Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xe8, 0xc2],
+        ),
+        (
+            Kind::PackedMinI8x32Reg,
+            Family::PackedMinI8x32Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc4, 0xe2, 0x75, 0x38, 0xc2],
+        ),
+        (
+            Kind::PackedMaxI8x32Reg,
+            Family::PackedMaxI8x32Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc4, 0xe2, 0x75, 0x3c, 0xc2],
+        ),
+        (
+            Kind::PackedCmpGtI8x32Reg,
+            Family::PackedCmpGtI8x32Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0x64, 0xc2],
+        ),
+        (
+            Kind::PackedAbsI8x32Reg,
+            Family::PackedAbsI8x32Reg,
+            &["ymm2", "ymm0"],
+            &[0xc4, 0xe2, 0x7d, 0x1c, 0xc2],
+        ),
+    ];
+    for &(kind, family, names, expected) in cases {
+        let operands: Vec<_> = names
+            .iter()
+            .map(|name| physical.model().view_named(name).unwrap().id)
+            .collect();
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+        assert_eq!(encoded.bytes(), expected, "{kind:?}");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, expected)
+                .unwrap(),
+            encoded
+        );
+        assert_every_bit_flip_rejected(expected, |bytes| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, bytes).is_err()
+        });
+    }
+}
+
+#[test]
 fn vpmulhw_i16x16_and_vpmaddubsw_encode_zero_clobber() {
     let physical = crate::validated_x86_64_physical_register_model();
     let v = |name: &str| physical.model().view_named(name).unwrap().id;

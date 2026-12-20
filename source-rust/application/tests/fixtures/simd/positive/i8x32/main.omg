@@ -1,0 +1,454 @@
+use {hardware}/simd/i8x32.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/mask.omg;
+
+trait SignedBytes {
+    machine check()
+        terminates?
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> done(),
+        false -> wrong()
+    }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
+}
+
+machine verify(
+    actual: @|simd|::Lanes<i8, 32>,
+    expected: @[i8; 32],
+    index: u64
+)
+    requires index < 32u64
+    terminates?
+    crashes? Trap {
+    expect(actual.values[index] == expected[index]);
+    transition index < 31u64 {
+        true -> verify(actual, expected, index + 1u64),
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine edges()
+    satisfies SignedBytes::check
+    terminates?
+    crashes? Trap {
+    let left: |simd|::Lanes<i8, 32> = |i8x32|::load(@[
+        -128i8,
+        127i8,
+        -127i8,
+        126i8,
+        -1i8,
+        0i8,
+        1i8,
+        63i8,
+        -64i8,
+        92i8,
+        -100i8,
+        -2i8,
+        10i8,
+        54i8,
+        11i8,
+        127i8,
+        -128i8,
+        127i8,
+        100i8,
+        -100i8,
+        -32i8,
+        3i8,
+        10i8,
+        127i8,
+        -60i8,
+        28i8,
+        -1i8,
+        0i8,
+        0i8,
+        -123i8,
+        120i8,
+        -128i8
+    ]);
+    let right: |simd|::Lanes<i8, 32> = |i8x32|::load(@[
+        -1i8,
+        1i8,
+        -2i8,
+        2i8,
+        1i8,
+        0i8,
+        -1i8,
+        65i8,
+        -65i8,
+        92i8,
+        -100i8,
+        -127i8,
+        11i8,
+        24i8,
+        -30i8,
+        -1i8,
+        1i8,
+        -1i8,
+        -90i8,
+        90i8,
+        127i8,
+        -128i8,
+        10i8,
+        127i8,
+        100i8,
+        -120i8,
+        -1i8,
+        1i8,
+        -1i8,
+        -120i8,
+        121i8,
+        -128i8
+    ]);
+    let saturating_add: |simd|::Lanes<i8, 32> = |i8x32|::saturating_add(@left, @right);
+    verify(
+        @saturating_add,
+        @[
+            -128i8,
+            127i8,
+            -128i8,
+            127i8,
+            0i8,
+            0i8,
+            0i8,
+            127i8,
+            -128i8,
+            127i8,
+            -128i8,
+            -128i8,
+            21i8,
+            78i8,
+            -19i8,
+            126i8,
+            -127i8,
+            126i8,
+            10i8,
+            -10i8,
+            95i8,
+            -125i8,
+            20i8,
+            127i8,
+            40i8,
+            -92i8,
+            -2i8,
+            1i8,
+            -1i8,
+            -128i8,
+            127i8,
+            -128i8
+        ],
+        0u64
+    );
+    let saturating_sub: |simd|::Lanes<i8, 32> = |i8x32|::saturating_sub(@left, @right);
+    verify(
+        @saturating_sub,
+        @[
+            -127i8,
+            126i8,
+            -125i8,
+            124i8,
+            -2i8,
+            0i8,
+            2i8,
+            -2i8,
+            1i8,
+            0i8,
+            0i8,
+            125i8,
+            -1i8,
+            30i8,
+            41i8,
+            127i8,
+            -128i8,
+            127i8,
+            127i8,
+            -128i8,
+            -128i8,
+            127i8,
+            0i8,
+            0i8,
+            -128i8,
+            127i8,
+            0i8,
+            -1i8,
+            1i8,
+            -3i8,
+            -1i8,
+            0i8
+        ],
+        0u64
+    );
+    let min: |simd|::Lanes<i8, 32> = |i8x32|::min(@left, @right);
+    verify(
+        @min,
+        @[
+            -128i8,
+            1i8,
+            -127i8,
+            2i8,
+            -1i8,
+            0i8,
+            -1i8,
+            63i8,
+            -65i8,
+            92i8,
+            -100i8,
+            -127i8,
+            10i8,
+            24i8,
+            -30i8,
+            -1i8,
+            -128i8,
+            -1i8,
+            -90i8,
+            -100i8,
+            -32i8,
+            -128i8,
+            10i8,
+            127i8,
+            -60i8,
+            -120i8,
+            -1i8,
+            0i8,
+            -1i8,
+            -123i8,
+            120i8,
+            -128i8
+        ],
+        0u64
+    );
+    let max: |simd|::Lanes<i8, 32> = |i8x32|::max(@left, @right);
+    verify(
+        @max,
+        @[
+            -1i8,
+            127i8,
+            -2i8,
+            126i8,
+            1i8,
+            0i8,
+            1i8,
+            65i8,
+            -64i8,
+            92i8,
+            -100i8,
+            -2i8,
+            11i8,
+            54i8,
+            11i8,
+            127i8,
+            1i8,
+            127i8,
+            100i8,
+            90i8,
+            127i8,
+            3i8,
+            10i8,
+            127i8,
+            100i8,
+            28i8,
+            -1i8,
+            1i8,
+            0i8,
+            -120i8,
+            121i8,
+            -128i8
+        ],
+        0u64
+    );
+    let wrapping_abs: |simd|::Lanes<i8, 32> = |i8x32|::wrapping_abs(@left);
+    verify(
+        @wrapping_abs,
+        @[
+            -128i8,
+            127i8,
+            127i8,
+            126i8,
+            1i8,
+            0i8,
+            1i8,
+            63i8,
+            64i8,
+            92i8,
+            100i8,
+            2i8,
+            10i8,
+            54i8,
+            11i8,
+            127i8,
+            -128i8,
+            127i8,
+            100i8,
+            100i8,
+            32i8,
+            3i8,
+            10i8,
+            127i8,
+            60i8,
+            28i8,
+            1i8,
+            0i8,
+            0i8,
+            123i8,
+            120i8,
+            -128i8
+        ],
+        0u64
+    );
+    let wrapping_add: |simd|::Lanes<i8, 32> = |i8x32|::wrapping_add(@left, @right);
+    verify(
+        @wrapping_add,
+        @[
+            127i8,
+            -128i8,
+            127i8,
+            -128i8,
+            0i8,
+            0i8,
+            0i8,
+            -128i8,
+            127i8,
+            -72i8,
+            56i8,
+            127i8,
+            21i8,
+            78i8,
+            -19i8,
+            126i8,
+            -127i8,
+            126i8,
+            10i8,
+            -10i8,
+            95i8,
+            -125i8,
+            20i8,
+            -2i8,
+            40i8,
+            -92i8,
+            -2i8,
+            1i8,
+            -1i8,
+            13i8,
+            -15i8,
+            0i8
+        ],
+        0u64
+    );
+    let wrapping_sub: |simd|::Lanes<i8, 32> = |i8x32|::wrapping_sub(@left, @right);
+    verify(
+        @wrapping_sub,
+        @[
+            -127i8,
+            126i8,
+            -125i8,
+            124i8,
+            -2i8,
+            0i8,
+            2i8,
+            -2i8,
+            1i8,
+            0i8,
+            0i8,
+            125i8,
+            -1i8,
+            30i8,
+            41i8,
+            -128i8,
+            127i8,
+            -128i8,
+            -66i8,
+            66i8,
+            97i8,
+            -125i8,
+            0i8,
+            0i8,
+            96i8,
+            -108i8,
+            0i8,
+            -1i8,
+            1i8,
+            -3i8,
+            -1i8,
+            0i8
+        ],
+        0u64
+    );
+    let bit_and_not: |simd|::Lanes<i8, 32> = |i8x32|::bit_and_not(@left, @right);
+    verify(
+        @bit_and_not,
+        @[
+            127i8,
+            0i8,
+            126i8,
+            0i8,
+            0i8,
+            0i8,
+            -2i8,
+            64i8,
+            63i8,
+            0i8,
+            0i8,
+            1i8,
+            1i8,
+            8i8,
+            -32i8,
+            -128i8,
+            1i8,
+            -128i8,
+            -126i8,
+            66i8,
+            31i8,
+            -128i8,
+            0i8,
+            0i8,
+            32i8,
+            -128i8,
+            0i8,
+            1i8,
+            -1i8,
+            8i8,
+            1i8,
+            0i8
+        ],
+        0u64
+    );
+    let greater: |mask|::Mask<u8, 32> = |i8x32|::cmp_gt(@left, @right);
+    let equal: |mask|::Mask<u8, 32> = |i8x32|::cmp_eq(@left, @right);
+    expect(|mask|::to_bitmask_u8x32(@greater) == 304539978u64);
+    expect(|mask|::to_bitmask_u8x32(@equal) == 2227176992u64);
+    let selected: |simd|::Lanes<i8, 32> = |i8x32|::select(@greater, @left, @right);
+    verify(@selected, @max.values, 0u64);
+    let lower: |simd|::Lanes<i8, 16> = |i8x32|::low(@left);
+    let upper: |simd|::Lanes<i8, 16> = |i8x32|::high(@left);
+    let joined: |simd|::Lanes<i8, 32> = |i8x32|::from_halves(@lower, @upper);
+    verify(@joined, @left.values, 0u64);
+    let zero: |simd|::Lanes<i8, 32> = |i8x32|::splat(0i8);
+    let bits: |simd|::Lanes<i8, 32> = |i8x32|::bit_xor(@joined, @left);
+    verify(@bits, @zero.values, 0u64);
+    let clipped: |simd|::Lanes<i8, 32> = |i8x32|::clamp(@zero, @min, @max);
+    mutable stored: [i8; 32];
+    |i8x32|::store(@mutable stored, @clipped);
+    expect(stored[0] == -1i8 && stored[1] == 1i8 && stored[16] == 0i8 && stored[31] == -128i8);
+}
+
+public machine main()
+    terminates?
+    crashes? Trap {
+    edges();
+}

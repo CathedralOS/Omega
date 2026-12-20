@@ -651,6 +651,8 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::LoadLeI32x8
         | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
+        | PackedIntegerUnaryOperation::BitcastI8x32ToU8x32
+        | PackedIntegerUnaryOperation::BitcastU8x32ToI8x32
         | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => {
             for off in [0u64, 16u64] {
                 out.extend([
@@ -813,6 +815,17 @@ pub fn emit_packed_integer_unary(
                 simd_op(SUBOP_I64X2_SHR_U),
                 v128_store(0),
             ]);
+        }
+        PackedIntegerUnaryOperation::AbsI8x32 => {
+            for offset in [0, 16] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(src_ptr),
+                    v128_load(offset),
+                    simd_op(SUBOP_I8X16_ABS),
+                    v128_store(offset),
+                ]);
+            }
         }
         PackedIntegerUnaryOperation::AbsI8x16 => {
             out.extend([
@@ -1445,6 +1458,24 @@ pub fn emit_packed_integer_binary(
         }
         PackedIntegerBinaryOperation::WrappingSubU8x32 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingAddI8x32 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_S, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingSubI8x32 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB_SAT_S, out);
+        }
+        PackedIntegerBinaryOperation::MinI8x32 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MIN_S, out);
+        }
+        PackedIntegerBinaryOperation::MaxI8x32 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MAX_S, out);
+        }
+        PackedIntegerBinaryOperation::CmpGtI8x32 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_GT_S, out);
+        }
+        PackedIntegerBinaryOperation::BitAndNotU8x32 => {
+            emit_256_binop(right_ptr, left_ptr, dst_ptr, SUBOP_V128_ANDNOT, out);
         }
         PackedIntegerBinaryOperation::SaturatingAddU8x32 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_U, out);
@@ -3160,6 +3191,9 @@ fn emit_reduce_int_wasm(
         | U::BitcastI32x8ToU8x32
         | U::ShiftLeftI16x16 { .. }
         | U::BitcastI16x16ToU8x32
+        | U::AbsI8x32
+        | U::BitcastI8x32ToU8x32
+        | U::BitcastU8x32ToI8x32
         | U::LoadLeI32x8
         | U::CastU64x2ToU8x16
         | U::CastU8x16ToU64x2 => unreachable!(),

@@ -457,6 +457,11 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedXorU8x32Reg
         | SelectedInstructionKind::PackedAndU8x32Reg
         | SelectedInstructionKind::PackedOrU8x32Reg
+        | SelectedInstructionKind::PackedSaturatingAddI8x32Reg
+        | SelectedInstructionKind::PackedSaturatingSubI8x32Reg
+        | SelectedInstructionKind::PackedMinI8x32Reg
+        | SelectedInstructionKind::PackedMaxI8x32Reg
+        | SelectedInstructionKind::PackedCmpGtI8x32Reg
         | SelectedInstructionKind::PackedMinU8x32Reg
         | SelectedInstructionKind::PackedShuffleBytesU8x32Reg
         | SelectedInstructionKind::PackedMaxU8x32Reg
@@ -513,6 +518,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedSseUnary128Reg { .. }
         | SelectedInstructionKind::PackedSseMaterializeZero
         | SelectedInstructionKind::PackedSadU8x32Reg
+        | SelectedInstructionKind::PackedAbsI8x32Reg
         | SelectedInstructionKind::PackedAbsI16x16Reg
         | SelectedInstructionKind::PackedAbsI32x8Reg
         | SelectedInstructionKind::PackedMinU16x16Reg

@@ -26,6 +26,12 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::NarrowPairI16x16ToU8x32Saturating
                 | Bin::WrappingAddU8x32
                 | Bin::WrappingSubU8x32
+                | Bin::SaturatingAddI8x32
+                | Bin::SaturatingSubI8x32
+                | Bin::MinI8x32
+                | Bin::MaxI8x32
+                | Bin::CmpGtI8x32
+                | Bin::BitAndNotU8x32
                 | Bin::SaturatingAddU8x32
                 | Bin::SaturatingSubU8x32
                 | Bin::BitXorU8x32
@@ -75,6 +81,9 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
         } | LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::ShiftRightArithmeticI16x16 { .. }
                 | Un::ShiftLeftI16x16 { .. }
+                | Un::AbsI8x32
+                | Un::BitcastI8x32ToU8x32
+                | Un::BitcastU8x32ToI8x32
                 | Un::BitcastI16x16ToU8x32
                 | Un::ShiftRightArithmeticI32x8 { .. }
                 | Un::ShiftRightLogicalI32x8 { .. }
@@ -185,6 +194,9 @@ pub(super) fn emit_int256(
             let in_bytes = match operation {
                 Un::ShiftRightArithmeticI16x16 { .. }
                 | Un::ShiftLeftI16x16 { .. }
+                | Un::AbsI8x32
+                | Un::BitcastI8x32ToU8x32
+                | Un::BitcastU8x32ToI8x32
                 | Un::BitcastI16x16ToU8x32
                 | Un::ShiftRightArithmeticI32x8 { .. }
                 | Un::ShiftRightLogicalI32x8 { .. }
@@ -822,6 +834,30 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedSubU8x32Reg,
                         MachineSemanticKind::PackedSubU8x32Reg,
                     ),
+                    Bin::SaturatingAddI8x32 => (
+                        SelectedInstructionKind::PackedSaturatingAddI8x32Reg,
+                        MachineSemanticKind::PackedSaturatingAddI8x32Reg,
+                    ),
+                    Bin::SaturatingSubI8x32 => (
+                        SelectedInstructionKind::PackedSaturatingSubI8x32Reg,
+                        MachineSemanticKind::PackedSaturatingSubI8x32Reg,
+                    ),
+                    Bin::MinI8x32 => (
+                        SelectedInstructionKind::PackedMinI8x32Reg,
+                        MachineSemanticKind::PackedMinI8x32Reg,
+                    ),
+                    Bin::MaxI8x32 => (
+                        SelectedInstructionKind::PackedMaxI8x32Reg,
+                        MachineSemanticKind::PackedMaxI8x32Reg,
+                    ),
+                    Bin::CmpGtI8x32 => (
+                        SelectedInstructionKind::PackedCmpGtI8x32Reg,
+                        MachineSemanticKind::PackedCmpGtI8x32Reg,
+                    ),
+                    Bin::BitAndNotU8x32 => (
+                        SelectedInstructionKind::PackedAndNotU8x32Reg,
+                        MachineSemanticKind::PackedAndNotU8x32Reg,
+                    ),
                     Bin::SaturatingAddU8x32 => (
                         SelectedInstructionKind::PackedSaturatingAddU8x32Reg,
                         MachineSemanticKind::PackedSaturatingAddU8x32Reg,
@@ -979,9 +1015,27 @@ pub(super) fn emit_int256(
                     )?;
                     out
                 }
-                Un::BitcastI32x8ToU8x32 | Un::LoadLeI32x8 | Un::BitcastI16x16ToU8x32 => {
-                    emit_load256(builder, 0)?
+                Un::AbsI8x32 => {
+                    let reg_key = builder
+                        .constraints
+                        .keys
+                        .for_semantic(MachineSemanticKind::PackedAbsI8x32Reg)
+                        .ok_or_else(invalid)?;
+                    let source = emit_load256(builder, 0)?;
+                    let output = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedAbsI8x32Reg,
+                        reg_key,
+                        &[source, output],
+                        provenance(row),
+                    )?;
+                    output
                 }
+                Un::BitcastI32x8ToU8x32
+                | Un::LoadLeI32x8
+                | Un::BitcastI8x32ToU8x32
+                | Un::BitcastU8x32ToI8x32
+                | Un::BitcastI16x16ToU8x32 => emit_load256(builder, 0)?,
                 Un::WidenLowInLanesU8x32ToI16x16 | Un::WidenHighInLanesU8x32ToI16x16 => {
                     let (reg_kind, sem) = if matches!(operation, Un::WidenLowInLanesU8x32ToI16x16) {
                         (
@@ -1307,6 +1361,12 @@ fn emit_integer_chunks_128(
             | Bin::WrappingMulI32x8
             | Bin::WrappingAddU8x32
             | Bin::WrappingSubU8x32
+            | Bin::SaturatingAddI8x32
+            | Bin::SaturatingSubI8x32
+            | Bin::MinI8x32
+            | Bin::MaxI8x32
+            | Bin::CmpGtI8x32
+            | Bin::BitAndNotU8x32
             | Bin::SaturatingAddU8x32
             | Bin::SaturatingSubU8x32
             | Bin::BitXorU8x32
@@ -1446,6 +1506,30 @@ fn emit_integer_chunks_128(
                     Bin::WrappingSubU8x32 => (
                         SelectedInstructionKind::PackedSubU8x16Reg,
                         MachineSemanticKind::PackedSubU8x16Reg,
+                    ),
+                    Bin::SaturatingAddI8x32 => (
+                        SelectedInstructionKind::PackedSaturatingAddI8x16Reg,
+                        MachineSemanticKind::PackedSaturatingAddI8x16Reg,
+                    ),
+                    Bin::SaturatingSubI8x32 => (
+                        SelectedInstructionKind::PackedSaturatingSubI8x16Reg,
+                        MachineSemanticKind::PackedSaturatingSubI8x16Reg,
+                    ),
+                    Bin::MinI8x32 => (
+                        SelectedInstructionKind::PackedMinI8x16Reg,
+                        MachineSemanticKind::PackedMinI8x16Reg,
+                    ),
+                    Bin::MaxI8x32 => (
+                        SelectedInstructionKind::PackedMaxI8x16Reg,
+                        MachineSemanticKind::PackedMaxI8x16Reg,
+                    ),
+                    Bin::CmpGtI8x32 => (
+                        SelectedInstructionKind::PackedCmpGtI8x16Reg,
+                        MachineSemanticKind::PackedCmpGtI8x16Reg,
+                    ),
+                    Bin::BitAndNotU8x32 => (
+                        SelectedInstructionKind::PackedBitAndNotI16x8Reg,
+                        MachineSemanticKind::PackedBitAndNotI16x8Reg,
                     ),
                     Bin::SaturatingAddU8x32 => (
                         SelectedInstructionKind::PackedSaturatingAddU8x16Reg,
@@ -1806,7 +1890,29 @@ fn emit_integer_chunks_128(
                     emit_store128(builder, vout, half)?;
                 }
             }
-            Un::BitcastI32x8ToU8x32 | Un::LoadLeI32x8 | Un::BitcastI16x16ToU8x32 => {
+            Un::AbsI8x32 => {
+                let reg_key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(MachineSemanticKind::PackedAbsI8x16Reg)
+                    .ok_or_else(invalid)?;
+                for half in [0u32, 16u32] {
+                    let source = emit_load128(builder, input_ptrs[0], half)?;
+                    let output = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedAbsI8x16Reg,
+                        reg_key,
+                        &[source, output],
+                        provenance(row),
+                    )?;
+                    emit_store128(builder, output, half)?;
+                }
+            }
+            Un::BitcastI32x8ToU8x32
+            | Un::LoadLeI32x8
+            | Un::BitcastI8x32ToU8x32
+            | Un::BitcastU8x32ToI8x32
+            | Un::BitcastI16x16ToU8x32 => {
                 for half in [0u32, 16u32] {
                     let v = emit_load128(builder, input_ptrs[0], half)?;
                     emit_store128(builder, v, half)?;
@@ -2029,6 +2135,12 @@ mod tests {
             assert_eq!(binary_input_bytes(operation), 16);
         }
         for operation in [
+            Bin::SaturatingAddI8x32,
+            Bin::SaturatingSubI8x32,
+            Bin::MinI8x32,
+            Bin::MaxI8x32,
+            Bin::CmpGtI8x32,
+            Bin::BitAndNotU8x32,
             Bin::SaturatingAddU8x32,
             Bin::SaturatingSubU8x32,
             Bin::WrappingAddU8x32,

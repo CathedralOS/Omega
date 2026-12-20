@@ -1296,7 +1296,16 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; |packed_intrinsics|::PACKED_INTEGER_PRIMI
     [128u32, 1u32], // vcmpeqps_f32x8
     [128u32, 1u32], // vcmpltps_f32x8
     [128u32, 1u32], // vcmpleps_f32x8
-    [128u32, 1u32] // vbsl_f32x8
+    [128u32, 1u32], // vbsl_f32x8
+    [128u32, 1u32], // vpaddsb_i8x32
+    [128u32, 1u32], // vpsubsb_i8x32
+    [128u32, 1u32], // vpminsb_i8x32
+    [128u32, 1u32], // vpmaxsb_i8x32
+    [128u32, 1u32], // vpcmpgtb_i8x32
+    [128u32, 1u32], // vpandn_u8x32
+    [128u32, 1u32], // vpabsb_i8x32
+    [128u32, 1u32], // bitcast_i8x32_to_u8x32
+    [128u32, 1u32] // bitcast_u8x32_to_i8x32
 ];
 
 public machine packed_primitive_features(

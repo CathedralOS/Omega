@@ -330,6 +330,15 @@ pub enum PackedIntegerPrimitive {
     CmpLtF32x8,
     CmpLeF32x8,
     BitSelectF32x8,
+    SaturatingAddI8x32,
+    SaturatingSubI8x32,
+    MinI8x32,
+    MaxI8x32,
+    CmpGtI8x32,
+    BitAndNotU8x32,
+    AbsI8x32,
+    BitcastI8x32ToU8x32,
+    BitcastU8x32ToI8x32,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -352,7 +361,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 323] = [
+    pub const ALL: [Self; 332] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -676,6 +685,15 @@ impl PackedIntegerPrimitive {
         Self::CmpLtF32x8,
         Self::CmpLeF32x8,
         Self::BitSelectF32x8,
+        Self::SaturatingAddI8x32,
+        Self::SaturatingSubI8x32,
+        Self::MinI8x32,
+        Self::MaxI8x32,
+        Self::CmpGtI8x32,
+        Self::BitAndNotU8x32,
+        Self::AbsI8x32,
+        Self::BitcastI8x32ToU8x32,
+        Self::BitcastU8x32ToI8x32,
     ];
 
     packed_integer_mnemonics! {
@@ -1005,6 +1023,15 @@ impl PackedIntegerPrimitive {
             Self::CmpLtF32x8 => "vcmpltps_f32x8",
             Self::CmpLeF32x8 => "vcmpleps_f32x8",
             Self::BitSelectF32x8 => "vbsl_f32x8",
+            Self::SaturatingAddI8x32 => "vpaddsb_i8x32",
+            Self::SaturatingSubI8x32 => "vpsubsb_i8x32",
+            Self::MinI8x32 => "vpminsb_i8x32",
+            Self::MaxI8x32 => "vpmaxsb_i8x32",
+            Self::CmpGtI8x32 => "vpcmpgtb_i8x32",
+            Self::BitAndNotU8x32 => "vpandn_u8x32",
+            Self::AbsI8x32 => "vpabsb_i8x32",
+            Self::BitcastI8x32ToU8x32 => "bitcast_i8x32_to_u8x32",
+            Self::BitcastU8x32ToI8x32 => "bitcast_u8x32_to_i8x32",
     }
 
     pub fn inputs(self) -> usize {
@@ -1150,6 +1177,12 @@ impl PackedIntegerPrimitive {
             | Self::WrappingAddU8x32
             | Self::WrappingSubU8x32
             | Self::SaturatingAddU8x32
+            | Self::SaturatingAddI8x32
+            | Self::SaturatingSubI8x32
+            | Self::MinI8x32
+            | Self::MaxI8x32
+            | Self::CmpGtI8x32
+            | Self::BitAndNotU8x32
             | Self::SaturatingSubU8x32
             | Self::BitXorU8x32
             | Self::BitAndU8x32
@@ -1330,6 +1363,9 @@ impl PackedIntegerPrimitive {
             | Self::BitcastI32x8ToU8x32
             | Self::ShiftLeftI16x16
             | Self::BitcastI16x16ToU8x32
+            | Self::AbsI8x32
+            | Self::BitcastI8x32ToU8x32
+            | Self::BitcastU8x32ToI8x32
             | Self::ConvertF32x8ToI32x8Saturating
             | Self::ConvertI32x8ToF32x8 => 1,
         }

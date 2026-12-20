@@ -420,6 +420,11 @@ impl Expected {
                 | Kind::PackedXorU8x32Reg
                 | Kind::PackedAndU8x32Reg
                 | Kind::PackedOrU8x32Reg
+                | Kind::PackedSaturatingAddI8x32Reg
+                | Kind::PackedSaturatingSubI8x32Reg
+                | Kind::PackedMinI8x32Reg
+                | Kind::PackedMaxI8x32Reg
+                | Kind::PackedCmpGtI8x32Reg
                 | Kind::PackedMinU8x32Reg
                 | Kind::PackedShuffleBytesU8x32Reg
                 | Kind::PackedMaxU8x32Reg
@@ -476,6 +481,7 @@ impl Expected {
                 | Kind::PackedSseUnary128Reg { .. }
                 | Kind::PackedSseMaterializeZero
                 | Kind::PackedSadU8x32Reg
+                | Kind::PackedAbsI8x32Reg
                 | Kind::PackedAbsI16x16Reg
                 | Kind::PackedAbsI32x8Reg
                 | Kind::PackedMinU16x16Reg
@@ -1189,6 +1195,11 @@ impl Expected {
                 | Kind::PackedXorU8x32Reg
                 | Kind::PackedAndU8x32Reg
                 | Kind::PackedOrU8x32Reg
+                | Kind::PackedSaturatingAddI8x32Reg
+                | Kind::PackedSaturatingSubI8x32Reg
+                | Kind::PackedMinI8x32Reg
+                | Kind::PackedMaxI8x32Reg
+                | Kind::PackedCmpGtI8x32Reg
                 | Kind::PackedMinU8x32Reg
                 | Kind::PackedShuffleBytesU8x32Reg
                 | Kind::PackedMaxU8x32Reg
@@ -1245,6 +1256,7 @@ impl Expected {
                 | Kind::PackedSseUnary128Reg { .. }
                 | Kind::PackedSseMaterializeZero
                 | Kind::PackedSadU8x32Reg
+                | Kind::PackedAbsI8x32Reg
                 | Kind::PackedAbsI16x16Reg
                 | Kind::PackedAbsI32x8Reg
                 | Kind::PackedMinU16x16Reg

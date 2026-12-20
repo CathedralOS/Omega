@@ -408,6 +408,12 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             SaturatingAddU8x32 => writer.u8(158),
             SaturatingSubU8x32 => writer.u8(159),
             ConcatPairI32x4ToI32x8 => writer.u8(160),
+            SaturatingAddI8x32 => writer.u8(161),
+            SaturatingSubI8x32 => writer.u8(162),
+            MinI8x32 => writer.u8(163),
+            MaxI8x32 => writer.u8(164),
+            CmpGtI8x32 => writer.u8(165),
+            BitAndNotU8x32 => writer.u8(166),
         }
         Ok(())
     }
@@ -604,6 +610,12 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             158 => SaturatingAddU8x32,
             159 => SaturatingSubU8x32,
             160 => ConcatPairI32x4ToI32x8,
+            161 => SaturatingAddI8x32,
+            162 => SaturatingSubI8x32,
+            163 => MinI8x32,
+            164 => MaxI8x32,
+            165 => CmpGtI8x32,
+            166 => BitAndNotU8x32,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -759,6 +771,9 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             HighHalfI16x16 => writer.u8(79),
             LowHalfI32x8 => writer.u8(80),
             HighHalfI32x8 => writer.u8(81),
+            AbsI8x32 => writer.u8(82),
+            BitcastI8x32ToU8x32 => writer.u8(83),
+            BitcastU8x32ToI8x32 => writer.u8(84),
         }
         Ok(())
     }
@@ -1003,6 +1018,9 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             79 => HighHalfI16x16,
             80 => LowHalfI32x8,
             81 => HighHalfI32x8,
+            82 => AbsI8x32,
+            83 => BitcastI8x32ToU8x32,
+            84 => BitcastU8x32ToI8x32,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }
@@ -1433,8 +1451,14 @@ mod packed_operation_tests {
                 (158, SaturatingAddU8x32),
                 (159, SaturatingSubU8x32),
                 (160, ConcatPairI32x4ToI32x8),
+                (161, SaturatingAddI8x32),
+                (162, SaturatingSubI8x32),
+                (163, MinI8x32),
+                (164, MaxI8x32),
+                (165, CmpGtI8x32),
+                (166, BitAndNotU8x32),
             ],
-            &[161],
+            &[167],
         );
         check_selectors::<PackedIntegerUnary, _>(
             &[
@@ -1445,8 +1469,11 @@ mod packed_operation_tests {
                 (79, HighHalfI16x16),
                 (80, LowHalfI32x8),
                 (81, HighHalfI32x8),
+                (82, AbsI8x32),
+                (83, BitcastI8x32ToU8x32),
+                (84, BitcastU8x32ToI8x32),
             ],
-            &[82],
+            &[85],
         );
         check_selectors::<PackedIntegerTernary, _>(
             &[(9, PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16)],

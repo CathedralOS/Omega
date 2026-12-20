@@ -1274,6 +1274,10 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
     },
+    VpabsbYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+    },
     VpabswYmm {
         destination_ymm: u8,
         source_ymm: u8,
@@ -1305,6 +1309,26 @@ pub enum Instruction {
         right_ymm: u8,
     },
     VpsubbYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpaddsbYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpsubsbYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpminsbYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpmaxsbYmm {
         destination_ymm: u8,
         left_ymm: u8,
         right_ymm: u8,

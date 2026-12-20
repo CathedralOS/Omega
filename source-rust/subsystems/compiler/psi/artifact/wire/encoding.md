@@ -1452,6 +1452,10 @@ inputs. Each pair selects low then high, with groups of one byte (150, 151),
 two bytes (152, 153), four bytes (154, 155), or eight bytes (156, 157).
 Selectors 158 and 159 compute unsigned saturating addition and subtraction
 over `u8x32`. Selector 160 concatenates two `i32x4` halves into an `i32x8`.
+Selectors 161 through 165 interpret each byte of two `u8x32` inputs as signed
+for saturating add, saturating subtract, minimum, maximum and greater-than.
+Results are raw bytes, with 255 for true and 0 for false. Selector 166
+computes `(~left) & right` over `u8x32`.
 These selectors have no immediate operand.
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
@@ -1509,7 +1513,9 @@ Selectors 72 and 74 reinterpret `i32x8` and `i16x16` respectively as `u8x32`.
 Selector 75 reads 32 unsigned bytes as eight consecutive little-endian signed
 32-bit integers. Selectors 76 and 77 reinterpret `u64x2` as `u8x16` and vice
 versa. Selectors 78 and 79 extract the low and high halves of `i16x16`,
-and 80 and 81 do the same for `i32x8`. Selectors 72 and 74 through 81
+and 80 and 81 do the same for `i32x8`. Selector 82 takes signed wrapping
+absolute values over 32 raw bytes. Selectors 83 and 84 reinterpret `i8x32`
+as `u8x32` and vice versa. Selectors 72 and 74 through 84
 have no immediate operand.
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
