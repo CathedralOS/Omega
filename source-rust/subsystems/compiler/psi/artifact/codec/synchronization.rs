@@ -1300,10 +1300,10 @@ fn visit_inventory(
         for block in &machine.blocks {
             for op in &block.operations {
                 let row = match operation(&op.kind) {
-                    // The interpreter checks the installed processor model and flags for
-                    // each of these typed effects before entry. Keep port I/O, fences
-                    // and other hardware operations behind their own admission.
-                    Other(141) if serial && modeled_processor_effect(machine, &op.kind) => Other(0),
+                    // The interpreter checks the installed processor, flags and
+                    // private ordering model before entry. AtomicFence remains
+                    // a separate synchronization obligation.
+                    Other(141) if serial && modeled_processor_effect(machine, op) => Other(0),
                     // Psi treats pause and prefetch as unit-valued hints. Only
                     // discharge dormant hints, never a reached hardware row.
                     Other(141)
@@ -1385,11 +1385,25 @@ fn visit_inventory(
     }
 }
 
-fn modeled_processor_effect(machine: &terminal_psi::TerminalMachine, kind: &OperationKind) -> bool {
+fn modeled_processor_effect(
+    machine: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+) -> bool {
     use terminal_psi::{RegisterAccessEvent, RegisterTargetApplicability};
+    if let OperationKind::RegisterAccess {
+        service: None,
+        event: RegisterAccessEvent::MemoryFence { kind },
+    } = &operation.kind
+    {
+        return machine.assembly_target_requirement == kind.target()
+            && operation.result == terminal_psi::OperationResult::Unit
+            && operation.static_reach_binding.is_none()
+            && operation.required_contract.is_none()
+            && operation.suspension_crossing.is_none();
+    }
     machine.assembly_target_requirement != RegisterTargetApplicability::Any
         && matches!(
-            kind,
+            &operation.kind,
             OperationKind::GlobalDescriptorTable { .. }
                 | OperationKind::RegisterAccess {
                     event: RegisterAccessEvent::Read { .. }
@@ -1580,6 +1594,56 @@ mod tests {
             first_unreviewed_row(&module, module.entry),
             Some((machine_id, 141))
         );
+    }
+
+    #[test]
+    fn serial_assembly_fences_require_the_catalog_target_and_no_service() {
+        use terminal_psi::{MemoryFenceKind, RegisterAccessEvent, RegisterTargetApplicability};
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let mut module = artifact.semantic_module().clone();
+        let machine_id = module.machines[0].id.get();
+        for kind in [
+            MemoryFenceKind::Load,
+            MemoryFenceKind::Store,
+            MemoryFenceKind::Full,
+            MemoryFenceKind::Aarch64Load,
+            MemoryFenceKind::Aarch64Store,
+            MemoryFenceKind::Aarch64Full,
+        ] {
+            let fence = |service| {
+                terminal_psi::Operation::unsuspended(
+                    semantic_vocabulary::OperationId::new(999).unwrap(),
+                    terminal_psi::OperationResult::Unit,
+                    OperationKind::RegisterAccess {
+                        service,
+                        event: RegisterAccessEvent::MemoryFence { kind },
+                    },
+                )
+            };
+            module.machines[0].blocks[0].operations.push(fence(None));
+            for target in [
+                RegisterTargetApplicability::Any,
+                RegisterTargetApplicability::X86_64,
+                RegisterTargetApplicability::Aarch64,
+            ] {
+                module.machines[0].assembly_target_requirement = target;
+                assert_eq!(
+                    first_unreviewed_row(&module, module.entry),
+                    (target != kind.target()).then_some((machine_id, 141))
+                );
+            }
+            module.machines[0].assembly_target_requirement = kind.target();
+            let operations = &mut module.machines[0].blocks[0].operations;
+            *operations.last_mut().unwrap() = fence(semantic_vocabulary::ServiceId::new(1));
+            assert_eq!(
+                first_unreviewed_row(&module, module.entry),
+                Some((machine_id, 141))
+            );
+            module.machines[0].blocks[0].operations.pop();
+        }
     }
 
     #[test]
