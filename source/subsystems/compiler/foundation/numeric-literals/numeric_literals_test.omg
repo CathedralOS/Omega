@@ -219,3 +219,89 @@ public machine test_float_literals_and_evaluated_constants(
     require_true(!|nl|::evaluated_constant_has_encoding(ec_nan));
     require_true(|nl|::evaluated_constant_has_encoding(ec_ok));
 }
+
+public machine test_numeric_literals_atomicity_and_integer128_digits(
+    bufs: @mutable NumLitTestBufs
+)
+    satisfies NumericLiteralsTests::run
+    crashes? Trap {
+    // 1. integer128 rejects empty or underscore-only digit slices even for landed zero.
+    let u128_name: [u8; 4] = "u128";
+    let lt_u128: |nl|::LandedIntegerType = |nl|::landed_from_name(@u128_name[..]);
+    let landed_zero: |nl|::IntegerLiteral = |nl|::int_lit_with_landing(
+        |nl|::int_lit_zero(),
+        |nl|::IntegerLanding { landed_type: lt_u128, domain: |arith|::ARITH_EXACT }
+    );
+    let empty_digits: [u8; 0] = [];
+    let only_underscores: [u8; 3] = "___";
+    let valid_zero: [u8; 3] = "_0_";
+    require_true(|nl|::integer128(landed_zero, @empty_digits[..]) in |nl|::Integer128::Invalid);
+    require_true(|nl|::integer128(landed_zero, @only_underscores[..]) in |nl|::Integer128::Invalid);
+    require_true(
+        match |nl|::integer128(landed_zero, @valid_zero[..]) {
+            |nl|::Integer128::Bits { low, high } -> low == 0u64 && high == 0u64,
+            |nl|::Integer128::Invalid -> false
+        }
+    );
+
+    // 2. int_lit_from_parts leaves large_out untouched when buffer is too small.
+    let sentinel4: [u8; 4] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8];
+    bufs.large_buf[0u64] = 0xAAu8;
+    bufs.large_buf[1u64] = 0xBBu8;
+    bufs.large_buf[2u64] = 0xCCu8;
+    bufs.large_buf[3u64] = 0xDDu8;
+    let large_hex: [u8; 25] = "00_01_0000_0000_0000_000A";
+    let short_large: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @large_hex[..], @mutable bufs.large_buf[..4u64]);
+    require_true(!short_large.ok && short_large.large_len == 0u64 && !short_large.literal.is_large && short_large.literal.magnitude == 0u64);
+    require_true(bytes_eq(@bufs.large_buf[..4u64], @sentinel4[..]));
+    // Exact-fit 20-byte buffer succeeds.
+    let exact_large: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @large_hex[..], @mutable bufs.large_buf[..20u64]);
+    let exp_lh: [u8; 20] = "-0x1000000000000000a";
+    require_true(exact_large.ok && exact_large.large_len == 20u64 && bytes_eq(@bufs.large_buf[..20u64], @exp_lh[..]));
+
+    // 3. int_lit_canonical_spelling leaves out untouched when buffer is too small.
+    bufs.spell_buf[0u64] = 0xAAu8;
+    bufs.spell_buf[1u64] = 0xBBu8;
+    bufs.spell_buf[2u64] = 0xCCu8;
+    bufs.spell_buf[3u64] = 0xDDu8;
+    let hex_src: [u8; 2] = "FF";
+    let parsed_hex: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @hex_src[..], @mutable bufs.large_buf[..]);
+    require_true(parsed_hex.ok);
+    // "-0xff" requires 5 bytes; 4-byte slice must fail atomically without writing "-0x".
+    let short_spell: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(parsed_hex.literal, @mutable bufs.spell_buf[..4u64]);
+    require_true(!short_spell.ok && short_spell.next_pos == 0u64 && bytes_eq(@bufs.spell_buf[..4u64], @sentinel4[..]));
+    let exact_spell: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(parsed_hex.literal, @mutable bufs.spell_buf[..5u64]);
+    let exp_spell: [u8; 5] = "-0xff";
+    require_true(exact_spell.ok && exact_spell.next_pos == 5u64 && bytes_eq(@bufs.spell_buf[..5u64], @exp_spell[..]));
+
+    // 4. float_lit_parse_normalize leaves out untouched on invalid syntax and undersized buffer.
+    bufs.float_buf[0u64] = 0xAAu8;
+    bufs.float_buf[1u64] = 0xBBu8;
+    bufs.float_buf[2u64] = 0xCCu8;
+    bufs.float_buf[3u64] = 0xDDu8;
+    let bad_float: [u8; 6] = "1e+f32";
+    require_true(!|nl|::float_lit_parse_normalize(@bad_float[..], @mutable bufs.float_buf[..4u64]).ok);
+    require_true(bytes_eq(@bufs.float_buf[..4u64], @sentinel4[..]));
+    let valid_float: [u8; 12] = "+1_2.5e-1f32";
+    // Normalized "+12.5e-1" requires 8 bytes; 4-byte slice must fail atomically.
+    require_true(!|nl|::float_lit_parse_normalize(@valid_float[..], @mutable bufs.float_buf[..4u64]).ok);
+    require_true(bytes_eq(@bufs.float_buf[..4u64], @sentinel4[..]));
+    // Underscored float normalizes cleanly when buffer fits exact normalized length.
+    let under_float: [u8; 16] = "+_1_2._5_e_-1f32";
+    let res_under: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@under_float[..], @mutable bufs.float_buf[..8u64]);
+    let exp_under: [u8; 8] = "+12.5e-1";
+    require_true(res_under.ok && res_under.landing == |nl|::FLOAT_FMT_F32 && res_under.text_len == 8u64 && bytes_eq(@bufs.float_buf[..8u64], @exp_under[..]));
+
+    // 5. negated_float_spelling leaves out untouched when buffer is too small.
+    bufs.neg_buf[0u64] = 0xAAu8;
+    bufs.neg_buf[1u64] = 0xBBu8;
+    bufs.neg_buf[2u64] = 0xCCu8;
+    bufs.neg_buf[3u64] = 0xDDu8;
+    let f_pos: [u8; 4] = "12.5";
+    // "-12.5" requires 5 bytes; 4-byte slice must fail atomically without writing '-'.
+    let short_neg: |cb|::WriteResult = |nl|::negated_float_spelling(@f_pos[..], @mutable bufs.neg_buf[..4u64]);
+    require_true(!short_neg.ok && short_neg.next_pos == 0u64 && bytes_eq(@bufs.neg_buf[..4u64], @sentinel4[..]));
+    let exact_neg: |cb|::WriteResult = |nl|::negated_float_spelling(@f_pos[..], @mutable bufs.neg_buf[..5u64]);
+    let exp_fneg: [u8; 5] = "-12.5";
+    require_true(exact_neg.ok && exact_neg.next_pos == 5u64 && bytes_eq(@bufs.neg_buf[..5u64], @exp_fneg[..]));
+}

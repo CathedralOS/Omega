@@ -390,6 +390,37 @@ machine ascii_to_lower(
     }
 }
 
+machine radix_prefix_len(
+    radix: u8
+) -> u64
+    ensures result <= 2u64 {
+    match radix {
+        2u8 -> 2u64,
+        8u8 -> 2u64,
+        16u8 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine count_non_underscore(
+    bytes: @[u8],
+    byte_index: u64,
+    count: u64
+) -> u64
+    requires byte_index <= bytes.length
+    requires count <= byte_index
+    ensures result <= bytes.length
+    terminates by bytes.length - byte_index {
+    transition byte_index < bytes.length {
+        false -> count,
+        true ->
+            match bytes[byte_index] == 95u8 {
+                true -> count_non_underscore(bytes, byte_index + 1u64, count),
+                false -> count_non_underscore(bytes, byte_index + 1u64, count + 1u64)
+            }
+    }
+}
+
 machine write_radix_prefix(
     out: @mutable [u8],
     pos: u64,
@@ -466,7 +497,7 @@ public machine integer128(
         !value.has_landing || value.landing.landed_type.kind != LANDED_FIXED || carrier.width != 128 || value.landing.domain != |arith|::ARITH_EXACT ->
             Integer128::Invalid,
         radix != 2 && radix != 8 && radix != 10 && radix != 16 -> Integer128::Invalid,
-        _ -> scan(value, digits, radix, 0, 0, 0)
+        _ -> scan(value, digits, radix, 0, 0, 0, false)
     }
 
     machine scan(
@@ -475,13 +506,18 @@ public machine integer128(
         radix: u8,
         index: u64,
         low: u64,
-        high: u64
+        high: u64,
+        saw_digit: bool
     ) -> Integer128
         requires index <= digits.length && (radix == 2 || radix == 8 || radix == 10 || radix == 16)
         terminates by digits.length - index {
         transition {
-            index == digits.length -> finish(value, low, high),
-            digits[index] == 95 -> scan(value, digits, radix, index + 1, low, high),
+            index == digits.length ->
+                match saw_digit {
+                    true -> finish(value, low, high),
+                    false -> Integer128::Invalid
+                },
+            digits[index] == 95 -> scan(value, digits, radix, index + 1, low, high, saw_digit),
             _ -> {
                 let digit: u8 = ascii_radix_digit(digits[index], radix);
                 let base: u64 = radix as u64;
@@ -495,7 +531,7 @@ public machine integer128(
                         let upper: OptU64 = checked_mul_add_radix(high, radix, carry);
                         transition upper.some {
                             false -> Integer128::Invalid,
-                            true -> scan(value, digits, radix, index + 1, (low *% base) +% (digit as u64), upper.value)
+                            true -> scan(value, digits, radix, index + 1, (low *% base) +% (digit as u64), upper.value, true)
                         }
                     }
                 }
@@ -627,19 +663,34 @@ public machine int_lit_from_parts(
         out: @mutable [u8]
     ) -> IntegerParseResult
         requires start_index <= digits.length {
-        let r0: |cb|::WriteResult = match literal.negative {
-            true -> |cb|::write_byte(out, 0u64, 45u8),
-            _ -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
+        let sign_len: u64 = match literal.negative {
+            true -> 1u64,
+            false -> 0u64
         };
-        let r1: |cb|::WriteResult = match r0.ok {
-            true -> write_radix_prefix(out, r0.next_pos, literal.radix),
-            _ -> r0
-        };
-        match !r1.ok {
+        let prefix_len: u64 = radix_prefix_len(literal.radix);
+        let sig_digits: u64 = count_non_underscore(@digits[start_index..digits.length], 0u64, 0u64);
+        let fits_out: bool = sign_len <= out.length && prefix_len <= out.length - sign_len && sig_digits <= out.length - sign_len - prefix_len;
+        match !fits_out {
             true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
-            _ -> {
-                let r2: |cb|::WriteResult = copy_sig(digits, start_index, out, r1.next_pos);
-                IntegerParseResult { ok: r2.ok, literal: literal, large_len: r2.next_pos }
+            false -> {
+                let r0: |cb|::WriteResult = match literal.negative {
+                    true -> |cb|::write_byte(out, 0u64, 45u8),
+                    _ -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
+                };
+                let r1: |cb|::WriteResult = match r0.ok {
+                    true -> write_radix_prefix(out, r0.next_pos, literal.radix),
+                    _ -> r0
+                };
+                match !r1.ok {
+                    true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
+                    _ -> {
+                        let r2: |cb|::WriteResult = copy_sig(digits, start_index, out, r1.next_pos);
+                        match r2.ok {
+                            true -> IntegerParseResult { ok: true, literal: literal, large_len: r2.next_pos },
+                            false -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 }
+                        }
+                    }
+                }
             }
         }
     }
@@ -696,20 +747,29 @@ public machine int_lit_canonical_spelling(
     match lit.is_large || !valid_radix {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
-            let r0: |cb|::WriteResult = match lit.negative {
-                true -> |cb|::write_byte(out, 0u64, 45u8),
-                _ -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
+            mutable tmp: [u8; 64];
+            let n: u64 = fmt_rev(lit.magnitude, lit.radix as u64, @mutable tmp[..], 0u64);
+            let sign_len: u64 = match lit.negative {
+                true -> 1u64,
+                false -> 0u64
             };
-            let r1: |cb|::WriteResult = match r0.ok {
-                true -> write_radix_prefix(out, r0.next_pos, lit.radix),
-                _ -> r0
-            };
-            match !r1.ok {
-                true -> r1,
-                _ -> {
-                    mutable tmp: [u8; 64];
-                    let n: u64 = fmt_rev(lit.magnitude, lit.radix as u64, @mutable tmp[..], 0u64);
-                    emit_rev(out, r1.next_pos, @tmp[..], n)
+            let prefix_len: u64 = radix_prefix_len(lit.radix);
+            let fits_out: bool = sign_len <= out.length && prefix_len <= out.length - sign_len && n <= out.length - sign_len - prefix_len;
+            match fits_out {
+                false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                true -> {
+                    let r0: |cb|::WriteResult = match lit.negative {
+                        true -> |cb|::write_byte(out, 0u64, 45u8),
+                        _ -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
+                    };
+                    let r1: |cb|::WriteResult = match r0.ok {
+                        true -> write_radix_prefix(out, r0.next_pos, lit.radix),
+                        _ -> r0
+                    };
+                    match !r1.ok {
+                        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                        _ -> emit_rev(out, r1.next_pos, @tmp[..], n)
+                    }
                 }
             }
         }
@@ -972,6 +1032,196 @@ public machine float_accepts_decimal_str(
     }
 }
 
+machine float_accepts_decimal_skip_underscores(
+    text: @[u8]
+) -> bool {
+    let start0: u64 = next_non_underscore(text, 0u64);
+    match start0 < text.length {
+        false -> false,
+        true -> {
+            let b0: u8 = text[start0];
+            let start: u64 = match b0 == 43u8 || b0 == 45u8 {
+                true -> next_non_underscore(text, start0 + 1u64),
+                false -> start0
+            };
+            match start < text.length {
+                false -> false,
+                true -> {
+                    let first: u8 = text[start];
+                    match (first >= 48u8 && first <= 57u8) || first == 46u8 {
+                        true -> parse_whole(text, start, false),
+                        false ->
+                            match first == 105u8 || first == 110u8 || first == 78u8 {
+                                true -> is_special_float(text),
+                                false -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine next_non_underscore(
+        s: @[u8],
+        byte_index: u64
+    ) -> u64
+        requires byte_index <= s.length
+        ensures result <= s.length
+        terminates by s.length - byte_index {
+        transition byte_index < s.length {
+            false -> byte_index,
+            true ->
+                match s[byte_index] == 95u8 {
+                    true -> next_non_underscore(s, byte_index + 1u64),
+                    false -> byte_index
+                }
+        }
+    }
+
+    machine bytes_eq_skip_underscores(
+        source: @[u8],
+        target: @[u8]
+    ) -> bool {
+        cmp_skip(source, 0u64, target, 0u64)
+
+        machine cmp_skip(
+            source: @[u8],
+            src_index: u64,
+            target: @[u8],
+            dst_index: u64
+        ) -> bool
+            requires src_index <= source.length && dst_index <= target.length
+            terminates by source.length - src_index {
+            transition src_index < source.length {
+                false -> dst_index == target.length,
+                true -> {
+                    let b: u8 = source[src_index];
+                    match b == 95u8 {
+                        true -> cmp_skip(source, src_index + 1u64, target, dst_index),
+                        false ->
+                            match dst_index < target.length && b == target [dst_index] {
+                                true -> cmp_skip(source, src_index + 1u64, target, dst_index + 1u64),
+                                false -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_special_float(
+        text: @[u8]
+    ) -> bool {
+        bytes_eq_skip_underscores(text, @SP_NAN[..]) || bytes_eq_skip_underscores(text, @SP_PNAN[..]) || bytes_eq_skip_underscores(text, @SP_NNAN[..])
+            || bytes_eq_skip_underscores(text, @SP_LNAN[..]) || bytes_eq_skip_underscores(text, @SP_PLNAN[..]) || bytes_eq_skip_underscores(text, @SP_NLNAN[..])
+            || bytes_eq_skip_underscores(text, @SP_INF[..]) || bytes_eq_skip_underscores(text, @SP_PINF[..]) || bytes_eq_skip_underscores(text, @SP_NINF[..])
+            || bytes_eq_skip_underscores(text, @SP_INFINITY[..]) || bytes_eq_skip_underscores(text, @SP_PINFINITY[..]) || bytes_eq_skip_underscores(
+            text,
+            @SP_NINFINITY[..]
+        )
+    }
+
+    machine parse_whole(
+        s: @[u8],
+        byte_index: u64,
+        saw_digit: bool
+    ) -> bool
+        requires byte_index <= s.length
+        terminates by s.length - byte_index {
+        transition byte_index < s.length {
+            true -> {
+                let b: u8 = s[byte_index];
+                match b == 95u8 {
+                    true -> parse_whole(s, byte_index + 1u64, saw_digit),
+                    false ->
+                        match b >= 48u8 && b <= 57u8 {
+                            true -> parse_whole(s, byte_index + 1u64, true),
+                            false ->
+                                match b == 46u8 {
+                                    true -> parse_frac(s, byte_index + 1u64, saw_digit),
+                                    false ->
+                                        match (b == 101u8 || b == 69u8) && saw_digit {
+                                            true -> parse_exp_sign(s, byte_index + 1u64),
+                                            false -> false
+                                        }
+                                }
+                        }
+                }
+            },
+            false -> saw_digit
+        }
+    }
+
+    machine parse_frac(
+        s: @[u8],
+        byte_index: u64,
+        saw_digit: bool
+    ) -> bool
+        requires byte_index <= s.length
+        terminates by s.length - byte_index {
+        transition byte_index < s.length {
+            true -> {
+                let b: u8 = s[byte_index];
+                match b == 95u8 {
+                    true -> parse_frac(s, byte_index + 1u64, saw_digit),
+                    false ->
+                        match b >= 48u8 && b <= 57u8 {
+                            true -> parse_frac(s, byte_index + 1u64, true),
+                            false ->
+                                match (b == 101u8 || b == 69u8) && saw_digit {
+                                    true -> parse_exp_sign(s, byte_index + 1u64),
+                                    false -> false
+                                }
+                        }
+                }
+            },
+            false -> saw_digit
+        }
+    }
+
+    machine parse_exp_sign(
+        s: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= s.length {
+        let sign_pos: u64 = next_non_underscore(s, byte_index);
+        match sign_pos < s.length {
+            true -> {
+                let b: u8 = s[sign_pos];
+                let next: u64 = match b == 43u8 || b == 45u8 {
+                    true -> sign_pos + 1u64,
+                    false -> sign_pos
+                };
+                parse_exp_digits(s, next, false)
+            },
+            false -> false
+        }
+    }
+
+    machine parse_exp_digits(
+        s: @[u8],
+        byte_index: u64,
+        saw_digit: bool
+    ) -> bool
+        requires byte_index <= s.length
+        terminates by s.length - byte_index {
+        transition byte_index < s.length {
+            true -> {
+                let b: u8 = s[byte_index];
+                match b == 95u8 {
+                    true -> parse_exp_digits(s, byte_index + 1u64, saw_digit),
+                    false ->
+                        match b >= 48u8 && b <= 57u8 {
+                            true -> parse_exp_digits(s, byte_index + 1u64, true),
+                            false -> false
+                        }
+                }
+            },
+            false -> saw_digit
+        }
+    }
+}
+
 public machine float_lit_parse_normalize(
     source: @[u8],
     out: @mutable [u8]
@@ -981,14 +1231,17 @@ public machine float_lit_parse_normalize(
         true -> split.body_len,
         _ -> source.length
     };
-    let wr: |cb|::WriteResult = strip_underscores(@source[..blen], 0u64, out, 0u64);
-    match !wr.ok || wr.next_pos > out.length {
-        true -> FloatParseResult { ok: false, landing: FLOAT_FMT_NONE, text_len: 0u64 },
-        _ ->
-            match float_accepts_decimal_str(@out[..wr.next_pos]) {
+    let body: @[u8] = @source[..blen];
+    let stripped_len: u64 = count_non_underscore(body, 0u64, 0u64);
+    match stripped_len <= out.length && float_accepts_decimal_skip_underscores(body) {
+        false -> FloatParseResult { ok: false, landing: FLOAT_FMT_NONE, text_len: 0u64 },
+        true -> {
+            let wr: |cb|::WriteResult = strip_underscores(body, 0u64, out, 0u64);
+            match wr.ok && wr.next_pos <= out.length {
                 true -> FloatParseResult { ok: true, landing: split.landing, text_len: wr.next_pos },
-                _ -> FloatParseResult { ok: false, landing: FLOAT_FMT_NONE, text_len: 0u64 }
+                false -> FloatParseResult { ok: false, landing: FLOAT_FMT_NONE, text_len: 0u64 }
             }
+        }
     }
 
     machine strip_underscores(
@@ -1025,14 +1278,21 @@ public machine negated_float_spelling(
     match spelling.length > 0u64 && spelling[0u64] == 45u8 {
         true -> |cb|::write_bytes(out, 0u64, @spelling[1u64..spelling.length]),
         _ -> {
-            let start: u64 = match spelling.length > 0u64 && spelling[0u64] == 43u8 {
+            let has_plus: bool = spelling.length > 0u64 && spelling[0u64] == 43u8;
+            let start: u64 = match has_plus {
                 true -> 1u64,
-                _ -> 0u64
+                false -> 0u64
             };
-            let r0: |cb|::WriteResult = |cb|::write_byte(out, 0u64, 45u8);
-            match r0.ok {
-                true -> |cb|::write_bytes(out, r0.next_pos, @spelling[start..spelling.length]),
-                _ -> r0
+            let rest_len: u64 = spelling.length - start;
+            match out.length > 0u64 && rest_len <= out.length - 1u64 {
+                false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                true -> {
+                    let r0: |cb|::WriteResult = |cb|::write_byte(out, 0u64, 45u8);
+                    match r0.ok {
+                        true -> |cb|::write_bytes(out, r0.next_pos, @spelling[start..spelling.length]),
+                        _ -> r0
+                    }
+                }
             }
         }
     }
