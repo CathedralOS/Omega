@@ -1265,6 +1265,22 @@ pub(super) fn compile_product_for_extent_target(
             )?;
         }
     } else {
+        // Inspection proves direct uses (including access views) without selecting
+        // providers. Compute this target-independent demand once. Only Build
+        // roots below can instantiate the row-specific provider applications.
+        let inspection_demand = if inspected_subject_roots.is_empty() {
+            Vec::new()
+        } else {
+            collect_demanded_layout_storage_types_for_scope(
+                &typed,
+                &prepared_side_table,
+                None,
+                &extra_root_symbols[inspected_subject_roots],
+                &[],
+                &[],
+                None,
+            )
+        };
         for scope in &prepared_product.roster.layout_scopes {
             let mut scope_roots: Vec<u32> = scope
                 .entry_declarations
@@ -1286,12 +1302,6 @@ pub(super) fn compile_product_for_extent_target(
                     }
                 }
             }
-            // Uncalled subject machines still undergo proof checking. Settle the
-            // layouts they use with this row's providers, without importing other
-            // targets' entry points or making these machines executable roots.
-            if scope.checks_subject {
-                scope_roots.extend_from_slice(&extra_root_symbols[inspected_subject_roots.clone()]);
-            }
             let scope_entry_spec = if !scope.entry_declarations.is_empty() && scope.checks_subject {
                 entry_specialization
             } else {
@@ -1300,7 +1310,7 @@ pub(super) fn compile_product_for_extent_target(
             if scope_roots.is_empty() && scope_entry_spec.is_none() && !scope.checks_subject {
                 continue;
             }
-            let demanded = collect_demanded_layout_storage_types_for_scope(
+            let mut demanded = collect_demanded_layout_storage_types_for_scope(
                 &typed,
                 &prepared_side_table,
                 scope_entry_spec,
@@ -1309,6 +1319,13 @@ pub(super) fn compile_product_for_extent_target(
                 &prepared_provider_selections,
                 Some(scope.target.as_str()),
             );
+            if scope.checks_subject {
+                for demand in &inspection_demand {
+                    if !demanded.contains(demand) {
+                        demanded.push(demand.clone());
+                    }
+                }
+            }
             if demanded.is_empty() {
                 continue;
             }
