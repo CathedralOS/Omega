@@ -32,9 +32,16 @@ pub(crate) fn admit_locked_source_request(
         pending.purpose(),
         pending.dependency_index(),
         pending.source(),
-        std::ptr::eq(graph, subject),
+        std::ptr::eq(graph, subject) && allows_mutable_root(subject),
     )?;
     Ok(())
+}
+
+fn allows_mutable_root(subject: &CanonicalSourceClosureSubject) -> bool {
+    matches!(
+        subject.root().request(),
+        CanonicalRootSourceRequest::ExternalLocal { .. }
+    )
 }
 
 pub(crate) fn admit_locked_issued_source_request(
@@ -61,19 +68,32 @@ pub(crate) fn admit_locked_issued_source_request(
     // catalog-only observer (e.g. a workspace root), which is admitted only for `Build`
     // requests matching its recorded catalog dependency entry.
     let Some((graph, _, expected)) = matching.next() else {
-        let dependency = subject
-            .catalog_dependencies()
-            .iter()
-            .find(|dependency| {
-                dependency.observer.lineage() == origin.lineage
-                    && dependency.observer.navigation() == origin.navigation
+        let mut saw_observer = false;
+        let mut matched = false;
+        for dependency in subject.catalog_dependencies() {
+            if dependency.observer.lineage() == origin.lineage
+                && dependency.observer.navigation() == origin.navigation
+            {
+                saw_observer = true;
+                if dependency.observer.resolution() != origin.resolution {
+                    return Err(
+                        "catalog execution request differs from its locked source occurrence"
+                            .into(),
+                    );
+                }
+                if purpose == DependencyPurpose::Build
+                    && dependency.purpose == purpose
                     && dependency.ordinal == ordinal
-            })
-            .ok_or("requesting source is absent from locked graph")?;
-        if purpose != DependencyPurpose::Build
-            || dependency.observer.resolution() != origin.resolution
-            || &dependency.request != request
-        {
+                    && &dependency.request == request
+                {
+                    matched = true;
+                }
+            }
+        }
+        if !saw_observer {
+            return Err("requesting source is absent from locked graph".into());
+        }
+        if !matched {
             return Err(
                 "catalog execution request differs from its locked source occurrence".into(),
             );
@@ -83,9 +103,10 @@ pub(crate) fn admit_locked_issued_source_request(
     if matching.any(|(_, _, package)| package != expected) {
         return Err("locked graph has multiple package owners for requesting source".into());
     }
-    if expected.key() != subject.root().selected().key()
-        && expected.resolution() != origin.resolution
-    {
+    let mutable_root = std::ptr::eq(graph, subject)
+        && expected.key() == subject.root().selected().key()
+        && allows_mutable_root(subject);
+    if !mutable_root && expected.resolution() != origin.resolution {
         return Err("requesting source immutable content differs from locked graph".into());
     }
     checked_request(graph, expected.key(), purpose, ordinal, request)
@@ -318,3 +339,346 @@ impl std::fmt::Display for AcceptedSourceError {
 }
 
 impl std::error::Error for AcceptedSourceError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declarations::dependencies::read::{DependencyProjections, PackageSelection};
+    use crate::declarations::{AliasName, BuildDeclarationKind, PackageName};
+    use crate::resolution::graph::subject::{
+        CanonicalCatalogDependency, CanonicalDependencySourceRequest, CanonicalRootSourceSelection,
+        CanonicalSourceClosureSubjectFingerprint, CatalogObserver,
+    };
+    use crate::resolution::source::{PackageSourceNavigation, SourceAcquisitionOrigin};
+    use build_consent::source_acquisition::{
+        ExternalLocalLineage, ExternalSourceContext, GitCommitId, GitSourceRequest, GitTreeId,
+        ImmutableSourceResolution, LocalSourceLimits, SourceContentDigest, SourceLineage,
+        SourceRelativePath,
+    };
+
+    fn git_resolution(commit_digit: char, tree_digit: char) -> ImmutableSourceResolution {
+        ImmutableSourceResolution::git(
+            GitCommitId::parse_hex(&commit_digit.to_string().repeat(40)).unwrap(),
+            GitTreeId::parse_hex(&tree_digit.to_string().repeat(40)).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn git_subject(
+        name: &str,
+        locator: &str,
+        resolution: ImmutableSourceResolution,
+        dependency_requests: Vec<CanonicalDependencySourceSelection>,
+        catalog_dependencies: Vec<CanonicalCatalogDependency>,
+    ) -> CanonicalSourceClosureSubject {
+        let request = GitSourceRequest::new(locator, Some("main".into())).unwrap();
+        let source = ResolvedSourceIdentity::new(
+            PackageKey::new(PackageName::parse(name).unwrap(), request.lineage().clone()),
+            resolution,
+        )
+        .unwrap();
+        CanonicalSourceClosureSubject {
+            target_profile: target::TargetProfile::from_canonical_target_name("linux_x86_64")
+                .unwrap(),
+            root: CanonicalRootSourceSelection {
+                request: CanonicalRootSourceRequest::Git {
+                    requested_locator: locator.to_owned(),
+                    requested_revision: "main".into(),
+                    selection: PackageSelection::Root,
+                },
+                role: BuildDeclarationKind::Package,
+                selected: source.clone(),
+            },
+            packages: vec![source],
+            package_navigations: vec![PackageSourceNavigation::Root],
+            package_dependency_projections: vec![
+                DependencyProjections::from_executed_requests(std::iter::empty()).unwrap(),
+            ],
+            dependency_requests,
+            catalog_dependencies,
+            canonical_bytes: Vec::new(),
+            fingerprint: CanonicalSourceClosureSubjectFingerprint([0u8; 32]),
+        }
+    }
+
+    #[test]
+    fn catalog_observer_requires_matching_purpose_and_finds_build_entry_past_product() {
+        let root_resolution = git_resolution('1', '2');
+        let helper_a = CanonicalDependencySourceRequest::Git {
+            explicit_alias: None,
+            repository: "https://catalog.invalid/helper-a.git".into(),
+            revision: "main".into(),
+            selection: PackageSelection::Root,
+        };
+        let helper_b = CanonicalDependencySourceRequest::Git {
+            explicit_alias: None,
+            repository: "https://catalog.invalid/helper-b.git".into(),
+            revision: "main".into(),
+            selection: PackageSelection::Root,
+        };
+        let root_request =
+            GitSourceRequest::new("https://catalog.invalid/workspace.git", Some("main".into()))
+                .unwrap();
+        let observer_lineage = root_request.lineage().clone();
+        let observer_navigation =
+            PackageSourceNavigation::Member(SourceRelativePath::parse("unselected").unwrap());
+        let observer = CatalogObserver::Member {
+            source: ResolvedSourceIdentity::new(
+                PackageKey::new(
+                    PackageName::parse("unselected").unwrap(),
+                    observer_lineage.clone(),
+                ),
+                root_resolution.clone(),
+            )
+            .unwrap(),
+            navigation: observer_navigation.clone(),
+        };
+        let provider_a = git_subject(
+            "helper_a",
+            "https://catalog.invalid/helper-a.git",
+            git_resolution('3', '4'),
+            Vec::new(),
+            Vec::new(),
+        );
+        let provider_b = git_subject(
+            "helper_b",
+            "https://catalog.invalid/helper-b.git",
+            git_resolution('5', '6'),
+            Vec::new(),
+            Vec::new(),
+        );
+
+        let product_only_entry = CanonicalCatalogDependency {
+            preparation: None,
+            observer: observer.clone(),
+            purpose: DependencyPurpose::Product,
+            ordinal: 0,
+            request: helper_a.clone(),
+            max_reach: Default::default(),
+            provider: provider_a.clone(),
+        };
+        let product_only_subject = git_subject(
+            "selected",
+            "https://catalog.invalid/workspace.git",
+            root_resolution.clone(),
+            Vec::new(),
+            vec![product_only_entry.clone()],
+        );
+        let origin = SourceAcquisitionOrigin {
+            lineage: &observer_lineage,
+            resolution: &root_resolution,
+            navigation: &observer_navigation,
+            limits: LocalSourceLimits::default(),
+        };
+        // A Product-only catalog entry must never admit a Build request at the same ordinal.
+        let error = admit_locked_issued_source_request(
+            &product_only_subject,
+            origin,
+            DependencyPurpose::Build,
+            0,
+            &helper_a,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("catalog execution request differs"),
+            "unexpected error: {error}"
+        );
+
+        // When both Product and Build entries exist at ordinal 0, the Build request must be
+        // matched accurately while mismatched requests and non-Build purposes fail closed.
+        let build_entry = CanonicalCatalogDependency {
+            preparation: None,
+            observer,
+            purpose: DependencyPurpose::Build,
+            ordinal: 0,
+            request: helper_b.clone(),
+            max_reach: Default::default(),
+            provider: provider_b,
+        };
+        let both_subject = git_subject(
+            "selected",
+            "https://catalog.invalid/workspace.git",
+            root_resolution.clone(),
+            Vec::new(),
+            vec![product_only_entry, build_entry],
+        );
+        assert!(
+            admit_locked_issued_source_request(
+                &both_subject,
+                origin,
+                DependencyPurpose::Build,
+                0,
+                &helper_b,
+            )
+            .is_ok()
+        );
+        assert!(
+            admit_locked_issued_source_request(
+                &both_subject,
+                origin,
+                DependencyPurpose::Build,
+                0,
+                &helper_a,
+            )
+            .is_err()
+        );
+        assert!(
+            admit_locked_issued_source_request(
+                &both_subject,
+                origin,
+                DependencyPurpose::Product,
+                0,
+                &helper_a,
+            )
+            .is_err()
+        );
+        let stale_resolution = git_resolution('9', 'a');
+        let stale_origin = SourceAcquisitionOrigin {
+            resolution: &stale_resolution,
+            ..origin
+        };
+        assert!(
+            admit_locked_issued_source_request(
+                &both_subject,
+                stale_origin,
+                DependencyPurpose::Build,
+                0,
+                &helper_b,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn immutable_git_root_rejects_mutated_resolution_while_external_local_root_allows_it() {
+        let locked_git = git_resolution('1', '2');
+        let mutated_git = git_resolution('a', 'b');
+        let dep_request = DependencySourceRequest::Bundled {
+            explicit_alias: None,
+            name: PackageName::parse("core").unwrap(),
+        };
+        let git_root_req =
+            GitSourceRequest::new("https://example.invalid/app.git", Some("main".into())).unwrap();
+        let git_root_key = PackageKey::new(
+            PackageName::parse("app").unwrap(),
+            git_root_req.lineage().clone(),
+        );
+        let git_edge = CanonicalDependencySourceSelection {
+            requester: git_root_key.clone(),
+            purpose: DependencyPurpose::Product,
+            dependency_index: 0,
+            request: dep_request.clone(),
+            alias: AliasName::parse("core").unwrap(),
+            selected: ResolvedSourceIdentity::new(git_root_key.clone(), locked_git.clone())
+                .unwrap(),
+        };
+        let locked_git_subject = git_subject(
+            "app",
+            "https://example.invalid/app.git",
+            locked_git.clone(),
+            vec![git_edge],
+            Vec::new(),
+        );
+        assert!(!allows_mutable_root(&locked_git_subject));
+        let root_nav = PackageSourceNavigation::Root;
+        let same_git_origin = SourceAcquisitionOrigin {
+            lineage: git_root_key.source_lineage(),
+            resolution: &locked_git,
+            navigation: &root_nav,
+            limits: LocalSourceLimits::default(),
+        };
+        assert!(
+            admit_locked_issued_source_request(
+                &locked_git_subject,
+                same_git_origin,
+                DependencyPurpose::Product,
+                0,
+                &dep_request,
+            )
+            .is_ok()
+        );
+        let mutated_git_origin = SourceAcquisitionOrigin {
+            resolution: &mutated_git,
+            ..same_git_origin
+        };
+        let err = admit_locked_issued_source_request(
+            &locked_git_subject,
+            mutated_git_origin,
+            DependencyPurpose::Product,
+            0,
+            &dep_request,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("immutable content differs"),
+            "unexpected error: {err}"
+        );
+
+        // Positive twin: an ExternalLocal root is allowed to differ in content digest during
+        // read-only inspection while keeping its exact locked dependency request.
+        let local_context = ExternalSourceContext::derive(b"host-a");
+        let local_lineage = SourceLineage::ExternalLocal(
+            ExternalLocalLineage::from_canonical_path(
+                "/tmp/omega-accepted-test".to_owned(),
+                local_context.clone(),
+            )
+            .unwrap(),
+        );
+        let locked_local = ImmutableSourceResolution::ExternalLocal {
+            content: SourceContentDigest::derive(b"v1"),
+        };
+        let mutated_local = ImmutableSourceResolution::ExternalLocal {
+            content: SourceContentDigest::derive(b"v2"),
+        };
+        let local_root_key =
+            PackageKey::new(PackageName::parse("app").unwrap(), local_lineage.clone());
+        let local_root_identity =
+            ResolvedSourceIdentity::new(local_root_key.clone(), locked_local.clone()).unwrap();
+        let local_edge = CanonicalDependencySourceSelection {
+            requester: local_root_key.clone(),
+            purpose: DependencyPurpose::Product,
+            dependency_index: 0,
+            request: dep_request.clone(),
+            alias: AliasName::parse("core").unwrap(),
+            selected: local_root_identity.clone(),
+        };
+        let local_subject = CanonicalSourceClosureSubject {
+            target_profile: target::TargetProfile::from_canonical_target_name("linux_x86_64")
+                .unwrap(),
+            root: CanonicalRootSourceSelection {
+                request: CanonicalRootSourceRequest::ExternalLocal {
+                    requested_root: b"/tmp/omega-accepted-test".to_vec(),
+                    source_context: local_context,
+                },
+                role: BuildDeclarationKind::Package,
+                selected: local_root_identity.clone(),
+            },
+            packages: vec![local_root_identity],
+            package_navigations: vec![PackageSourceNavigation::Root],
+            package_dependency_projections: vec![
+                DependencyProjections::from_executed_requests(std::iter::empty()).unwrap(),
+            ],
+            dependency_requests: vec![local_edge],
+            catalog_dependencies: Vec::new(),
+            canonical_bytes: Vec::new(),
+            fingerprint: CanonicalSourceClosureSubjectFingerprint([0u8; 32]),
+        };
+        assert!(allows_mutable_root(&local_subject));
+        let mutated_local_origin = SourceAcquisitionOrigin {
+            lineage: local_root_key.source_lineage(),
+            resolution: &mutated_local,
+            navigation: &root_nav,
+            limits: LocalSourceLimits::default(),
+        };
+        assert!(
+            admit_locked_issued_source_request(
+                &local_subject,
+                mutated_local_origin,
+                DependencyPurpose::Product,
+                0,
+                &dep_request,
+            )
+            .is_ok()
+        );
+    }
+}
