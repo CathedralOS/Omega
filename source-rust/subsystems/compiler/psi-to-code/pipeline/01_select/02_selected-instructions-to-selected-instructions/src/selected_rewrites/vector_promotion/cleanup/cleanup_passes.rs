@@ -855,6 +855,15 @@ fn published_literal(
     machine: semantic_vocabulary::MachineId,
     reference: selected_instructions::SelectedImageAddressReference,
 ) -> Option<&[u8]> {
+    published_byte_literal(facts, machine, reference).map(|literal| literal.bytes.as_ref())
+}
+
+// The same lookup, keeping the retained alignment for access-legality checks.
+pub(super) fn published_byte_literal(
+    facts: &target_vocabulary::NativePublicationFacts,
+    machine: semantic_vocabulary::MachineId,
+    reference: selected_instructions::SelectedImageAddressReference,
+) -> Option<&target_vocabulary::NativeByteLiteral> {
     use selected_instructions::SelectedImageAddressReference as Image;
     let (owner, operation, place) = match reference {
         Image::ByteLiteral { operation, place } => (machine, operation, place),
@@ -869,7 +878,7 @@ fn published_literal(
         | Image::MachineDescriptor { .. } => return None,
     };
     let literal = facts.function(owner)?.byte_literal(operation)?;
-    (literal.place == place).then_some(literal.bytes.as_ref())
+    (literal.place == place).then_some(literal)
 }
 
 /// On x86-64, `PackedTblU8x16Reg` lowers to a 6-instruction index-sanitization

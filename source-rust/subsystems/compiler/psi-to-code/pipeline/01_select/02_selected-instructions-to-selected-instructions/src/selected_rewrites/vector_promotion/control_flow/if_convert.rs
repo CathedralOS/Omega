@@ -6,6 +6,7 @@
 // and rewrite single-predecessor join `BlockParameter`s so chained selections
 // like `clip3` collapse into straight-line `cmp` + `csel` sequences.
 
+use super::literal_speculation::LiteralSpeculationSite;
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
@@ -756,15 +757,20 @@ fn arm_instructions_are_safe_with_limits(
     max_insts: usize,
     max_non_copy: usize,
     local_flags_defined: &mut bool,
+    literal_speculation: Option<&LiteralSpeculationSite<'_, '_>>,
 ) -> bool {
     let (eff_non_copy, ccmp_discount) = count_effective_non_copy(insts);
     if insts.len() > max_insts + ccmp_discount || eff_non_copy > max_non_copy {
         return false;
     }
     for inst in insts {
-        if mem_access_insts.contains(&inst.id)
-            || (inst.provenance.has_any_obligations()
-                && !is_unconditionally_total_imm_shift(&inst.kind))
+        // One narrow decision covers both rejection points below: a proved
+        // in-bounds read of a published immutable literal may be speculated.
+        let speculative_literal_load = literal_speculation.is_some_and(|site| site.admits(inst));
+        if !speculative_literal_load
+            && (mem_access_insts.contains(&inst.id)
+                || (inst.provenance.has_any_obligations()
+                    && !is_unconditionally_total_imm_shift(&inst.kind)))
         {
             return false;
         }
@@ -871,7 +877,7 @@ fn arm_instructions_are_safe_with_limits(
             }
             continue;
         }
-        if !is_if_convert_pure_kind(&inst.kind) {
+        if !speculative_literal_load && !is_if_convert_pure_kind(&inst.kind) {
             return false;
         }
         let clobbers_ok = inst.clobbers.is_empty()
@@ -920,6 +926,7 @@ fn arm_instructions_are_safe(
     clobberable_flag_units: Option<&[register_model::RegisterUnitId]>,
     max_insts: usize,
     max_non_copy: usize,
+    literal_speculation: Option<&LiteralSpeculationSite<'_, '_>>,
 ) -> bool {
     let mut local_flags_defined = false;
     arm_instructions_are_safe_with_limits(
@@ -931,6 +938,7 @@ fn arm_instructions_are_safe(
         max_insts,
         max_non_copy,
         &mut local_flags_defined,
+        literal_speculation,
     )
 }
 
@@ -1718,6 +1726,7 @@ fn return_source_on_path(
 
 /// Runs one pass of diamond/triangle if-conversion to `SelectI64`.
 /// Returns `true` if at least one conditional branch was converted.
+#[cfg(test)]
 pub(super) fn if_convert_diamonds(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -1727,6 +1736,17 @@ pub(super) fn if_convert_diamonds(
     if_convert_diamonds_with_ranges(function, environment, keys, gpr64_class, None)
 }
 
+pub(super) fn if_convert_diamonds_with_publication(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
+) -> bool {
+    if_convert_diamonds_with_evidence(function, environment, keys, gpr64_class, None, publication)
+}
+
+#[cfg(test)]
 pub(super) fn if_convert_diamonds_with_ranges(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -1734,6 +1754,21 @@ pub(super) fn if_convert_diamonds_with_ranges(
     gpr64_class: RegisterClassId,
     ranges: Option<&selected_instructions::SelectedValueRanges>,
 ) -> bool {
+    if_convert_diamonds_with_evidence(function, environment, keys, gpr64_class, ranges, None)
+}
+
+/// `publication` enables speculation of proved in-bounds published-literal
+/// loads; see `literal_speculation.rs`.
+pub(super) fn if_convert_diamonds_with_evidence(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    ranges: Option<&selected_instructions::SelectedValueRanges>,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
+) -> bool {
+    let literal_policy =
+        publication.map(|facts| literal_speculation::LiteralSpeculation::new(facts, ranges));
     let Some(select_key) = keys.select_i64 else {
         return false;
     };
@@ -2186,6 +2221,19 @@ pub(super) fn if_convert_diamonds_with_ranges(
             let can_clobber_flags = zero_cmp_vreg.is_some() || trailing_flag_group_start.is_some();
             let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units.as_slice());
 
+            let insertion_limit =
+                trailing_flag_group_start.unwrap_or(function.blocks[header_idx].instructions.len());
+            let speculation_site = literal_policy
+                .as_ref()
+                .map(|policy| LiteralSpeculationSite {
+                    policy,
+                    function: &*function,
+                    header: header_idx,
+                    insertion_limit,
+                });
+            if let Some(site) = &speculation_site {
+                site.policy.begin_diamond();
+            }
             let arm_chain_safe = |arm_blocks: &[usize]| -> bool {
                 let mut local_flags = false;
                 arm_blocks.iter().all(|&idx| {
@@ -2198,6 +2246,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                         MAX_RETURN_PER_ARM_INSTS,
                         MAX_RETURN_PER_ARM_NON_COPY,
                         &mut local_flags,
+                        speculation_site.as_ref(),
                     )
                 })
             };
@@ -2685,6 +2734,19 @@ pub(super) fn if_convert_diamonds_with_ranges(
                     .chain(else_blocks.iter())
                     .any(|&idx| function.blocks[idx].id == s.block)
             });
+        let insertion_limit =
+            trailing_flag_group_start.unwrap_or(function.blocks[header_idx].instructions.len());
+        let speculation_site = literal_policy
+            .as_ref()
+            .map(|policy| LiteralSpeculationSite {
+                policy,
+                function: &*function,
+                header: header_idx,
+                insertion_limit,
+            });
+        if let Some(site) = &speculation_site {
+            site.policy.begin_diamond();
+        }
         if has_settlement_in_arms
             || total_non_copy > total_max_nc
             || !then_blocks.iter().chain(else_blocks.iter()).all(|&idx| {
@@ -2696,6 +2758,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                     clobberable_flag_units,
                     arm_max_insts,
                     arm_max_nc,
+                    speculation_site.as_ref(),
                 )
             })
         {
