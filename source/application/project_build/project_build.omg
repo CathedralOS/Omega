@@ -52,6 +52,7 @@ use project_build/child_selections.omg;
 use {build_entry}/product/local_product.omg as local;
 use commands/packages/toolchain.omg;
 use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use project_build/provider_declarations.omg as providers;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use arguments/build_inputs.omg as capture;
@@ -109,6 +110,7 @@ public data SourceCheck [copy] {
     case Pending;
     case PageCapacity;
     case InvalidImports;
+    case ImportedResolution(source_id: u64, refusal: |symbols|::ResolveRefusal);
     case Finished(outcome: |frontend|::ParseThroughCheckResult, position: |diagnostics|::Position);
 }
 
@@ -735,19 +737,9 @@ machine lower_product<'stage, 'library>(
                         !(resolved in |resolver|::ModuleResult::Complete) ->
                             match resolved {
                                 |resolver|::ModuleResult::Refused { source_id, refusal } ->
-                                    match source_id == inputs.files[0].source_id.index || refusal.kind == |symbols|::REFUSAL_CAPACITY {
+                                    match source_id == inputs.files[0].source_id.index {
                                         true -> finished(source, |frontend|::ParseThroughCheckResult::ResolveRefused { refusal: refusal }, @workspace.lowered),
-                                        false -> {
-                                            report_query_file(
-                                                SourceCommand::Build { verbose: true },
-                                                logical_path,
-                                                inputs,
-                                                source_id,
-                                                refusal.span_start,
-                                                resolve_refusal_label(refusal.kind)
-                                            );
-                                            SourceCheck::InvalidImports
-                                        }
+                                        false -> SourceCheck::ImportedResolution { source_id: source_id, refusal: refusal }
                                     },
                                 |resolver|::ModuleResult::Capacity ->
                                     finished(
@@ -1039,6 +1031,80 @@ machine source_check_error(
                 |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> "omega: CHECK_REFUSAL_DOMAIN_RESTORATION",
                 _ -> "omega: unknown source verification refusal"
             }
+    }
+}
+
+// Resolution spans are local to the refusing file. The parsed slabs may
+// already be gone, but the capture still owns the path and source bytes.
+machine report_imported_resolution(
+    command: SourceCommand,
+    prefix: @[u8],
+    inputs: @|build_sources|::Workspace,
+    workspace: @|frontend|::Stage06Workspace,
+    id: u64,
+    refusal: |symbols|::ResolveRefusal
+) -> bool
+    reaches |process|::StandardError {
+    let used: u64 = inputs.prepared.byte_count;
+    let reason: @[u8] = resolve_refusal_label(refusal.kind);
+    transition {
+        id == 0 || id >= inputs.prepared.file_count || id >= inputs.files.length || used > inputs.pool.length -> failure(reason),
+        _ -> {
+            let file: |custody|::SourceFile = inputs.files[id];
+            let name: |custody|::TextSpan = file.path;
+            let body: |custody|::TextSpan = file.source;
+            transition {
+                file.source_id.index != id || name.len == 0 || name.start > used || name.len > used - name.start -> failure(reason),
+                body.start > used || body.len > used - body.start -> failure(reason),
+                _ -> {
+                    let entry: |custody|::SourceFile = inputs.files[0];
+                    let local: bool = file.origin == |custody|::SOURCE_ORIGIN_USER && file.has_package_identity == entry.has_package_identity
+                        && (!file.has_package_identity || |provenance|::package_key_eq(file.package_identity, entry.package_identity));
+                    let root: @[u8] = match local {
+                        true -> prefix,
+                        false -> ""
+                    };
+                    mutable path: [u8; 12288];
+                    let end: u64 = |diagnostics|::join_message(@mutable path[..], root, @inputs.pool[name.start..name.start + name.len], "", "", "");
+                    let source: @[u8] = @inputs.pool[body.start..body.start + body.len];
+                    let outcome: |frontend|::ParseThroughCheckResult = |frontend|::ParseThroughCheckResult::ResolveRefused { refusal: refusal };
+                    let position: |diagnostics|::Position = |diagnostics|::position(source, outcome, @workspace.lowered);
+                    transition {
+                        end == 0 || end > path.length -> failure(reason),
+                        position.length == 0 || position.length > position.bytes.length -> {
+                            source_error(command, "", @path[..end], "", ": ", reason);
+                            false
+                        },
+                        _ -> {
+                            match command {
+                                SourceCommand::Run -> |err|::ErrorConsole::write_line("Psi compile FAILED:"),
+                                SourceCommand::Build { .. } -> {}
+                            };
+                            match |diagnostics|::report_resolution(@workspace.resolved, refusal, @path[..end], "", position) {
+                                true -> {},
+                                false -> |diagnostics|::report_at(reason, @path[..end], "", @position.bytes[..position.length])
+                            };
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine report_standalone_failure(
+    project: @Project,
+    path: @[u8],
+    prefix: @[u8],
+    verbose: bool,
+    reason: @[u8]
+) -> bool
+    reaches |process|::StandardError {
+    transition project.source_check {
+        SourceCheck::ImportedResolution { source_id, refusal } ->
+            report_imported_resolution(SourceCommand::Build { verbose: verbose }, prefix, @project.build_inputs, @project.workspace, source_id, refusal),
+        _ -> report_check_failure(project.source_check, path, "", @project.workspace, reason)
     }
 }
 
@@ -3661,6 +3727,8 @@ machine check_named_product_pending(
                                 }
                             }
                         },
+                        SourceCheck::ImportedResolution { source_id, refusal } ->
+                            report_imported_resolution(command, @path[..prefix], @project.child.inputs, @slots[0], source_id, refusal),
                         SourceCheck::PageCapacity -> failure("omega: Product sources exceed hosted storage"),
                         SourceCheck::InvalidImports -> failure("omega: cannot resolve the selected local Product sources"),
                         _ -> failure("omega: could not check the selected source")
@@ -3746,6 +3814,11 @@ machine check_named_product(
                             false
                         }
                     }
+                },
+                SourceCheck::ImportedResolution { source_id, refusal } -> {
+                    // The per-target analysis workspace has already been released.
+                    report_query_file(command, path, @project.child.inputs, source_id, refusal.span_start, resolve_refusal_label(refusal.kind));
+                    false
                 },
                 SourceCheck::PageCapacity -> failure("omega: Product sources exceed hosted storage"),
                 SourceCheck::InvalidImports -> failure("omega: cannot resolve the selected local Product sources"),
@@ -4524,6 +4597,8 @@ machine finish_bound_member(
                                 _ -> |bound|::Preparation::Ready
                             }
                         },
+                        SourceCheck::ImportedResolution { source_id, refusal } ->
+                            |bound|::Preparation::ImportedResolution { source_id: source_id, refusal: refusal },
                         _ -> |bound|::Preparation::InvalidSources
                     }
                 }
@@ -4791,6 +4866,8 @@ machine finish_application<'stage, 'library>(
                             };
                             false
                         },
+                        |bound|::Preparation::ImportedResolution { source_id, refusal } ->
+                            report_imported_resolution(command, prefix, pages, @product.checked, source_id, refusal),
                         |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
                         _ -> {
                             source_error(command, "", display_path, "", ": ", |bound|::preparation_message(prepared));
@@ -5376,6 +5453,7 @@ public machine plan_target(
         SourceCheck::Pending -> "omega: could not check the selected source",
         SourceCheck::PageCapacity -> "omega: Product sources exceed hosted storage",
         SourceCheck::InvalidImports -> "omega: cannot resolve the selected local Product sources",
+        SourceCheck::ImportedResolution { refusal,.. } -> resolve_refusal_label(refusal.kind),
         SourceCheck::Finished { outcome,.. } -> source_check_error(outcome)
     };
     transition {
@@ -5614,7 +5692,7 @@ public machine plan_target(
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
         plan_request.check_only -> {
             transition {
-                check_error.length != 0 -> report_check_failure(project.source_check, manifest_path, "", @project.workspace, check_error),
+                check_error.length != 0 -> report_standalone_failure(project, manifest_path, prefix, request.verbose, check_error),
                 slot.exists && !|executable|::check_default_application(@project.workspace, slot) -> failure("omega: unsupported program entry contract"),
                 slot.exists && request.verify && !|executable|::verify_checked_default_application(@project.workspace, slot, @mutable project.emission) ->
                     failure("omega: Psi semantic verification failed"),
@@ -5630,7 +5708,7 @@ public machine plan_target(
                 false -> {}
             };
             transition check_error.length != 0 {
-                true -> report_check_failure(project.source_check, manifest_path, "", @project.workspace, check_error),
+                true -> report_standalone_failure(project, manifest_path, prefix, request.verbose, check_error),
                 false -> {
                     let published: bool = blocks? emit_source(project, directory, slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi);
                     match published && request.compare_tests {
