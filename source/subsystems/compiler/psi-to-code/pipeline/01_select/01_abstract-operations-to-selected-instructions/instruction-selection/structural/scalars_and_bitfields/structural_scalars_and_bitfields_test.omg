@@ -446,7 +446,13 @@ machine mk_packed_keys(
         has_packed_max_f32x4_reg: true,
         packed_max_f32x4_reg: 34u32,
         has_packed_fma_f32x4_reg: true,
-        packed_fma_f32x4_reg: 35u32
+        packed_fma_f32x4_reg: 35u32,
+        has_packed_cmpeq_f32x4_reg: true,
+        packed_cmpeq_f32x4_reg: 36u32,
+        has_packed_cmplt_f32x4_reg: true,
+        packed_cmplt_f32x4_reg: 37u32,
+        has_packed_cmple_f32x4_reg: true,
+        packed_cmple_f32x4_reg: 38u32
     }
 }
 
@@ -506,6 +512,88 @@ machine mk_packed_input(
         has_pointer: true,
         pointer_vreg: ptr_vreg,
         projected_byte_offset: offset
+    }
+}
+
+public machine test_wide_float_roles_and_extents_match_the_declared_vector()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap {
+    mutable shape: |pf8|::PackedOperandShape = mk_f32_shape(8);
+    let family: u8 = |pf8|::PF_FAMILY_TERNARY;
+    let operation: u8 = |pf8|::PF_TERN_FMA_F32X8;
+    assert_true(|pf8|::validate_f32x8_operand_shape(family, operation, |pf8|::ROLE_RESULT, shape));
+    assert_true(!|pf8|::validate_f32x8_operand_shape(family, operation, 255, shape));
+    shape.byte_size = 16;
+    assert_true(!|pf8|::validate_f32x8_operand_shape(family, operation, |pf8|::ROLE_RESULT, shape));
+    shape.byte_size = 64;
+    assert_true(!|pf8|::validate_f32x8_operand_shape(family, operation, |pf8|::ROLE_FIRST_INPUT, shape));
+}
+
+public machine test_f32x8_comparisons_use_unsigned_masks_and_keep_the_predicate()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap {
+    check_comparison(|pf8|::PF_BIN_CMP_EQ_F32X8, 0, |pf8|::PIK_PACKED_CMP_EQ_F32X4_REG, 36);
+    check_comparison(|pf8|::PF_BIN_CMP_LT_F32X8, 1, |pf8|::PIK_PACKED_CMP_LT_F32X4_REG, 37);
+    check_comparison(|pf8|::PF_BIN_CMP_LE_F32X8, 2, |pf8|::PIK_PACKED_CMP_LE_F32X4_REG, 38);
+
+    machine check_comparison(
+        operation: u8,
+        predicate: u8,
+        half_kind: u8,
+        half_key: u32
+    )
+        crashes? Trap {
+        let floats: |pf8|::PackedOperandShape = mk_f32_shape(8);
+        mutable mask: |pf8|::PackedOperandShape = mk_i32_shape(8);
+        mask.elem_kind = |pf8|::ELEM_UNSIGNED_INT;
+        let family: u8 = |pf8|::PF_FAMILY_BINARY;
+        assert_true(!|pf8|::validate_f32x8_operand_shape(family, operation, |pf8|::ROLE_RESULT, floats));
+        assert_true(!|pf8|::validate_f32x8_operand_shape(family, operation, |pf8|::ROLE_RESULT, mk_i32_shape(8)));
+        assert_true(!|pf8|::validate_f32x8_operand_shape(family, operation, |pf8|::ROLE_FIRST_INPUT, mask));
+        assert_true(!|pf8|::validate_f32x8_operand_shape(family, operation, |pf8|::ROLE_THIRD_INPUT, floats));
+        let row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+            operation: 71,
+            family: family,
+            op: operation,
+            result_place: 81,
+            result_shape_ok: true,
+            result_shape: mask,
+            input0: mk_packed_input(1, 10, 0, floats),
+            input1: mk_packed_input(2, 11, 0, floats),
+            ..
+        };
+        mutable instructions: [|fsl|::EmittedInst; 9];
+        mutable wide: |pf8|::PackedEmitState = mk_packed_state(false, true);
+        assert_true(select_comparison(@mutable wide, @mutable instructions[..], row) == |pf8|::PF_OK);
+        assert_true(wide.inst_len == 5 && instructions[3].kind == |pf8|::PIK_PACKED_CMP_F32X8_REG);
+        assert_true(instructions[3].constraint_key == wide.keys.packed_add_f32x8_reg && instructions[3].imm_u8 == predicate);
+
+        mutable halves: |pf8|::PackedEmitState = mk_packed_state(false, false);
+        assert_true(select_comparison(@mutable halves, @mutable instructions[..], row) == |pf8|::PF_OK);
+        assert_true(halves.inst_len == 9 && instructions[3].kind == half_kind && instructions[7].kind == half_kind);
+        assert_true(instructions[3].constraint_key == half_key && instructions[7].constraint_key == half_key);
+        assert_true(instructions[4].imm_u32 == 0 && instructions[8].imm_u32 == 16);
+
+        wide = mk_packed_state(false, true);
+        wide.keys.has_packed_add_f32x8_reg = false;
+        assert_true(select_comparison(@mutable wide, @mutable instructions[..], row) == |pf8|::PF_ERR_INVALID && wide.ptr_len == 0);
+        halves = mk_packed_state(false, false);
+        halves.keys.has_packed_cmpeq_f32x4_reg = false;
+        halves.keys.has_packed_cmplt_f32x4_reg = false;
+        halves.keys.has_packed_cmple_f32x4_reg = false;
+        assert_true(select_comparison(@mutable halves, @mutable instructions[..], row) == |pf8|::PF_ERR_INVALID && halves.ptr_len == 0);
+    }
+
+    machine select_comparison(
+        state: @mutable |pf8|::PackedEmitState,
+        instructions: @mutable [|fsl|::EmittedInst],
+        row: |pf8|::PackedF32x8RowSpec
+    ) -> u8 {
+        mutable registers: [|pf8|::PackedVreg; 8];
+        mutable footprints: [|fsl|::EmittedFootprint; 6];
+        mutable slots: [|fsl|::EmittedLocalSlot; 1];
+        mutable pointers: [|fsl|::EmittedPointer; 1];
+        |pf8|::emit_f32x8(state, @mutable registers[..], instructions, @mutable footprints[..], @mutable slots[..], @mutable pointers[..], row)
     }
 }
 

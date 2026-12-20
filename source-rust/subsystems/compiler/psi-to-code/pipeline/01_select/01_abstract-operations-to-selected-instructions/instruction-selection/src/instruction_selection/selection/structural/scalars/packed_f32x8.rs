@@ -101,6 +101,57 @@ pub(super) fn gpr_u64_scalar_type() -> semantic_vocabulary::ScalarType {
     )
 }
 
+// AVX comparisons share one constraint key. The predicate is part of the instruction.
+fn binary_register_256(
+    operation: semantic_vocabulary::PackedFloatBinaryOperation,
+) -> Option<(
+    SelectedInstructionKind,
+    selected_instructions::MachineSemanticKind,
+)> {
+    use SelectedInstructionKind as Kind;
+    use selected_instructions::MachineSemanticKind as Semantic;
+    use semantic_vocabulary::PackedFloatBinaryOperation as Bin;
+
+    Some(match operation {
+        Bin::AddF32x8 | Bin::AddF32x16 => (Kind::PackedAddF32x8Reg, Semantic::PackedAddF32x8Reg),
+        Bin::SubF32x8 => (Kind::PackedSubF32x8Reg, Semantic::PackedSubF32x8Reg),
+        Bin::MulF32x8 | Bin::MulF32x16 => (Kind::PackedMulF32x8Reg, Semantic::PackedMulF32x8Reg),
+        Bin::MinF32x8 => (Kind::PackedMinF32x8Reg, Semantic::PackedMinF32x8Reg),
+        Bin::MaxF32x8 => (Kind::PackedMaxF32x8Reg, Semantic::PackedMaxF32x8Reg),
+        Bin::CmpEqF32x8 => (
+            Kind::PackedCmpF32x8Reg { predicate: 0 },
+            Semantic::PackedCmpF32x8Reg,
+        ),
+        Bin::CmpLtF32x8 => (
+            Kind::PackedCmpF32x8Reg { predicate: 1 },
+            Semantic::PackedCmpF32x8Reg,
+        ),
+        Bin::CmpLeF32x8 => (
+            Kind::PackedCmpF32x8Reg { predicate: 2 },
+            Semantic::PackedCmpF32x8Reg,
+        ),
+        Bin::ConcatPairF32x4ToF32x8
+        | Bin::AddF32x4
+        | Bin::SubF32x4
+        | Bin::MulF32x4
+        | Bin::DivF32x4
+        | Bin::AddF64x2
+        | Bin::SubF64x2
+        | Bin::MulF64x2
+        | Bin::DivF64x2
+        | Bin::CmpEqF32x4
+        | Bin::CmpLtF32x4
+        | Bin::CmpLeF32x4
+        | Bin::CmpEqF64x2
+        | Bin::CmpLtF64x2
+        | Bin::CmpLeF64x2
+        | Bin::MinF32x4
+        | Bin::MaxF32x4
+        | Bin::MinF64x2
+        | Bin::MaxF64x2 => return None,
+    })
+}
+
 pub(super) fn emit_f32x8(
     source: &NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
@@ -690,92 +741,16 @@ pub(super) fn emit_f32x8(
                 )?;
             }
             LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
-                let (reg_kind, reg_key) = match operation {
-                    Bin::AddF32x8 | Bin::AddF32x16 => (
-                        SelectedInstructionKind::PackedAddF32x8Reg,
-                        builder
-                            .constraints
-                            .keys
-                            .packed_add_f32x8_reg
-                            .ok_or_else(invalid)?,
-                    ),
-                    Bin::SubF32x8 => (
-                        SelectedInstructionKind::PackedSubF32x8Reg,
-                        builder
-                            .constraints
-                            .keys
-                            .packed_sub_f32x8_reg
-                            .ok_or_else(invalid)?,
-                    ),
-                    Bin::MulF32x8 | Bin::MulF32x16 => (
-                        SelectedInstructionKind::PackedMulF32x8Reg,
-                        builder
-                            .constraints
-                            .keys
-                            .packed_mul_f32x8_reg
-                            .ok_or_else(invalid)?,
-                    ),
-                    Bin::MinF32x8 => (
-                        SelectedInstructionKind::PackedMinF32x8Reg,
-                        builder
-                            .constraints
-                            .keys
-                            .for_semantic(
-                                selected_instructions::MachineSemanticKind::PackedMinF32x8Reg,
-                            )
-                            .ok_or_else(invalid)?,
-                    ),
-                    Bin::MaxF32x8 => (
-                        SelectedInstructionKind::PackedMaxF32x8Reg,
-                        builder
-                            .constraints
-                            .keys
-                            .for_semantic(
-                                selected_instructions::MachineSemanticKind::PackedMaxF32x8Reg,
-                            )
-                            .ok_or_else(invalid)?,
-                    ),
-                    Bin::CmpEqF32x8 | Bin::CmpLtF32x8 | Bin::CmpLeF32x8 => {
-                        let predicate = match operation {
-                            Bin::CmpEqF32x8 => 0u8,
-                            Bin::CmpLtF32x8 => 1u8,
-                            _ => 2u8,
-                        };
-                        (
-                            SelectedInstructionKind::PackedCmpF32x8Reg { predicate },
-                            builder
-                                .constraints
-                                .keys
-                                .for_semantic(
-                                    selected_instructions::MachineSemanticKind::PackedCmpF32x8Reg,
-                                )
-                                .ok_or_else(invalid)?,
-                        )
-                    }
-                    Bin::ConcatPairF32x4ToF32x8
-                    | Bin::AddF32x4
-                    | Bin::SubF32x4
-                    | Bin::MulF32x4
-                    | Bin::DivF32x4
-                    | Bin::AddF64x2
-                    | Bin::SubF64x2
-                    | Bin::MulF64x2
-                    | Bin::DivF64x2
-                    | Bin::CmpEqF32x4
-                    | Bin::CmpLtF32x4
-                    | Bin::CmpLeF32x4
-                    | Bin::CmpEqF64x2
-                    | Bin::CmpLtF64x2
-                    | Bin::CmpLeF64x2
-                    | Bin::MinF32x4
-                    | Bin::MaxF32x4
-                    | Bin::MinF64x2
-                    | Bin::MaxF64x2 => unreachable!(),
-                };
-                let vl = emit_load256(builder, 0)?;
-                let vr = emit_load256(builder, 1)?;
-                let vout = push_typed_scratch(builder, reg_key, 2, vec256_ty)?;
-                builder.emit(reg_kind, reg_key, &[vl, vr, vout], provenance(row))?;
+                let (kind, semantic) = binary_register_256(*operation).ok_or_else(invalid)?;
+                let key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(semantic)
+                    .ok_or_else(invalid)?;
+                let left = emit_load256(builder, 0)?;
+                let right = emit_load256(builder, 1)?;
+                let output = push_typed_scratch(builder, key, 2, vec256_ty)?;
+                builder.emit(kind, key, &[left, right, output], provenance(row))?;
                 memory(
                     builder,
                     row,
@@ -787,7 +762,7 @@ pub(super) fn emit_f32x8(
                 builder.emit(
                     SelectedInstructionKind::PackedStore256 { byte_offset },
                     store256,
-                    &[destination, vout],
+                    &[destination, output],
                     provenance(row),
                 )?;
             }
@@ -1525,4 +1500,29 @@ pub(super) fn emit_zmm_operation(
     )?;
     builder.transport.pointers.push((result, destination));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::MachineSemanticKind;
+    use semantic_vocabulary::PackedFloatBinaryOperation;
+
+    #[test]
+    fn wide_comparisons_share_a_key_and_preserve_their_predicate() {
+        for (operation, predicate) in [
+            (PackedFloatBinaryOperation::CmpEqF32x8, 0),
+            (PackedFloatBinaryOperation::CmpLtF32x8, 1),
+            (PackedFloatBinaryOperation::CmpLeF32x8, 2),
+        ] {
+            let (kind, semantic) = binary_register_256(operation).unwrap();
+            assert_eq!(semantic, MachineSemanticKind::PackedCmpF32x8Reg);
+            assert_eq!(
+                kind,
+                SelectedInstructionKind::PackedCmpF32x8Reg { predicate }
+            );
+        }
+        assert!(binary_register_256(PackedFloatBinaryOperation::CmpEqF32x4).is_none());
+        assert!(binary_register_256(PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8).is_none());
+    }
 }
