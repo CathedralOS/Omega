@@ -864,6 +864,24 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
         .machines
         .first()
         .map(|m| TargetMachineCallable::Machine(m.id));
+    // Inventories cannot install a provider or supply an activation demand.
+    // Check each fence against the same callable envelope as native preparation.
+    // A suspending service additionally needs a nonempty, recomputed bijection
+    // between the provider crossings, plans and sites.
+    let has_fence = module.machines.iter().any(|body| {
+        body.operations()
+            .any(|instruction| matches!(instruction.kind, OperationKind::AtomicFence { .. }))
+    });
+    let prepared = std::cell::LazyCell::new(|| {
+        !module.machines.is_empty()
+            && module.execution.task_activation_demands.is_empty()
+            && admit_psi_preparation(module).is_ok()
+    });
+    let provider_crossings = std::cell::LazyCell::new(|| {
+        module.execution.suspension_call_plan_count > 0
+            && *prepared
+            && transfers::portable_provider_calls(module)
+    });
     let inventory_row = |row| {
         // BorrowAt is a declaration of raw access here. Its body cannot
         // run under this decision. Only the global callback row above
@@ -873,6 +891,7 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
         // `visit_at` emits `Other(255)` only for the absent entry while still
         // checking every global obligation (121, 122, 152, 153).
         reviewed_for_publication(row)
+            || (row == SynchronizationRow::Other(121) && *provider_crossings)
             || matches!(row, SynchronizationRow::Other(77 | 152))
             || (module.machines.is_empty() && row == SynchronizationRow::Other(255))
     };
@@ -890,9 +909,15 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
                     .all(|&id| module.service(id).is_some())
         })
     };
-    if let Some((machine, tag)) =
-        first_unreviewed_with(module, root, inventory_row, pending, false, false, false)
-    {
+    if let Some((machine, tag)) = first_unreviewed_with(
+        module,
+        root,
+        inventory_row,
+        pending,
+        false,
+        false,
+        has_fence && *prepared,
+    ) {
         return Err(format!(
             "Psi package review refused machine {machine}, tag {tag}"
         ));
@@ -1350,6 +1375,33 @@ mod tests {
             first_unreviewed_row(&module, module.entry),
             Some((machine_id, 141))
         );
+    }
+
+    #[test]
+    fn package_fences_require_a_checked_envelope_and_cannot_be_published() {
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let mut module = artifact.semantic_module().clone();
+        module.entry = None;
+        module.machines[0].blocks[0]
+            .operations
+            .push(terminal_psi::Operation::unsuspended(
+                semantic_vocabulary::OperationId::new(999).unwrap(),
+                terminal_psi::OperationResult::Unit,
+                OperationKind::AtomicFence {
+                    ordering: terminal_psi::FenceOrdering::Publish,
+                },
+            ));
+        review_inventory(&module).unwrap();
+        assert!(
+            admit_psi_publication(&module)
+                .unwrap_err()
+                .contains("tag 76")
+        );
+        module.machines[0].declaration = None;
+        assert!(review_inventory(&module).unwrap_err().contains("tag 76"));
     }
 
     #[test]
