@@ -1,0 +1,261 @@
+use window.omg as api;
+use platforms/linux/wayland/wayland.omg as wire;
+use {system}/input/platforms/linux/input.omg as transport;
+use {system}/window/desktop.omg;
+use {system}/console_process/console_process.omg as pipes;
+use {system}/console_process/platforms/posix/console_process_adapter.omg as posix;
+
+boundary trait Clipboard {
+    machine publish(
+        descriptor: i32,
+        packet: @[u32; 64],
+        size: u64,
+        flags: i32
+    ) -> i64
+        reaches |desktop|::ClipboardWrite;
+
+    machine subscribe(
+        descriptor: i32,
+        packet: @[u32; 64],
+        size: u64,
+        flags: i32
+    ) -> i64
+        reaches |desktop|::ClipboardRead;
+
+    machine receive(
+        descriptor: i32,
+        header: @|transport|::Message,
+        flags: i32
+    ) -> i64
+        reaches |desktop|::ClipboardRead;
+}
+
+public machine watch(
+    window: @mutable |api|::Window
+) -> bool {
+    transition {
+        window.backend != 1 || window.seat_id == 0 || window.selection.manager == 0 -> false,
+        window.selection.device != 0 -> true,
+        _ -> {
+            let packet: [u32; 64] = prepare(window);
+            let manager: u32 = packet[11];
+            let device: u32 = packet[14];
+            transition manager != 0 && device != 0 && Clipboard::subscribe(window.descriptor, @packet, 64, 16384) == 64 {
+                true -> {
+                    window.selection.manager_id = manager;
+                    window.selection.device = device;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// The caller owns the returned reader. EOF, not one read, ends the transfer.
+// The producer's MIME claim is not proof of valid UTF-8.
+public machine request(
+    window: @|api|::Window
+) -> |pipes|::PipeReader
+    blocks? {
+    transition window.backend == 1 && window.input.focused && window.selection.offer != 0 && window.selection.mime != 0 {
+        true -> {
+            let pair: |pipes|::PipePairOutcome = blocks? |pipes|::ConsoleProcessService::create_pipe();
+            transition pair {
+                |pipes|::PipePairOutcome::Ok { reader, writer } -> {
+                    let descriptor: i32 = |posix|::writer_descriptor(@writer);
+                    let sent: bool = descriptor >= 0 && receive(window, descriptor);
+                    _ = |pipes|::ConsoleProcessService::close_writer(writer);
+                    transition sent {
+                        true -> reader,
+                        false -> {
+                            _ = |pipes|::ConsoleProcessService::close_reader(reader);
+                            |pipes|::PipeReader { handle: 0 }
+                        }
+                    }
+                },
+                _ -> |pipes|::PipeReader { handle: 0 }
+            }
+        },
+        false -> |pipes|::PipeReader { handle: 0 }
+    }
+}
+
+machine receive(
+    window: @|api|::Window,
+    descriptor: i32
+) -> bool {
+    mutable packet: [u32; 64];
+    packet[0] = window.selection.offer;
+    let length: u64 = match window.selection.mime == 2 {
+        true -> {
+            packet[1] = 0x280001;
+            packet[2] = 25;
+            packet[3] = 0x74786574;
+            packet[4] = 0x616c702f;
+            packet[5] = 0x633b6e69;
+            packet[6] = 0x73726168;
+            packet[7] = 0x753d7465;
+            packet[8] = 0x382d6674;
+            40
+        },
+        false -> {
+            packet[1] = 0x180001;
+            packet[2] = 11;
+            packet[3] = 0x74786574;
+            packet[4] = 0x616c702f;
+            packet[5] = 0x00006e69;
+            24
+        }
+    };
+    let vector: |transport|::Vector = |transport|::Vector { base: address_of(@packet), length: length };
+    let control: |transport|::Control = |transport|::Control {
+        length: 20,
+        level: 1,
+        kind: 1,
+        descriptor: descriptor,
+        padding: 0
+    };
+    let header: |transport|::Message = |transport|::Message {
+        name: 0,
+        name_size: 0,
+        vectors: address_of(@vector),
+        count: 1,
+        control: address_of(@control),
+        size: 24,
+        flags: 0
+    };
+    Clipboard::receive(window.descriptor, @header, 16384) == (length as i64)
+}
+
+machine prepare(
+    window: @mutable |api|::Window
+) -> [u32; 64] {
+    let manager: u32 = |wire|::new_object(window);
+    let device: u32 = |wire|::new_object(window);
+    mutable packet: [u32; 64];
+    packet[0] = 2;
+    packet[1] = 0x300000;
+    packet[2] = window.selection.manager;
+    packet[3] = 23;
+    packet[4] = 0x645f6c77;
+    packet[5] = 0x5f617461;
+    packet[6] = 0x69766564;
+    packet[7] = 0x6d5f6563;
+    packet[8] = 0x67616e61;
+    packet[9] = 0x00007265;
+    packet[10] = 1;
+    packet[11] = manager;
+    packet[12] = manager;
+    packet[13] = 0x100001;
+    packet[14] = device;
+    packet[15] = window.seat_id;
+    packet
+}
+
+// Claim the selection for the input that caused the copy. No text is
+// retained. Requests take their own writer from the next SELECTION_REQUEST.
+public machine claim(
+    window: @mutable |api|::Window
+) -> bool {
+    transition {
+        window.backend != 1 || !window.selection.can_offer || window.seat_id == 0 || window.selection.manager == 0 -> false,
+        window.selection.device != 0 -> publish(window),
+        _ -> {
+            let setup: [u32; 64] = prepare(window);
+            transition setup[11] != 0 && setup[14] != 0 && Clipboard::publish(window.descriptor, @setup, 64, 16384) == 64 {
+                true -> {
+                    window.selection.manager_id = setup[11];
+                    window.selection.device = setup[14];
+                    publish(window)
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// Two slots allow replacement while waiting for wl_display.delete_id.
+// If neither is free, the caller must poll before trying again.
+machine publish(
+    window: @mutable |api|::Window
+) -> bool {
+    let first: bool = window.selection.first_source == 0 || window.selection.first_free;
+    let previous: u32 = window.selection.active;
+    let identity: u32 = match {
+        first -> window.selection.first_source,
+        window.selection.second_free -> window.selection.second_source,
+        _ -> 0
+    };
+    transition {
+        !first && window.selection.second_source != 0 && !window.selection.second_free -> false,
+        _ -> {
+            let source: u32 = match identity == 0 {
+                true -> |wire|::new_object(window),
+                false -> identity
+            };
+            mutable packet: [u32; 64];
+            packet[0] = window.selection.manager_id;
+            packet[1] = 0xC0000;
+            packet[2] = source;
+            // wl_data_source.offer: text/plain;charset=utf-8 and text/plain
+            packet[3] = source;
+            packet[4] = 0x280000;
+            packet[5] = 25;
+            packet[6] = 0x74786574;
+            packet[7] = 0x616c702f;
+            packet[8] = 0x633b6e69;
+            packet[9] = 0x73726168;
+            packet[10] = 0x753d7465;
+            packet[11] = 0x382d6674;
+            packet[13] = source;
+            packet[14] = 0x180000;
+            packet[15] = 11;
+            packet[16] = 0x74786574;
+            packet[17] = 0x616c702f;
+            packet[18] = 0x6e69;
+            packet[19] = window.selection.device;
+            packet[20] = 0x100001;
+            packet[21] = source;
+            packet[22] = window.selection.serial;
+            packet[23] = previous;
+            packet[24] = 0x80001;
+            let length: u64 = match previous == 0 {
+                true -> 92,
+                false -> 100
+            };
+            transition source != 0 && Clipboard::publish(window.descriptor, @packet, length, 16384) == (length as i64) {
+                true -> {
+                    window.selection.can_offer = false;
+                    window.selection.active = source;
+                    transition first {
+                        true -> {
+                            window.selection.first_source = source;
+                            window.selection.first_free = false;
+                            true
+                        },
+                        false -> {
+                            window.selection.second_source = source;
+                            window.selection.second_free = false;
+                            true
+                        }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine take_writer(
+    window: @mutable |api|::Window
+) -> |pipes|::PipeWriter {
+    transition window.backend == 1 && window.selection.active != 0 && window.selection.writer >= 0 {
+        true -> {
+            let descriptor: i32 = window.selection.writer;
+            window.selection.writer = -1;
+            |posix|::fd_to_writer(descriptor)
+        },
+        false -> |pipes|::PipeWriter { handle: 0 }
+    }
+}

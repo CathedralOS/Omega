@@ -29,6 +29,8 @@ public machine pointer(
             motion(window, event, words[3], words[4]);
         },
         words[1] == 0x180003 -> {
+            window.selection.serial = words[2];
+            window.selection.can_offer = true;
             event.kind = |input|::BUTTON;
             event.input.horizontal = window.input.horizontal;
             event.input.vertical = window.input.vertical;
@@ -83,9 +85,12 @@ public machine keyboard_event(
             _ = |api|::focus(@mutable window.input, event, true);
         },
         words[1] == 0x100002 && words[3] == 7 -> {
+            window.selection.can_offer = false;
             _ = |api|::focus(@mutable window.input, event, false);
         },
         words[1] == 0x180003 && window.input.focused -> {
+            window.selection.serial = words[2];
+            window.selection.can_offer = true;
             |keyboard|::key(window, event, words[4], words[5] == 1);
         },
         words[1] == 0x1C0004 -> {

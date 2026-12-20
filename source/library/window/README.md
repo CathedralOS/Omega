@@ -104,9 +104,21 @@ The [two-window fixture](../../../source-rust/application/tests/fixtures/linux_w
 uses a private selection. Admit `ClipboardRead` and/or `ClipboardWrite` from
 `{system}/window/desktop.omg` on the window dependency as needed.
 
-## Wayland paste
+## Wayland clipboard
 
-Call [watch](platforms/linux/wayland/paste.omg) once the seat and data device
+Use [clipboard.omg](platforms/linux/wayland/clipboard.omg) on the Wayland
+provider. For copy, admit `ClipboardWrite` and call `claim` in response to a
+key or pointer button event. Success means submitted, not that the compositor
+granted ownership. Keep the UTF-8 bytes available until replacement or
+`SELECTION_LOST`. A new claim can fail until polling has reclaimed an old
+source. Copy alone needs no paste subscription.
+
+On `SELECTION_REQUEST`, call `take_writer` before polling again. Write the
+requested text through the owned pipe and close it. Handle short writes and
+peer closure. The next poll discards an unclaimed writer. Service requests
+even when unfocused; don't block the UI thread on a slow consumer.
+
+For paste, admit `ClipboardRead` and call `watch` once the seat and data device
 manager are available. Keep polling. While focused, `request` borrows the
 current text offer and returns a pipe reader. A closed reader means no
 transfer was started. Read through EOF, check UTF-8 before treating the bytes

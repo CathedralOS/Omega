@@ -42,7 +42,8 @@ machine fd_to_reader(
     }
 }
 
-machine fd_to_writer(
+// Adopt a live descriptor received by ownership transfer, never a borrowed one.
+public machine fd_to_writer(
     fd: i32
 ) -> |cp|::PipeWriter
     reaches none {

@@ -474,6 +474,48 @@ machine handle(
             window.display_size.width = words[3] as u64;
             window.display_size.height = words[4] as u64;
         },
+        // Only reuse source IDs after the compositor has released them.
+        words[0] == 1 && words[1] == 0xC0001 && words[2] != window.selection.active -> {
+            transition {
+                words[2] == window.selection.first_source -> {
+                    window.selection.first_free = true;
+                },
+                words[2] == window.selection.second_source -> {
+                    window.selection.second_free = true;
+                },
+                _ -> {}
+            }
+        },
+        words[0] != 0 && (words[0] == window.selection.first_source || words[0] == window.selection.second_source) -> {
+            transition {
+                (words[1] & 65535) == 1 -> {
+                    let descriptor: i32 = next_descriptor(window);
+                    transition {
+                        descriptor < 0 -> {
+                            event.kind = |api|::DISCONNECTED;
+                        },
+                        words[0] == window.selection.active && text_format(words) != 0 -> {
+                            window.selection.writer = descriptor;
+                            event.kind = |api|::SELECTION_REQUEST;
+                        },
+                        _ -> {
+                            close_if_open(descriptor);
+                        }
+                    }
+                },
+                words[1] == 0x80002 && words[0] == window.selection.active -> {
+                    mutable packet: [u32; 64];
+                    packet[0] = window.selection.active;
+                    packet[1] = 0x80001;
+                    window.selection.active = 0;
+                    event.kind = match Transport::send(window.descriptor, @packet, 8, 16384) == 8 {
+                        true -> |api|::SELECTION_LOST,
+                        false -> |api|::DISCONNECTED
+                    };
+                },
+                _ -> {}
+            }
+        },
         window.selection.device != 0 && (words[0] == window.selection.device || words[0] == window.selection.pending) -> {
             observe(window, event, words);
         },
@@ -657,7 +699,13 @@ public machine poll_event(
 ) -> bool
     terminates? {
     event.kind = 0;
-    window.backend == 1 && (|api|::pending_text(@mutable window.input, event) || pump(window, event, false, 64))
+    transition window.backend == 1 {
+        true -> {
+            drop_request(window);
+            |api|::pending_text(@mutable window.input, event) || pump(window, event, false, 64)
+        },
+        false -> false
+    }
 }
 
 public machine wayland_close(
@@ -667,7 +715,9 @@ public machine wayland_close(
         true -> {
             |keyboard|::reset(window);
             |linux_input|::finish(window);
-            close_keymap(window);
+            close_if_open(window.first_fd);
+            close_if_open(window.second_fd);
+            drop_request(window);
             _ = Transport::close(window.descriptor);
             mutable fresh: |api|::WaylandSelection;
             window.selection = fresh;
@@ -697,9 +747,11 @@ public machine wayland_open(
             let descriptor: i32 = Transport::socket(1, 524289, 0);
             transition descriptor >= 0 {
                 true -> {
-                    window.keymap_fd = -1;
+                    window.first_fd = -1;
+                    window.second_fd = -1;
                     mutable fresh: |api|::WaylandSelection;
                     window.selection = fresh;
+                    window.selection.writer = -1;
                     window.next_object = 13;
                     window.seat_id = 0;
                     window.output_id = 0;
@@ -744,8 +796,7 @@ public machine wayland_open(
     }
 }
 
-// SCM_RIGHTS can precede the associated keymap event. Only wl_keyboard
-// carries descriptors on this connection. Retain one until it is consumed.
+// Receive one wire message and any queued SCM_RIGHTS descriptors.
 machine consume(
     window: @mutable |api|::Window,
     words: @mutable [u32; 1024],
@@ -767,20 +818,11 @@ machine consume(
     let received: i64 = |transport|::InputTransport::receive(window.descriptor, @mutable header, flags);
     transition {
         header.size >= 20 && control.level == 1 && control.kind == 1 -> {
-            transition {
-                control.length >= 24 -> {
-                    _ = Transport::close(control.descriptor);
-                    _ = Transport::close(control.padding);
-                    -1
-                },
-                window.keymap_fd >= 0 || (header.flags & 8) != 0 || received != (length as i64) -> {
-                    _ = Transport::close(control.descriptor);
-                    -1
-                },
-                _ -> {
-                    window.keymap_fd = control.descriptor;
-                    1
-                }
+            let first: bool = enqueue(window, control.descriptor);
+            let second: bool = control.length < 24 || enqueue(window, control.padding);
+            match first && second && (header.flags & 8) == 0 && received == (length as i64) {
+                true -> 1,
+                false -> -1
             }
         },
         (header.flags & 8) != 0 || received != (length as i64) -> -1,
@@ -788,16 +830,54 @@ machine consume(
     }
 }
 
-machine close_keymap(
+// File descriptors travel in wire order, possibly ahead of their events.
+// Retain both when a keymap and a transfer arrive together. Reject an
+// overflowing or truncated batch instead of assigning it to the wrong event.
+machine enqueue(
+    window: @mutable |api|::Window,
+    descriptor: i32
+) -> bool {
+    transition {
+        window.first_fd < 0 -> {
+            window.first_fd = descriptor;
+            true
+        },
+        window.second_fd < 0 -> {
+            window.second_fd = descriptor;
+            true
+        },
+        _ -> {
+            _ = Transport::close(descriptor);
+            false
+        }
+    }
+}
+
+machine next_descriptor(
     window: @mutable |api|::Window
+) -> i32 {
+    let descriptor: i32 = window.first_fd;
+    window.first_fd = window.second_fd;
+    window.second_fd = -1;
+    descriptor
+}
+
+machine close_if_open(
+    descriptor: i32
 ) {
-    transition window.keymap_fd >= 0 {
+    transition descriptor >= 0 {
         true -> {
-            _ = Transport::close(window.keymap_fd);
-            window.keymap_fd = -1;
+            _ = Transport::close(descriptor);
         },
         false -> {}
     }
+}
+
+machine drop_request(
+    window: @mutable |api|::Window
+) {
+    close_if_open(window.selection.writer);
+    window.selection.writer = -1;
 }
 
 machine keymap(
@@ -805,15 +885,15 @@ machine keymap(
     format: u32,
     size: u32
 ) {
-    let descriptor: i32 = window.keymap_fd;
+    let descriptor: i32 = next_descriptor(window);
     transition format == 1 && descriptor >= 0 {
         true -> {
             |keyboard|::install(window, descriptor, size);
-            close_keymap(window);
+            close_if_open(descriptor);
         },
         false -> {
             |keyboard|::reset(window);
-            close_keymap(window);
+            close_if_open(descriptor);
         }
     }
 }
@@ -856,14 +936,12 @@ public machine observe(
 ) {
     transition {
         window.selection.pending != 0 && words[0] == window.selection.pending -> {
-            transition {
-                words[1] == 0x280000 && words[2] == 25 && words[3] == 0x74786574 && words[4] == 0x616c702f && words[5] == 0x633b6e69 && words[6] == 0x73726168 && words[7] == 0x753d7465 && words[8] == 0x382d6674 && (words[9] & 255) == 0 -> {
-                    window.selection.pending_mime = 2;
+            let mime: u32 = text_format(words);
+            transition mime > window.selection.pending_mime {
+                true -> {
+                    window.selection.pending_mime = mime;
                 },
-                words[1] == 0x180000 && words[2] == 11 && words[3] == 0x74786574 && words[4] == 0x616c702f && (words[5] & 0xFFFFFF) == 0x6e69 && window.selection.pending_mime == 0 -> {
-                    window.selection.pending_mime = 1;
-                },
-                _ -> {}
+                false -> {}
             }
         },
         words[0] != window.selection.device || window.selection.device == 0 -> {},
@@ -922,5 +1000,16 @@ machine discard(
             }
         },
         false -> {}
+    }
+}
+
+machine text_format(
+    words: @[u32; 1024]
+) -> u32 {
+    transition {
+        (words[1] & 0xFFFF0000) == 0x280000 && words[2] == 25 && words[3] == 0x74786574 && words[4] == 0x616c702f && words[5] == 0x633b6e69 && words[6] == 0x73726168 && words[7] == 0x753d7465 && words[8] == 0x382d6674 && (words[9] & 255) == 0 ->
+            2,
+        (words[1] & 0xFFFF0000) == 0x180000 && words[2] == 11 && words[3] == 0x74786574 && words[4] == 0x616c702f && (words[5] & 0xFFFFFF) == 0x6e69 -> 1,
+        _ -> 0
     }
 }
