@@ -1,0 +1,12 @@
+data Knowledge [copy] {
+    has_shared_body: bool;
+}
+machine bad_init(mk: @mutable Knowledge)
+    ensures !mk.has_shared_body {
+    mk.has_shared_body = true;
+}
+public machine main() -> u8 {
+    mutable k: Knowledge = Knowledge { has_shared_body: false };
+    bad_init(@mutable k);
+    42u8
+}

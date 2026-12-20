@@ -1,0 +1,29 @@
+data HeapBuf {
+    place_count: u64;
+    places: [u64; 8];
+}
+machine bump(output: @mutable HeapBuf) {
+    output.place_count = 99u64;
+}
+machine sift(output: @mutable HeapBuf, heap_len: u64) -> u64
+    requires output.place_count <= 8u64
+    requires heap_len <= output.place_count {
+    0u64
+}
+machine bad_call(output: @mutable HeapBuf, heap_len: u64) -> u64
+    requires output.place_count <= 8u64
+    requires heap_len <= output.place_count {
+    match heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            bump(output);
+            sift(output, last_index)
+        },
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable b: HeapBuf = HeapBuf { place_count: 2u64, places: [10u64, 42u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] };
+    let _r: u64 = bad_call(@mutable b, 2u64);
+    42u8
+}

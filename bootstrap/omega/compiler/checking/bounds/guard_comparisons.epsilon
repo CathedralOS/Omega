@@ -876,9 +876,13 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 (self.ordered_sum_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict,
                     scope, scope_truth, depth, use_active, stable_only) == 1)
         OmegaGuardGoal::PlaceOrder{left, left_offset, left_field, right, right_offset, right_field, strictness} ->
-            (self.guard_scalar_field(other, right, right_offset, right_field) == 1) &&
-            (((strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1)) ||
-             (self.guard_sum_covers_field(subject, left, left_offset, left_field, (strictness == 1) && (strict == 0)) == 1))
+            ((self.guard_scalar_field(other, right, right_offset, right_field) == 1) &&
+             (((strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1)) ||
+              (self.guard_sum_covers_field(subject, left, left_offset, left_field, (strictness == 1) && (strict == 0)) == 1))) ||
+            ((depth > 0) && (right_field < 0) &&
+             (self.guard_scalar_field(subject, left, left_offset, left_field) == 1) &&
+             (self.transitive_guard_ordered_depth(other, right, right_offset, strictness, strict,
+                 scope, scope_truth, depth - 1, use_active, stable_only) == 1))
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             self.prove_sum_from_difference(left, right, width, subject, other,
                 0, strict, scope, scope_truth, depth, use_active, stable_only)
@@ -1556,15 +1560,29 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
                 (self.parser.local_data_statements[right - 65536].is_mutable == 0) &&
                 (omega_slice_element(self.view_cell_type(right)) > 0)))) ||
              ((right_offset == 0) && (self.stable_predicate(state, u) == 1))) {
-            true -> call_slice_kind(state, self.immutable_value_source(u), next_strength)
+            true -> call_slice_kind(u, state, self.immutable_value_source(u), next_strength)
             _ -> 0
         }
     }
-    machine call_slice_kind(state: i32, origin: i32, next_strength: i32) {
+    machine call_slice_kind(u: i32, state: i32, origin: i32, next_strength: i32) {
         transition self.value_kinds[origin] {
             OmegaCheckedValueKind::Call -> call_slice_callee(state, self.value_payloads[origin],
                 self.parser.call_expressions[self.parser.expressions[origin].payload0], next_strength)
             OmegaCheckedValueKind::MatchExpr -> call_match_slice(origin, next_strength)
+            OmegaCheckedValueKind::Place -> snapshot_place_order(u, state, origin, next_strength)
+            _ -> extent_chain(origin, state, next_strength)
+        }
+    }
+    machine snapshot_place_order(u: i32, state: i32, origin: i32, next_strength: i32) {
+        let oroot: i32 = self.place_roots[origin];
+        let ooff: i32 = self.place_offsets[origin];
+        transition (origin != u) && (self.place_roots[u] >= 65536) && (self.place_roots[u] < 81920) &&
+            (self.parser.local_data_statements[self.place_roots[u] - 65536].is_mutable == 0) &&
+            (self.value_states[origin] == state) && (self.value_befores[origin] >= 0) &&
+            (oroot >= 0) && (ooff >= 0) && (self.place_extent[origin] == 8) &&
+            (self.preserve_entry_place(state, self.value_befores[origin], oroot, ooff) == 1) &&
+            (self.entry_order_path(state, oroot, ooff, right, right_offset, -1, next_strength) == 1) {
+            true -> 1
             _ -> extent_chain(origin, state, next_strength)
         }
     }

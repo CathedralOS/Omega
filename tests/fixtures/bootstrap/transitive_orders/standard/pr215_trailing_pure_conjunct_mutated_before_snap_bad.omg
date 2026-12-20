@@ -1,0 +1,26 @@
+data Scratch [copy] {
+    joined_q_count: u64;
+    folded_count: u64;
+}
+machine push_other(counts: @mutable Scratch) -> bool {
+    true
+}
+machine recurse(counts: @mutable Scratch, folded: @[u64]) -> u64
+    requires counts.folded_count <= folded.length {
+    counts.folded_count
+}
+machine bad_snap(counts: @mutable Scratch, folded: @[u64]) -> u64
+    requires counts.folded_count <= folded.length {
+    counts.folded_count = 99u64;
+    let fc_saved: u64 = counts.folded_count;
+    match push_other(counts) && counts.folded_count == fc_saved {
+        true -> recurse(counts, folded),
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable c: Scratch = Scratch { joined_q_count: 0u64, folded_count: 2u64 };
+    mutable f: [u64; 3] = [1u64, 2u64, 3u64];
+    let _r: u64 = bad_snap(@mutable c, @f[..]);
+    42u8
+}

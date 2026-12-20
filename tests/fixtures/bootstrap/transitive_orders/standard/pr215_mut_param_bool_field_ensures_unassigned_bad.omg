@@ -1,0 +1,13 @@
+data Knowledge [copy] {
+    has_shared_body: bool;
+    body_len: u64;
+}
+machine bad_unassigned(mk: @mutable Knowledge)
+    ensures !mk.has_shared_body {
+    mk.body_len = 0u64;
+}
+public machine main() -> u8 {
+    mutable k: Knowledge = Knowledge { has_shared_body: true, body_len: 1u64 };
+    bad_unassigned(@mutable k);
+    42u8
+}

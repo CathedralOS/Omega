@@ -1,0 +1,20 @@
+data Knowledge [copy] {
+    has_shared_body: bool;
+}
+machine inner_init(inner_mk: @mutable Knowledge)
+    ensures !inner_mk.has_shared_body {
+    inner_mk.has_shared_body = false;
+}
+machine clobber(target: @mutable Knowledge) {
+    target.has_shared_body = true;
+}
+machine bad_wrapper(mk: @mutable Knowledge)
+    ensures !mk.has_shared_body {
+    inner_init(mk);
+    clobber(mk);
+}
+public machine main() -> u8 {
+    mutable k: Knowledge = Knowledge { has_shared_body: true };
+    bad_wrapper(@mutable k);
+    42u8
+}
