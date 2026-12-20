@@ -39,6 +39,7 @@ struct Projection {
     entry: u64,        // Installed entry machine ID; must appear in `bodies`.
     catalog: Vec<u64>, // Populated iff any body contains a `(111, 10)` catalog call.
     bodies: Vec<Body>, // One entry per module machine, in exact module roster order.
+    dormant_portable_crossings: bool, // Strictly verified by `dormant_portable_provider_calls`.
 }
 
 impl Projection {
@@ -53,6 +54,12 @@ impl Projection {
         let mut bindings = Bindings::new();
         let mut exits = Vec::new();
         let module = instance.program().module();
+        let dormant_portable_crossings = terminal_codec::dormant_portable_provider_calls(
+            module,
+            cohort
+                .map(terminal_psi::TargetMachineCallable::Machine)
+                .or(module.entry),
+        );
         let entry = instance.visit_synchronization_bindings(
             cohort,
             &adapters.descriptors,
@@ -62,6 +69,7 @@ impl Projection {
             |owner, row, fact, provider| {
                 capture_row(
                     module,
+                    dormant_portable_crossings,
                     |boundary| instance.uses_local_storage(boundary, adapters.storage()),
                     owner,
                     row,
@@ -75,7 +83,16 @@ impl Projection {
                 );
             },
         )?;
-        finish_capture(module, entry, complete, computed, bindings, exits, bodies)
+        finish_capture(
+            module,
+            entry,
+            complete,
+            computed,
+            bindings,
+            exits,
+            bodies,
+            dormant_portable_crossings,
+        )
     }
 
     fn capture_component(
@@ -96,6 +113,7 @@ impl Projection {
             |owner, row, fact, provider| {
                 capture_row(
                     module,
+                    false,
                     |boundary| binding.uses_local_storage(boundary, adapters.storage()),
                     owner,
                     row,
@@ -109,7 +127,9 @@ impl Projection {
                 );
             },
         )?;
-        finish_capture(module, entry, complete, computed, bindings, exits, bodies)
+        finish_capture(
+            module, entry, complete, computed, bindings, exits, bodies, false,
+        )
     }
 
     // Reconstruct each installed body from the separately requested
@@ -136,12 +156,15 @@ impl Projection {
         let mut exits = self.exits.iter();
         let mut expected = Vec::<Body>::new();
         let mut complete = true;
+        let dormant_portable_crossings = self.dormant_portable_crossings;
         terminal_codec::visit_synchronization_rows_at(
             module,
             Some(terminal_psi::TargetMachineCallable::Machine(entry)),
             |owner, row| {
                 let Some(machine) = owner else {
-                    complete = false;
+                    if !(dormant_portable_crossings && row == Row::Other(121)) {
+                        complete = false;
+                    }
                     return;
                 };
                 let id = machine.id.get();
@@ -340,6 +363,9 @@ impl Projection {
                 {
                     continue;
                 }
+                if (tag, fact) == (121, 255) && !live[slot] && self.dormant_portable_crossings {
+                    continue;
+                }
                 if !allowed(tag, fact, live[slot]) {
                     return Err(TerminalRuntimeError::UnsupportedSynchronization {
                         machine: body.id,
@@ -443,6 +469,7 @@ fn allowed(tag: u8, fact: u8, live: bool) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn capture_row(
     module: &terminal_psi::TerminalModule,
+    dormant_portable_crossings: bool,
     uses_local_storage: impl FnOnce(semantic_vocabulary::BoundaryMachineId) -> bool,
     owner: Option<&terminal_psi::TerminalMachine>,
     row: terminal_codec::SynchronizationRow,
@@ -498,8 +525,11 @@ fn capture_row(
     }
     let Some(machine) = owner else {
         // Global obligations have no body and cannot be discharged
-        // by excluding a dormant machine.
-        *complete = false;
+        // by excluding a dormant machine unless every crossing in the
+        // module was strictly recomputed and proved unreachable.
+        if !(dormant_portable_crossings && row == terminal_codec::SynchronizationRow::Other(121)) {
+            *complete = false;
+        }
         return;
     };
     let id = machine.id.get();
@@ -538,6 +568,7 @@ fn finish_capture(
     bindings: Bindings,
     exits: Vec<(u64, u64)>,
     bodies: Vec<Body>,
+    dormant_portable_crossings: bool,
 ) -> Option<Projection> {
     // Compare the entire roster in order. Adjacent duplicate IDs
     // must not look like extra rows of a single machine.
@@ -566,6 +597,7 @@ fn finish_capture(
         catalog,
         entry: entry.get(),
         bodies,
+        dormant_portable_crossings,
     })
 }
 
@@ -686,6 +718,7 @@ mod tests {
             exits: vec![],
             entry: 42,
             catalog: vec![],
+            dormant_portable_crossings: false,
             bodies: vec![
                 Body {
                     id: 42,
