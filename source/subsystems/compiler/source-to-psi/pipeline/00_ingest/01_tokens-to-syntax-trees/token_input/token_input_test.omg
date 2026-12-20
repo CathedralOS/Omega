@@ -431,6 +431,73 @@ public machine test_pull_ring_lookahead_advance_spans_and_nesting_depth(
     require_true(|pull|::pull_ring_is_eof(@ring));
 }
 
+public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
+    bufs: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    // The separator before the suffix belongs to the digit span.
+    let source: @[u8] = " 0Xf_F_u13";
+    |cm|::stream_init(@mutable bufs.stream, 10u32);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
+    let hexadecimal: u8 = |cm|::compact_encode_int(|cm|::NUM_BASE_HEXADECIMAL, false, true);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, hexadecimal, 1u32));
+    |cm|::stream_finish(@mutable bufs.stream);
+    let cursor: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 5u32);
+    let parsed: bool = match |lit|::take_integer_literal(source, @bufs.stream, cursor) {
+        |lit|::IntegerResult::Taken { value, digits, rest } ->
+            value.magnitude == 255 && value.has_landing && value.landing.landed_type.carrier.width == 13 && digits.start == 3 && digits.end == 7
+                && rest.pos == 2,
+        _ -> false
+    };
+    require_true(parsed);
+    let decimal_ok: bool = match parse_suffixed_integer("42u64", |cm|::NUM_BASE_DECIMAL, cursor) {
+        |lit|::IntegerResult::Taken { value, digits,.. } -> value.magnitude == 42 && digits.end == 2,
+        _ -> false
+    };
+    require_true(decimal_ok);
+    require_true(unknown_suffix(parse_suffixed_integer("42u8u16", |cm|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("42prefixi", |cm|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("42address", |cm|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("42q8u", |cm|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("42z99", |cm|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("0xDEADu8i16", |cm|::NUM_BASE_HEXADECIMAL, cursor)));
+
+    require_true(invalid_integer(parse_suffixed_integer("42u64", |cm|::TAG_INVALID, cursor)));
+    require_true(invalid_integer(parse_suffixed_integer("0x11u8", |cm|::NUM_BASE_BINARY, cursor)));
+
+    machine invalid_integer(
+        parsed: |lit|::IntegerResult
+    ) -> bool {
+        match parsed {
+            |lit|::IntegerResult::Invalid -> true,
+            _ -> false
+        }
+    }
+
+    machine unknown_suffix(
+        parsed: |lit|::IntegerResult
+    ) -> bool {
+        match parsed {
+            |lit|::IntegerResult::UnknownSuffix -> true,
+            _ -> false
+        }
+    }
+
+    machine parse_suffixed_integer(
+        spelling: @[u8],
+        base: u8,
+        rest: |ti|::ParserCursor
+    ) -> |lit|::IntegerResult
+        requires spelling.length <= 4294967295u64
+    {
+        let kind: |cm|::IntegerLiteralKind = |cm|::IntegerLiteralKind { base: base, empty_digits: false, has_suffix: true };
+        let span: |cm|::TokenSpan = |cm|::TokenSpan { start: 0u32, end: spelling.length as u32 };
+        |lit|::parse_integer_literal(spelling, span, kind, rest)
+    }
+}
+
 public machine test_wired_all_token_input_entrypoints(
     bufs: @mutable TokenInputTestBufs
 )
@@ -446,23 +513,6 @@ public machine test_wired_all_token_input_entrypoints(
     require_true(|ti|::cursor_code(@bufs.stream, cur0) == |cm|::KIND_IDENTIFIER);
     let cur1: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, cur0);
     require_true(|ti|::cursor_code(@bufs.stream, cur1) == |cm|::TAG_INVALID);
-
-    // literals: parse_integer_literal positive vs invalid; take_float_text fail-closed on non-float
-    let int_src: @[u8] = "42u64";
-    let dec_kind: |cm|::IntegerLiteralKind = |cm|::IntegerLiteralKind { base: 10u8, empty_digits: false, has_suffix: true };
-    let int_ok: bool = match |lit|::parse_integer_literal(int_src, |cm|::TokenSpan { start: 0u32, end: 5u32 }, dec_kind, cur1) {
-        |lit|::IntegerResult::Taken { .. } -> true,
-        _ -> false
-    };
-    require_true(int_ok);
-
-    let bad_src: @[u8] = "42z99";
-    let int_bad: bool = match |lit|::parse_integer_literal(bad_src, |cm|::TokenSpan { start: 0u32, end: 5u32 }, dec_kind, cur1) {
-        |lit|::IntegerResult::UnknownSuffix -> true,
-        |lit|::IntegerResult::Invalid -> true,
-        _ -> false
-    };
-    require_true(int_bad);
 
     let flt_bad: bool = match |lit|::take_float_text("foo", @bufs.stream, cur0) {
         |lit|::FloatResult::Invalid -> true,

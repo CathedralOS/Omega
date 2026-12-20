@@ -15,20 +15,49 @@ public data IntegerResult [copy] {
     case UnknownSuffix;
 }
 
-machine suffix_start(
-    bytes: @[u8],
-    end: u64
+// Match the compact base tag to the source prefix before skipping it.
+// Zero is not a radix and signals an inconsistent token.
+machine integer_radix(
+    spelling: @[u8],
+    base: u8
+) -> u8 {
+    transition {
+        base == |tokens|::NUM_BASE_DECIMAL -> |numbers|::RADIX_DECIMAL,
+        spelling.length < 2 -> 0,
+        _ -> {
+            let prefix: @[u8] = @spelling[..2];
+            transition {
+                base == |tokens|::NUM_BASE_BINARY && (|keywords|::lexeme_equals(prefix, "0b") || |keywords|::lexeme_equals(prefix, "0B")) ->
+                    |numbers|::RADIX_BINARY,
+                base == |tokens|::NUM_BASE_OCTAL && (|keywords|::lexeme_equals(prefix, "0o") || |keywords|::lexeme_equals(prefix, "0O")) ->
+                    |numbers|::RADIX_OCTAL,
+                base == |tokens|::NUM_BASE_HEXADECIMAL && (|keywords|::lexeme_equals(prefix, "0x") || |keywords|::lexeme_equals(prefix, "0X")) ->
+                    |numbers|::RADIX_HEXADECIMAL,
+                _ -> 0
+            }
+        }
+    }
+}
+
+// Stage 00 gives the entire identifier after the digits to one suffix.
+// Only hexadecimal digits can contain letters before that boundary.
+machine integer_suffix_start(
+    body: @[u8],
+    radix: u8,
+    index: u64
 ) -> u64
-    requires end <= bytes.length
-    ensures result <= end
-    terminates by end
+    requires index <= body.length
+    ensures result <= body.length
+    terminates by body.length - index
 {
-    transition end > 0 {
-        false -> 0,
+    transition index < body.length {
+        false -> index,
         true -> {
-            transition bytes[end - 1] == 105 || bytes[end - 1] == 117 {
-                true -> end - 1,
-                false -> suffix_start(bytes, end - 1)
+            let byte: u8 = body[index];
+            let hexadecimal_digit: bool = radix == |numbers|::RADIX_HEXADECIMAL && ((byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102));
+            transition byte == 95 || (byte >= 48 && byte <= 57) || hexadecimal_digit {
+                true -> integer_suffix_start(body, radix, index + 1),
+                false -> index
             }
         }
     }
@@ -61,29 +90,25 @@ public machine parse_integer_literal(
     rest: |input|::ParserCursor
 ) -> IntegerResult {
     let spelling: @[u8] = |text|::spelling(source, span);
-    let radix: u8 = match kind.base {
-        |tokens|::NUM_BASE_BINARY -> |numbers|::RADIX_BINARY,
-        |tokens|::NUM_BASE_OCTAL -> |numbers|::RADIX_OCTAL,
-        |tokens|::NUM_BASE_HEXADECIMAL -> |numbers|::RADIX_HEXADECIMAL,
-        _ -> |numbers|::RADIX_DECIMAL
-    };
+    let radix: u8 = integer_radix(spelling, kind.base);
     let prefix: u64 = match radix == |numbers|::RADIX_DECIMAL {
         true -> 0,
         false -> 2
     };
-    transition !kind.empty_digits && prefix < spelling.length {
+    transition radix != 0 && !kind.empty_digits && prefix < spelling.length {
         false -> IntegerResult::Invalid,
         true -> {
             let body: @[u8] = @spelling[prefix..];
             let end: u64 = match kind.has_suffix {
-                true -> suffix_start(body, body.length),
+                true -> integer_suffix_start(body, radix, 0),
                 false -> body.length
             };
             let carrier: |numbers|::LandedIntegerType = match kind.has_suffix {
                 true -> |numbers|::landed_from_name(@body[end..]),
                 false -> |numbers|::landed_none()
             };
-            transition kind.has_suffix && (end == 0 || carrier.kind == |numbers|::LANDED_NONE) {
+            let integer_carrier: bool = carrier.kind == |numbers|::LANDED_FIXED || carrier.kind == |numbers|::LANDED_UNBOUNDED_SIGNED || carrier.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED;
+            transition kind.has_suffix && !integer_carrier {
                 true -> IntegerResult::UnknownSuffix,
                 false -> {
                     let parsed: |numbers|::IntegerDigits = |numbers|::int_lit_digits(false, radix, @body[..end]);
