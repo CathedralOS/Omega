@@ -3494,14 +3494,15 @@ public machine test_direct_recursion_cannot_hide_a_negative_function_field()
     satisfies InductiveSourceTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    let producer: @[u8] = "data Children = machine(index: u64) -> Tree; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
+    // Keep the stored callable ceiling explicit so Stage 03 admits both inputs.
+    let producer: @[u8] = "data Children = machine(index: u64) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
     check(|envelope|::parse_through_check_text(producer, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let only_result: @[u8] = "data Children = machine(index: u64) -> Tree; data Tree { case Leaf; case Branch(children: Children); } machine main() {}";
+    let only_result: @[u8] = "data Children = machine(index: u64) -> Tree reaches none; data Tree { case Leaf; case Branch(children: Children); } machine main() {}";
     check(|envelope|::parse_through_check_text(only_result, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let consumer: @[u8] = "data Children = machine(index: Tree) -> Tree; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
+    let consumer: @[u8] = "data Children = machine(index: Tree) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
     check(|envelope|::parse_through_check_text(consumer, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
     check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && work.lowered.refusal.related_symbol != 0);
-    let array_input: @[u8] = "data Children = machine(index: [Tree; 2]) -> Tree; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
+    let array_input: @[u8] = "data Children = machine(index: [Tree; 2]) -> Tree reaches none; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
     check(|envelope|::parse_through_check_text(array_input, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
     check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && work.lowered.refusal.related_symbol != 0);
 }
