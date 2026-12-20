@@ -892,3 +892,103 @@ machine OmegaScalarCompiler::named_alias_carrier(@mutable self, source: @[u8], s
         }
     }
 }
+
+// Resolve LayoutStorage<T, Policy<T>> where the alias was written. Keep
+// the selected implementation distinct from evidence of a physical layout.
+machine OmegaScalarCompiler::layout_family_policy(@mutable self, source: @[u8], index: i32) -> i32 {
+    let caller: i32 = self.parser.unit_index;
+    transition index >= 0 {
+        true -> select_alias(caller)
+        _ -> -1
+    }
+    machine select_alias(unit: i32) {
+        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Alias, index)) {
+            1 -> restore(unit, self.layout_alias_policy(source, self.parser.type_aliases[index]))
+            _ -> restore(unit, -1)
+        }
+    }
+    machine restore(unit: i32, result: i32) {
+        transition self.select_construction_unit(source, unit) { 1 -> result _ -> -1 }
+    }
+}
+
+machine OmegaScalarCompiler::layout_alias_policy(@mutable self, source: @[u8], alias: OmegaTypeAliasSyntax) -> i32 {
+    transition true { true -> family(alias) }
+    machine family(row: OmegaTypeAliasSyntax) {
+        transition (row.static_parameter_count == 1) && (row.asserts_multiplicity == 0) {
+            true -> parameter(self.parser.static_parameters[row.first_static_parameter], self.parser.type_references[row.target])
+            _ -> -1
+        }
+    }
+    machine parameter(param: OmegaStaticParameterSyntax, row: OmegaTypeReferenceSyntax) {
+        transition param.kind {
+            OmegaStaticParameterKind::Type -> application(param.name, row)
+            _ -> -1
+        }
+    }
+    machine application(name: OmegaRelativeSpan, row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Applied -> storage(name, row,
+                self.layout_application_head(source, name, row.payload0, OmegaDeclarationKind::Data))
+            _ -> -1
+        }
+    }
+    machine storage(name: OmegaRelativeSpan, row: OmegaTypeReferenceSyntax, data_id: i32) {
+        transition (data_id >= 0) && (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Data, data_id),
+            "memory/layout.omg", "LayoutStorage") == 1) {
+            true -> policy(self.layout_application_head(source, name, row.payload1, OmegaDeclarationKind::Implementation))
+            _ -> -1
+        }
+    }
+    machine policy(id: i32) {
+        transition (id >= 0) && (self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Implementation, id)) == 1) {
+            true -> signature(id, self.parser.implementations[id])
+            _ -> -1
+        }
+    }
+    machine signature(id: i32, row: OmegaImplementationSyntax) {
+        transition (row.static_parameter_count == 1) && (row.member_count > 0) {
+            true -> binder(id, self.parser.static_parameters[row.first_static_parameter], row.trait_type)
+            _ -> -1
+        }
+    }
+    machine binder(id: i32, param: OmegaStaticParameterSyntax, ref: i32) {
+        transition param.kind {
+            OmegaStaticParameterKind::Type -> contract(id, self.layout_application_head(source, param.name, ref, OmegaDeclarationKind::OrdinaryTrait))
+            _ -> -1
+        }
+    }
+    machine contract(id: i32, requirement: i32) {
+        transition (requirement >= 0) && (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::OrdinaryTrait, requirement),
+            "memory/layout.omg", "Layout") == 1) {
+            true -> id
+            _ -> -1
+        }
+    }
+}
+
+// Applications associate to the left. The inner storage application, the
+// policy selection and its implemented trait must each use their own binder.
+machine OmegaScalarCompiler::layout_application_head(@mutable self, source: @[u8], name: OmegaRelativeSpan,
+    index: i32, kind: OmegaDeclarationKind) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition row.kind {
+        OmegaTypeReferenceKind::Applied -> argument(self.parser.type_references[row.payload1])
+        _ -> -1
+    }
+    machine argument(ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind { OmegaTypeReferenceKind::Named -> exact(ref) _ -> -1 }
+    }
+    machine exact(ref: OmegaTypeReferenceSyntax) {
+        transition self.span_equals(source, ref.payload0, ref.payload1, source[name.start..name.end]) {
+            1 -> head(self.parser.type_references[self.parser.type_references[index].payload0])
+            _ -> -1
+        }
+    }
+    machine head(ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> self.resolve_declaration(source, ref.payload0, ref.payload1, kind)
+            _ -> -1
+        }
+    }
+}

@@ -545,6 +545,9 @@ def rooted_application_cases():
     yield literal('inactive-invalid', windows, pe.replace(b'export:', b'library:'), inactive=True)
 
     # A function table selector is checked even when the target is inert.
+    layout_data = b'public boundary data LayoutStorage<T, const Policy: Layout<T>>; public trait Layout<T> { machine plan()->u64; }'
+    layout_family = (b'use memory/layout.omg; public data CLayout<T> = |layout|::LayoutStorage<T, Policy<T>>; '
+                     b'public Policy<T> satisfies |layout|::Layout<T> { machine plan()->u64{0} }')
     table_files = [
         ('process/external_binding.omg',
          b"use types/reflect.omg as reflection; public data FunctionFieldBinding<'text> {"
@@ -553,7 +556,8 @@ def rooted_application_cases():
          b"public data ParameterInfo<'text>{ bytes:@'text [u8]; } public data FieldInfo<'text>{ bytes:@'text [u8]; } "
          b'public machine parameter(declaration: ())->ParameterInfo crashes Trap { crash Trap; } '
          b'public machine field(declaration: ())->FieldInfo crashes Trap { crash Trap; }'),
-        ('memory/c_layout.omg', b'public data Storage<T>{ value:T; } public data CLayout<T> = Storage<T>;'),
+        ('memory/layout.omg', layout_data),
+        ('memory/c_layout.omg', layout_family),
         ('tables.omg', b'use memory/c_layout.omg; public data Fields { read:address; status:u64; } '
                        b'public data Other { read:address; } public data Table = |c_layout|::CLayout<Fields>;'),
     ]
@@ -569,14 +573,29 @@ def rooted_application_cases():
     local = (b"let slot:|native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {"
              + formal + b',' + address + b'};')
     issue = b'Build::bind_native::<|firmware|::Firmware::read>(builder,uefi_x86_64,slot);'
-    def table_case(name, body, outcome='root', *, helper=b'', prefix=imports, others=(), interface=firmware):
+    def table_case(name, body, outcome='root', *, helper=b'', prefix=imports, others=(), interface=firmware,
+                   family=layout_family, family_name=b'CLayout'):
         build = prefix + config[:-1].replace(b'build(', b"build<'selection>(") + body + b'}' + helper
-        files = [*table_files, ('firmware.omg', interface)]
+        files = [(path, family if path == 'memory/c_layout.omg' else content.replace(b'CLayout', family_name))
+                 for path, content in table_files]
+        files.append(('firmware.omg', interface))
         return trial('build-table-' + name, build, outcome=outcome, core_files=files, application_files=others)
 
     yield table_case('direct', local + issue, 42)
     yield table_case('reordered', local.replace(formal + b',' + address, address + b',' + formal) + issue, 42)
-    yield table_case('layout', (local + issue).replace(b'Firmware::read', b'Firmware::next'), 42)
+    layout_slot = (local + issue).replace(b'Firmware::read', b'Firmware::next')
+    yield table_case('layout', layout_slot, 42)
+    applied = b'use memory/c_layout.omg; ' + firmware.replace(b'|tables|::Table', b'|c_layout|::CLayout<|tables|::Fields>')
+    yield table_case('layout-applied', layout_slot, 42, interface=applied)
+    yield table_case('layout-by-value', layout_slot, interface=applied.replace(b'this:@', b'this:'))
+    yield table_case('layout-other-owner', layout_slot, interface=applied.replace(b'::Fields>', b'::Other>'))
+    custom = layout_family.replace(b'CLayout', b'Envelope').replace(
+        b'Policy<T> satisfies |layout|::Layout<T>', b'Policy<U> satisfies |layout|::Layout<U>')
+    yield table_case('layout-renamed', layout_slot, 42, family=custom, family_name=b'Envelope')
+    yield table_case('layout-wrong-value', layout_slot, family=layout_family.replace(b'LayoutStorage<T,', b'LayoutStorage<u64,'))
+    yield table_case('layout-wrong-policy', layout_slot, family=layout_family.replace(b'Policy<T>>', b'Policy<u64>>'))
+    yield table_case('layout-wrong-contract', layout_slot, family=layout_family.replace(b'Layout<T> {', b'Layout<u64> {'))
+    yield table_case('layout-lookalike', layout_slot, family=b'public data Storage<T>{ value:T; } public data CLayout<T> = Storage<T>;')
     yield table_case('mutable', local + issue, 42, interface=firmware.replace(b'this:@', b'this:@mutable '))
     yield table_case('write-only', local + issue, interface=firmware.replace(b'this:@', b'this:@write '))
     yield table_case('private-service', local + issue, interface=firmware.replace(b'public boundary', b'boundary'))

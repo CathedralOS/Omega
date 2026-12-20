@@ -2698,7 +2698,10 @@ For standalone process entry lowering,
 - check a named `FunctionFieldBinding` in a ground Build helper. The
   `parameter` selector must identify a readable borrow in the bound
   requirement. The `field` selector must name a plain `address` field of
-  that record or of the record inside its direct core `CLayout` alias.
+  that record or of a record stored by a family such as `CLayout<T>`.
+  The family must alias core `LayoutStorage<T, Policy<T>>` and the named
+  implementation must select core `Layout<T>` for its own type parameter.
+  The formal can borrow the application directly or via a ground alias.
   Resolution uses the declaring file of each reference. Only earlier
   immutable locals of this helper may supply a named locator. The Alpha
   constructor checks these inert descriptions even in uncalled helpers.
