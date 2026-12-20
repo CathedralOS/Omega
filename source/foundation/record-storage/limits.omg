@@ -25,6 +25,7 @@ public const REC_ERR_GEN_CONFLICT: u8 = 17;
 public const REC_ERR_GEN_MISSING: u8 = 18;
 public const REC_ERR_BUFFER_CAP: u8 = 19;
 public const REC_ERR_OVERFLOW: u8 = 20;
+public const REC_ERR_NONCANONICAL_VARINT: u8 = 21;
 
 public data RecordLimits [copy] {
     bytes: u64;

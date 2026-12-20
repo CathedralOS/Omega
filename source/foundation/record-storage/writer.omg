@@ -798,15 +798,38 @@ public machine rw_shared_table_needs_grow(
     }
 }
 
-/// Clears all slots in-place (`identity = 0`) and resets `h.shared_count = 0`
-/// for zero-allocation writer reuse (`#20367` + `#21667`).
+/// Clears all slots in-place (`identity = 0`) and resets `h.shared_count`
+/// for zero-allocation writer reuse (`#20367` + `#21667`), preserving any
+/// installed external binding at identity 1 when `slots` is a valid table.
 public machine rw_shared_table_clear(
     h: @mutable RecordWriterHeader,
     slots: @mutable [SharedKeyEntry]
 )
     reaches none {
     clear_loop(slots, 0u64);
-    h.shared_count = 0u64;
+    transition h.has_external && slots.length >= 2u64 && is_pow2_slots(slots.length) {
+        true -> {
+            let mask: u64 = slots.length - 1u64;
+            let ext_slot: u64 = hash_shared_key(h.external_type_tag, h.external_ptr_id, 0u64) & mask;
+            match ext_slot < slots.length {
+                true -> {
+                    slots[ext_slot] = SharedKeyEntry {
+                        type_tag: h.external_type_tag,
+                        ptr_id: h.external_ptr_id,
+                        len: 0u64,
+                        identity: 1u64
+                    };
+                    h.shared_count = 1u64;
+                },
+                false -> {
+                    h.shared_count = 0u64;
+                }
+            }
+        },
+        false -> {
+            h.shared_count = 0u64;
+        }
+    }
 
     machine clear_loop(
         slots: @mutable [SharedKeyEntry],

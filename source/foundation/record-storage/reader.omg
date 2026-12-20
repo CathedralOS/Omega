@@ -76,6 +76,8 @@ public data RecordReaderHeader [copy] {
     remaining_elements: u64;
     remaining_depth: u64;
     shared_count: u64;
+    has_external: bool;
+    external_type_tag: u64;
     gen_domain_count: u64;
     gen_count: u64;
 }
@@ -87,6 +89,8 @@ public data RecordReader {
     remaining_elements: u64;
     remaining_depth: u64;
     shared_count: u64;
+    has_external: bool;
+    external_type_tag: u64;
     shared_slots: [SharedSlot; 64];
     gen_domain_count: u64;
     gen_domains: [u64; 16];
@@ -105,6 +109,8 @@ public machine rr_header_of(
         remaining_elements: r.remaining_elements,
         remaining_depth: r.remaining_depth,
         shared_count: r.shared_count,
+        has_external: r.has_external,
+        external_type_tag: r.external_type_tag,
         gen_domain_count: r.gen_domain_count,
         gen_count: r.gen_count
     }
@@ -121,6 +127,8 @@ machine rr_header_write(
     r.remaining_elements = h.remaining_elements;
     r.remaining_depth = h.remaining_depth;
     r.shared_count = h.shared_count;
+    r.has_external = h.has_external;
+    r.external_type_tag = h.external_type_tag;
     r.gen_domain_count = h.gen_domain_count;
     r.gen_count = h.gen_count;
 }
@@ -140,6 +148,8 @@ public machine rr_init_header(
             h.remaining_elements = limits.elements;
             h.remaining_depth = limits.depth;
             h.shared_count = 0;
+            h.has_external = false;
+            h.external_type_tag = 0u64;
             h.gen_domain_count = 0;
             h.gen_count = 0;
             |lim|::status_ok(0)
@@ -189,6 +199,8 @@ public machine rr_init_beside_slice(
                                 value_id: external_value_id
                             };
                             h.shared_count = 1u64;
+                            h.has_external = true;
+                            h.external_type_tag = external_type_tag;
                             st
                         },
                         _ -> st
@@ -460,7 +472,14 @@ public machine rr_read_var_u64(
                         _ -> {
                             let low_14: u64 = ((first_byte.value & 127u8) as u64) | (((second_byte.value & 127u8) as u64) << 7u64);
                             match second_byte.value < 128u8 {
-                                true -> ReadU64Res { status: second_byte.status, value: low_14 },
+                                true ->
+                                    match second_byte.value == 0u8 {
+                                        true -> ReadU64Res {
+                                                status: |lim|::status_err(|lim|::REC_ERR_NONCANONICAL_VARINT, r.position),
+                                                value: 0u64
+                                            },
+                                        _ -> ReadU64Res { status: second_byte.status, value: low_14 }
+                                    },
                                 _ -> read_group(r, bytes, 14u64, low_14)
                             }
                         }
@@ -480,6 +499,11 @@ public machine rr_read_var_u64(
         let next_byte: ReadU8Res = rr_read_u8(reader, bytes);
         transition {
             next_byte.status.code != |lim|::REC_OK -> ReadU64Res { status: next_byte.status, value: 0u64 },
+            shift == 63u64 && next_byte.value == 0u8 ->
+                ReadU64Res {
+                    status: |lim|::status_err(|lim|::REC_ERR_NONCANONICAL_VARINT, reader.position),
+                    value: 0u64
+                },
             shift == 63u64 && next_byte.value > 1u8 -> ReadU64Res {
                     status: |lim|::status_err(|lim|::REC_ERR_OVERFLOW, reader.position),
                     value: 0u64
@@ -487,6 +511,10 @@ public machine rr_read_var_u64(
             _ -> {
                 let combined: u64 = value | ((next_byte.value as u64 & 127u64) <<% shift);
                 transition {
+                    next_byte.value == 0u8 -> ReadU64Res {
+                            status: |lim|::status_err(|lim|::REC_ERR_NONCANONICAL_VARINT, reader.position),
+                            value: 0u64
+                        },
                     next_byte.value < 128u8 -> ReadU64Res { status: next_byte.status, value: combined },
                     shift <= 56u64 -> read_group(reader, bytes, shift + 7u64, combined),
                     _ -> ReadU64Res {
@@ -768,24 +796,28 @@ public machine rr_finish_shared_slice(
     value_bytes: u64
 ) -> |lim|::RecordStatus
     reaches none {
-    match identity > 0u64 && identity <= h.shared_count && identity <= shared_slots.length {
-        true -> {
-            let slot_index: u64 = identity - 1u64;
-            match shared_slots[slot_index].state == SLOT_RESERVED {
+    match h.has_external && h.external_type_tag == type_tag {
+        true -> |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, h.position),
+        false ->
+            match identity > 0u64 && identity <= h.shared_count && identity <= shared_slots.length {
                 true -> {
-                    let ast: |lim|::RecordStatus = rr_allocate_header(h, value_bytes);
-                    match ast.code == |lim|::REC_OK {
+                    let slot_index: u64 = identity - 1u64;
+                    match shared_slots[slot_index].state == SLOT_RESERVED {
                         true -> {
-                            shared_slots[slot_index] = SharedSlot { state: SLOT_FILLED, type_tag: type_tag, value_id: value_id };
-                            ast
+                            let ast: |lim|::RecordStatus = rr_allocate_header(h, value_bytes);
+                            match ast.code == |lim|::REC_OK {
+                                true -> {
+                                    shared_slots[slot_index] = SharedSlot { state: SLOT_FILLED, type_tag: type_tag, value_id: value_id };
+                                    ast
+                                },
+                                _ -> ast
+                            }
                         },
-                        _ -> ast
+                        _ -> |lim|::status_err(|lim|::REC_ERR_SHARED_DUPLICATE, h.position)
                     }
                 },
-                _ -> |lim|::status_err(|lim|::REC_ERR_SHARED_DUPLICATE, h.position)
+                _ -> |lim|::status_err(|lim|::REC_ERR_SHARED_ORDER, h.position)
             }
-        },
-        _ -> |lim|::status_err(|lim|::REC_ERR_SHARED_ORDER, h.position)
     }
 }
 
