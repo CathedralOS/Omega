@@ -431,6 +431,51 @@ impl SelectedImageAddressReference {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegerBinary512 {
+    AddByte,
+    SubByte,
+    AddWord,
+    SubWord,
+    AddDword,
+    SubDword,
+    AddUnsignedByteSaturating,
+    SubUnsignedByteSaturating,
+    AddSignedWordSaturating,
+    SubSignedWordSaturating,
+    MinUnsignedByte,
+    MaxUnsignedByte,
+    AverageUnsignedByte,
+    MinSignedWord,
+    MaxSignedWord,
+    MinSignedDword,
+    MaxSignedDword,
+    MulLowWord,
+    MulLowDword,
+    MulHighRoundScaleWord,
+    MulAddWords,
+    MulAddBytesSaturating,
+    PackUnsignedBytes,
+    PackSignedWords,
+    And,
+    AndNot,
+    Or,
+    Xor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegerUnary512 {
+    AbsByte,
+    AbsWord,
+    AbsDword,
+    LeftWord(u8),
+    RightWord(u8),
+    RightArithmeticWord(u8),
+    LeftDword(u8),
+    RightDword(u8),
+    RightArithmeticDword(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VnniEncoding {
     Vex,
     Evex,
@@ -530,6 +575,9 @@ pub enum SelectedInstructionKind {
     PackedSha256Message1,
     PackedSha256Message2,
     PackedAddF32x4,
+    PackedIntegerBinary512 { operation: IntegerBinary512 },
+    PackedIntegerUnary512 { operation: IntegerUnary512 },
+    PackedBroadcastGpr512 { lane_bytes: u8 },
     PackedAddF32x16,
     PackedSubF32x4,
     PackedMulF32x4,
@@ -905,6 +953,8 @@ pub enum SelectedInstructionKind {
     },
     PackedCopy128Reg,
     VZeroUpper,
+    PackedLoadInteger512 { lane_bytes: u8 },
+    PackedStoreInteger512 { lane_bytes: u8 },
     PackedLoad512 { byte_offset: u32 },
     PackedLoad256 {
         byte_offset: u32,
@@ -1612,6 +1662,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSha256Message1
             | $crate::SelectedInstructionKind::PackedSha256Message2
             | $crate::SelectedInstructionKind::PackedAddF32x4
+            | $crate::SelectedInstructionKind::PackedIntegerBinary512 { .. }
+            | $crate::SelectedInstructionKind::PackedIntegerUnary512 { .. }
+            | $crate::SelectedInstructionKind::PackedBroadcastGpr512 { .. }
             | $crate::SelectedInstructionKind::PackedAddF32x16
             | $crate::SelectedInstructionKind::PackedSubF32x4
             | $crate::SelectedInstructionKind::PackedMulF32x4
@@ -1898,9 +1951,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::Vector128ToFloat64
             | $crate::SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
             | $crate::SelectedInstructionKind::VZeroUpper
-            | $crate::SelectedInstructionKind::PackedLoad512 { .. }
+            | $crate::SelectedInstructionKind::PackedLoad512 { .. } | $crate::SelectedInstructionKind::PackedLoadInteger512 { .. }
             | $crate::SelectedInstructionKind::PackedLoad256 { .. }
-            | $crate::SelectedInstructionKind::PackedStore512 { .. }
+            | $crate::SelectedInstructionKind::PackedStore512 { .. } | $crate::SelectedInstructionKind::PackedStoreInteger512 { .. }
             | $crate::SelectedInstructionKind::PackedStore256 { .. }
             | $crate::SelectedInstructionKind::PackedMaterializeZero256
             | $crate::SelectedInstructionKind::PackedBroadcastGpr256 { .. }

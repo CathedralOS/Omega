@@ -1,4 +1,10 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/math/nat.omg;
+use simd/i16x16.omg;
+use simd/i16x32.omg;
+use simd/i32x4.omg;
+use simd/i32x8.omg;
+use simd/mask.omg;
 use simd/simd.omg;
 
 // Each result lane accumulates four unsigned-by-signed byte products modulo 2^32.
@@ -22,4 +28,540 @@ asm machine vusdot_add_u8_i8_x64(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
     vusdot_add_u8_i8_x64 $destination, left, right, third.values;
     ret;
+}
+
+public machine low(
+    input: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 8> {
+    |simd|::Lanes {
+        values: [
+            input.values[0],
+            input.values[1],
+            input.values[2],
+            input.values[3],
+            input.values[4],
+            input.values[5],
+            input.values[6],
+            input.values[7]
+        ]
+    }
+}
+
+public machine high(
+    input: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 8> {
+    |simd|::Lanes {
+        values: [
+            input.values[8],
+            input.values[9],
+            input.values[10],
+            input.values[11],
+            input.values[12],
+            input.values[13],
+            input.values[14],
+            input.values[15]
+        ]
+    }
+}
+
+public machine from_halves(
+    low_half: @|simd|::Lanes<i32, 8>,
+    high_half: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i32, 16> {
+    |simd|::Lanes {
+        values: [
+            low_half.values[0],
+            low_half.values[1],
+            low_half.values[2],
+            low_half.values[3],
+            low_half.values[4],
+            low_half.values[5],
+            low_half.values[6],
+            low_half.values[7],
+            high_half.values[0],
+            high_half.values[1],
+            high_half.values[2],
+            high_half.values[3],
+            high_half.values[4],
+            high_half.values[5],
+            high_half.values[6],
+            high_half.values[7]
+        ]
+    }
+}
+
+public machine load(
+    source: @[i32; 16]
+) -> |simd|::Lanes<i32, 16> {
+    |simd|::Lanes { values: $source }
+}
+
+public machine store(
+    destination: @mutable [i32; 16],
+    value: @|simd|::Lanes<i32, 16>
+) {
+    $destination = value.values;
+}
+
+public machine splat(
+    value: i32
+) -> |simd|::Lanes<i32, 16> {
+    let half: |simd|::Lanes<i32, 8> = |i32x8|::splat(value);
+    from_halves(@half, @half)
+}
+
+public machine wrapping_add(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16> {
+    mutable values: [i32; 16];
+    wrapping_add_lanes(@left.values, @right.values, @mutable values, 0u64);
+    |simd|::Lanes { values: values }
+}
+
+machine wrapping_add_lanes(
+    left: @[i32; 16],
+    right: @[i32; 16],
+    destination: @mutable [i32; 16],
+    lane: u64
+)
+    requires lane <= 16u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+    transition lane < 16u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[i32; 16],
+        right: @[i32; 16],
+        destination: @mutable [i32; 16],
+        lane: u64
+    )
+        requires lane < 16u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+        destination[lane] = left[lane] +% right[lane];
+        transition {
+            _ -> wrapping_add_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+public machine wrapping_sub(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16> {
+    mutable values: [i32; 16];
+    wrapping_sub_lanes(@left.values, @right.values, @mutable values, 0u64);
+    |simd|::Lanes { values: values }
+}
+
+machine wrapping_sub_lanes(
+    left: @[i32; 16],
+    right: @[i32; 16],
+    destination: @mutable [i32; 16],
+    lane: u64
+)
+    requires lane <= 16u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+    transition lane < 16u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[i32; 16],
+        right: @[i32; 16],
+        destination: @mutable [i32; 16],
+        lane: u64
+    )
+        requires lane < 16u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+        destination[lane] = left[lane] -% right[lane];
+        transition {
+            _ -> wrapping_sub_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+public machine wrapping_mul(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16> {
+    mutable values: [i32; 16];
+    wrapping_mul_lanes(@left.values, @right.values, @mutable values, 0u64);
+    |simd|::Lanes { values: values }
+}
+
+machine wrapping_mul_lanes(
+    left: @[i32; 16],
+    right: @[i32; 16],
+    destination: @mutable [i32; 16],
+    lane: u64
+)
+    requires lane <= 16u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+    transition lane < 16u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[i32; 16],
+        right: @[i32; 16],
+        destination: @mutable [i32; 16],
+        lane: u64
+    )
+        requires lane < 16u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+        destination[lane] = left[lane] *% right[lane];
+        transition {
+            _ -> wrapping_mul_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+public machine bit_and(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16> {
+    mutable values: [i32; 16];
+    bit_and_lanes(@left.values, @right.values, @mutable values, 0u64);
+    |simd|::Lanes { values: values }
+}
+
+machine bit_and_lanes(
+    left: @[i32; 16],
+    right: @[i32; 16],
+    destination: @mutable [i32; 16],
+    lane: u64
+)
+    requires lane <= 16u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+    transition lane < 16u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[i32; 16],
+        right: @[i32; 16],
+        destination: @mutable [i32; 16],
+        lane: u64
+    )
+        requires lane < 16u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+        destination[lane] = left[lane] & right[lane];
+        transition {
+            _ -> bit_and_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+public machine bit_or(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16> {
+    mutable values: [i32; 16];
+    bit_or_lanes(@left.values, @right.values, @mutable values, 0u64);
+    |simd|::Lanes { values: values }
+}
+
+machine bit_or_lanes(
+    left: @[i32; 16],
+    right: @[i32; 16],
+    destination: @mutable [i32; 16],
+    lane: u64
+)
+    requires lane <= 16u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+    transition lane < 16u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[i32; 16],
+        right: @[i32; 16],
+        destination: @mutable [i32; 16],
+        lane: u64
+    )
+        requires lane < 16u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+        destination[lane] = left[lane] | right[lane];
+        transition {
+            _ -> bit_or_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+public machine bit_xor(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16> {
+    mutable values: [i32; 16];
+    bit_xor_lanes(@left.values, @right.values, @mutable values, 0u64);
+    |simd|::Lanes { values: values }
+}
+
+machine bit_xor_lanes(
+    left: @[i32; 16],
+    right: @[i32; 16],
+    destination: @mutable [i32; 16],
+    lane: u64
+)
+    requires lane <= 16u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+    transition lane < 16u64 {
+        true -> write(left, right, destination, lane),
+        false -> done()
+    }
+
+    machine write(
+        left: @[i32; 16],
+        right: @[i32; 16],
+        destination: @mutable [i32; 16],
+        lane: u64
+    )
+        requires lane < 16u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(16) {
+        destination[lane] = left[lane] ^ right[lane];
+        transition {
+            _ -> bit_xor_lanes(left, right, destination, lane + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+public machine min(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i32, 8> = low(left);
+    let right_low: |simd|::Lanes<i32, 8> = low(right);
+    let left_high: |simd|::Lanes<i32, 8> = high(left);
+    let right_high: |simd|::Lanes<i32, 8> = high(right);
+    let lower: |simd|::Lanes<i32, 8> = |i32x8|::min(@left_low, @right_low);
+    let upper: |simd|::Lanes<i32, 8> = |i32x8|::min(@left_high, @right_high);
+    from_halves(@lower, @upper)
+}
+
+public machine max(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i32, 8> = low(left);
+    let right_low: |simd|::Lanes<i32, 8> = low(right);
+    let left_high: |simd|::Lanes<i32, 8> = high(left);
+    let right_high: |simd|::Lanes<i32, 8> = high(right);
+    let lower: |simd|::Lanes<i32, 8> = |i32x8|::max(@left_low, @right_low);
+    let upper: |simd|::Lanes<i32, 8> = |i32x8|::max(@left_high, @right_high);
+    from_halves(@lower, @upper)
+}
+
+public machine shift_right_arithmetic<const Count: u64>(
+    input: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16>
+    requires Count < 32u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left: |simd|::Lanes<i32, 8> = low(input);
+    let right: |simd|::Lanes<i32, 8> = high(input);
+    let lower: |simd|::Lanes<i32, 8> = |i32x8|::shift_right_arithmetic::<Count>(@left);
+    let upper: |simd|::Lanes<i32, 8> = |i32x8|::shift_right_arithmetic::<Count>(@right);
+    from_halves(@lower, @upper)
+}
+
+public machine shift_right_logical<const Count: u64>(
+    input: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16>
+    requires Count < 32u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left: |simd|::Lanes<i32, 8> = low(input);
+    let right: |simd|::Lanes<i32, 8> = high(input);
+    let lower: |simd|::Lanes<i32, 8> = |i32x8|::shift_right_logical::<Count>(@left);
+    let upper: |simd|::Lanes<i32, 8> = |i32x8|::shift_right_logical::<Count>(@right);
+    from_halves(@lower, @upper)
+}
+
+public machine pack_pair_in_lanes_i16x32_saturating(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i16, 32>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i32, 8> = low(left);
+    let right_low: |simd|::Lanes<i32, 8> = low(right);
+    let left_high: |simd|::Lanes<i32, 8> = high(left);
+    let right_high: |simd|::Lanes<i32, 8> = high(right);
+    let lower: |simd|::Lanes<i16, 16> = |i32x8|::pack_pair_in_lanes_i16x16_saturating(@left_low, @right_low);
+    let upper: |simd|::Lanes<i16, 16> = |i32x8|::pack_pair_in_lanes_i16x16_saturating(@left_high, @right_high);
+    |i16x32|::from_halves(@lower, @upper)
+}
+
+public machine pack_pair_i16x32_saturating(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i16, 32>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i32, 8> = low(left);
+    let left_high: |simd|::Lanes<i32, 8> = high(left);
+    let right_low: |simd|::Lanes<i32, 8> = low(right);
+    let right_high: |simd|::Lanes<i32, 8> = high(right);
+    let lower: |simd|::Lanes<i16, 16> = |i32x8|::pack_pair_i16x16_saturating(@left_low, @left_high);
+    let upper: |simd|::Lanes<i16, 16> = |i32x8|::pack_pair_i16x16_saturating(@right_low, @right_high);
+    |i16x32|::from_halves(@lower, @upper)
+}
+
+public machine mul_add_words_to_i32x16(
+    left: @|simd|::Lanes<i16, 32>,
+    right: @|simd|::Lanes<i16, 32>
+) -> |simd|::Lanes<i32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i16, 16> = |i16x32|::low(left);
+    let right_low: |simd|::Lanes<i16, 16> = |i16x32|::low(right);
+    let left_high: |simd|::Lanes<i16, 16> = |i16x32|::high(left);
+    let right_high: |simd|::Lanes<i16, 16> = |i16x32|::high(right);
+    let lower: |simd|::Lanes<i32, 8> = |i16x16|::mul_add_words_to_i32x8(@left_low, @right_low);
+    let upper: |simd|::Lanes<i32, 8> = |i16x16|::mul_add_words_to_i32x8(@left_high, @right_high);
+    from_halves(@lower, @upper)
+}
+
+public machine cmp_gt(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i32, 8> = low(left);
+    let right_low: |simd|::Lanes<i32, 8> = low(right);
+    let left_high: |simd|::Lanes<i32, 8> = high(left);
+    let right_high: |simd|::Lanes<i32, 8> = high(right);
+    let lower: |mask|::Mask<u32, 8> = cmp_gt_half(@left_low, @right_low);
+    let upper: |mask|::Mask<u32, 8> = cmp_gt_half(@left_high, @right_high);
+    |mask|::join_u32x16(@lower, @upper)
+}
+
+machine cmp_gt_half(
+    left: @|simd|::Lanes<i32, 8>,
+    right: @|simd|::Lanes<i32, 8>
+) -> |mask|::Mask<u32, 8>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i32, 4> = |i32x8|::low(left);
+    let right_low: |simd|::Lanes<i32, 4> = |i32x8|::low(right);
+    let left_high: |simd|::Lanes<i32, 4> = |i32x8|::high(left);
+    let right_high: |simd|::Lanes<i32, 4> = |i32x8|::high(right);
+    let lower: |mask|::Mask<u32, 4> = |i32x4|::cmp_gt(@left_low, @right_low);
+    let upper: |mask|::Mask<u32, 4> = |i32x4|::cmp_gt(@left_high, @right_high);
+    |mask|::join_u32x8(@lower, @upper)
+}
+
+public machine cmp_eq(
+    left: @|simd|::Lanes<i32, 16>,
+    right: @|simd|::Lanes<i32, 16>
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i32, 8> = low(left);
+    let right_low: |simd|::Lanes<i32, 8> = low(right);
+    let left_high: |simd|::Lanes<i32, 8> = high(left);
+    let right_high: |simd|::Lanes<i32, 8> = high(right);
+    let lower: |mask|::Mask<u32, 8> = cmp_eq_half(@left_low, @right_low);
+    let upper: |mask|::Mask<u32, 8> = cmp_eq_half(@left_high, @right_high);
+    |mask|::join_u32x16(@lower, @upper)
+}
+
+machine cmp_eq_half(
+    left: @|simd|::Lanes<i32, 8>,
+    right: @|simd|::Lanes<i32, 8>
+) -> |mask|::Mask<u32, 8>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i32, 4> = |i32x8|::low(left);
+    let right_low: |simd|::Lanes<i32, 4> = |i32x8|::low(right);
+    let left_high: |simd|::Lanes<i32, 4> = |i32x8|::high(left);
+    let right_high: |simd|::Lanes<i32, 4> = |i32x8|::high(right);
+    let lower: |mask|::Mask<u32, 4> = |i32x4|::cmp_eq(@left_low, @right_low);
+    let upper: |mask|::Mask<u32, 4> = |i32x4|::cmp_eq(@left_high, @right_high);
+    |mask|::join_u32x8(@lower, @upper)
+}
+
+public machine select(
+    predicate: @|mask|::Mask<u32, 16>,
+    when_true: @|simd|::Lanes<i32, 16>,
+    when_false: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16> {
+    let bits_0: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [
+            predicate.lanes[0],
+            predicate.lanes[1],
+            predicate.lanes[2],
+            predicate.lanes[3]
+        ]
+    };
+    let lanes_0: |simd|::Lanes<i32, 4> = |i32x4|::from_u32x4(@bits_0);
+    let bits_1: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [
+            predicate.lanes[4],
+            predicate.lanes[5],
+            predicate.lanes[6],
+            predicate.lanes[7]
+        ]
+    };
+    let lanes_1: |simd|::Lanes<i32, 4> = |i32x4|::from_u32x4(@bits_1);
+    let bits_2: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [
+            predicate.lanes[8],
+            predicate.lanes[9],
+            predicate.lanes[10],
+            predicate.lanes[11]
+        ]
+    };
+    let lanes_2: |simd|::Lanes<i32, 4> = |i32x4|::from_u32x4(@bits_2);
+    let bits_3: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [
+            predicate.lanes[12],
+            predicate.lanes[13],
+            predicate.lanes[14],
+            predicate.lanes[15]
+        ]
+    };
+    let lanes_3: |simd|::Lanes<i32, 4> = |i32x4|::from_u32x4(@bits_3);
+    let mask_lanes: |simd|::Lanes<i32, 16> = |simd|::Lanes {
+        values: [
+            lanes_0.values[0],
+            lanes_0.values[1],
+            lanes_0.values[2],
+            lanes_0.values[3],
+            lanes_1.values[0],
+            lanes_1.values[1],
+            lanes_1.values[2],
+            lanes_1.values[3],
+            lanes_2.values[0],
+            lanes_2.values[1],
+            lanes_2.values[2],
+            lanes_2.values[3],
+            lanes_3.values[0],
+            lanes_3.values[1],
+            lanes_3.values[2],
+            lanes_3.values[3]
+        ]
+    };
+    let difference: |simd|::Lanes<i32, 16> = bit_xor(when_true, when_false);
+    let changed: |simd|::Lanes<i32, 16> = bit_and(@mask_lanes, @difference);
+    bit_xor(when_false, @changed)
 }

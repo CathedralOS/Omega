@@ -81,6 +81,9 @@ impl Expected {
                 | Kind::PackedSha256Message1
                 | Kind::PackedSha256Message2
                 | Kind::PackedAddF32x4
+                | Kind::PackedIntegerBinary512 { .. }
+                | Kind::PackedIntegerUnary512 { .. }
+                | Kind::PackedBroadcastGpr512 { .. }
                 | Kind::PackedAddF32x16
                 | Kind::PackedSubF32x4
                 | Kind::PackedMulF32x4
@@ -355,8 +358,10 @@ impl Expected {
                 | Kind::PackedCopy128Reg
                 | Kind::VZeroUpper
                 | Kind::PackedLoad512 { .. }
+                | Kind::PackedLoadInteger512 { .. }
                 | Kind::PackedLoad256 { .. }
                 | Kind::PackedStore512 { .. }
+                | Kind::PackedStoreInteger512 { .. }
                 | Kind::PackedStore256 { .. }
                 | Kind::PackedMaterializeZero256
                 | Kind::PackedBroadcastGpr256 { .. }
@@ -839,6 +844,9 @@ impl Expected {
                 | Kind::PackedSha256Message1
                 | Kind::PackedSha256Message2
                 | Kind::PackedAddF32x4
+                | Kind::PackedIntegerBinary512 { .. }
+                | Kind::PackedIntegerUnary512 { .. }
+                | Kind::PackedBroadcastGpr512 { .. }
                 | Kind::PackedAddF32x16
                 | Kind::PackedSubF32x4
                 | Kind::PackedMulF32x4
@@ -1113,8 +1121,10 @@ impl Expected {
                 | Kind::PackedCopy128Reg
                 | Kind::VZeroUpper
                 | Kind::PackedLoad512 { .. }
+                | Kind::PackedLoadInteger512 { .. }
                 | Kind::PackedLoad256 { .. }
                 | Kind::PackedStore512 { .. }
+                | Kind::PackedStoreInteger512 { .. }
                 | Kind::PackedStore256 { .. }
                 | Kind::PackedMaterializeZero256
                 | Kind::PackedBroadcastGpr256 { .. }

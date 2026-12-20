@@ -610,6 +610,8 @@ fn encoded_effects(
         | Semantic::BitsToFloat32
         | Semantic::BitsToFloat64
         | Semantic::PackedCopy128Reg
+        | Semantic::PackedIntegerUnary512
+        | Semantic::PackedBroadcastGpr512
         | Semantic::PackedCopy512Reg
         | Semantic::PackedCopy256Reg
         | Semantic::PackedSplatF32x8Reg
@@ -683,6 +685,7 @@ fn encoded_effects(
         | Semantic::PackedAddF32x4Reg
         | Semantic::PackedAlignRightBytesU8x32Reg
         | Semantic::PackedPermute2x128I16x16Reg
+        | Semantic::PackedIntegerBinary512
         | Semantic::PackedAddF32x16
         | Semantic::PackedMulF32x16
         | Semantic::PackedAddF32x8Reg
@@ -1396,7 +1399,10 @@ fn size(semantic: Semantic) -> Size {
             crate::encoder_resolved(10, Some(11))
         }
         Semantic::PackedCopy512Reg => crate::encoder_resolved(0, Some(6)),
-        Semantic::PackedFmaF32x16
+        Semantic::PackedIntegerUnary512 => crate::encoder_resolved(6, Some(7)),
+        Semantic::PackedIntegerBinary512
+        | Semantic::PackedBroadcastGpr512
+        | Semantic::PackedFmaF32x16
         | Semantic::PackedUsdotAddU8I8x64ToI32x16
         | Semantic::PackedAddF32x16
         | Semantic::PackedMulF32x16 => Size::ExactBytes(6),

@@ -1168,7 +1168,9 @@ pub(super) fn analyze_loop_at_header(
 
                     // Separate induction and address arithmetic before resolving
                     // element inputs. A uniform value cannot establish a lane width.
-                    SelectedInstructionKind::WrappingAddI64
+                    SelectedInstructionKind::SaturatingAdd { .. }
+                    | SelectedInstructionKind::SaturatingSubtract { .. }
+                    | SelectedInstructionKind::WrappingAddI64
                     | SelectedInstructionKind::ExactAddI64 { .. }
                     | SelectedInstructionKind::WrappingSubtractI64
                     | SelectedInstructionKind::ExactSubtractI64 { .. }
@@ -1179,9 +1181,48 @@ pub(super) fn analyze_loop_at_header(
                     | SelectedInstructionKind::BitwiseXorI64
                     | SelectedInstructionKind::NearestIeeeFloatArithmetic { .. }
                     | SelectedInstructionKind::ScalarFloatBinaryReg { .. } => {
-                        let [left, right, result] = inst.operands.as_slice() else {
-                            return None;
+                        // Clamped scalar arithmetic defines one extra scratch.
+                        // It is never a lane input and cannot be a live result.
+                        let operands = match inst.operands.as_slice() {
+                            [left, right, result] => [left, right, result],
+                            [left, right, result, scratch]
+                                if matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::SaturatingAdd { .. }
+                                        | SelectedInstructionKind::SaturatingSubtract { .. }
+                                ) && scratch.access
+                                    == register_model::RegisterOperandAccess::Def
+                                    && function
+                                        .virtual_register(scratch.virtual_register)?
+                                        .origin
+                                        == (VirtualRegisterOrigin::InstructionScratch {
+                                            instruction: inst.id,
+                                            operand: 3,
+                                        })
+                                    && !function.instructions_and_terminators().any(|user| {
+                                        user.vreg_uses()
+                                            .any(|used| used == scratch.virtual_register)
+                                    }) =>
+                            {
+                                [left, right, result]
+                            }
+                            _ => return None,
                         };
+                        let [left, right, result] = operands;
+                        // The packed carrier must match the complete scalar lane.
+                        // No narrowing or mixed-width arithmetic can precede saturation.
+                        if matches!(
+                            inst.kind,
+                            SelectedInstructionKind::SaturatingAdd { .. }
+                                | SelectedInstructionKind::SaturatingSubtract { .. }
+                        ) && (!x86
+                            || !can_pack(inst)
+                            || widening.is_some()
+                            || recurrence.is_some()
+                            || inferred_elem_size != Some(destination_bytes))
+                        {
+                            return None;
+                        }
                         let lhs = left.virtual_register;
                         let rhs = right.virtual_register;
                         let dst = result.virtual_register;

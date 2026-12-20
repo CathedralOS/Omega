@@ -9,6 +9,16 @@ use super::{
 };
 use register_model::RegisterUnitId;
 
+fn integer_lane(lane_bytes: u8) -> Result<crate::x86_64_encoding::packed_integer::ZmmLane, Error> {
+    use crate::x86_64_encoding::packed_integer::ZmmLane;
+    match lane_bytes {
+        1 => Ok(ZmmLane::Byte),
+        2 => Ok(ZmmLane::Word),
+        4 => Ok(ZmmLane::Dword),
+        _ => Err(Error::EncodedFormMismatch),
+    }
+}
+
 fn resolve_zmm(
     physical: &ValidatedPhysicalRegisterModel,
     register: RegisterViewId,
@@ -115,8 +125,13 @@ pub(super) fn handles(kind: Kind) -> bool {
         kind,
         Kind::VZeroUpper
             | Kind::PackedLoad512 { .. }
+            | Kind::PackedLoadInteger512 { .. }
             | Kind::PackedStore512 { .. }
+            | Kind::PackedStoreInteger512 { .. }
             | Kind::PackedCopy512Reg
+            | Kind::PackedIntegerBinary512 { .. }
+            | Kind::PackedIntegerUnary512 { .. }
+            | Kind::PackedBroadcastGpr512 { .. }
             | Kind::PackedAddF32x16
             | Kind::PackedMulF32x16
             | Kind::PackedFmaF32x16
@@ -267,20 +282,32 @@ fn spec(
                 trap: Trap::NeverV1,
             })
         }
-        Kind::PackedLoad512 { byte_offset } => {
+        Kind::PackedLoad512 { .. } | Kind::PackedLoadInteger512 { .. } => {
             check_alt(physical, alternative, Family::PackedLoad512)?;
             let &[pointer, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let displacement =
-                i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+            let displacement = if let Kind::PackedLoad512 { byte_offset } = kind {
+                i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?
+            } else {
+                0
+            };
             let base = resolve_gpr(physical, pointer)?;
             let destination_zmm = resolve_zmm(physical, destination)?;
             Ok(Vector256Spec {
-                instructions: vec![Insn::VmovupsLoadZmm {
-                    destination_zmm,
-                    base,
-                    displacement,
+                instructions: vec![if let Kind::PackedLoadInteger512 { lane_bytes } = kind {
+                    Insn::LoadIntegerZmm {
+                        lane: integer_lane(lane_bytes)?,
+                        destination_zmm,
+                        base,
+                        displacement,
+                    }
+                } else {
+                    Insn::VmovupsLoadZmm {
+                        destination_zmm,
+                        base,
+                        displacement,
+                    }
                 }],
                 reads: vec![pointer],
                 writes: vec![destination],
@@ -294,20 +321,32 @@ fn spec(
                 trap: Trap::MayArchitecturalFaultV1,
             })
         }
-        Kind::PackedStore512 { byte_offset } => {
+        Kind::PackedStore512 { .. } | Kind::PackedStoreInteger512 { .. } => {
             check_alt(physical, alternative, Family::PackedStore512)?;
             let &[pointer, source] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let displacement =
-                i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+            let displacement = if let Kind::PackedStore512 { byte_offset } = kind {
+                i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?
+            } else {
+                0
+            };
             let base = resolve_gpr(physical, pointer)?;
             let source_zmm = resolve_zmm(physical, source)?;
             Ok(Vector256Spec {
-                instructions: vec![Insn::VmovupsStoreZmm {
-                    base,
-                    displacement,
-                    source_zmm,
+                instructions: vec![if let Kind::PackedStoreInteger512 { lane_bytes } = kind {
+                    Insn::StoreIntegerZmm {
+                        lane: integer_lane(lane_bytes)?,
+                        source_zmm,
+                        base,
+                        displacement,
+                    }
+                } else {
+                    Insn::VmovupsStoreZmm {
+                        source_zmm,
+                        base,
+                        displacement,
+                    }
                 }],
                 reads: vec![pointer, source],
                 writes: Vec::new(),
@@ -342,6 +381,114 @@ fn spec(
                 vec![destination],
                 vec![0],
                 vec![1],
+            ))
+        }
+        Kind::PackedBroadcastGpr512 { lane_bytes } => {
+            check_alt(physical, alternative, Family::PackedBroadcastGpr512)?;
+            let &[source, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let lane = integer_lane(lane_bytes)?;
+            let instruction = Insn::BroadcastGprZmm {
+                lane,
+                source_gpr: resolve_gpr(physical, source)?,
+                destination_zmm: resolve_zmm(physical, destination)?,
+            };
+            Ok(pure(
+                vec![instruction],
+                vec![source],
+                vec![destination],
+                vec![0],
+                vec![1],
+            ))
+        }
+        Kind::PackedIntegerUnary512 { operation } => {
+            use crate::x86_64_encoding::packed_integer::{ZmmShift, ZmmUnary};
+            use selected_instructions::instructions::IntegerUnary512 as Unary;
+            check_alt(physical, alternative, Family::PackedIntegerUnary512)?;
+            let &[source, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_zmm = resolve_zmm(physical, source)?;
+            let destination_zmm = resolve_zmm(physical, destination)?;
+            let shift = |operation, count| Insn::ShiftZmm {
+                operation,
+                destination_zmm,
+                source_zmm,
+                count,
+            };
+            let absolute = |operation| Insn::UnaryZmm {
+                operation,
+                destination_zmm,
+                source: source_zmm,
+            };
+            let instruction = match operation {
+                Unary::AbsByte => absolute(ZmmUnary::AbsByte),
+                Unary::AbsWord => absolute(ZmmUnary::AbsWord),
+                Unary::AbsDword => absolute(ZmmUnary::AbsDword),
+                Unary::LeftWord(count) => shift(ZmmShift::LeftWord, count),
+                Unary::RightWord(count) => shift(ZmmShift::RightWord, count),
+                Unary::RightArithmeticWord(count) => shift(ZmmShift::RightArithmeticWord, count),
+                Unary::LeftDword(count) => shift(ZmmShift::LeftDword, count),
+                Unary::RightDword(count) => shift(ZmmShift::RightDword, count),
+                Unary::RightArithmeticDword(count) => shift(ZmmShift::RightArithmeticDword, count),
+            };
+            Ok(pure(
+                vec![instruction],
+                vec![source],
+                vec![destination],
+                vec![0],
+                vec![1],
+            ))
+        }
+        Kind::PackedIntegerBinary512 { operation } => {
+            use crate::x86_64_encoding::packed_integer::ZmmBinary;
+            use selected_instructions::instructions::IntegerBinary512 as Binary;
+            check_alt(physical, alternative, Family::PackedIntegerBinary512)?;
+            let &[left, right, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let instruction = Insn::BinaryZmm {
+                operation: match operation {
+                    Binary::AddByte => ZmmBinary::AddByte,
+                    Binary::SubByte => ZmmBinary::SubByte,
+                    Binary::AddWord => ZmmBinary::AddWord,
+                    Binary::SubWord => ZmmBinary::SubWord,
+                    Binary::AddDword => ZmmBinary::AddDword,
+                    Binary::SubDword => ZmmBinary::SubDword,
+                    Binary::AddUnsignedByteSaturating => ZmmBinary::AddUnsignedByteSaturating,
+                    Binary::SubUnsignedByteSaturating => ZmmBinary::SubUnsignedByteSaturating,
+                    Binary::AddSignedWordSaturating => ZmmBinary::AddSignedWordSaturating,
+                    Binary::SubSignedWordSaturating => ZmmBinary::SubSignedWordSaturating,
+                    Binary::MinUnsignedByte => ZmmBinary::MinUnsignedByte,
+                    Binary::MaxUnsignedByte => ZmmBinary::MaxUnsignedByte,
+                    Binary::AverageUnsignedByte => ZmmBinary::AverageUnsignedByte,
+                    Binary::MinSignedWord => ZmmBinary::MinSignedWord,
+                    Binary::MaxSignedWord => ZmmBinary::MaxSignedWord,
+                    Binary::MinSignedDword => ZmmBinary::MinSignedDword,
+                    Binary::MaxSignedDword => ZmmBinary::MaxSignedDword,
+                    Binary::MulLowWord => ZmmBinary::MulLowWord,
+                    Binary::MulLowDword => ZmmBinary::MulLowDword,
+                    Binary::MulHighRoundScaleWord => ZmmBinary::MulHighRoundScaleWord,
+                    Binary::MulAddWords => ZmmBinary::MulAddWords,
+                    Binary::MulAddBytesSaturating => ZmmBinary::MulAddBytesSaturating,
+                    Binary::PackUnsignedBytes => ZmmBinary::PackUnsignedBytes,
+                    Binary::PackSignedWords => ZmmBinary::PackSignedWords,
+                    Binary::And => ZmmBinary::And,
+                    Binary::AndNot => ZmmBinary::AndNot,
+                    Binary::Or => ZmmBinary::Or,
+                    Binary::Xor => ZmmBinary::Xor,
+                },
+                left_zmm: resolve_zmm(physical, left)?,
+                right_zmm: resolve_zmm(physical, right)?,
+                destination_zmm: resolve_zmm(physical, destination)?,
+            };
+            Ok(pure(
+                vec![instruction],
+                vec![left, right],
+                vec![destination],
+                vec![0, 1],
+                vec![2],
             ))
         }
         Kind::PackedAddF32x16 | Kind::PackedMulF32x16 => {

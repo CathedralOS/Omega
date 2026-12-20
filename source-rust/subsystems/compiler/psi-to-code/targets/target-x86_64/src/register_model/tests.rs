@@ -135,6 +135,34 @@ fn microsoft_direct_aggregate_rows_preserve_positional_arguments_and_volatile_un
 }
 
 #[test]
+fn zmm_bank_is_volatile_and_disjoint_from_win64_saves_and_vzeroupper() {
+    let model = crate::validated_x86_64_physical_register_model();
+    let catalog = x86_64_register_constraint_catalog(model);
+    let call = row(&catalog, x86_64_microsoft_aggregate_call_keys()[0]);
+    let clear = row(&catalog, crate::X86_64_VZEROUPPER);
+    for index in 16..32 {
+        let view = model.model().view_named(&format!("zmm{index}")).unwrap();
+        assert_eq!(
+            crate::X86VectorBank::Zmm.encoding(model, view.id),
+            Some(index)
+        );
+        assert_eq!(crate::X86VectorBank::Ymm.encoding(model, view.id), None);
+        assert_eq!(crate::X86VectorBank::Xmm.encoding(model, view.id), None);
+        for unit in &view.units {
+            assert!(call.clobbers.contains(unit));
+            assert!(!clear.clobbers.contains(unit));
+        }
+    }
+    for index in 6..16 {
+        let low = model.model().view_named(&format!("xmm{index}")).unwrap();
+        for unit in &low.units {
+            assert!(!call.clobbers.contains(unit));
+            assert!(!clear.clobbers.contains(unit));
+        }
+    }
+}
+
+#[test]
 fn preservation_convention_is_selected_by_exact_target_policy() {
     let model = crate::validated_x86_64_physical_register_model();
     let system_v =

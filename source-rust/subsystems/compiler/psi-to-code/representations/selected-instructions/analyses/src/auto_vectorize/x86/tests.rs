@@ -170,6 +170,130 @@ fn check_transfers(
 }
 
 #[test]
+fn zmm_saturation_matches_scalar_carrier_and_clamp_scratch() {
+    use super::super::tests::stored_operation;
+    use selected_instructions::{SaturatingCarrier, instructions::IntegerBinary512 as Binary};
+    for (fixture, carrier, expected) in [
+        (
+            TestLoopKind::U8Add,
+            SaturatingCarrier::U8,
+            Some(Binary::AddUnsignedByteSaturating),
+        ),
+        (
+            TestLoopKind::I16Add,
+            SaturatingCarrier::I16,
+            Some(Binary::AddSignedWordSaturating),
+        ),
+        (TestLoopKind::I16Add, SaturatingCarrier::U8, None),
+        (TestLoopKind::I16Add, SaturatingCarrier::U16, None),
+    ] {
+        let profile = TargetProfile::WindowsX64;
+        let (mut function, structural, constraints, catalog) =
+            build_loop_fixture(profile.native_target(), fixture);
+        let original = stored_operation(&mut function).clone();
+        let mut registers: Vec<_> = original
+            .operands
+            .iter()
+            .map(|operand| operand.virtual_register)
+            .collect();
+        let scalar_type = function.virtual_register(registers[2]).unwrap().scalar_type;
+        let scratch = push_vreg(
+            &mut function,
+            original.operands[2].class,
+            scalar_type,
+            original.id,
+            3,
+        )
+        .unwrap();
+        registers.push(scratch);
+        *stored_operation(&mut function) = build_inst(
+            original.id,
+            Kind::SaturatingAdd { carrier },
+            constraints.keys.saturating_add_clamped,
+            &registers,
+            &catalog,
+            original.provenance,
+        )
+        .unwrap();
+        vectorize_scalar_loops(
+            &mut function,
+            Some(&structural),
+            LoopPass::Selection {
+                allow_vector128_copy: true,
+                isa: LoopIsa::for_target(
+                    Some(profile),
+                    X86FeatureSet::from_feature(X86TargetFeature::Avx512bw),
+                ),
+            },
+            profile.native_target(),
+            &constraints,
+            &catalog,
+        )
+        .unwrap();
+        let selected = function.instructions().find_map(|instruction| {
+            if let Kind::PackedIntegerBinary512 { operation } = instruction.kind {
+                Some(operation)
+            } else {
+                None
+            }
+        });
+        assert_eq!(selected, expected);
+    }
+}
+
+#[test]
+fn zmm_maps_require_bw_and_preserve_scalar_tails() {
+    use selected_instructions::instructions::IntegerBinary512 as Binary;
+    for profile in HOSTED {
+        for (kind, lane_bytes, operation) in [
+            (TestLoopKind::U8Add, 1, Binary::AddByte),
+            (TestLoopKind::I16Add, 2, Binary::AddWord),
+            (TestLoopKind::I32Mul, 4, Binary::MulLowDword),
+        ] {
+            for (feature, end, wide) in [
+                (X86TargetFeature::Avx512f, None, false),
+                (X86TargetFeature::Avx512vl, None, false),
+                (X86TargetFeature::Avx512Vnni, None, false),
+                (
+                    X86TargetFeature::Avx512bw,
+                    Some(64 / u64::from(lane_bytes) - 1),
+                    false,
+                ),
+                (
+                    X86TargetFeature::Avx512bw,
+                    Some(64 / u64::from(lane_bytes)),
+                    true,
+                ),
+                (X86TargetFeature::Avx512bw, None, true),
+            ] {
+                let function = select_map(profile, feature, kind, Some(1), end);
+                for expected in [
+                    Kind::PackedBroadcastGpr512 { lane_bytes },
+                    Kind::PackedIntegerBinary512 { operation },
+                    Kind::PackedLoadInteger512 { lane_bytes },
+                    Kind::PackedStoreInteger512 { lane_bytes },
+                ] {
+                    assert_eq!(
+                        function
+                            .instructions()
+                            .any(|instruction| instruction.kind == expected),
+                        wide,
+                        "{profile:?} {feature:?} {expected:?}"
+                    );
+                }
+                assert_eq!(
+                    function
+                        .memory_accesses
+                        .iter()
+                        .any(|access| access.byte_count == 64),
+                    wide
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn runtime_maps_share_one_splat_and_use_element_indices_through_cleanup() {
     for profile in HOSTED {
         for (feature, width) in [(X86TargetFeature::Sse4_1, 16), (X86TargetFeature::Avx2, 32)] {

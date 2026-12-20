@@ -296,6 +296,9 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedConvertI32x4ToF32x4
             | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
             | SelectedInstructionKind::PackedAddF32x4
+            | SelectedInstructionKind::PackedIntegerBinary512 { .. }
+            | SelectedInstructionKind::PackedIntegerUnary512 { .. }
+            | SelectedInstructionKind::PackedBroadcastGpr512 { .. }
             | SelectedInstructionKind::PackedAddF32x16
             | SelectedInstructionKind::PackedSubF32x4
             | SelectedInstructionKind::PackedMulI32x4
@@ -465,9 +468,9 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAddU32x4Reg
             | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::VZeroUpper
-            | SelectedInstructionKind::PackedLoad512 { .. }
+            | SelectedInstructionKind::PackedLoad512 { .. } | SelectedInstructionKind::PackedLoadInteger512 { .. }
             | SelectedInstructionKind::PackedLoad256 { .. }
-            | SelectedInstructionKind::PackedStore512 { .. }
+            | SelectedInstructionKind::PackedStore512 { .. } | SelectedInstructionKind::PackedStoreInteger512 { .. }
             | SelectedInstructionKind::PackedStore256 { .. }
             | SelectedInstructionKind::PackedMaterializeZero256
             | SelectedInstructionKind::PackedBroadcastGpr256 { .. }

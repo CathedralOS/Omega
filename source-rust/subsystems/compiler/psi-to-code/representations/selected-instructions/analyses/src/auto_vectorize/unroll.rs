@@ -27,7 +27,7 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
     let last_use = group.last_use;
     let mut demand = Demand {
         x86,
-        wide: group.memory.wide,
+        wide: group.memory.wide(),
         profile,
         loads: 0,
         half_loads: 0,
@@ -98,7 +98,9 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
             VecDagNode::Binary { op, .. } => {
                 let cost = match op {
                     VectorBinaryOp::MulI16x8 => profile.mul_i16,
-                    VectorBinaryOp::MulI32x4 if x86 && !group.memory.wide => profile.sse_mul_i32?,
+                    VectorBinaryOp::MulI32x4 if x86 && !group.memory.wide() => {
+                        profile.sse_mul_i32?
+                    }
                     VectorBinaryOp::MulI32x4 => profile.mul_i32,
                     VectorBinaryOp::Difference { operation, .. } => {
                         if x86 && !x86::is_u8_sad(candidate, op) {
@@ -127,7 +129,11 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
                         }
                         profile.int_alu
                     }
-                    VectorBinaryOp::AddU8x16
+                    VectorBinaryOp::SaturatingAddU8
+                    | VectorBinaryOp::SaturatingSubU8
+                    | VectorBinaryOp::SaturatingAddI16
+                    | VectorBinaryOp::SaturatingSubI16
+                    | VectorBinaryOp::AddU8x16
                     | VectorBinaryOp::AddI16x8
                     | VectorBinaryOp::AddU32x4
                     | VectorBinaryOp::SubU8x16
@@ -394,7 +400,7 @@ impl Emitter<'_> {
     ) -> Result<VirtualRegisterId, VectorizationError> {
         if let VectorBinaryOp::Difference { operation, .. } = operation {
             let abs_op = if memory.x86 {
-                x86::absolute_instruction(operation, memory.wide, self.constraints)
+                x86::absolute_instruction(operation, memory.width, self.constraints)
             } else {
                 operation.absolute(self.constraints)
             };
@@ -420,7 +426,7 @@ impl Emitter<'_> {
         let keys = &self.constraints.keys;
         if memory.x86 {
             let term = if let Some(factor) = multiplier {
-                if memory.wide {
+                if memory.wide() {
                     let product = self.scratch(input, 2)?;
                     out.push(
                         self.instruction(
@@ -461,7 +467,7 @@ impl Emitter<'_> {
             } else {
                 input
             };
-            if memory.wide {
+            if memory.wide() {
                 out.push(
                     self.instruction(
                         SelectedInstructionKind::PackedAddI32x8Reg,
@@ -569,7 +575,7 @@ impl GroupLoop<'_> {
             && (demand.reduction.is_some() || available(keys.packed_store128_pair));
         // Widening counts output vectors. Other NEON loops count bytes
         // and x86 SIB addressing scales an element index.
-        let lanes = self.candidate.domain.vector_lanes() * if self.memory.wide { 2 } else { 1 };
+        let lanes = self.candidate.domain.vector_lanes() * if self.memory.wide() { 2 } else { 1 };
         let mut step = if !self.memory.x86 && self.candidate.widening {
             1
         } else if self.memory.x86 {
@@ -835,7 +841,7 @@ impl GroupLoop<'_> {
         let keys = &emit.constraints.keys;
         let mut accumulators = Vec::with_capacity(layout.vectors() as usize);
         let input = self.dag_vregs[self.candidate.root];
-        let (zero_kind, zero_key) = if self.memory.wide {
+        let (zero_kind, zero_key) = if self.memory.wide() {
             (
                 Kind::PackedMaterializeZero256,
                 keys.packed_materialize_zero_256,
@@ -887,7 +893,7 @@ impl GroupLoop<'_> {
 
         // The byte batch bound applies across all accumulators together.
         // Even their final halfword sum fits before UADDLV widens it.
-        let (add, key, horizontal_op) = if self.memory.wide {
+        let (add, key, horizontal_op) = if self.memory.wide() {
             (
                 Kind::PackedAddI32x8Reg,
                 keys.packed_add_f32x8_reg,
@@ -931,7 +937,7 @@ impl GroupLoop<'_> {
             }
         }
         let horizontal = emit.scratch(self.counter, 1)?;
-        if self.memory.wide {
+        if self.memory.wide() {
             let xmm_class = row(
                 emit.catalog,
                 keys.packed_load_128
@@ -1043,7 +1049,7 @@ impl GroupLoop<'_> {
                             return Err(VectorizationError::MalformedLoop);
                         };
                         let (kind, key) =
-                            x86::widen_instruction(extension, self.memory.wide, emit.constraints)
+                            x86::widen_instruction(extension, self.memory.wide(), emit.constraints)
                                 .ok_or(VectorizationError::MalformedLoop)?;
                         for (copy, value) in values[..width].iter_mut().enumerate() {
                             *value = emit.scratch(*value, 1)?;
@@ -1110,7 +1116,7 @@ impl GroupLoop<'_> {
                 }
                 VecDagNode::Binary { op, lhs, rhs } => {
                     if self.memory.x86 && x86::is_u8_sad(self.candidate, op) {
-                        let (kind, key) = if self.memory.wide {
+                        let (kind, key) = if self.memory.wide() {
                             (
                                 SelectedInstructionKind::PackedSadU8x32Reg,
                                 emit.constraints
@@ -1130,7 +1136,7 @@ impl GroupLoop<'_> {
                                     .ok_or(VectorizationError::MalformedLoop)?,
                             )
                         };
-                        let (left, right, preserve) = if !self.memory.wide {
+                        let (left, right, preserve) = if !self.memory.wide() {
                             x86::destructive_inputs(
                                 self.candidate,
                                 self.last_use,
@@ -1173,14 +1179,14 @@ impl GroupLoop<'_> {
                         && let Some(((max_kind, max_key), (min_kind, min_key), (sub_kind, sub_key))) =
                             x86::ordered_difference_ops(
                                 operation,
-                                self.memory.wide,
+                                self.memory.width,
                                 emit.constraints,
                             )
                     {
                         for (copy, value) in values[..width].iter_mut().enumerate() {
                             let vlhs = results[lhs][copy];
                             let vrhs = results[rhs][copy];
-                            let max_val = if self.memory.wide {
+                            let max_val = if self.memory.wide() {
                                 let res = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     max_kind,
@@ -1208,7 +1214,7 @@ impl GroupLoop<'_> {
                                 )?);
                                 res
                             };
-                            let min_val = if self.memory.wide {
+                            let min_val = if self.memory.wide() {
                                 let res = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     min_kind,
@@ -1345,8 +1351,8 @@ impl GroupLoop<'_> {
             .ok_or(VectorizationError::MalformedLoop)?;
         if self.memory.x86 {
             let scale = lane_bytes;
-            let lanes =
-                self.candidate.domain.vector_lanes() as u32 * if self.memory.wide { 2 } else { 1 };
+            let lanes = self.candidate.domain.vector_lanes() as u32
+                * if self.memory.wide() { 2 } else { 1 };
             let byte_count = u32::from(lane_bytes) * lanes;
             let displacement = self
                 .place_index

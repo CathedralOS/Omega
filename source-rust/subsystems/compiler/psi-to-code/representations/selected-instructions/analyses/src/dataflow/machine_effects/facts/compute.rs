@@ -856,6 +856,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSha256Message1 => MachineSemanticKind::PackedSha256Message1,
         SelectedInstructionKind::PackedSha256Message2 => MachineSemanticKind::PackedSha256Message2,
         SelectedInstructionKind::PackedAddF32x4 => MachineSemanticKind::PackedAddF32x4,
+        SelectedInstructionKind::PackedIntegerBinary512 { .. } => MachineSemanticKind::PackedIntegerBinary512,
+        SelectedInstructionKind::PackedIntegerUnary512 { .. } => MachineSemanticKind::PackedIntegerUnary512,
+        SelectedInstructionKind::PackedBroadcastGpr512 { .. } => MachineSemanticKind::PackedBroadcastGpr512,
         SelectedInstructionKind::PackedAddF32x16 => MachineSemanticKind::PackedAddF32x16,
         SelectedInstructionKind::PackedSubF32x4 => MachineSemanticKind::PackedSubF32x4,
         SelectedInstructionKind::PackedMulF32x4 => MachineSemanticKind::PackedMulF32x4,
@@ -1381,7 +1384,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         } => MachineSemanticKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
         SelectedInstructionKind::PackedCopy128Reg => MachineSemanticKind::PackedCopy128Reg,
         SelectedInstructionKind::VZeroUpper => MachineSemanticKind::VZeroUpper,
-        SelectedInstructionKind::PackedLoad512 { .. } => MachineSemanticKind::PackedLoad512,
+        SelectedInstructionKind::PackedLoad512 { .. } | SelectedInstructionKind::PackedLoadInteger512 { .. } => MachineSemanticKind::PackedLoad512,
         SelectedInstructionKind::PackedLoad256 { .. } => MachineSemanticKind::PackedLoad256,
         SelectedInstructionKind::PackedBroadcastLoad64To256 { .. } => {
             MachineSemanticKind::PackedBroadcastLoad64To256
@@ -1395,7 +1398,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedExtractHigh128Of256Reg => {
             MachineSemanticKind::PackedExtractHigh128Of256Reg
         }
-        SelectedInstructionKind::PackedStore512 { .. } => MachineSemanticKind::PackedStore512,
+        SelectedInstructionKind::PackedStore512 { .. } | SelectedInstructionKind::PackedStoreInteger512 { .. } => MachineSemanticKind::PackedStore512,
         SelectedInstructionKind::PackedStore256 { .. } => MachineSemanticKind::PackedStore256,
         SelectedInstructionKind::PackedCopy512Reg => MachineSemanticKind::PackedCopy512Reg,
         SelectedInstructionKind::PackedCopy256Reg => MachineSemanticKind::PackedCopy256Reg,
