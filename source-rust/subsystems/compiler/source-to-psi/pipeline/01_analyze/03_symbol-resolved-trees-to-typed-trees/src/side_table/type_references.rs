@@ -863,6 +863,34 @@ impl<'input> SideTableTyper<'input> {
         result
     }
 
+    fn is_package_witness_slot(&self, owner: u32, position: usize) -> bool {
+        // Type and const parameters are registered in separate passes.
+        // Registration order need not be declaration order.
+        if self.generic_params.iter().any(|parameter| {
+            parameter.owner_symbol == owner
+                && parameter.param_index as usize == position
+                && parameter.is_existential
+        }) {
+            return true;
+        }
+        // Forward references can precede registration of the data binders.
+        self.ast.roots.items.iter().any(|&item| {
+            let Item::Data(data) = self.ast.items.item(item) else {
+                return false;
+            };
+            self.resolved
+                .item_symbol(self.dense_index, item)
+                .map(SymbolId::raw)
+                == Some(owner)
+                && self
+                    .ast
+                    .items
+                    .type_parameters(data.type_parameters)
+                    .get(position)
+                    .is_some_and(|parameter| matches!(parameter.kind, TypeParameterKind::SomeType))
+        })
+    }
+
     fn lower_type_reference_for_application_inner(
         &mut self,
         handle: TypeReferenceHandle,
@@ -1552,20 +1580,35 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return None;
                 }
-                let arg_handles: Vec<TypeReferenceHandle> = self
-                    .ast
-                    .type_references
-                    .type_reference_handles(*arguments)
-                    .to_vec();
-                let mut owner_params: Vec<GenericParamEntry> = self
+                // An opening has a syntax slot and a binding, but does not
+                // consume a public parameter. Keep the authored order for
+                // witness checks and use the public order for the telescope.
+                let references = &self.ast.type_references;
+                let authored_arguments = references.type_reference_handles(*arguments);
+                let public_arguments = || {
+                    authored_arguments.iter().copied().filter(|&argument| {
+                        !matches!(
+                            references.type_reference(argument),
+                            TypeReferenceNode::SomeOpening(_)
+                        )
+                    })
+                };
+                let public_count = public_arguments().count();
+                // Use stable indices across recursive typing without copying
+                // the names and metadata of every public parameter.
+                let mut parameter_indices: Vec<usize> = self
                     .generic_params
                     .iter()
-                    .filter(|param| param.owner_symbol == owner_symbol_id && !param.is_existential)
-                    .cloned()
+                    .enumerate()
+                    .filter(|(_, parameter)| {
+                        parameter.owner_symbol == owner_symbol_id && !parameter.is_existential
+                    })
+                    .map(|(index, _)| index)
                     .collect();
-                owner_params.sort_by_key(|param| param.param_index);
+                parameter_indices
+                    .sort_unstable_by_key(|&index| self.generic_params[index].param_index);
                 if matches!(base_spelling, "u" | "i")
-                    && let [width] = arg_handles.as_slice()
+                    && let [width] = authored_arguments
                 {
                     // Both kinds of value parameter can read as u64. Only the
                     // const declaration can supply a static carrier width.
@@ -1595,8 +1638,8 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 let mut inferred_trailing_const_args: Vec<TypeId> = Vec::new();
-                if !owner_params.is_empty() {
-                    if arg_handles.len() < owner_params.len() {
+                if !parameter_indices.is_empty() {
+                    if public_count < parameter_indices.len() {
                         let data_item = self.ast.roots.items.iter().copied().find(|&item| {
                             self.resolved
                                 .item_symbol(self.dense_index, item)
@@ -1606,7 +1649,8 @@ impl<'input> SideTableTyper<'input> {
                         if let Some(item_handle) = data_item
                             && let Item::Data(data_def) = self.ast.items.item(item_handle)
                         {
-                            for trailing in &owner_params[arg_handles.len()..] {
+                            for &index in &parameter_indices[public_count..] {
+                                let trailing = &self.generic_params[index];
                                 if !trailing.is_const {
                                     break;
                                 }
@@ -1641,13 +1685,16 @@ impl<'input> SideTableTyper<'input> {
                                             continue;
                                         }
                                         let lhs_name = idents[0].as_str(self.ast);
-                                        let Some(lhs_idx) = owner_params
-                                            .iter()
-                                            .position(|p| p.param_name == lhs_name)
+                                        let Some(parameter_position) =
+                                            parameter_indices.iter().position(|&index| {
+                                                self.generic_params[index].param_name == lhs_name
+                                            })
                                         else {
                                             continue;
                                         };
-                                        let Some(&supplied_ref) = arg_handles.get(lhs_idx) else {
+                                        let Some(supplied_ref) =
+                                            public_arguments().nth(parameter_position)
+                                        else {
                                             continue;
                                         };
                                         let ExpressionNode::TypeExpression(pat_ref) =
@@ -1750,7 +1797,7 @@ impl<'input> SideTableTyper<'input> {
                             }
                         }
                     }
-                    if arg_handles.len() + inferred_trailing_const_args.len() != owner_params.len()
+                    if public_count + inferred_trailing_const_args.len() != parameter_indices.len()
                     {
                         self.record_refusal(
                             TypeRefusalKind::ArityMismatch,
@@ -1760,8 +1807,9 @@ impl<'input> SideTableTyper<'input> {
                         );
                         return None;
                     }
-                    for (param, &argument_ref) in owner_params.iter().zip(arg_handles.iter()) {
-                        if !param.is_const {
+                    for (&index, argument_ref) in parameter_indices.iter().zip(public_arguments()) {
+                        let parameter = &self.generic_params[index];
+                        if !parameter.is_const {
                             if matches!(
                                 self.ast.type_references.type_reference(argument_ref),
                                 TypeReferenceNode::ConstExpression(_)
@@ -1774,20 +1822,23 @@ impl<'input> SideTableTyper<'input> {
                                 );
                                 return None;
                             }
-                        } else if !self.validate_const_generic_argument(
-                            argument_ref,
-                            param.const_type,
-                            param.is_value_param,
-                            Some(base_spelling),
-                            Some(param.param_name.as_str()),
-                            base_name.source_span(),
-                        ) {
-                            return None;
+                        } else {
+                            let name = parameter.param_name.clone();
+                            if !self.validate_const_generic_argument(
+                                argument_ref,
+                                parameter.const_type,
+                                parameter.is_value_param,
+                                Some(base_spelling),
+                                Some(&name),
+                                base_name.source_span(),
+                            ) {
+                                return None;
+                            }
                         }
                     }
                 }
-                if matches!(base_spelling, "u" | "i") && arg_handles.len() == 1 {
-                    let width_arg = arg_handles[0];
+                if matches!(base_spelling, "u" | "i") && authored_arguments.len() == 1 {
+                    let width_arg = authored_arguments[0];
                     if !self.validate_const_generic_argument(
                         width_arg,
                         Some(TypeId::U64),
@@ -1832,19 +1883,19 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                 }
-                let mut lowered_arguments = Vec::new();
+                let mut lowered_arguments =
+                    Vec::with_capacity(public_count + inferred_trailing_const_args.len());
                 let applies_alias = self.find_alias(owner_symbol_id).is_some();
                 self.type_argument_depth += 1;
                 let enclosing = self.type_argument_owner.replace(owner_symbol_id);
-                for (arg_index, &argument_ref) in arg_handles.iter().enumerate() {
-                    let expected_const_ty = self
-                        .generic_params
-                        .iter()
-                        .find(|entry| {
-                            entry.owner_symbol == owner_symbol_id
-                                && entry.param_index == arg_index as u32
-                                && entry.is_const
-                        })
+                for (position, &argument_ref) in authored_arguments.iter().enumerate() {
+                    let parameter = parameter_indices
+                        .get(lowered_arguments.len())
+                        .map(|&index| &self.generic_params[index]);
+                    let is_const_parameter = parameter
+                        .is_some_and(|parameter| parameter.is_const && !parameter.is_value_param);
+                    let expected_const_ty = parameter
+                        .filter(|entry| entry.is_const)
                         .and_then(|entry| entry.const_type);
                     let argument_type = if let Some(expected_ty) = expected_const_ty
                         && let TypeReferenceNode::ConstExpression(expr) =
@@ -1933,53 +1984,30 @@ impl<'input> SideTableTyper<'input> {
                     };
                     // The value expression has the carrier type, but a forwarded
                     // const argument in a type application names its binder.
-                    let argument_type =
-                        if owner_params.get(arg_index).is_some_and(|parameter| {
-                            parameter.is_const && !parameter.is_value_param
-                        }) && matches!(
+                    let argument_type = if is_const_parameter
+                        && matches!(
                             self.ast.type_references.type_reference(argument_ref),
                             TypeReferenceNode::Named(_)
-                        ) && let Some(symbol) =
+                        )
+                        && let Some(symbol) =
                             self.resolved.type_symbol(self.dense_index, argument_ref)
-                            && let Some(binder) = self.const_parameter(symbol)
-                        {
-                            self.typed.type_pool.intern(
-                                TypeKind::GenericParam,
-                                symbol.raw(),
-                                binder.param_index,
-                                0,
-                            )
-                        } else {
-                            argument_type
-                        };
+                        && let Some(binder) = self.const_parameter(symbol)
+                    {
+                        self.typed.type_pool.intern(
+                            TypeKind::GenericParam,
+                            symbol.raw(),
+                            binder.param_index,
+                            0,
+                        )
+                    } else {
+                        argument_type
+                    };
                     // A resolved opening names an existing witness. Keep its
                     // type-reference binding, but it supplies no public argument.
                     if let TypeReferenceNode::SomeOpening(witness_ident) =
                         self.ast.type_references.type_reference(argument_ref)
                     {
-                        let slot_is_existential = self
-                            .generic_params
-                            .iter()
-                            .filter(|param| param.owner_symbol == owner_symbol_id)
-                            .nth(arg_index)
-                            .is_some_and(|param| param.is_existential)
-                            || self.ast.roots.items.iter().any(|&item| {
-                                self.resolved
-                                    .item_symbol(self.dense_index, item)
-                                    .map(SymbolId::raw)
-                                    == Some(owner_symbol_id)
-                                    && matches!(self.ast.items.item(item), Item::Data(data)
-                                    if self
-                                        .ast
-                                        .items
-                                        .type_parameters(data.type_parameters)
-                                        .get(arg_index)
-                                        .is_some_and(|param| matches!(
-                                            param.kind,
-                                            syntax_trees::item::TypeParameterKind::SomeType
-                                        )))
-                            });
-                        if !slot_is_existential {
+                        if !self.is_package_witness_slot(owner_symbol_id, position) {
                             self.record_diagnostic(
                                 TypeRefusalKind::TypeMismatch,
                                 witness_ident.source_span(),
@@ -1996,19 +2024,21 @@ impl<'input> SideTableTyper<'input> {
                 self.type_argument_depth -= 1;
                 self.type_argument_owner = enclosing;
                 if self.resolved.intrinsic(owner_symbol_id) == Some(IntrinsicDeclaration::Run)
-                    && arg_handles.len() == 2
+                    && authored_arguments.len() == 2
                 {
                     self.validate_run_placement_pair(
-                        arg_handles[0],
-                        arg_handles[1],
+                        authored_arguments[0],
+                        authored_arguments[1],
                         &[],
                         base_name.source_span(),
                     );
-                } else if !applies_alias && !arg_handles.is_empty() && self.type_argument_depth < 4
+                } else if !applies_alias
+                    && !authored_arguments.is_empty()
+                    && self.type_argument_depth < 4
                 {
                     self.validate_nested_data_run_placements(
                         owner_symbol_id,
-                        &arg_handles,
+                        authored_arguments,
                         base_name.source_span(),
                     );
                     self.validate_data_const_trait_bounds(

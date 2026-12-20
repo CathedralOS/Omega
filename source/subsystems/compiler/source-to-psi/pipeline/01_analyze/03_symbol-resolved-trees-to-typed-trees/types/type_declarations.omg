@@ -483,8 +483,18 @@ machine type_arguments(
                     phase == STATIC_FINISH && slot < typed.static_types.length -> append_type_argument(typed.static_types[slot], typed),
                     phase == TYPE_PHASE_EXPAND && slot < tables.type_references.arguments.length ->
                         push_type_work(stack, phase, tables.type_references.arguments[slot], typed),
-                    phase == TYPE_PHASE_FINISH && slot < tables.type_references.arguments.length ->
-                        append_type_argument(get_type_ref_type(typed, tables.type_references.arguments[slot]), typed),
+                    phase == TYPE_PHASE_FINISH && slot < tables.type_references.arguments.length -> {
+                        // The opening keeps its own type slot. Only public
+                        // arguments are part of the enclosing instance.
+                        let argument: |rel|::PageHandle = tables.type_references.arguments[slot];
+                        let index: u64 = argument.arena_index as u64;
+                        match {
+                            index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length ->
+                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                            tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::SomeOpening -> {},
+                            _ -> append_type_argument(get_type_ref_type(typed, argument), typed)
+                        };
+                    },
                     _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                 };
                 visit(tables, slot + 1, remaining - 1, generation, phase, stack, typed)
@@ -752,6 +762,29 @@ public machine integer_family(
     }
 }
 
+// The declaration span includes hidden witnesses. Exclude them both when
+// recording the data layout and when checking an explicit opening.
+machine public_parameter_count(
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: |rel|::PageHandleSpan,
+    offset: u32,
+    count: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires count <= offset
+    terminates by parameters.count -| offset {
+    let position: u64 = (parameters.start.arena_index as u64) + (offset as u64);
+    transition {
+        offset >= parameters.count -> count,
+        parameters.start.arena_index == 0 || position >(tables.generics.type_count as u64) || position > tables.generics.types.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            0
+        },
+        tables.generics.types[position - 1].kind in |decl|::TypeParameterKind::SomeType -> public_parameter_count(tables, parameters, offset + 1, count, typed),
+        _ -> public_parameter_count(tables, parameters, offset + 1, count + 1, typed)
+    }
+}
+
 machine instance_type(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -763,8 +796,28 @@ machine instance_type(
 ) -> u32 {
     let start: u32 = typed.pool.args_count;
     type_arguments(tables, arguments, phase, stack, typed);
-    let applied: u32 = finish_instance(symbol, start, arguments.count, typed);
+    let public_count: u32 = typed.pool.args_count -| start;
     let owner: u64 = symbol as u64;
+    let data_opening: bool = public_count < arguments.count && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_DATA;
+    let expected: u32 = match data_opening && owner > 0 && owner <= resolved.type_parameters.length {
+        true -> {
+            let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            public_parameter_count(tables, parameters, 0, 0, typed)
+        },
+        false -> public_count
+    };
+    let applied: u32 = match {
+        !|tside|::is_ok(typed) -> |tside|::TYPE_NONE,
+        expected != public_count -> {
+            typed.pool.args_count = start;
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, expected, public_count);
+            |tside|::TYPE_NONE
+        },
+        // Naming only witnesses leaves the same nominal data type as
+        // the unadorned spelling, with no empty application to intern.
+        data_opening && public_count == 0 -> get_sym_type(typed, symbol),
+        _ -> finish_instance(symbol, start, public_count, typed)
+    };
     transition {
         applied == |tside|::TYPE_NONE || lookup_symbol_kind(resolved, symbol) != |rside|::KIND_TYPE_ALIAS -> applied,
         owner == 0 || owner > resolved.type_parameters.length -> |tside|::TYPE_NONE,
@@ -775,8 +828,8 @@ machine instance_type(
             let arity: u32 = resolved.type_parameters[owner - 1].count;
             transition {
                 |tside|::type_kind(@typed.pool, expansion) != |tside|::TY_KIND_GENERIC_INSTANCE -> applied,
-                arguments.count != arity -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, arity, arguments.count);
+                public_count != arity -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, arity, public_count);
                     |tside|::TYPE_NONE
                 },
                 _ -> {
@@ -1185,6 +1238,22 @@ public machine lower_type_or_application(
                                                     |types|::TypeReferenceNode::ConstExpression { expression } ->
                                                         value_argument(tables, expression, work.handle.generation, typed),
                                                     |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
+                                                    |types|::TypeReferenceNode::SomeOpening { name } -> {
+                                                        let witness: u32 = get_sym_type(typed, resolved.type_syms[slot]);
+                                                        match witness == |tside|::TYPE_NONE {
+                                                            true ->
+                                                                |tside|::record_refusal(
+                                                                    typed,
+                                                                    |tside|::TYPE_REFUSAL_UNDECLARED_TYPE,
+                                                                    name.source_span.span.start,
+                                                                    name.source_span.span.end,
+                                                                    slot as u32,
+                                                                    0
+                                                                ),
+                                                            false -> {}
+                                                        };
+                                                        witness
+                                                    },
                                                     |types|::TypeReferenceNode::Callable { .. } -> {
                                                         let ty: u32 = get_sym_type(typed, resolved.type_syms[slot]);
                                                         match ty == |tside|::TYPE_NONE {
@@ -2088,8 +2157,9 @@ public machine type_data_definition(
             let id: u64 = data_sym as u64;
             match id > 0 && id <= typed.data_parameters.length {
                 true -> {
+                    let public_count: u32 = public_parameter_count(tables, definition.generics.type_parameters, 0, 0, typed);
                     typed.data_parameters[id - 1] = |tside|::DataParameters {
-                        arguments: definition.generics.type_parameters.count,
+                        arguments: public_count,
                         lifetimes: definition.generics.lifetime_parameters.count
                     };
                 },
