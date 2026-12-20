@@ -166,6 +166,7 @@ fn statement(
 }
 
 use super::context::SideTableContext;
+mod pointwise;
 pub(super) mod quotient_contracts;
 use crate::{Unserved, refuse};
 use semantic_vocabulary::MachineId;
@@ -361,6 +362,8 @@ impl<'syntax> Inductive<'syntax> {
 enum Value {
     Term(Operand),
     Input(usize),
+    Family(usize),
+    Partial { symbol: u32, arguments: Vec<Value> },
     Case { owner: u32, ordinal: u32 },
 }
 
@@ -372,7 +375,7 @@ struct Reader<'a, 'syntax> {
     binders: Vec<String>, // Universally quantified carrier formals and opaque-call variables.
     // Each opaque application is universally quantified. We reuse a variable
     // only when both the declaration span and immutable inputs match.
-    applications: Vec<(source_text::SourceSpan, Vec<Value>, usize)>,
+    applications: Vec<(source_text::SourceSpan, Vec<Value>, Option<usize>, u32)>,
     declared_functions: Vec<(u32, u32)>, // `(machine_symbol, signature_declaration_index)`.
     inline_reduce: bool,
 }
@@ -420,6 +423,49 @@ impl Reader<'_, '_> {
             .expression_symbol(self.context.dense_index, expression)?;
         let (owner, ordinal) = self.context.resolved.variant_owner(symbol)?;
         Some((owner.raw(), ordinal))
+    }
+
+    fn apply_definition(
+        &mut self,
+        symbol: u32,
+        arguments: Vec<Value>,
+        depth: u32,
+    ) -> Option<Value> {
+        let syntax = self.context.syntax;
+        let (_, handle) = self
+            .context
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .find(|(candidate, _)| candidate.raw() == symbol)?;
+        let definition = syntax.root_mathematical_definition(*handle);
+        let syntax_trees::item::MathematicalDefinitionBody::Definition(body) = definition.body
+        else {
+            return None;
+        };
+        let parameters = syntax.items.mathematical_parameters(definition.parameters);
+        if !definition.type_parameters.is_empty() || arguments.len() > parameters.len() {
+            return None;
+        }
+        if arguments.len() < parameters.len() {
+            return Some(Value::Partial { symbol, arguments });
+        }
+        let locals = parameters
+            .iter()
+            .zip(arguments)
+            .map(|(&parameter, value)| {
+                (
+                    syntax
+                        .items
+                        .mathematical_parameter(parameter)
+                        .name
+                        .as_str(syntax)
+                        .to_owned(),
+                    value,
+                )
+            })
+            .collect::<Vec<_>>();
+        self.proof_value(body, &locals, depth + 1)
     }
 
     fn proof_value(
@@ -489,7 +535,8 @@ impl Reader<'_, '_> {
                     .and_then(|ty| context.typed.type_pool.row(ty))
                     .filter(|row| {
                         matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
-                            && record_carrier(context, row.data_first) == Some(self.carrier.symbol)
+                            && declare_record(context, self.carrier, self.signature, row.data_first)
+                                .is_some()
                     })
                     .map(|row| row.data_first)
                     .or_else(|| {
@@ -573,6 +620,32 @@ impl Reader<'_, '_> {
                 None
             }
             ExpressionNode::Call(call) => {
+                // A partial definition closes over values in the caller's scope.
+                // Only the completed application enters the definition's scope.
+                let name = call_unqualified_name(syntax, call);
+                let bound = bindings
+                    .iter()
+                    .rev()
+                    .find(|(parameter, _)| parameter == name);
+                let partial = if let Some((_, Value::Partial { symbol, arguments })) = bound {
+                    Some((*symbol, arguments.clone()))
+                } else {
+                    call_target_machine_symbol(context, expression, call)
+                        .filter(|symbol| {
+                            context
+                                .resolved
+                                .mathematical_definitions
+                                .iter()
+                                .any(|(candidate, _)| candidate.raw() == *symbol)
+                        })
+                        .map(|symbol| (symbol, Vec::new()))
+                };
+                if let Some((symbol, mut arguments)) = partial {
+                    for &argument in syntax.expressions.expression_handles(call.arguments) {
+                        arguments.push(self.proof_value(argument, bindings, depth + 1)?);
+                    }
+                    return self.apply_definition(symbol, arguments, depth);
+                }
                 // Direct call to a bound callable parameter (e.g. `Step(a)` in a generic proof).
                 if !call.receiver.is_valid()
                     && call.machine_arguments.is_empty()
@@ -601,11 +674,9 @@ impl Reader<'_, '_> {
                     call,
                 )?;
                 let state = entry(syntax, function)?;
-                let ret_ok = data_symbol(context, state.return_type).is_some_and(|ret_sym| {
-                    ret_sym == self.carrier.symbol
-                        || record_carrier(context, ret_sym) == Some(self.carrier.symbol)
-                });
-                if !ret_ok || !function.service_reaches.is_empty() || !function.invokes.is_empty() {
+                let result_type =
+                    type_decl_for_ref(context, self.carrier, self.signature, state.return_type)?;
+                if !function.service_reaches.is_empty() || !function.invokes.is_empty() {
                     return None;
                 }
                 let mut arguments = Vec::new();
@@ -613,6 +684,28 @@ impl Reader<'_, '_> {
                     arguments.push(self.proof_value(argument, bindings, depth + 1)?);
                 }
                 let parameters = syntax.items.state_parameters(state.parameters);
+                if let [Value::Family(slot), Value::Term(index)] = arguments.as_slice() {
+                    if parameters.len() != 2
+                        || !has_proof_signature(function)
+                        || !function.contracts.is_empty()
+                        || !state.contracts.is_empty()
+                        || data_symbol(
+                            context,
+                            syntax.items.state_parameter(parameters[1]).type_reference,
+                        ) != Some(self.carrier.symbol)
+                    {
+                        return None;
+                    }
+                    let span = function.name.source_span();
+                    if self.applications.is_empty() {
+                        self.applications
+                            .push((span, Vec::new(), None, result_type));
+                    }
+                    if self.applications[0].0 != span || self.applications[0].2.is_some() {
+                        return None;
+                    }
+                    return Some(Value::Term(Operand::ApplyVar(*slot, vec![index.clone()])));
+                }
                 if arguments.len() != parameters.len() {
                     return None;
                 }
@@ -774,17 +867,51 @@ impl Reader<'_, '_> {
                         return None;
                     }
                 }
+                if self.inline_reduce
+                    && !function.boundary
+                    && has_proof_signature(function)
+                    && function.contracts.is_empty()
+                    && state.contracts.is_empty()
+                    && let [statement] = syntax.items.statements(state.statements)
+                    && let StatementNode::Transition(transfer) =
+                        syntax.statements.statement(*statement)
+                    && matches!(transfer.guard, TransitionGuardNode::Always)
+                    && transfer.patterns.is_empty()
+                    && let Some(body) = syntax
+                        .statements
+                        .transition_target(transfer.target)
+                        .expression()
+                    && let Some(value) = self.proof_value(body, &locals, depth + 1)
+                {
+                    return Some(value);
+                }
+                if self.inline_reduce
+                    && !function.boundary
+                    && has_proof_signature(function)
+                    && function.contracts.is_empty()
+                    && state.contracts.is_empty()
+                    && let [statement] = syntax.items.statements(state.statements)
+                    && let StatementNode::Dispatch(handle) = syntax.statements.statement(*statement)
+                    && let dispatch = syntax.statements.dispatch(*handle)
+                    && dispatch.subjects.is_empty()
+                    && let [arm] = dispatch.arms.as_ref()
+                    && matches!(arm.guard, TransitionGuardNode::Always)
+                    && let Some(body) = syntax.statements.transition_target(arm.target).expression()
+                {
+                    return self.proof_value(body, &locals, depth + 1);
+                }
                 let span = function.name.source_span();
-                if let Some((_, _, slot)) = self
+                if let Some((_, _, Some(slot), _)) = self
                     .applications
                     .iter()
-                    .find(|(source, inputs, _)| *source == span && inputs == &arguments)
+                    .find(|(source, inputs, _, _)| *source == span && inputs == &arguments)
                 {
                     return Some(Value::Term(Operand::Formal(*slot)));
                 }
                 let slot = self.binders.len();
                 self.binders.push(function.name.as_str(syntax).to_owned());
-                self.applications.push((span, arguments, slot));
+                self.applications
+                    .push((span, arguments, Some(slot), result_type));
                 Some(Value::Term(Operand::Formal(slot)))
             }
             ExpressionNode::Binary(binary) => {
@@ -915,7 +1042,17 @@ fn declare_record(
     signature: &mut MathematicalSignature,
     record_symbol: u32,
 ) -> Option<u32> {
-    if record_carrier(context, record_symbol) != Some(carrier.symbol) {
+    declare_record_fields(context, carrier, signature, record_symbol, &mut Vec::new())
+}
+
+fn declare_record_fields(
+    context: &SideTableContext<'_>,
+    carrier: &Inductive<'_>,
+    signature: &mut MathematicalSignature,
+    record_symbol: u32,
+    active: &mut Vec<u32>,
+) -> Option<u32> {
+    if active.contains(&record_symbol) {
         return None;
     }
     let handle = SymbolHandle::from_parts(record_symbol, 1);
@@ -928,12 +1065,33 @@ fn declare_record(
     let Item::Data(definition) = context.syntax.items.item(item_handle) else {
         return None;
     };
-    let field_names = record_field_names(context, record_symbol)?;
-    let carrier_ty = signature.arena.insert(Term::Constant {
-        declaration: carrier.data,
-        levels: Vec::new(),
-    });
-    let fields = vec![carrier_ty; field_names.len()];
+    if !definition.type_parameters.is_empty() || definition.quotient.is_some() {
+        return None;
+    }
+    active.push(record_symbol);
+    let mut fields = Vec::new();
+    for member in context.syntax.items.data_members(definition.members) {
+        let DataMember::Field(field) = member else {
+            return None;
+        };
+        if field.relevance == language_core::BindingRelevance::Erased {
+            continue;
+        }
+        let symbol = data_symbol(context, field.type_reference)?;
+        let declaration = if symbol == carrier.symbol {
+            carrier.data
+        } else {
+            declare_record_fields(context, carrier, signature, symbol, active)?
+        };
+        fields.push(signature.arena.insert(Term::Constant {
+            declaration,
+            levels: Vec::new(),
+        }));
+    }
+    active.pop();
+    if fields.is_empty() {
+        return None;
+    }
     let ty = signature.arena.product_type(&fields)?;
     let universe = signature
         .arena
@@ -1431,6 +1589,13 @@ pub(super) fn lower<'syntax>(
     owner: u32,
     id: MachineId,
 ) -> Checked<bool> {
+    if context
+        .structural_laws
+        .iter()
+        .any(|&(_, existing, _, _)| existing == owner)
+    {
+        return Ok(true);
+    }
     if owner == 0 || is_direct_proof_citation(context, machine) {
         return Ok(false);
     }
@@ -1504,6 +1669,7 @@ pub(super) fn append(
         }
     }
     let mut fuel_ctx = FuelContext::default();
+
     for &(machine, owner, id, symbol) in &context.structural_laws {
         append_law(
             context,
@@ -2353,6 +2519,7 @@ fn append_law(
     let syntax = context.syntax;
     let state = entry(syntax, machine).expect("planned single-state law");
     let facts = proof_facts(syntax, machine, state).expect("planned equality clauses");
+
     let invalid = || {
         refuse(
             id,
@@ -2362,6 +2529,10 @@ fn append_law(
     };
 
     let carrier = Inductive::declare(context, symbol, signature).ok_or_else(invalid)?;
+    if pointwise::handles(context, &facts) {
+        return pointwise::append(context, &carrier, signature, machine, owner, state, &facts)
+            .ok_or_else(invalid);
+    }
     if let Some((op_name, respects_name)) = quotient_lift_call(syntax, machine)
         && let Some((quotient_name, _)) = quotient_recursive_carrier(context, state.return_type)
     {
@@ -2920,8 +3091,11 @@ fn append_law(
     let count = reader.binders.len();
     let formal_names = reader.binders;
     let declared_functions = reader.declared_functions;
-    while formal_types.len() < count {
-        formal_types.push((carrier.data, 0));
+    for (_, _, slot, result_type) in reader.applications {
+        if slot != Some(formal_types.len()) {
+            return Err(invalid());
+        }
+        formal_types.push((result_type, 0));
     }
     let mut license_in_progress = vec![owner];
     let function_conformance_keys = if !machine.boundary && !declared_functions.is_empty() {
