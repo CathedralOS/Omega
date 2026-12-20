@@ -641,13 +641,17 @@ pub(crate) fn settle_comparisons(
     mut certify: impl FnMut(ObligationId, EdgeId, Proposition) -> Checked<crate::Evidence>,
 ) -> Checked<()> {
     use crate::Discharged;
-    use terminal_check_tables::UnprovedCause::{NoDerivation, NoRuleForGoalForm};
+    use terminal_check_tables::UnprovedCause::{
+        NoDerivation, NoRuleForGoalForm, OrderCounterexample,
+    };
 
     let slot = |id: ObligationId| (id.get() - 1) as usize;
+    // A counterexample to strict descent can still allow nonincrease.
+    // Certify the weaker comparison before testing the whole cycle.
     let missing = |error: &terminal_check_tables::Refusal| {
         matches!(
             error.reason,
-            RefusalReason::Unproved(NoDerivation | NoRuleForGoalForm)
+            RefusalReason::Unproved(NoDerivation | NoRuleForGoalForm | OrderCounterexample)
         )
     };
     if !bindings.rows.iter().any(|(id, binding)| {
