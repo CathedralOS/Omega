@@ -67,7 +67,7 @@ fn call_abi(profile: TargetProfile) -> [(&'static str, MachineRegister); 3] {
 struct Expected {
     placements: [ValuePlacement; 3], // `[arg0, arg1, result]` ABI placements for the target profile.
     calls: Vec<ExpectedCall>,        // Flattened leaf calls in source execution order.
-    arguments: Vec<(ValueId, ValueId)>, // `(consumer_value_id, shared_literal_id)` per root call argument.
+    arguments: Vec<(ValueId, IntegerValue)>, // Original ID and literal of each root call argument.
     literals: Vec<(OperationId, ValueId, IntegerValue)>, // Root block integer constants.
 }
 
@@ -149,17 +149,10 @@ impl Expected {
                     && call.crash_continuations.is_empty()
             );
             if path.is_empty() {
-                // Selection shares identical inputs of this invocation only.
-                // Keep the first definition and each distinct consumer ID.
+                // Equal literals still have distinct definitions at the call site.
                 let literal = |id| self.literals.iter().find(|row| row.1 == id).unwrap().2;
                 for &actual in call.arguments {
-                    let first = call
-                        .arguments
-                        .iter()
-                        .copied()
-                        .find(|&id| literal(id) == literal(actual))
-                        .unwrap();
-                    self.arguments.push((actual, first));
+                    self.arguments.push((actual, literal(actual)));
                 }
             }
             let target = lookup(call.callee);
