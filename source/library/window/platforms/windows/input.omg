@@ -95,6 +95,7 @@ public machine decode(
             transition scalar != 0 {
                 true -> {
                     event.input.scalar = scalar;
+                    event.input.repeated = (packed & 0x40000000) != 0;
                     event.kind = |input|::TEXT;
                     true
                 },

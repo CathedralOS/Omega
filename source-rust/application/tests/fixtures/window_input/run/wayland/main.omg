@@ -62,7 +62,9 @@ machine input_test(
     words[5] = 1;
     |seat|::keyboard_event(window, @mutable event, @words);
     let key: bool = event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed;
-    let text: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::TEXT && event.input.scalar != 0;
+    // Reuse an event that previously carried a repeat.
+    event.input.repeated = true;
+    let text: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::TEXT && event.input.scalar != 0 && !event.input.repeated;
     words[1] = 0x180000;
     words[4] = 3200;
     words[5] = 4352;

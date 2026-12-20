@@ -32,6 +32,7 @@ public machine next_scalar(
             transition scalar != 0 && (scalar < 0xF700 || scalar > 0xF8FF) {
                 true -> {
                     event.input.scalar = scalar;
+                    event.input.repeated = window.text_repeated;
                     event.kind = |input|::TEXT;
                     true
                 },
@@ -96,6 +97,7 @@ machine key_event(
                     window.text_string = value(record, window.selectors.text);
                     window.text_length = value(window.text_string, window.selectors.length);
                     window.text_index = 0;
+                    window.text_repeated = event.input.repeated;
                     true
                 },
                 false -> true

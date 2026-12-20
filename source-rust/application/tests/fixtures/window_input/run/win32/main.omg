@@ -36,6 +36,7 @@ machine send_test(
 ) {
     _ = Test::post(window.handle, 256, 65, 0x001E0001);
     _ = Test::post(window.handle, 257, 65, 0xC01E0001);
+    _ = Test::post(window.handle, 258, 32, 0x40000001);
     _ = Test::post(window.handle, 258, 0xD83D, 1);
     _ = Test::post(window.handle, 258, 0xDE00, 1);
     // Shift on motion, Control on press, neither on release, both on scroll.
@@ -78,7 +79,7 @@ machine drain(
     _ = |api|::WindowHost::poll(window, @mutable event);
     let seen: u32 = found | checked(@event);
     transition {
-        seen == 63 -> true,
+        seen == 127 -> true,
         remaining > 0 -> drain(window, seen, remaining - 1),
         _ -> false
     }
@@ -90,7 +91,8 @@ machine checked(
     let keys: u32 = event.input.modifiers & (|input|::SHIFT | |input|::CONTROL);
     transition {
         event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed -> 1,
-        event.kind == |input|::TEXT && event.input.scalar == 0x1F600 -> 2,
+        event.kind == |input|::TEXT && event.input.scalar == 0x1F600 && !event.input.repeated -> 2,
+        event.kind == |input|::TEXT && event.input.scalar == 32 && event.input.repeated -> 64,
         event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 && keys == |input|::SHIFT -> 4,
         event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && keys == |input|::CONTROL -> 8,
         event.kind == |input|::SCROLL && event.input.vertical == 1.0 && keys == (|input|::SHIFT | |input|::CONTROL) -> 16,
