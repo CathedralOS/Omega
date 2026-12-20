@@ -2996,6 +2996,41 @@ public machine test_inline_bitmask_fast_path_and_spill_over_64()
     require_ok(!left_set.has_spill && left_set.spill_word_count == 0u64);
 }
 
+public machine test_call_edges_keep_the_worst_site_for_each_caller()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    mutable graph: |progress|::CallGraph;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    program.machine_count = 2;
+    program.progress[0].may_diverge = true;
+    program.progress[1].may_diverge = true;
+    let first: u32 = |lpir|::append_block(@mutable program);
+    let tail: u32 = |lpir|::append_inst(@mutable program, first, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 1, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, first, |lpir|::TERM_RETURN, tail, 0, 0, 0);
+    let second: u32 = |lpir|::append_block(@mutable program);
+    let shared: u32 = |lpir|::append_inst(@mutable program, second, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 1, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, second, |lpir|::TERM_RETURN, shared, 0, 0, 0);
+    let third: u32 = |lpir|::append_block(@mutable program);
+    let earlier: u32 = |lpir|::append_inst(@mutable program, third, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 1, 0, 0);
+    let last: u32 = |lpir|::append_inst(@mutable program, third, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 1, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, third, |lpir|::TERM_RETURN, last, 0, 0, 0);
+
+    // Return to the first caller after another caller has used the same target.
+    // Its non-tail site must still invalidate the recursive edge.
+    |progress|::record(@mutable graph, @program, @typed, 1, 1, first, tail, @mutable verdict);
+    |progress|::record(@mutable graph, @program, @typed, 2, 1, second, shared, @mutable verdict);
+    |progress|::record(@mutable graph, @program, @typed, 1, 1, third, earlier, @mutable verdict);
+    |progress|::record(@mutable graph, @program, @typed, 1, 1, third, last, @mutable verdict);
+    require_ok(verdict.calls.count == 2 && verdict.calls.edges[0].caller_slot == 0 && verdict.calls.edges[1].caller_slot == 1);
+    |progress|::check(@mutable graph, @program, @typed, 2, false, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE && verdict.refusal.machine_index == 1);
+}
+
 public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
     satisfies CheckLoweredTests::run
     crashes? Trap {
