@@ -1908,3 +1908,7 @@ pr320_transition_field_guard_bad	refuse	2	0	machine fill(
 pr320_transition_field_ok	exit	42
 pr320_transition_field_overwrite_bad	refuse	2	0	machine fill(
 pr320_transition_field_sibling_bad	refuse	2	0	machine fill(
+pr303_i32min_neg_and_sentinel_match_ok	exit	42
+pr303_i32min_neg_unguarded_bad	refuse	2	0	-d) as u32
+pr303_i32min_neg_wrong_const_bad	refuse	2	0	-d) as u32
+pr303_sentinel_match_wrong_excl_bad	refuse	2	0	<< 5u32

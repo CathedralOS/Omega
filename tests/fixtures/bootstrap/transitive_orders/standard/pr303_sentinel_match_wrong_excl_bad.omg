@@ -1,0 +1,15 @@
+machine encode_imm19(base: u32, words: u64) -> u32 {
+    let imm19: u32 = match words >= 262144u64 {
+        true -> 0xffffffffu32,
+        false -> (words as u32) & 0x7ffffu32
+    };
+    match imm19 == 0xfffffffeu32 {
+        true -> 0u32,
+        false -> (base & 0xff00001fu32) | (imm19 << 5u32)
+    }
+}
+
+public machine main() -> u8 {
+    let v: u32 = encode_imm19(0u32, 3u64);
+    transition v == 96u32 { true -> 42u8, _ -> 1u8 }
+}
