@@ -3979,7 +3979,8 @@ machine OmegaScalarCompiler::check_value(
             ((self.interval_literal(row.right) == 1) &&
                 (self.expr_has_positive_floor(state_index, before, row.left, self.value_guard.condition, self.value_guard.truth) == 1)) ||
             (self.subtract_minus_one_fits(source, state_index, before, row.left, row.right, self.value_guard.condition, self.value_guard.truth) == 1) ||
-            (self.subtract_const_expr_fits(source, state_index, before, row.left, row.right, self.value_guard.condition, self.value_guard.truth) == 1) {
+            (self.subtract_const_expr_fits(source, state_index, before, row.left, row.right, self.value_guard.condition, self.value_guard.truth) == 1) ||
+            (self.prove_nonneg_signed_cast_order(source, state_index, before, row.right, row.left, self.value_guard.condition, self.value_guard.truth) == 1) {
             true -> retain(OmegaCheckedValueKind::ExactSubtraction, self.parser.expressions[expression].payload0)
             _ -> unsupported(row.operator_start)
         }
@@ -4624,6 +4625,14 @@ machine OmegaScalarCompiler::check_value(
         transition self.prove_signed_range(source, state_index, before, row.value, 1, 0, has_max, maximum,
             self.value_guard.condition, self.value_guard.truth) {
             1 -> signed_range_cast_result(row)
+            _ -> signed_range_cast_order(row, has_max)
+        }
+    }
+    machine signed_range_cast_order(row: OmegaCastExpressionSyntax, has_max: i32) {
+        transition (has_max == 0) &&
+            (self.prove_signed_nonneg_via_order(source, state_index, before, row.value,
+                self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> signed_range_cast_result(row)
             _ -> unsupported(row.start)
         }
     }

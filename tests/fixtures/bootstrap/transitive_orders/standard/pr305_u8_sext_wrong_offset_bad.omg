@@ -1,0 +1,13 @@
+machine sext_u8(b: u8) -> i64
+    ensures result >= -128i64 && result <= 127i64 {
+    let raw: i64 = b as i64;
+    match b >= 127u8 {
+        true -> raw - 256i64,
+        false -> raw
+    }
+}
+
+public machine main() -> u8 {
+    let _v: i64 = sext_u8(127u8);
+    42u8
+}

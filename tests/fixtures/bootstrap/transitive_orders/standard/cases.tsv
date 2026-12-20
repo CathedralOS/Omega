@@ -1921,3 +1921,8 @@ pr304_pos_snap_and_safe_sum_ok	exit	42
 pr304_pos_snap_clobbered_bad	refuse	2	0	- 1u32
 pr304_pos_snap_reversed_gt_bad	refuse	2	0	- 1u32
 pr304_safe_sum_zero_len_bad	refuse	2	0	+ 1u64
+pr305_signed_window_and_cast_order_ok	exit	42
+pr305_u8_sext_wrong_offset_bad	refuse	2	0	ensures result >= -128i64
+pr305_align_up_tight_bad	refuse	2	0	ensures result >= -MAX_ABS
+pr305_cast_sub_neg_lo_bad	refuse	2	0	lo as u64;
+pr305_cast_sub_reversed_bad	refuse	2	0	- hi_u
