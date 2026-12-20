@@ -91,9 +91,9 @@ machine reference_access(
     raw_access: u32
 ) -> u64 {
     match raw_access {
-        0u32 -> |s6_loans|::REF_SHARED,
-        1u32 -> |s6_loans|::REF_MUTABLE,
-        2u32 -> |s6_loans|::REF_WRITE_ONLY,
+        |tside|::REF_ACCESS_SHARED -> |s6_loans|::REF_SHARED,
+        |tside|::REF_ACCESS_MUTABLE -> |s6_loans|::REF_MUTABLE,
+        |tside|::REF_ACCESS_WRITE_ONLY -> |s6_loans|::REF_WRITE_ONLY,
         _ -> |s6_loans|::REF_NONE
     }
 }

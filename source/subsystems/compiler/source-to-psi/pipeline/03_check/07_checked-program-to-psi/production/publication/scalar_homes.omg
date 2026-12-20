@@ -25,7 +25,7 @@ machine lend_integer(
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     let loan: |lowered_ir|::LoweredInst = program.insts[slot];
     let source: u64 = loan.arg_a as u64;
-    let access: u8 = |projection|::borrow_access(loan.arg_b);
+    let access: u8 = |storage|::borrow_access(loan.arg_b);
     let ty: u32 = |typed_table|::type_data_a(@typed.pool, loan.type_id);
     transition {
         source == 0 || source <= block || source > slot || loan.imm_u64 != 0 -> invalid,

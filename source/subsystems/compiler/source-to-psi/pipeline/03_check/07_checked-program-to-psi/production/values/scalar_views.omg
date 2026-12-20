@@ -143,7 +143,7 @@ public machine read(
                             let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
                             let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: to };
                             transition {
-                                readable_scalar_ref(typed, reference.type_id) != inst.type_id || place.access != |projection|::borrow_access(|types|::type_data_b(@typed.pool, reference.type_id)) ->
+                                readable_scalar_ref(typed, reference.type_id) != inst.type_id || place.access != |storage|::borrow_access(|types|::type_data_b(@typed.pool, reference.type_id)) ->
                                     refused,
                                 |returned_borrow|::temporary(reference.op, place, input) -> {
                                     transition |codec|::primitive_carrier(input, place.storage, to) && |codec|::push_referent_read(input, op, place.id, result)

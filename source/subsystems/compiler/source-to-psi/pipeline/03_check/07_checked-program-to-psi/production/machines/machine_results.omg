@@ -40,8 +40,7 @@ public machine describe(
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
     let key: u64 = (ty as u64) -| 1;
     let reference: bool = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE;
-    let borrow_kind: u32 = |types|::type_data_b(@typed.pool, ty);
-    let supported_ref_access: bool = borrow_kind == |types|::REF_ACCESS_MUTABLE || borrow_kind == |types|::REF_ACCESS_SHARED || borrow_kind == |projection|::REF_ACCESS_WRITE_ONLY;
+    let wire_access: u8 = |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty));
     let supported_ref_target: bool = |applied|::is_record(resolved, typed, target) || |storage|::scalar_referent(typed, target) || |types|::type_kind(
         @typed.pool,
         target
@@ -63,13 +62,12 @@ public machine describe(
                     }
             }
         },
-        reference && (key >= map.ids.length || !supported_ref_access || !supported_ref_target) -> plain,
+        reference && (key >= map.ids.length || wire_access == 0 || !supported_ref_target) -> plain,
         reference && key < map.ids.length -> {
             let referent: u64 = match |storage|::declare(resolved, typed, program, target, true, map, input) {
                 |storage|::Declaration::Ready { id } -> id,
                 _ -> 0
             };
-            let wire_access: u8 = |projection|::borrow_access(borrow_kind);
             transition referent == 0 {
                 true -> plain,
                 false -> {

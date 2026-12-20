@@ -92,7 +92,7 @@ machine emit_projection(
                     |view_reads|::emit_reference_field(typed, inst.type_id, slot, place, @path, state, workspace),
                 !aggregate && !bytes && !|storage|::scalar_field(typed, inst.type_id) ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
-                write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |projection|::REF_ACCESS_WRITE_ONLY)) && !|place_uses|::writable_record_root(program, program.insts[root], place, workspace) ->
+                write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_WRITE_ONLY)) && !|place_uses|::writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
                 aggregate || (write && !bytes && |place_updates|::path_has_fixed_index(@path, 0u64)) ->
                     |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace),
@@ -257,7 +257,7 @@ machine emit_fixed_byte_window_recast(
     let start_id: u64 = window.arg_b as u64;
     let end_id: u64 = window.imm_u64;
     let referent: u32 = |typed_table|::type_data_a(@typed.pool, cast.type_id);
-    let access: u8 = |projection|::borrow_access(|typed_table|::type_data_b(@typed.pool, cast.type_id));
+    let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, cast.type_id));
     transition {
         source_id == 0 || source_id > window_slot || start_id == 0 || start_id > window_slot || end_id == 0 || end_id > window_slot -> invalid,
         access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
@@ -593,7 +593,7 @@ machine emit_place(
                         !|projection|::nominal(@typed.pool, record) || |projection|::whole(source) == 0 -> invalid,
                         key >= workspace.storage_types.ids.length || source.storage == 0 || workspace.storage_types.ids[key] != source.storage -> invalid,
                         storage_slot >= workspace.input.structural_type_count || storage_slot >= workspace.input.structural_types.length -> invalid,
-                        reference && inst.op == |lowered_ir|::OP_DEREF && inst.type_id == record && !workspace.needs_value[slot] && |typed_table|::type_data_b(@typed.pool, original) == |projection|::REF_ACCESS_WRITE_ONLY && source.access == |declaration|::ACCESS_WRITE_ONLY_BORROW && |projection|::write_reborrow(program, slot, original) ->
+                        reference && inst.op == |lowered_ir|::OP_DEREF && inst.type_id == record && !workspace.needs_value[slot] && |typed_table|::type_data_b(@typed.pool, original) == |typed_table|::REF_ACCESS_WRITE_ONLY && source.access == |declaration|::ACCESS_WRITE_ONLY_BORROW && |projection|::write_reborrow(program, slot, original) ->
                             state,
                         reference && (|typed_table|::type_data_b(@typed.pool, original) != |typed_table|::REF_ACCESS_SHARED || source.access != |declaration|::ACCESS_SHARED_BORROW) ->
                             invalid,
@@ -776,7 +776,7 @@ machine emit_place(
                 // and the access granted by the caller remain unchanged.
                 inst.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::nominal(@typed.pool, inst.type_id) && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE -> {
                     let destination: |projection|::Place = workspace.local_places[a - 1];
-                    let access: u8 = |projection|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id));
+                    let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id));
                     transition {
                         !local.is_param || inst.imm_u64 != 0 || inst.selection != 0 || b == 0 || b > slot -> invalid,
                         access != |declaration|::ACCESS_WRITE_ONLY_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
@@ -812,7 +812,7 @@ machine emit_place(
                         inst.op != |lowered_ir|::OP_STORE_LOCAL || b == 0 || b != slot || b <= block -> invalid,
                         _ -> {
                             let place: |projection|::Place = workspace.value_places[b - 1];
-                            let access: u8 = |projection|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id));
+                            let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id));
                             transition {
                                 place.id == 0 || place.access != access || program.insts[b - 1].type_id != local.type_id -> invalid,
                                 home.id != 0 && (!local.is_mutable || home.storage != place.storage || home.seg_count != 0) -> invalid,

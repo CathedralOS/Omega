@@ -498,7 +498,7 @@ machine emit_reference_field(
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let referent: u32 = |typed_table|::type_data_a(@typed.pool, type_id);
     let ref_key: u64 = (referent as u64) -| 1;
-    let ref_access: u8 = |projection|::borrow_access(|typed_table|::type_data_b(@typed.pool, type_id));
+    let ref_access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, type_id));
     let first: u64 = workspace.input.path_seg_count;
     transition {
         ref_access == 0 || referent == 0 || ref_key >= workspace.storage_types.ids.length ->

@@ -280,19 +280,6 @@ public machine transfer(
     }
 }
 
-public const REF_ACCESS_WRITE_ONLY: u32 = 2u32;
-
-public machine borrow_access(
-    access: u32
-) -> u8 {
-    match {
-        access == |types|::REF_ACCESS_SHARED -> |tags|::ACCESS_SHARED_BORROW,
-        access == |types|::REF_ACCESS_MUTABLE -> |tags|::ACCESS_MUTABLE_BORROW,
-        access == REF_ACCESS_WRITE_ONLY -> |tags|::ACCESS_WRITE_ONLY_BORROW,
-        _ -> 0
-    }
-}
-
 // A dereference used only to reborrow a write-only place has no value.
 // Keep the checked reference as its source. Never construct an owned copy.
 public machine write_reborrow(
@@ -305,8 +292,8 @@ public machine write_reborrow(
         false -> false,
         true -> {
             let loan: |ir|::LoweredInst = program.insts[next];
-            loan.op == |ir|::OP_BORROW && loan.arg_a as u64 == next && loan.arg_b == REF_ACCESS_WRITE_ONLY && loan.type_id == reference && loan.imm_u64 == 0
-                && loan.selection == 0
+            loan.op == |ir|::OP_BORROW && loan.arg_a as u64 == next && loan.arg_b == |types|::REF_ACCESS_WRITE_ONLY && loan.type_id == reference
+                && loan.imm_u64 == 0 && loan.selection == 0
         }
     }
 }
@@ -327,7 +314,7 @@ public machine lend(
     let source: u64 = loan.arg_a as u64;
     let ty: u32 = |types|::type_data_a(@typed.pool, loan.type_id);
     let key: u64 = (ty as u64) -| 1;
-    let access: u8 = borrow_access(loan.arg_b);
+    let access: u8 = |storage|::borrow_access(loan.arg_b);
     transition {
         source == 0 || source > slot || loan.imm_u64 != 0 || access == 0 -> invalid,
         |types|::type_kind(@typed.pool, loan.type_id) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id) != loan.arg_b -> invalid,
@@ -376,7 +363,7 @@ public machine lend(
                         base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> invalid,
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> invalid,
                         program.locals[local - 1].type_id != base.type_id -> invalid,
-                        !permits_loan(typed, program.locals[local - 1], access) -> invalid,
+                        !permits_loan(typed, program.locals[local - 1], loan.arg_b) -> invalid,
                         !append_path(@path, input, count, false) -> invalid,
                         _ ->
                             Place {
@@ -397,19 +384,11 @@ public machine lend(
     machine permits_loan(
         typed: @|types|::TypedSyntaxSideTable,
         local: |ir|::LoweredLocal,
-        requested: u8
+        requested: u32
     ) -> bool {
         match |types|::type_kind(@typed.pool, local.type_id) == |types|::TY_KIND_REFERENCE {
-            true -> {
-                let held: u32 = |types|::type_data_b(@typed.pool, local.type_id);
-                match requested {
-                    |tags|::ACCESS_SHARED_BORROW -> held == |types|::REF_ACCESS_SHARED || held == |types|::REF_ACCESS_MUTABLE,
-                    |tags|::ACCESS_MUTABLE_BORROW -> held == |types|::REF_ACCESS_MUTABLE,
-                    |tags|::ACCESS_WRITE_ONLY_BORROW -> held == |types|::REF_ACCESS_MUTABLE || held == REF_ACCESS_WRITE_ONLY,
-                    _ -> false
-                }
-            },
-            false -> requested == |tags|::ACCESS_SHARED_BORROW || local.is_mutable
+            true -> |types|::reference_access_forms(|types|::type_data_b(@typed.pool, local.type_id), requested),
+            false -> requested == |types|::REF_ACCESS_SHARED || local.is_mutable
         }
     }
 }

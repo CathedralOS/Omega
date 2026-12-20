@@ -427,3 +427,6 @@ mod domain_predicate_presence_tests;
 
 #[cfg(test)]
 mod call_acknowledgement_tests;
+
+#[cfg(test)]
+mod reference_access_tests;
