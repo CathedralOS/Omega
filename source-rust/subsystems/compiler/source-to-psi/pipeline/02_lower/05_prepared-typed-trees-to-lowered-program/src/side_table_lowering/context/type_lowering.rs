@@ -2323,8 +2323,17 @@ impl<'a> SideTableContext<'a> {
                     })?;
                 let (element_record_id, qualification) = match element_value {
                     ValueType::Scalar(scalar_type, qual) => (
-                        self.intern_scalar_element_record(scalar_type, Qualification::NONE),
-                        qual,
+                        self.intern_scalar_element_record(
+                            scalar_type,
+                            Qualification {
+                                policy: qual.policy,
+                                domains: crate::body::DomainSet::EMPTY,
+                            },
+                        ),
+                        Qualification {
+                            policy: None,
+                            domains: qual.domains,
+                        },
                     ),
                     ValueType::Record(record_id, qual, _) => (record_id, qual),
                     ValueType::Rigid(_) => {
@@ -3916,8 +3925,17 @@ impl<'a> SideTableContext<'a> {
         };
         let (element_record_id, qualification, array_multiplicity) = match element_value {
             ValueType::Scalar(scalar_type, qual) => (
-                self.intern_scalar_element_record(scalar_type, Qualification::NONE),
-                qual,
+                self.intern_scalar_element_record(
+                    scalar_type,
+                    Qualification {
+                        policy: qual.policy,
+                        domains: crate::body::DomainSet::EMPTY,
+                    },
+                ),
+                Qualification {
+                    policy: None,
+                    domains: qual.domains,
+                },
                 StructuralMultiplicity::Unrestricted,
             ),
             ValueType::Record(record_id, qual, _) => {
