@@ -616,3 +616,153 @@ public machine test_unbounded_package_context_and_finish_package_with_scratch()
     );
     assert_true(!short_fin.ok && short_fin.row_count == 0u64 && row_fps[0u64] == 0u64 && row_fps[14u64] == 0u64);
 }
+
+machine render_buf_bytes_eq(
+    buf: @|rend|::RenderBuf,
+    expected: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= expected.length && expected.length <= 160u64
+    terminates by expected.length - idx {
+    transition (idx < expected.length) {
+        false -> true,
+        true ->
+            match buf.bytes[idx] == expected[idx] {
+                true -> render_buf_bytes_eq(buf, expected, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine fill_render_buf_tail_sentinel(
+    buf: @mutable |rend|::RenderBuf,
+    idx: u64,
+    sentinel: u8
+)
+    requires idx <= 160u64
+    terminates by 160u64 - idx {
+    transition (idx < 160u64) {
+        false -> {},
+        true -> {
+            buf.bytes[idx] = sentinel;
+            fill_render_buf_tail_sentinel(buf, idx + 1u64, sentinel)
+        }
+    }
+}
+
+machine render_buf_tail_is_sentinel(
+    buf: @|rend|::RenderBuf,
+    idx: u64,
+    sentinel: u8
+) -> bool
+    requires idx <= 160u64
+    terminates by 160u64 - idx {
+    transition (idx < 160u64) {
+        false -> true,
+        true ->
+            match buf.bytes[idx] == sentinel {
+                true -> render_buf_tail_is_sentinel(buf, idx + 1u64, sentinel),
+                false -> false
+            }
+    }
+}
+
+public machine test_rendering_debug_escaping_atomic_overflow_and_sticky_hash_invalid()
+    satisfies ReviewFingerprintsAndRenderingTests::run
+    crashes? Trap {
+    // 1. push_quoted_token escapes `"`, `\`, `\0`, `\n`, 0x07 (`\u{7}`), 0x1b (`\u{1b}`), 0x7f (`\u{7f}`) like Rust `{:?}`.
+    let hostile: |rend|::ShortToken = |rend|::ShortToken {
+        bytes: [34u8, 92u8, 0u8, 10u8, 7u8, 27u8, 127u8, 39u8],
+        len: 8u64
+    };
+    mutable qbuf: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::push_quoted_token(@mutable qbuf, hostile);
+    // Expected: `"\"\\\0\n\u{7}\u{1b}\u{7f}'"` => 2 + 2+2+2+2 + 5+6+6 + 1 = 28 bytes
+    let exp_q: [u8; 28] = "\"\\\"\\\\\\0\\n\\u{7}\\u{1b}\\u{7f}'\"";
+    assert_true(!qbuf.overflow && qbuf.len == 28u64);
+    assert_true(render_buf_bytes_eq(@qbuf, @exp_q[..], 0u64));
+
+    // 2. Oversized token in push_quoted_token fails atomically without writing opening `"` and latches overflow.
+    let bad_tok: |rend|::ShortToken = |rend|::ShortToken {
+        bytes: [65u8, 66u8, 67u8, 68u8, 69u8, 70u8, 71u8, 72u8],
+        len: 9u64
+    };
+    mutable atom_q: |rend|::RenderBuf = |rend|::buf_new();
+    fill_render_buf_tail_sentinel(@mutable atom_q, 0u64, 165u8);
+    |rend|::push_quoted_token(@mutable atom_q, bad_tok);
+    assert_true(atom_q.overflow && atom_q.len == 0u64);
+    assert_true(render_buf_tail_is_sentinel(@atom_q, 0u64, 165u8));
+    // Sticky overflow: subsequent push_byte / push_token must NOT mutate len or bytes!
+    |rend|::push_byte(@mutable atom_q, 65u8);
+    |rend|::push_token(@mutable atom_q, tok2(65u8, 66u8));
+    assert_true(atom_q.overflow && atom_q.len == 0u64);
+    assert_true(render_buf_tail_is_sentinel(@atom_q, 0u64, 165u8));
+
+    // 3. 1-byte-short atomic failure vs exact-fit for render_package_key (with escaped quote) and render_resolution.
+    let ws_lin: |rend|::LineageRenderInput = |rend|::LineageRenderInput {
+        kind: |rend|::LINEAGE_WORKSPACE,
+        transport: 0u64,
+        field_a: tok2(97u8, 34u8),
+        field_b: tok2(0u8, 0u8),
+        field_c: tok2(0u8, 0u8),
+        field_d: tok2(0u8, 0u8),
+        library_digest: [0u8, 0u8, 0u8, 0u8]
+    };
+    mutable measure_pk: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_package_key(@mutable measure_pk, tok2(112u8, 107u8), tok2(109u8, 10u8), [1u8, 2u8, 3u8, 4u8], ws_lin, |rend|::GIT_FIELDS_POSITIONAL);
+    // "pk \"m\\n\" 01020304 workspace \"a\\\"\"\n" => 2 + 1 + 5 + 1 + 8 + 1 + 9 + 1 + 5 + 1 = 34 bytes
+    assert_true(!measure_pk.overflow && measure_pk.len == 34u64);
+
+    // Pre-fill 127 bytes so only 33 remain (1 byte short of 34): must fail atomically leaving tail sentinel intact.
+    mutable pk_short: |rend|::RenderBuf = |rend|::buf_new();
+    pk_short.len = 127u64;
+    fill_render_buf_tail_sentinel(@mutable pk_short, 127u64, 165u8);
+    |rend|::render_package_key(@mutable pk_short, tok2(112u8, 107u8), tok2(109u8, 10u8), [1u8, 2u8, 3u8, 4u8], ws_lin, |rend|::GIT_FIELDS_POSITIONAL);
+    assert_true(pk_short.overflow && pk_short.len == 127u64);
+    assert_true(render_buf_tail_is_sentinel(@pk_short, 127u64, 165u8));
+
+    // Pre-fill 126 bytes so exactly 34 remain: must succeed reaching len == 160 without overflow.
+    mutable pk_exact: |rend|::RenderBuf = |rend|::buf_new();
+    pk_exact.len = 126u64;
+    |rend|::render_package_key(@mutable pk_exact, tok2(112u8, 107u8), tok2(109u8, 10u8), [1u8, 2u8, 3u8, 4u8], ws_lin, |rend|::GIT_FIELDS_POSITIONAL);
+    assert_true(!pk_exact.overflow && pk_exact.len == 160u64);
+
+    // Oversized downstream token inside render_checked_context fails atomically without partial writes.
+    mutable ctx_atom: |rend|::RenderBuf = |rend|::buf_new();
+    fill_render_buf_tail_sentinel(@mutable ctx_atom, 0u64, 165u8);
+    |rend|::render_checked_context(@mutable ctx_atom, tok2(99u8, 120u8), false, tok2(116u8, 49u8), true, bad_tok);
+    assert_true(ctx_atom.overflow && ctx_atom.len == 0u64);
+    assert_true(render_buf_tail_is_sentinel(@ctx_atom, 0u64, 165u8));
+
+    // 1-byte-short atomic failure vs exact-fit for render_resolution (GIT = prefix(2) + 52 = 54 bytes).
+    let git_res: |rend|::ResolutionRenderInput = |rend|::ResolutionRenderInput {
+        kind: |rend|::RESOLUTION_GIT,
+        commit_digest: [1u8, 2u8, 3u8, 4u8],
+        tree_digest: [5u8, 6u8, 7u8, 8u8],
+        content_digest: [9u8, 10u8, 11u8, 12u8]
+    };
+    mutable res_short: |rend|::RenderBuf = |rend|::buf_new();
+    res_short.len = 107u64;
+    fill_render_buf_tail_sentinel(@mutable res_short, 107u64, 165u8);
+    |rend|::render_resolution(@mutable res_short, tok2(114u8, 115u8), git_res);
+    assert_true(res_short.overflow && res_short.len == 107u64);
+    assert_true(render_buf_tail_is_sentinel(@res_short, 107u64, 165u8));
+
+    mutable res_exact: |rend|::RenderBuf = |rend|::buf_new();
+    res_exact.len = 106u64;
+    |rend|::render_resolution(@mutable res_exact, tok2(114u8, 115u8), git_res);
+    assert_true(!res_exact.overflow && res_exact.len == 160u64);
+
+    // 4. comparison_fingerprints: poisoned HashState stays frozen across subsequent hash_u64 / hash_row_set_slice calls.
+    let r0: |fp|::AcceptanceRowInput = empty_row();
+    let rows4: [|fp|::AcceptanceRowInput; 4] = [r0, r0, r0, r0];
+    mutable st: |fp|::HashState = |fp|::hash_new();
+    |fp|::hash_u64(@mutable st, 42u64);
+    |fp|::hash_row_set_slice(@mutable st, @rows4[..], 5u64);
+    assert_true(st.invalid);
+    let frozen_acc: u64 = st.acc;
+    let frozen_fields: u64 = st.fields;
+    |fp|::hash_u64(@mutable st, 999u64);
+    |fp|::hash_row_set_slice(@mutable st, @rows4[..], 2u64);
+    assert_true(st.invalid && st.acc == frozen_acc && st.fields == frozen_fields);
+}

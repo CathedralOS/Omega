@@ -116,15 +116,20 @@ public machine hash_u64(
     state: @mutable HashState,
     value: u64
 ) {
-    let low: u64 = value & 4294967295u64;
-    let high: u64 = (value >> 32u64) & 4294967295u64;
-    let mixed: u64 = ((state.acc & 4294967295u64) * 131u64 + low + high) & 4294967295u64;
-    state.acc = mixed;
-    transition (state.fields < 1000000000u64) {
+    transition (!state.invalid) {
+        false -> {},
         true -> {
-            state.fields = state.fields + 1u64;
-        },
-        false -> {}
+            let low: u64 = value & 4294967295u64;
+            let high: u64 = (value >> 32u64) & 4294967295u64;
+            let mixed: u64 = ((state.acc & 4294967295u64) * 131u64 + low + high) & 4294967295u64;
+            state.acc = mixed;
+            transition (state.fields < 1000000000u64) {
+                true -> {
+                    state.fields = state.fields + 1u64;
+                },
+                false -> {}
+            }
+        }
     }
 }
 
@@ -217,7 +222,7 @@ public machine hash_row_set_slice(
     rows: @[AcceptanceRowInput],
     row_count: u64
 ) {
-    transition (row_count <= rows.length) {
+    transition (!state.invalid && row_count <= rows.length) {
         true -> {
             hash_u64(state, row_count);
             hash_row_set_loop(state, rows, 0u64, row_count);
