@@ -39,24 +39,6 @@ public machine test_quot_const_law_dispatch()
     assert_true(d6.next_lower && d6.law_kind == |boc|::QUOT_LAW_NEG_LOWER);
 }
 
-public machine test_cast_origin_selection()
-    satisfies BoundedBoundsOrderCastTests::run
-    crashes? Trap {
-    // Lower bounds: i32 (-2147483648), u8 (0), i16 (-32768) => tightest lower is u8 (index 1).
-    let has_ep: [bool; 8] = [true, true, true, false, false, false, false, false];
-    let mins: [i64; 8] = [-2147483648i64, 0i64, -32768i64, 0i64, 0i64, 0i64, 0i64, 0i64];
-    let lo_sel: |boc|::CastOriginSelection = |boc|::select_tightest_cast_origin(has_ep, mins, 3u64, true);
-    assert_true(lo_sel.found && lo_sel.origin_index == 1u64);
-
-    // Upper bounds: i32 (2147483647), u8 (255), i16 (32767) => tightest upper is u8 (index 1).
-    let maxs: [i64; 8] = [2147483647i64, 255i64, 32767i64, 0i64, 0i64, 0i64, 0i64, 0i64];
-    let hi_sel: |boc|::CastOriginSelection = |boc|::select_tightest_cast_origin(has_ep, maxs, 3u64, false);
-    assert_true(hi_sel.found && hi_sel.origin_index == 1u64);
-
-    // Count exceeding fixed capacity fails closed instead of silently truncating.
-    assert_true(!|boc|::select_tightest_cast_origin(has_ep, maxs, 9u64, false).found);
-}
-
 public machine test_float_exact_carrier_and_literal_decomp()
     satisfies BoundedBoundsOrderCastTests::run
     crashes? Trap {
@@ -82,50 +64,6 @@ public machine test_float_exact_carrier_and_literal_decomp()
     assert_true(d_f64.exact);
     assert_true(!|boc|::decompose_float_exact_literal(0u64, 99u64).exact);
     assert_true(!|boc|::decompose_float_exact_literal(24u64, 99u64).exact);
-}
-
-machine fill_origins_24(
-    has_ep: @mutable [bool],
-    ep_vals: @mutable [i64],
-    idx: u64
-)
-    requires has_ep.length == 24u64
-    requires ep_vals.length == 24u64
-    requires idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx == 24u64 {
-        true -> {},
-        false -> {
-            has_ep[idx] = true;
-            ep_vals[idx] = (idx as i64) * 10i64;
-            fill_origins_24(has_ep, ep_vals, idx + 1u64)
-        }
-    }
-}
-
-public machine test_select_tightest_cast_origin_slice_unbounded()
-    satisfies BoundedBoundsOrderCastTests::run
-    crashes? Trap {
-    // 24 candidate origins (past legacy 8-origin cap) with tightest lower at index 21 and tightest upper at index 19.
-    mutable has_ep: [bool; 24];
-    mutable vals: [i64; 24];
-    fill_origins_24(@mutable has_ep[..], @mutable vals[..], 0u64);
-    vals[21u64] = 9999i64;
-    vals[19u64] = -5000i64;
-    // Disabled entry with even more extreme values must be ignored.
-    has_ep[22u64] = false;
-    vals[22u64] = 999999i64;
-    has_ep[23u64] = false;
-    vals[23u64] = -999999i64;
-
-    let lo_sel: |boc|::CastOriginSelection = |boc|::select_tightest_cast_origin_slice(@has_ep[..], @vals[..], true);
-    let hi_sel: |boc|::CastOriginSelection = |boc|::select_tightest_cast_origin_slice(@has_ep[..], @vals[..], false);
-    assert_true(lo_sel.found && lo_sel.origin_index == 21u64);
-    assert_true(hi_sel.found && hi_sel.origin_index == 19u64);
-
-    // Negative twins: mismatched slice lengths and empty slices fail closed.
-    assert_true(!|boc|::select_tightest_cast_origin_slice(@has_ep[..], @vals[0u64..20u64], true).found);
-    assert_true(!|boc|::select_tightest_cast_origin_slice(@has_ep[0u64..0u64], @vals[0u64..0u64], false).found);
 }
 
 machine verify_decomp_all_64_bits_loop(

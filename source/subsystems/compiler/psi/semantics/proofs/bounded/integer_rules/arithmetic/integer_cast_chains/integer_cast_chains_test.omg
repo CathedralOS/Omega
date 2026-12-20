@@ -75,8 +75,8 @@ public machine test_cast_chain_intervals_and_cycles()
     };
 
     let ch: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, i16_c, 4u32, @steps[..]);
-    require_true(ch.ok && ch.has_surviving);
-    require_true(ch.surviving_min == 0i64 && ch.surviving_max == 127i64);
+    require_true(ch.ok && ch.bounds.has_min && ch.bounds.has_max);
+    require_true(ch.bounds.min_val == 0i128 && ch.bounds.max_val == 127i128);
 
     // Non-canonical axiom order rejected
     steps[1u64].axiom_idx = 1u32;
@@ -126,7 +126,7 @@ public machine test_param_width_and_cast_bound_conversion()
         is_exact_cast: true
     };
     let pch: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, u32_c, 2u32, @psteps[..]);
-    require_true(pch.ok && pch.has_surviving && pch.surviving_min == 0i64 && pch.surviving_max == 4294967295i64);
+    require_true(pch.ok && pch.bounds.has_min && pch.bounds.has_max && pch.bounds.min_val == 0i128 && pch.bounds.max_val == 4294967295i128);
 
     // Narrowing cast u32 -> u8 transports v1 <= 42 to v2 <= 42, rejects strengthening to 41
     mutable nsteps: [|icc|::CastStepAxiom; 1];
@@ -144,28 +144,65 @@ public machine test_param_width_and_cast_bound_conversion()
     let root_b: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: false,
         kind: |icc|::REL_LE,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u32_c },
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i128, carrier: u32_c },
         right: |icc|::RelEndpoint {
             is_value: false,
             val_id: 0u32,
-            lit_val: 42i64,
+            lit_val: 42i128,
             carrier: u32_c
         }
     };
     let target_ok: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: false,
         kind: |icc|::REL_LE,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i64, carrier: u8_c },
-        right: |icc|::RelEndpoint { is_value: false, val_id: 0u32, lit_val: 42i64, carrier: u8_c }
+        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i128, carrier: u8_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 42i128,
+            carrier: u8_c
+        }
     };
     let target_strong: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: false,
         kind: |icc|::REL_LE,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i64, carrier: u8_c },
-        right: |icc|::RelEndpoint { is_value: false, val_id: 0u32, lit_val: 41i64, carrier: u8_c }
+        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i128, carrier: u8_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 41i128,
+            carrier: u8_c
+        }
     };
     require_true(|icc|::check_integer_cast_bound_conversion(nch, root_b, target_ok));
     require_true(!|icc|::check_integer_cast_bound_conversion(nch, root_b, target_strong));
+    let lower: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: false,
+        kind: |icc|::REL_LT,
+        left: root_b.right,
+        right: root_b.left
+    };
+    let lifted: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: false,
+        kind: |icc|::REL_LT,
+        left: target_ok.right,
+        right: target_ok.left
+    };
+    require_true(|icc|::check_integer_cast_bound_conversion(nch, lower, lifted));
+    require_true(!|icc|::check_integer_cast_bound_conversion(nch, root_b, lifted));
+    // An unchanged value ID or literal cannot substitute a different carrier.
+    mutable stale: |icc|::SimpleRel = target_ok;
+    stale.left.carrier = u32_c;
+    require_true(!|icc|::check_integer_cast_bound_conversion(nch, root_b, stale));
+    stale = target_ok;
+    stale.right.carrier = u32_c;
+    require_true(!|icc|::check_integer_cast_bound_conversion(nch, root_b, stale));
+    stale = root_b;
+    stale.left.carrier = u8_c;
+    require_true(!|icc|::check_integer_cast_bound_conversion(nch, stale, target_ok));
+    stale = root_b;
+    stale.right.carrier = u8_c;
+    require_true(!|icc|::check_integer_cast_bound_conversion(nch, stale, target_ok));
 
     // Unknown carrier kinds and invalid widths must be rejected by can_exact_cast_to.
     let bad_kind_c: |icc|::CastCarrier = |icc|::CastCarrier { kind: 99u8, is_signed: false, bits: 8u32, param_id: 0u32 };
@@ -184,22 +221,22 @@ public machine test_param_width_and_cast_bound_conversion()
     let root_1000: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: false,
         kind: |icc|::REL_LE,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u32_c },
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i128, carrier: u32_c },
         right: |icc|::RelEndpoint {
             is_value: false,
             val_id: 0u32,
-            lit_val: 1000i64,
+            lit_val: 1000i128,
             carrier: u32_c
         }
     };
     let target_fixed_1000: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: false,
         kind: |icc|::REL_LE,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i64, carrier: u8_c },
+        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i128, carrier: u8_c },
         right: |icc|::RelEndpoint {
             is_value: false,
             val_id: 0u32,
-            lit_val: 1000i64,
+            lit_val: 1000i128,
             carrier: u8_c
         }
     };
@@ -212,29 +249,16 @@ public machine test_param_width_and_cast_bound_conversion()
     let target_math_1000: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: true,
         kind: |icc|::REL_LE,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i64, carrier: u8_c },
+        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i128, carrier: u8_c },
         right: |icc|::RelEndpoint {
             is_value: false,
             val_id: 0u32,
-            lit_val: 1000i64,
+            lit_val: 1000i128,
             carrier: math_c
         }
     };
     require_true(!|icc|::check_integer_cast_bound_conversion(nch, root_1000, target_fixed_1000));
     require_true(|icc|::check_integer_cast_bound_conversion(nch, root_1000, target_math_1000));
-
-    // Chains exceeding 16 steps must fail closed with ERR_CHAIN_TOO_LONG instead of dropping cycle-check entries.
-    mutable long_steps: [|icc|::CastStepAxiom; 17];
-    long_steps[0u64] = |icc|::CastStepAxiom {
-        axiom_idx: 0u32,
-        next_val_id: 2u32,
-        operand_val_id: 1u32,
-        source_carrier: u32_c,
-        target_carrier: u8_c,
-        is_exact_cast: true
-    };
-    let too_long: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, u32_c, 18u32, @long_steps[..]);
-    require_true(!too_long.ok && too_long.err_code == |icc|::ERR_CHAIN_TOO_LONG);
 }
 
 public machine test_math_normalization_matching()
@@ -256,28 +280,33 @@ public machine test_math_normalization_matching()
     let fixed_le: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: false,
         kind: |icc|::REL_LE,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c },
-        right: |icc|::RelEndpoint { is_value: false, val_id: 0u32, lit_val: 10i64, carrier: u8_c }
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i128, carrier: u8_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 10i128,
+            carrier: u8_c
+        }
     };
     let math_le: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: true,
         kind: |icc|::REL_LE,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c },
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i128, carrier: u8_c },
         right: |icc|::RelEndpoint {
             is_value: false,
             val_id: 0u32,
-            lit_val: 10i64,
+            lit_val: 10i128,
             carrier: math_c
         }
     };
     let math_lt: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: true,
         kind: |icc|::REL_LT,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c },
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i128, carrier: u8_c },
         right: |icc|::RelEndpoint {
             is_value: false,
             val_id: 0u32,
-            lit_val: 10i64,
+            lit_val: 10i128,
             carrier: math_c
         }
     };
@@ -285,8 +314,13 @@ public machine test_math_normalization_matching()
     let fixed_eq: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: false,
         kind: |icc|::REL_EQ,
-        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c },
-        right: |icc|::RelEndpoint { is_value: false, val_id: 0u32, lit_val: 10i64, carrier: u8_c }
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i128, carrier: u8_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 10i128,
+            carrier: u8_c
+        }
     };
     let math_eq_rev: |icc|::SimpleRel = |icc|::SimpleRel {
         is_math: true,
@@ -294,10 +328,10 @@ public machine test_math_normalization_matching()
         left: |icc|::RelEndpoint {
             is_value: false,
             val_id: 0u32,
-            lit_val: 10i64,
+            lit_val: 10i128,
             carrier: math_c
         },
-        right: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c }
+        right: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i128, carrier: u8_c }
     };
 
     require_true(|icc|::propositions_match_under_math_normalization(fixed_le, math_le));
@@ -340,7 +374,7 @@ machine fill_cast_chain_24(
     }
 }
 
-public machine test_cast_chain_witness_slice_unbounded()
+public machine test_cast_chain_order_and_interior_cycle()
     satisfies IntegerCastChainsTests::run
     crashes? Trap {
     let u8_c: |icc|::CastCarrier = |icc|::CastCarrier {
@@ -356,20 +390,257 @@ public machine test_cast_chain_witness_slice_unbounded()
         param_id: 0u32
     };
 
-    // 24-step alternating u8 -> widen i16 -> exact_cast u8 chain (past legacy 16-step cap)
+    // 24-step alternating u8 -> widen i16 -> exact_cast u8 chain
     mutable steps: [|icc|::CastStepAxiom; 24];
     fill_cast_chain_24(@mutable steps[..], u8_c, i16_c, 0u64);
-    mutable seen: [u32; 24];
 
-    let ok_24: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness_slice(1u32, u8_c, 25u32, @steps[..], @mutable seen[..]);
-    require_true(ok_24.ok && ok_24.has_surviving && ok_24.surviving_min == 0i64 && ok_24.surviving_max == 255i64);
+    let ok_24: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, u8_c, 25u32, @steps[..]);
+    require_true(ok_24.ok && ok_24.bounds.has_min && ok_24.bounds.has_max && ok_24.bounds.min_val == 0i128 && ok_24.bounds.max_val == 255i128);
 
-    // Negative twin 1: undersized seen slice fails closed with ERR_CHAIN_TOO_LONG
-    let short_seen: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness_slice(1u32, u8_c, 25u32, @steps[..], @mutable seen[0u64..16u64]);
-    require_true(!short_seen.ok && short_seen.err_code == |icc|::ERR_CHAIN_TOO_LONG);
-
-    // Negative twin 2: cycle back to an earlier value at step 23 (past slot 16) fails closed with ERR_CYCLIC_VALUE
+    require_true(ok_24.bounds.min_origin == 0u64 && ok_24.bounds.max_origin == 0u64);
+    require_true(|icc|::check_integer_cast_chain_witness(1u32, u8_c, 1u32, @steps[..0u64]).err_code == |icc|::ERR_EMPTY_CHAIN);
+    let last_axiom: u32 = steps[23u64].axiom_idx;
+    steps[23u64].axiom_idx = steps[22u64].axiom_idx;
+    require_true(|icc|::check_integer_cast_chain_witness(1u32, u8_c, 25u32, @steps[..]).err_code == |icc|::ERR_NON_CANONICAL_ORDER);
+    steps[23u64].axiom_idx = last_axiom;
+    // The last edge repeats an interior value.
     steps[23u64].next_val_id = 19u32;
-    let cyc_24: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness_slice(1u32, u8_c, 19u32, @steps[..], @mutable seen[..]);
+    let cyc_24: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, u8_c, 19u32, @steps[..]);
     require_true(!cyc_24.ok && cyc_24.err_code == |icc|::ERR_CYCLIC_VALUE);
+}
+
+public machine test_fixed_width_cast_chains()
+    satisfies IntegerCastChainsTests::run
+    crashes? Trap {
+    // i32 -> exact_cast u8 ([0, 255]) -> widen i16 ([-32768, 32767]) => intersection [0, 255].
+    let c_i32: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 32u32,
+        param_id: 0u32
+    };
+    let c_u8: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 8u32,
+        param_id: 0u32
+    };
+    let c_i16: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 16u32,
+        param_id: 0u32
+    };
+    let cast_ok: [|icc|::CastStepAxiom; 2] = [
+        |icc|::CastStepAxiom {
+            axiom_idx: 10u32,
+            is_exact_cast: true,
+            source_carrier: c_i32,
+            target_carrier: c_u8,
+            operand_val_id: 1u32,
+            next_val_id: 2u32
+        },
+        |icc|::CastStepAxiom {
+            axiom_idx: 11u32,
+            is_exact_cast: false,
+            source_carrier: c_u8,
+            target_carrier: c_i16,
+            operand_val_id: 2u32,
+            next_val_id: 3u32
+        }
+    ];
+    let cast_res: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, c_i32, 3u32, @cast_ok[..]);
+    require_true(cast_res.err_code == |icc|::ERR_NONE);
+    require_true(cast_res.bounds.has_min && cast_res.bounds.has_max);
+    require_true(cast_res.bounds.min_origin == 1u64 && cast_res.bounds.max_origin == 1u64);
+    require_true(cast_res.bounds.min_val == 0i128);
+    require_true(cast_res.bounds.max_val == 255i128);
+
+    // Negative cast cases: invalid edge (widen i32 -> u8) and cyclic value.
+    let cast_bad_edge: [|icc|::CastStepAxiom; 1] = [|icc|::CastStepAxiom { axiom_idx: 10u32, is_exact_cast: false, source_carrier: c_i32, target_carrier: c_u8, operand_val_id: 1u32, next_val_id: 2u32 }];
+    require_true(|icc|::check_integer_cast_chain_witness(1u32, c_i32, 2u32, @cast_bad_edge[..]).err_code == |icc|::ERR_INVALID_WIDEN_EDGE);
+
+    let cast_cycle: [|icc|::CastStepAxiom; 2] = [
+        |icc|::CastStepAxiom {
+            axiom_idx: 10u32,
+            is_exact_cast: true,
+            source_carrier: c_i32,
+            target_carrier: c_u8,
+            operand_val_id: 1u32,
+            next_val_id: 2u32
+        },
+        |icc|::CastStepAxiom {
+            axiom_idx: 11u32,
+            is_exact_cast: false,
+            source_carrier: c_u8,
+            target_carrier: c_i32,
+            operand_val_id: 2u32,
+            next_val_id: 1u32
+        }
+    ];
+    require_true(|icc|::check_integer_cast_chain_witness(1u32, c_i32, 1u32, @cast_cycle[..]).err_code == |icc|::ERR_CYCLIC_VALUE);
+}
+
+public machine test_native_width_cast_chain()
+    satisfies IntegerCastChainsTests::run
+    crashes? Trap {
+    let c_i64: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 64u32,
+        param_id: 0u32
+    };
+    let c_u32: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 32u32,
+        param_id: 0u32
+    };
+    let c_i16: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 16u32,
+        param_id: 0u32
+    };
+    mutable csteps: [|icc|::CastStepAxiom; 70];
+    fill_cast_steps(@mutable csteps[..], c_i64, c_u32, c_i16, 0u64);
+    let cres: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, c_i64, 71u32, @csteps[..]);
+    require_true(cres.err_code == |icc|::ERR_NONE && cres.bounds.has_min && cres.bounds.has_max && cres.bounds.min_val == 0i128 && cres.bounds.max_val == 32767i128);
+    require_true(cres.bounds.min_origin == 1u64 && cres.bounds.max_origin == 3u64);
+    // Negative twin: cycle on final step 69 -> ERR_CYCLIC_VALUE.
+    csteps[69u64].next_val_id = 1u32;
+    require_true(|icc|::check_integer_cast_chain_witness(1u32, c_i64, 1u32, @csteps[..]).err_code == |icc|::ERR_CYCLIC_VALUE);
+
+    let c_u64: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 64u32,
+        param_id: 0u32
+    };
+    require_true(|icc|::cast_chain_interval(c_u64).max_val == 18446744073709551615i128);
+    require_true(|icc|::cast_chain_interval(c_i64).min_val == -9223372036854775808i128);
+    require_true(!|icc|::can_widen_to(c_u64, c_i64));
+    require_true(|icc|::can_widen_to(c_u32, c_u64));
+    mutable invalid: |icc|::CastCarrier = c_i64;
+    invalid.bits = 63u32;
+    require_true(!|icc|::cast_chain_interval(invalid).valid);
+
+    machine fill_cast_steps(
+        steps: @mutable [|icc|::CastStepAxiom],
+        c_i64: |icc|::CastCarrier,
+        c_u32: |icc|::CastCarrier,
+        c_i16: |icc|::CastCarrier,
+        i: u64
+    )
+        requires steps.length == 70u64 && i <= 70u64
+        terminates by 70u64 - i {
+        transition i < 70u64 {
+            false -> {},
+            true -> {
+                // Step 0: exact_cast i64 -> u32 ([0, 2^32-1]);
+                // Step 1: widen u32 -> i64;
+                // Step 2: exact_cast i64 -> i16 ([0, 32767]);
+                // Step 3+: alternate widen i16 -> i64 and exact_cast i64 -> i16.
+                let step: |icc|::CastStepAxiom = match i == 0u64 {
+                    true ->
+                        |icc|::CastStepAxiom {
+                            axiom_idx: 1u32,
+                            is_exact_cast: true,
+                            source_carrier: c_i64,
+                            target_carrier: c_u32,
+                            operand_val_id: 1u32,
+                            next_val_id: 2u32
+                        },
+                    _ ->
+                        match i == 1u64 {
+                            true ->
+                                |icc|::CastStepAxiom {
+                                    axiom_idx: 2u32,
+                                    is_exact_cast: false,
+                                    source_carrier: c_u32,
+                                    target_carrier: c_i64,
+                                    operand_val_id: 2u32,
+                                    next_val_id: 3u32
+                                },
+                            _ ->
+                                match (i % 2u64) == 0u64 {
+                                    true ->
+                                        |icc|::CastStepAxiom {
+                                            axiom_idx: (i + 1u64) as u32,
+                                            is_exact_cast: true,
+                                            source_carrier: c_i64,
+                                            target_carrier: c_i16,
+                                            operand_val_id: (i + 1u64) as u32,
+                                            next_val_id: (i + 2u64) as u32
+                                        },
+                                    _ ->
+                                        |icc|::CastStepAxiom {
+                                            axiom_idx: (i + 1u64) as u32,
+                                            is_exact_cast: false,
+                                            source_carrier: c_i16,
+                                            target_carrier: c_i64,
+                                            operand_val_id: (i + 1u64) as u32,
+                                            next_val_id: (i + 2u64) as u32
+                                        }
+                                }
+                        }
+                };
+                steps[i] = step;
+                fill_cast_steps(steps, c_i64, c_u32, c_i16, i + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_cast_bound_origins_follow_checked_steps()
+    satisfies IntegerCastChainsTests::run
+    crashes? Trap {
+    let i32_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 32u32,
+        param_id: 0u32
+    };
+    let i64_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 64u32,
+        param_id: 0u32
+    };
+    let i16_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 16u32,
+        param_id: 0u32
+    };
+    let u16_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 16u32,
+        param_id: 0u32
+    };
+    let math: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_UNBOUNDED,
+        is_signed: true,
+        bits: 0u32,
+        param_id: 0u32
+    };
+    mutable steps: [|icc|::CastStepAxiom; 24];
+    fill_cast_chain_24(@mutable steps[..], i32_c, i64_c, 0u64);
+    // The first 18 edges alternate i32 and i64. Narrow the upper and lower
+    // bounds at different steps, then widen into an unbounded carrier.
+    steps[18u64].target_carrier = i16_c;
+    steps[18u64].is_exact_cast = true;
+    steps[19u64].source_carrier = i16_c;
+    steps[19u64].is_exact_cast = false;
+    steps[20u64].target_carrier = u16_c;
+    steps[20u64].is_exact_cast = true;
+    steps[21u64].source_carrier = u16_c;
+    steps[21u64].is_exact_cast = false;
+    steps[22u64].target_carrier = math;
+    steps[23u64].source_carrier = math;
+    let chain: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, i32_c, 25u32, @steps[..]);
+    require_true(chain.ok && chain.bounds.has_min && chain.bounds.has_max);
+    require_true(chain.bounds.min_origin == 21u64 && chain.bounds.min_val == 0i128);
+    require_true(chain.bounds.max_origin == 19u64 && chain.bounds.max_val == 32767i128);
 }

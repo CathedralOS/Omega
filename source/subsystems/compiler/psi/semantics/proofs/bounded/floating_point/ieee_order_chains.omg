@@ -1,0 +1,153 @@
+// Positive IEEE order and equality witnesses.
+public const IEEE_CMP_LT: u8 = 0u8;
+public const IEEE_CMP_LE: u8 = 1u8;
+public const IEEE_CMP_EQ: u8 = 2u8;
+public const IEEE_CMP_NEQ: u8 = 3u8;
+
+public const IEEE_OK: u8 = 0u8;
+public const IEEE_ERR_CONCLUSION_NOT_POSITIVE: u8 = 1u8;
+public const IEEE_ERR_EMPTY_CHAIN: u8 = 2u8;
+public const IEEE_ERR_ORDER_IN_EQUALITY_CHAIN: u8 = 3u8;
+public const IEEE_ERR_FIRST_PREMISE_MISMATCH: u8 = 4u8;
+public const IEEE_ERR_PREMISE_NOT_POSITIVE: u8 = 5u8;
+public const IEEE_ERR_MIDDLE_REJOIN_MISMATCH: u8 = 6u8;
+public const IEEE_ERR_LAST_SUBJECT_MISMATCH: u8 = 7u8;
+public const IEEE_ERR_MISSING_STRICT_EDGE: u8 = 8u8;
+
+public data IeeeOrderEdge [copy] {
+    kind: u8;
+    format_id: u8;
+    left: u32;
+    right: u32;
+}
+
+machine ieee_is_positive(
+    kind: u8
+) -> bool {
+    kind == IEEE_CMP_LT || kind == IEEE_CMP_LE || kind == IEEE_CMP_EQ
+}
+
+machine ieee_is_strict(
+    kind: u8
+) -> bool {
+    kind == IEEE_CMP_LT
+}
+
+machine ieee_is_symmetric(
+    kind: u8
+) -> bool {
+    kind == IEEE_CMP_EQ
+}
+
+data StepEndpoint [copy] {
+    valid: bool;
+    val: u32;
+}
+
+machine ieee_step_from(
+    goal_format: u8,
+    current: u32,
+    edge: IeeeOrderEdge
+) -> StepEndpoint {
+    match edge.format_id != goal_format {
+        true -> StepEndpoint { valid: false, val: 0u32 },
+        _ ->
+            match edge.left == current {
+                true -> StepEndpoint { valid: true, val: edge.right },
+                _ ->
+                    match ieee_is_symmetric(edge.kind) && edge.right == current {
+                        true -> StepEndpoint { valid: true, val: edge.left },
+                        _ -> StepEndpoint { valid: false, val: 0u32 }
+                    }
+            }
+    }
+}
+
+// Positive IEEE order and equality chain verification mirroring
+// `floating_point/comparison/comparison.rs::check_chain` 1:1.
+public machine check_ieee_order_chain(
+    conclusion: IeeeOrderEdge,
+    premises: @[IeeeOrderEdge]
+) -> u8 {
+    match !ieee_is_positive(conclusion.kind) {
+        true -> IEEE_ERR_CONCLUSION_NOT_POSITIVE,
+        _ ->
+            match premises.length == 0u64 {
+                true -> IEEE_ERR_EMPTY_CHAIN,
+                _ -> {
+                    let first: IeeeOrderEdge = premises[0];
+                    match !ieee_is_positive(first.kind) {
+                        true -> IEEE_ERR_EMPTY_CHAIN,
+                        _ -> {
+                            let goal_sym: bool = ieee_is_symmetric(conclusion.kind);
+                            match goal_sym && !ieee_is_symmetric(first.kind) {
+                                true -> IEEE_ERR_ORDER_IN_EQUALITY_CHAIN,
+                                _ -> {
+                                    let fwd0: StepEndpoint = ieee_step_from(conclusion.format_id, conclusion.left, first);
+                                    let rev0: StepEndpoint = match goal_sym {
+                                        true -> ieee_step_from(conclusion.format_id, conclusion.right, first),
+                                        _ -> StepEndpoint { valid: false, val: 0u32 }
+                                    };
+                                    match !fwd0.valid && !rev0.valid {
+                                        true -> IEEE_ERR_FIRST_PREMISE_MISMATCH,
+                                        _ -> walk(conclusion, goal_sym, premises, 1u64, fwd0, rev0, ieee_is_strict(first.kind))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine walk(
+        goal: IeeeOrderEdge,
+        goal_sym: bool,
+        premises: @[IeeeOrderEdge],
+        i: u64,
+        fwd: StepEndpoint,
+        rev: StepEndpoint,
+        strict: bool
+    ) -> u8
+        requires i <= premises.length
+        terminates by premises.length - i {
+        transition i < premises.length {
+            true -> {
+                let next: IeeeOrderEdge = premises[i];
+                match !ieee_is_positive(next.kind) {
+                    true -> IEEE_ERR_PREMISE_NOT_POSITIVE,
+                    _ ->
+                        match goal_sym && !ieee_is_symmetric(next.kind) {
+                            true -> IEEE_ERR_ORDER_IN_EQUALITY_CHAIN,
+                            _ -> {
+                                let next_fwd: StepEndpoint = match fwd.valid {
+                                    true -> ieee_step_from(goal.format_id, fwd.val, next),
+                                    _ -> fwd
+                                };
+                                let next_rev: StepEndpoint = match rev.valid {
+                                    true -> ieee_step_from(goal.format_id, rev.val, next),
+                                    _ -> rev
+                                };
+                                match !next_fwd.valid && !next_rev.valid {
+                                    true -> IEEE_ERR_MIDDLE_REJOIN_MISMATCH,
+                                    _ -> walk(goal, goal_sym, premises, i + 1u64, next_fwd, next_rev, strict || ieee_is_strict(next.kind))
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> {
+                let fwd_done: bool = fwd.valid && fwd.val == goal.right;
+                let rev_done: bool = rev.valid && rev.val == goal.left;
+                match !fwd_done && !rev_done {
+                    true -> IEEE_ERR_LAST_SUBJECT_MISMATCH,
+                    _ ->
+                        match ieee_is_strict(goal.kind) && !strict {
+                            true -> IEEE_ERR_MISSING_STRICT_EDGE,
+                            _ -> IEEE_OK
+                        }
+                }
+            }
+        }
+    }
+}
