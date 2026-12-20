@@ -125,7 +125,7 @@ mod tests {
         };
         let mut timings = CompileTimings::default();
         let interval = stage
-            .prepare_side_table(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
             .expect("prepare SideTableBuildInterval without TypedTrees");
 
         let selection = crate::source_assembly::BuildSourceSelection::authored(entry_span);

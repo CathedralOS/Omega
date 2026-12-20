@@ -184,7 +184,14 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
     let judgment = assembled
         .build_stage_source()
         .unwrap()
-        .compile_side_table_with_timings(&mut timings)
+        .prepare_side_table(&Default::default(), &mut timings)
+        .and_then(|interval| {
+            interval.judge_and_publish(
+                source_compiler::BuildEntry::Selected,
+                terminal_codec::TerminalPublication::Invocation,
+                &mut timings,
+            )
+        })
         .expect("the installed Build calls must resolve, check and publish");
     let produced = &judgment.invocation.produced;
     let module = produced.view().module();
@@ -422,7 +429,7 @@ machine build(builder: @mutable BuildPlan) {
             assert_eq!(import.target.to_string(), "{scores}/value.omg as scores");
             assert_eq!(import.span.start, 4);
             let authored = source_text::SourceSpan::new(import.source, import.span);
-            let Err(errors) = source.prepare_side_table(&mut timings) else {
+            let Err(errors) = source.prepare_side_table(&Default::default(), &mut timings) else {
                 panic!("a conditional wait admitted an unbound Build import");
             };
             assert_eq!(errors.len(), 1);
@@ -438,7 +445,7 @@ machine build(builder: @mutable BuildPlan) {
                 source.pending_imports
             );
             source
-                .prepare_side_table(&mut timings)
+                .prepare_side_table(&Default::default(), &mut timings)
                 .expect("local Build code and deferred Product operands both prepare");
         }
     }

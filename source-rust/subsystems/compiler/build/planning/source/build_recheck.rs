@@ -127,10 +127,10 @@ impl BuildRecheck {
             if self.subject_validation != BuildSubjectValidation::EntryOnly {
                 stage
                     .clone()
-                    .prepare_side_table(timings)?
+                    .prepare_side_table(&self.interpreter_providers, timings)?
                     .check_whole_subject_with_timings(timings)?;
             }
-            let judgment = rejoin_build_stage_with_providers_via_side_tables(
+            let judgment = rejoin_build_stage(
                 stage,
                 subject,
                 declaration,
@@ -377,35 +377,20 @@ impl OwedBuildRecheck {
 /// Rejoin and judge an eligible standalone Build stage directly over frozen
 /// `SyntaxTrees` and Stage 02–07 additive side-tables without constructing
 /// legacy `TypedTrees`.
-#[cfg(test)]
-pub fn rejoin_build_stage_via_side_tables(
-    stage: source_compiler::BuildStageSource,
-    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
-    declaration: &source_admission::RetainedDeclaration,
-    timings: &mut CompileTimings,
-) -> Result<source_compiler::SideTableBuildJudgment, CompileFailure> {
-    rejoin_build_stage_with_providers_via_side_tables(
-        stage,
-        subject,
-        declaration,
-        &source_compiler::InterpretedProviderSelections::default(),
-        timings,
-    )
-}
-
-pub fn rejoin_build_stage_with_providers_via_side_tables(
+pub fn rejoin_build_stage(
     stage: source_compiler::BuildStageSource,
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     declaration: &source_admission::RetainedDeclaration,
     providers: &source_compiler::InterpretedProviderSelections,
     timings: &mut CompileTimings,
 ) -> Result<source_compiler::SideTableBuildJudgment, CompileFailure> {
-    let (interval, entry_item) =
-        stage.rejoin_build_entry_side_table(subject, declaration, timings)?;
-    interval
-        .judge_and_publish_with_providers_and_timings(
-            entry_item,
-            providers,
+    stage
+        .prepare_side_table(providers, timings)?
+        .judge_and_publish(
+            source_compiler::BuildEntry::Retained {
+                subject,
+                declaration,
+            },
             terminal_codec::TerminalPublication::Invocation,
             timings,
         )
