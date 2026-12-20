@@ -119,7 +119,7 @@ fn equal_external_bits_still_require_the_latest_input_and_its_primary_copy() {
         "DAGPASS2 1 Aarch64 7 b0,b1,p2,p3,p4,p5,t6, {registers}!MaterializeI64{{value:Unsigned(1)}}~~0,~;MaterializeI64{{value:Unsigned(1)}}~~1,~;PackedMaterializeZero~~2,~;CopyI64~3,~4,~;CopyI64~0,~5,~;CopyI64~1,~6,~;~~~;!u2,u5,u6,"
     );
     let witness = concat!(
-        "DAGBYTES4 Aarch64 1 0 2 4 0![]!0=1,1=1,!",
+        "DAGBYTES5 Aarch64 1 0 2 4 - 0![]!0=1,1=1,!",
         "2~PackedMaterializeZero~2.2.Def,~1~4~[]~[]~[]~;",
         "3~CopyI64~3.0.Use,4.0.Def,~0~4~[]~[]~[]~;",
         "4~CopyI64~0.0.Use,5.0.Def,~1~4~[]~[]~[]~;",

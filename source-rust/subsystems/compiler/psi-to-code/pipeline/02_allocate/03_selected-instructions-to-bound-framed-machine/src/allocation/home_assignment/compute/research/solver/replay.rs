@@ -57,13 +57,17 @@ pub(super) fn problem(fields: &[&str]) -> (Problem, Vec<usize>) {
     }
     let problem = Problem {
         views,
-        // Legacy captures used a blank token for an empty domain. Preserve
-        // the exact positions, including leading and trailing empty tokens.
-        // New captures use "-" even for a single empty domain.
+        // A blank field denotes zero domains. Each empty domain needs its own "-".
         domains: if fields[3].is_empty() {
             Vec::new()
         } else {
-            fields[3].split(' ').map(numbers).collect()
+            fields[3]
+                .split(' ')
+                .map(|domain| {
+                    assert!(!domain.is_empty(), "blank register domain");
+                    numbers(domain)
+                })
+                .collect()
         },
         interference: pairs(fields[4]),
         early: pairs(fields[5]),
@@ -325,8 +329,15 @@ fn audit(directory: &Path) {
 }
 
 #[test]
+#[should_panic(expected = "blank register domain")]
+fn reject_blank_register_domain() {
+    problem(&["1", "0", "0:0:0:", "0  0", "", "", "", ""]);
+}
+
+#[test]
 fn preserve_empty_domain_ids_in_recovery_captures() {
-    for candidates in ["- 0 - 1 -", " 0  1 "] {
+    {
+        let candidates = "- 0 - 1 -";
         let row = format!("15,10,0:0:0: 1:1:1:,{candidates},1.4,0.3,2.4,");
         let (instance, _) = problem(&row.split(',').collect::<Vec<_>>());
         assert_eq!(instance.domains, [vec![], vec![0], vec![], vec![1], vec![]]);

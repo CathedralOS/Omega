@@ -67,20 +67,13 @@ fn small_literal_bytes(flags: Option<&str>, bits: u64) -> Option<u32> {
 
 // Independent scalar pricing for low registers. The latency is the
 // selector's modeled weight. It does not measure hardware execution.
-fn scalar_literal_cost(
-    flags: Option<&str>,
-    bits: u64,
-    legacy_movabs: bool,
-) -> Option<(u32, &'static str)> {
+fn scalar_literal_cost(flags: Option<&str>, bits: u64) -> Option<(u32, &'static str)> {
     if let Some(bytes) = small_literal_bytes(flags, bits) {
         return Some((bytes, "1"));
     }
     match flags {
         // REX.W C7 /0 imm32 sign extends. All remaining words need
         // REX.W B8+rd imm64. Neither form changes the flags.
-        Some("RegisterUnitId(96)") if legacy_movabs && bits >= 0xffff_ffff_8000_0000 => {
-            Some((10, "1"))
-        }
         Some("RegisterUnitId(96)") if bits >= 0xffff_ffff_8000_0000 => Some((7, "1")),
         Some("RegisterUnitId(96)") => Some((10, "2")),
         _ => None,
@@ -102,7 +95,6 @@ fn literal_word(kind: &str) -> Option<u64> {
 
 fn check_leaf_actions(region: &Graph, premises: &Premises) -> Check<()> {
     let flags = premises.flags;
-    let legacy_movabs = premises.legacy_movabs;
     for choice in region.classes.iter().flatten() {
         let (name, latency) = choice
             .name
@@ -125,7 +117,7 @@ fn check_leaf_actions(region: &Graph, premises: &Premises) -> Check<()> {
             .strip_prefix("Const(")
             .and_then(|value| value.strip_suffix(')'))
             .and_then(|value| value.parse::<u64>().ok())
-            && let Some((price, weight)) = scalar_literal_cost(flags, bits, legacy_movabs)
+            && let Some((price, weight)) = scalar_literal_cost(flags, bits)
             && (choice.bytes != Some(price) || latency != weight || !choice.children.is_empty())
         {
             return Err(Invalid("literal action"));
@@ -184,13 +176,11 @@ fn check_shared_operands(
             .ok_or(Invalid("missing operand class"))?;
         if leaves != [(*first, 0), (*second, 0)]
             || forms.iter().filter(|form| form.name == "input~0").count() != 2
-            || scalar_literal_cost(premises.flags, bits, premises.legacy_movabs).is_some_and(
-                |(_, latency)| {
-                    !forms
-                        .iter()
-                        .any(|form| form.name == format!("Const({bits})~{latency}"))
-                },
-            )
+            || scalar_literal_cost(premises.flags, bits).is_some_and(|(_, latency)| {
+                !forms
+                    .iter()
+                    .any(|form| form.name == format!("Const({bits})~{latency}"))
+            })
         {
             return Err(Invalid("incomplete shared operand alternatives"));
         }
@@ -218,16 +208,6 @@ fn rows<'row>(
     live: &str,
     flags: Option<&str>,
 ) -> Check<Vec<Row<'row>>> {
-    priced_rows(text, class, live, flags, false)
-}
-
-fn priced_rows<'row>(
-    text: &'row str,
-    class: &str,
-    live: &str,
-    flags: Option<&str>,
-    legacy_movabs: bool,
-) -> Check<Vec<Row<'row>>> {
     let mut result = Vec::new();
     for row in text.split_terminator(';') {
         let fields = row.split('~').collect::<Vec<_>>();
@@ -250,7 +230,7 @@ fn priced_rows<'row>(
                 return Err(Invalid("literal effects"));
             }
             if let Some(bits) = literal_word(kind)
-                && let Some((price, _)) = scalar_literal_cost(flags, bits, legacy_movabs)
+                && let Some((price, _)) = scalar_literal_cost(flags, bits)
                 && bytes(cost) != Some(price)
             {
                 return Err(Invalid("literal instruction cost"));
@@ -503,15 +483,14 @@ pub(crate) enum ExactCarrier {
 
 #[derive(Default)]
 pub(crate) struct Premises {
-    pub(crate) exact_origins: Option<Vec<usize>>, // Producer-supplied origin index per retained exact row.
-    pub(crate) exact_inputs: usize,               // Count of `Exact*` rows in the incoming region.
+    pub(crate) exact_origins: Vec<usize>, // Producer-supplied origin index per retained exact row.
+    pub(crate) exact_inputs: usize,       // Count of `Exact*` rows in the incoming region.
     pub(crate) exact_carriers: Vec<ExactCarrier>, // One entry per original exact occurrence, before matching survivors.
     pub(crate) literals: Vec<(u32, u64, usize)>, // (input_reg, literal_bits, unique_producer_before_copies).
     pub(crate) carriers: Vec<(u32, i128, i128)>, // (input_reg, low, high) proved from selected operations alone.
     pub(crate) entries: Vec<(u32, i128, i128)>, // (input_reg, low, high) from entry-parameter ranges; opt-in only.
     pub(crate) flags: Option<&'static str>, // Target flags unit (`RegisterUnitId(96)` x86, `97` ARM64).
     pub(crate) vector_class: Option<u16>, // Verified 128-bit vector register class, if packed rows exist.
-    pub(crate) legacy_movabs: bool, // Only the frozen Prism placement fixture predates signed imm32 moves.
 }
 
 // A kept copy list is unchanged instruction for instruction. Its graph
@@ -645,9 +624,8 @@ fn verify_kept_copies(
             let Origin::Literal(bits) = origin else {
                 return Err(Invalid("unknown copy literal"));
             };
-            let (price, latency) =
-                scalar_literal_cost(premises.flags, *bits, premises.legacy_movabs)
-                    .ok_or(Invalid("unproved copy literal cost"))?;
+            let (price, latency) = scalar_literal_cost(premises.flags, *bits)
+                .ok_or(Invalid("unproved copy literal cost"))?;
             if pick != "1"
                 || choices.first().is_none_or(|choice| {
                     choice.name != format!("Const({bits})~{latency}") || choice.bytes != Some(price)
@@ -734,7 +712,7 @@ fn verify_with_transfers(
     let parse = |text| match premises.vector_class {
         Some(vector) => packed::isolated::read(text, class, vector, live, premises.flags),
         None => {
-            let sequence = priced_rows(text, class, live, premises.flags, premises.legacy_movabs)?;
+            let sequence = rows(text, class, live, premises.flags)?;
             if sequence.iter().any(|row| row.kind.starts_with("Packed")) {
                 return Err(Invalid("packed operation without a verified vector bank"));
             }
@@ -870,16 +848,13 @@ fn verify_with_transfers(
                 after,
                 &mut retained_facts,
             )?;
-            counts = match &premises.exact_origins {
-                Some(origins) => facts::compare_indexed(
-                    incoming_facts,
-                    retained_facts,
-                    origins,
-                    &algebra,
-                    &premises.exact_carriers,
-                )?,
-                None => facts::compare(incoming_facts, retained_facts)?,
-            };
+            counts = facts::compare_indexed(
+                incoming_facts,
+                retained_facts,
+                &premises.exact_origins,
+                &algebra,
+                &premises.exact_carriers,
+            )?;
             state
         }
         _ => return Err(Invalid("missing retained rows")),

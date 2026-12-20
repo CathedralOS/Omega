@@ -297,11 +297,11 @@ fn check_inventory(log: &str) -> Result<(), String> {
     for (prefix, expected) in [
         (
             "DAG ARM64 direct inputs ",
-            "calls=35 integer_views=44 vector_lanes=0 private_views=0 scalar_registers=29",
+            "calls=33 integer_views=40 vector_lanes=0 private_views=0 scalar_registers=25",
         ),
         (
             "DAG x86 direct inputs ",
-            "calls=35 integer_views=44 scalar_registers=29 stack_scalars=0 stack_structural=0",
+            "calls=33 integer_views=40 scalar_registers=25 stack_scalars=0 stack_structural=0",
         ),
     ] {
         let observed = single_report(log, prefix)?;
@@ -318,22 +318,22 @@ fn check_inventory(log: &str) -> Result<(), String> {
         (
             "DAG functions ",
             [
-                "Aarch64 input=32 unvisited=0 revisited=0",
-                "X86_64 input=32 unvisited=0 revisited=0",
+                "Aarch64 input=30 unvisited=0 revisited=0",
+                "X86_64 input=30 unvisited=0 revisited=0",
             ],
         ),
         (
             "DAG inventory ",
             [
-                "Aarch64 input=411 output=363 visits=32 admitted=159 barriers=162 settlements=1 unavailable=0 no_registers=0 terminators=63",
-                "X86_64 input=416 output=364 visits=32 admitted=161 barriers=163 settlements=1 unavailable=0 no_registers=0 terminators=63",
+                "Aarch64 input=399 output=352 visits=30 admitted=152 barriers=156 settlements=1 unavailable=0 no_registers=0 terminators=61",
+                "X86_64 input=404 output=352 visits=30 admitted=154 barriers=156 settlements=1 unavailable=0 no_registers=0 terminators=61",
             ],
         ),
         (
             "DAG provenance ",
             [
-                "Aarch64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130",
-                "X86_64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130",
+                "Aarch64 unvisited_sites=0 input_operations=133 admitted_operations=60 surviving_operations=133",
+                "X86_64 unvisited_sites=0 input_operations=133 admitted_operations=60 surviving_operations=133",
             ],
         ),
         (
@@ -345,34 +345,34 @@ fn check_inventory(log: &str) -> Result<(), String> {
         ),
         (
             "DAG call bindings ",
-            both!("visits=32 bound=35 bypassed_visits=1 bypassed_calls=0"),
+            both!("visits=30 bound=33 bypassed_visits=1 bypassed_calls=0"),
         ),
         (
             "DAG inline arguments ",
             both!(
-                "stage=0 scalar=33 forwarded=4 observed_slots=0 copies=0 without_inline_copy=33 unresolved_copies=0 unresolved_differences=0 disagreements=0"
+                "stage=0 scalar=29 forwarded=4 observed_slots=0 copies=0 without_inline_copy=29 unresolved_copies=0 unresolved_differences=0 disagreements=0"
             ),
         ),
         (
             "DAG call origins ",
-            both!("stage=0 input=35 visited=35 nested=0 hops=0 output=35"),
+            both!("stage=0 input=33 visited=33 nested=0 hops=0 output=33"),
         ),
         (
             // Three opaque targets are unresolved in Psi. The retained call
             // check below independently requires their installed boundaries.
             "DAG sealed invocations ",
-            both!("serial=0 entries=0 calls=37 slots=33 unresolved=3 opaque_with_boundary=3"),
+            both!("serial=0 entries=0 calls=35 slots=29 unresolved=3 opaque_with_boundary=3"),
         ),
         (
             "DAG retained calls ",
             both!(
-                "stage=0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3"
+                "stage=0 calls=35 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=29 forwarded=4 substitutions=2"
             ),
         ),
         (
             "DAG final operands ",
             both!(
-                "functions=32 scalar_registers=29 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0"
+                "functions=30 scalar_registers=25 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0"
             ),
         ),
     ] {
@@ -429,18 +429,16 @@ fn check_reports(log: &str) -> Result<(), String> {
     let packed = counter(regions, "packed=")?;
     let transfers = counter(regions, "of_checked_authorized_transfers=")?;
     // The report includes authorized transfers in the non-packed count.
-    if scalar.checked_add(packed) != Some(186)
+    if scalar.checked_add(packed) != Some(184)
         || transfers > scalar
         || regions
             != format!(
-                "checked=186 scalar={scalar} packed={packed} unsupported=0 rejected=0 missing=0 of_unsupported_need_entry_range=0 of_checked_authorized_transfers={transfers}"
+                "checked=184 scalar={scalar} packed={packed} unsupported=0 rejected=0 missing=0 of_unsupported_need_entry_range=0 of_checked_authorized_transfers={transfers}"
             )
     {
         return Err(format!("incomplete optimizer correspondence: {regions}"));
     }
-    if single_report(log, "DAG lineage ")?
-        != "regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2"
-    {
+    if single_report(log, "DAG lineage ")? != "regions=184 checked_transports=2" {
         return Err("incomplete optimizer lineage".into());
     }
     check_inventory(log)?;
@@ -463,7 +461,7 @@ fn check_reports(log: &str) -> Result<(), String> {
                 .map(complete_visits)
                 .collect::<Result<Vec<_>, _>>()?;
             costs.sort_unstable();
-            if costs.iter().map(|&(count, _)| count).ne([93, MATRIX_CASES]) {
+            if costs.iter().map(|&(count, _)| count).ne([92, MATRIX_CASES]) {
                 return Err(format!("missing or duplicate {kind} coverage for {isa}"));
             }
             if kind == "region" {
@@ -747,44 +745,42 @@ mod tests {
     #[test]
     fn qualification_requires_both_populations_on_each_isa() {
         let mut log = String::from(
-            "DAG proof_coverage observed=8 checked=8 unchecked=0 retained=6 discharged=2 unresolved_checked=0\nDAG exact_disposition discharged=2 unresolved=0\nDAG checked_exact_facts input=8 retained=6 commuted=2 absent=2\nDAG correspondence checked=186 scalar=186 packed=0 unsupported=0 rejected=0 missing=0 of_unsupported_need_entry_range=0 of_checked_authorized_transfers=0\n",
+            "DAG proof_coverage observed=8 checked=8 unchecked=0 retained=6 discharged=2 unresolved_checked=0\nDAG exact_disposition discharged=2 unresolved=0\nDAG checked_exact_facts input=8 retained=6 commuted=2 absent=2\nDAG correspondence checked=184 scalar=184 packed=0 unsupported=0 rejected=0 missing=0 of_unsupported_need_entry_range=0 of_checked_authorized_transfers=0\n",
         );
+        log.push_str("DAG lineage regions=184 checked_transports=2\n");
         log.push_str(
-            "DAG lineage regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2\n",
+            "DAG call bindings Aarch64 visits=30 bound=33 bypassed_visits=1 bypassed_calls=0\n",
         );
-        log.push_str(
-            "DAG call bindings Aarch64 visits=32 bound=35 bypassed_visits=1 bypassed_calls=0\n",
-        );
-        log.push_str("DAG retained calls Aarch64 stage=0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3\n");
-        log.push_str("DAG final operands Aarch64 functions=32 scalar_registers=29 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\n");
+        log.push_str("DAG retained calls Aarch64 stage=0 calls=35 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=29 forwarded=4 substitutions=2\n");
+        log.push_str("DAG final operands Aarch64 functions=30 scalar_registers=25 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\n");
         log.push_str("DAG absent Aarch64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0\n");
-        log.push_str("DAG functions Aarch64 input=32 unvisited=0 revisited=0\n");
-        log.push_str("DAG provenance Aarch64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130\n");
-        log.push_str("DAG inventory Aarch64 input=411 output=363 visits=32 admitted=159 barriers=162 settlements=1 unavailable=0 no_registers=0 terminators=63\n");
+        log.push_str("DAG functions Aarch64 input=30 unvisited=0 revisited=0\n");
+        log.push_str("DAG provenance Aarch64 unvisited_sites=0 input_operations=133 admitted_operations=60 surviving_operations=133\n");
+        log.push_str("DAG inventory Aarch64 input=399 output=352 visits=30 admitted=152 barriers=156 settlements=1 unavailable=0 no_registers=0 terminators=61\n");
         log.push_str(
-            "DAG call bindings X86_64 visits=32 bound=35 bypassed_visits=1 bypassed_calls=0\n",
+            "DAG call bindings X86_64 visits=30 bound=33 bypassed_visits=1 bypassed_calls=0\n",
         );
-        log.push_str("DAG retained calls X86_64 stage=0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3\n");
-        log.push_str("DAG final operands X86_64 functions=32 scalar_registers=29 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\n");
+        log.push_str("DAG retained calls X86_64 stage=0 calls=35 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=29 forwarded=4 substitutions=2\n");
+        log.push_str("DAG final operands X86_64 functions=30 scalar_registers=25 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\n");
         log.push_str("DAG absent X86_64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0\n");
-        log.push_str("DAG functions X86_64 input=32 unvisited=0 revisited=0\n");
-        log.push_str("DAG provenance X86_64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130\n");
-        log.push_str("DAG inventory X86_64 input=416 output=364 visits=32 admitted=161 barriers=163 settlements=1 unavailable=0 no_registers=0 terminators=63\n");
-        log.push_str("DAG ARM64 direct inputs calls=35 integer_views=44 vector_lanes=0 private_views=0 scalar_registers=29\n");
-        log.push_str("DAG x86 direct inputs calls=35 integer_views=44 scalar_registers=29 stack_scalars=0 stack_structural=0\n");
+        log.push_str("DAG functions X86_64 input=30 unvisited=0 revisited=0\n");
+        log.push_str("DAG provenance X86_64 unvisited_sites=0 input_operations=133 admitted_operations=60 surviving_operations=133\n");
+        log.push_str("DAG inventory X86_64 input=404 output=352 visits=30 admitted=154 barriers=156 settlements=1 unavailable=0 no_registers=0 terminators=61\n");
+        log.push_str("DAG ARM64 direct inputs calls=33 integer_views=40 vector_lanes=0 private_views=0 scalar_registers=25\n");
+        log.push_str("DAG x86 direct inputs calls=33 integer_views=40 scalar_registers=25 stack_scalars=0 stack_structural=0\n");
         for target in ["Aarch64", "X86_64"] {
-            log.push_str(&format!("DAG inline arguments {target} stage=0 scalar=33 forwarded=4 observed_slots=0 copies=0 without_inline_copy=33 unresolved_copies=0 unresolved_differences=0 disagreements=0\n"));
+            log.push_str(&format!("DAG inline arguments {target} stage=0 scalar=29 forwarded=4 observed_slots=0 copies=0 without_inline_copy=29 unresolved_copies=0 unresolved_differences=0 disagreements=0\n"));
             log.push_str(&format!(
-                "DAG call origins {target} stage=0 input=35 visited=35 nested=0 hops=0 output=35\n"
+                "DAG call origins {target} stage=0 input=33 visited=33 nested=0 hops=0 output=33\n"
             ));
-            log.push_str(&format!("DAG sealed invocations {target} serial=0 entries=0 calls=37 slots=33 unresolved=3 opaque_with_boundary=3\n"));
+            log.push_str(&format!("DAG sealed invocations {target} serial=0 entries=0 calls=35 slots=29 unresolved=3 opaque_with_boundary=3\n"));
         }
         for isa in ["x86_64", "arm64"] {
             log.push_str(&format!(
                 "DAG matrix {isa} checked=990/1492992 pairs=932 triples=10904 elapsed=1s\n"
             ));
             log.push_str(&format!("DAG matrix {isa} replayed=990 elapsed=1s\n"));
-            for (count, retained) in [(93, 32), (MATRIX_CASES, 44)] {
+            for (count, retained) in [(92, 32), (MATRIX_CASES, 44)] {
                 log.push_str(&format!("DAG retained {isa} regions={count} rewrites=8 comparable={count} input_bytes=48 retained_bytes={retained} larger=0 unique_with_choices=7 missed_plans=0\n"));
                 for (kind, minimum) in [("proposal", retained - 8), ("region", retained)] {
                     log.push_str(&format!("DAG {kind} {isa} visits captured={count} uncaptured=0 solved={count}/{count} optimal={count}/{count} minimum_bytes={minimum} excess_bytes=0\n"));
@@ -816,9 +812,9 @@ mod tests {
             ),
             log.replace(
                 "of_checked_authorized_transfers=0",
-                "of_checked_authorized_transfers=187",
+                "of_checked_authorized_transfers=185",
             ),
-            log.replace("scalar=186 packed=0", "scalar=1 packed=185")
+            log.replace("scalar=184 packed=0", "scalar=1 packed=183")
                 .replace(
                     "of_checked_authorized_transfers=0",
                     "of_checked_authorized_transfers=2",
@@ -831,18 +827,18 @@ mod tests {
             log.replace("DAG x86 direct inputs ", "missing "),
             log.replace("DAG ARM64 direct inputs ", "missing "),
             log.replace("x86 direct inputs", "ARM64 direct inputs"),
-            log.replacen("integer_views=44", "integer_views=43", 1),
+            log.replacen("integer_views=40", "integer_views=39", 1),
             log.replace("stack_scalars=0", "stack_scalars=1"),
             log.replace("stack_structural=0", "stack_structural=1"),
             log.replace("vector_lanes=0", "vector_lanes=1"),
             log.replace("private_views=0", "private_views=1"),
-            log.replace("direct inputs calls=35", "direct inputs calls=34"),
+            log.replace("direct inputs calls=33", "direct inputs calls=32"),
             log.replace(
-                "private_views=0 scalar_registers=29",
-                "private_views=0 scalar_registers=28",
+                "private_views=0 scalar_registers=25",
+                "private_views=0 scalar_registers=24",
             ),
             format!(
-                "{log}DAG x86 direct inputs calls=35 integer_views=44 scalar_registers=29 stack_scalars=0 stack_structural=0\n"
+                "{log}DAG x86 direct inputs calls=33 integer_views=40 scalar_registers=25 stack_scalars=0 stack_structural=0\n"
             ),
             log.replace("call origins X86_64", "call origins Aarch64"),
             log.replace("inline arguments Aarch64", "inline arguments X86_64"),
@@ -852,16 +848,16 @@ mod tests {
             log.replacen("unresolved=3", "unresolved=4", 1),
             log.replacen("unresolved_copies=0", "unresolved_copies=1", 1),
             log.replacen("unresolved_differences=0", "unresolved_differences=1", 1),
-            log.replacen("visited=35", "visited=34", 1),
-            log.replacen("output=35", "output=34", 1),
+            log.replacen("visited=33", "visited=32", 1),
+            log.replacen("output=33", "output=32", 1),
             log.replace("retained calls X86_64", "retained calls Aarch64"),
             log.replace("operands X86_64", "operands Aarch64"),
             log.replace("bindings Aarch64 ", "bindings "),
             log.replacen("unvisited_sites=0", "unvisited_sites=1", 1),
-            log.replacen("surviving_operations=130", "surviving_operations=129", 1),
+            log.replacen("surviving_operations=133", "surviving_operations=132", 1),
             log.replacen("unavailable=0", "unavailable=1", 1),
             log.replacen("final_excluded=0", "final_excluded=1", 1),
-            log.replacen("input=411", "input=416", 1),
+            log.replacen("input=399", "input=404", 1),
             log.replacen("no_registers=0", "no_registers=1", 1),
             log.replacen("changed_unresolved=0", "changed_unresolved=1", 1),
             log.replacen("missing_literals=0", "missing_literals=1", 1),
@@ -872,9 +868,7 @@ mod tests {
             log.replacen("checked=990/1492992", "checked=989/1492992", 1),
             log.replacen("checked=990/1492992", "checked=990/990", 1),
             format!("{log}DAG inventory X86_64 input=0\n"),
-            format!(
-                "{log}DAG lineage regions=186 indexed_regions=0 legacy_regions=186 checked_transports=0\n"
-            ),
+            format!("{log}DAG lineage regions=184 checked_transports=0\n"),
             format!("{log}DAG matrix arm64 replayed=0 elapsed=1s\n"),
             format!("{log}DAG proof_coverage observed=1\n"),
             format!("{log}DAG correspondence checked=0\n"),
@@ -890,20 +884,20 @@ mod tests {
             log.replace("missing=0", "missing=1"),
             log.replacen("retained_bytes=32", "retained_bytes=33", 1),
             log.replacen("input_bytes=48", "input_bytes=31", 1),
-            log.replacen("rewrites=8", "rewrites=94", 1),
-            log.replacen("unique_with_choices=7", "unique_with_choices=94", 1),
+            log.replacen("rewrites=8", "rewrites=93", 1),
+            log.replacen("unique_with_choices=7", "unique_with_choices=93", 1),
             log.replacen(
                 "retained_bytes=32",
                 "retained_bytes=32 retained_bytes=32",
                 1,
             ),
-            log.replacen("comparable=93", "comparable=92", 1),
-            log.replacen("regions=990 rewrites", "regions=93 rewrites", 1),
+            log.replacen("comparable=92", "comparable=91", 1),
+            log.replacen("regions=990 rewrites", "regions=92 rewrites", 1),
             log.replacen("missed_plans=0", "missed_plans=1", 1),
             log.replacen("larger=0", "larger=1", 1),
             log.replacen(
-                "DAG retained arm64 regions=93",
-                "DAG retained x86_64 regions=93",
+                "DAG retained arm64 regions=92",
+                "DAG retained x86_64 regions=92",
                 1,
             ),
             log.replacen("minimum_bytes=32", "minimum_bytes=31", 1),
@@ -912,23 +906,26 @@ mod tests {
                 .replace("retained_bytes=swap", "retained_bytes=44"),
             log.replace("DAG retained x86_64 ", "missing "),
             log.replace("DAG retained arm64 ", "missing "),
-            log.replacen("solved=93/93", "solved=93/94", 1),
+            log.replacen("solved=92/92", "solved=92/93", 1),
             log.replacen("optimal=990/990", "optimal=990/989", 1),
-            log.replacen("solved=93/93", "solved=92/93", 1),
+            log.replacen("solved=92/92", "solved=91/92", 1),
             log.replacen("optimal=990/990", "optimal=989/990", 1),
             log.replacen("uncaptured=0", "uncaptured=1", 1),
             log.replacen("excess_bytes=0", "excess_bytes=1", 1),
-            log.replace("legacy_regions=0", "legacy_regions=1"),
+            log.replace(
+                "regions=184 checked_transports",
+                "regions=184 legacy_regions=0 checked_transports",
+            ),
             log.replace("checked_transports=2", "checked_transports=0"),
             log.replace("checked_transports=2", "checked_transports=20"),
-            log.replacen("calls=37", "calls=36", 1),
-            log.replacen("functions=32", "functions=31", 1),
-            log.replacen("visits=32", "visits=31", 1),
-            log.replace("checked=186", "checked=185"),
+            log.replacen("calls=35", "calls=34", 1),
+            log.replacen("functions=30", "functions=29", 1),
+            log.replacen("visits=30", "visits=29", 1),
+            log.replace("checked=184", "checked=183"),
             log.replace("arm64", "x86_64"),
             log.replace("proposal", "region"),
             log.replace("captured=990", "captured=989"),
-            log.replace("captured=93", "captured=92"),
+            log.replace("captured=92", "captured=91"),
             log.replace("replayed=990", "replayed=0"),
             format!("{log}{log}"),
         ] {

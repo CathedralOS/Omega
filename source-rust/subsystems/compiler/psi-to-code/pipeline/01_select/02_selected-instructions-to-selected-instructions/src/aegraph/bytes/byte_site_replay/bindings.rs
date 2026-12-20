@@ -99,9 +99,8 @@ pub(super) struct Input {
     largest_input_id: u32, // Maximum `Site::id` in the incoming snapshot; scratch IDs must exceed it.
 }
 
-// A temporary that only saves an input has no source instruction.
-// The first computation or named output carries the region union. Merging
-// adds each absent reference once and preserves the carrier's own repeats.
+// Each surviving output keeps its references. The first emitted instruction
+// also carries references from removed inputs, deduplicated by the selector.
 fn check_placement(
     region: &[Site],
     retained: &str,
@@ -109,7 +108,7 @@ fn check_placement(
     largest_input_id: u32,
     scratch: &mut Vec<(usize, u32)>,
 ) {
-    let mut attached = false;
+    let mut first = None;
     let mut writes = Vec::new();
     for record in retained.split_terminator(';') {
         let fields = record.split('~').collect::<Vec<_>>();
@@ -146,28 +145,32 @@ fn check_placement(
             scratch.push((destination, id));
             ""
         };
-        if attached
-            || destination >= registers && matches!(fields[1], "CopyI64" | "PackedCopy128Reg")
-        {
-            assert_eq!(fields[8], own, "changed output references");
+        if first.is_none() {
+            first = Some((own, fields[8]));
         } else {
-            let mut expected = own.split_terminator(',').collect::<Vec<_>>();
-            for item in region
+            assert_eq!(fields[8], own, "changed output references");
+        }
+    }
+    if let Some((own, observed)) = first {
+        let mut expected = own.split_terminator(',').collect::<Vec<_>>();
+        for site in region {
+            if writes
                 .iter()
-                .flat_map(|row| row.operations.split_terminator(','))
+                .any(|destination| site.writes == [*destination])
             {
+                continue;
+            }
+            for item in site.operations.split_terminator(',') {
                 if !expected.contains(&item) {
                     expected.push(item);
                 }
             }
-            let mut actual = fields[8].split_terminator(',').collect::<Vec<_>>();
-            actual.sort_unstable();
-            expected.sort_unstable();
-            assert_eq!(actual, expected, "changed provenance in retained rows");
-            attached = true;
         }
+        let mut actual = observed.split_terminator(',').collect::<Vec<_>>();
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "changed provenance in retained rows");
     }
-    assert!(attached || retained.is_empty(), "missing reference carrier");
 }
 
 fn numbers(text: &str) -> Vec<usize> {
@@ -929,12 +932,15 @@ mod placement_tests {
         });
         let valid = concat!(
             "6~PackedCopy128Reg~0.2.Use,4.2.Def,~0~4~[]~[]~[]~;",
-            "1~PackedCopy128Reg~4.2.Use,1.2.Def,~0~4~[]~[]~[]~v1,v2,v3,;",
+            "1~PackedCopy128Reg~4.2.Use,1.2.Def,~0~4~[]~[]~[]~v1,;",
             "2~PackedCopy128Reg~1.2.Use,2.2.Def,~0~4~[]~[]~[]~v2,;",
             "3~PackedCopy128Reg~2.2.Use,3.2.Def,~0~4~[]~[]~[]~v3,;"
         );
         let check = |text: &str| check_placement(&region, text, 4, 5, &mut Vec::new());
         check(valid);
+        let dropped = valid.split_once("3~Packed").unwrap().0;
+        check(&dropped.replacen("~;", "~v3,;", 1));
+        assert!(std::panic::catch_unwind(|| check(dropped)).is_err());
         for changed in [
             valid.replace("6~Packed", "5~Packed"),
             valid.replace("2~Packed", "9~Packed"),
@@ -942,8 +948,8 @@ mod placement_tests {
                 .replace("~v2,;", "~v3,;")
                 .replace("3.2.Def,~0~4~[]~[]~[]~v3,;", "3.2.Def,~0~4~[]~[]~[]~v2,;"),
             valid.replace("~v2,;", "~;").replace("~v3,;", "~;"),
-            valid.replace("v1,v2,v3,", "v1,v2,"),
-            valid.replace("v1,v2,v3,", "v1,v2,v2,v3,"),
+            valid.replace("v1,;", "v1,v2,;"),
+            valid.replace("v1,;", "v1,v2,v2,v3,;"),
             valid.replace("~;1~Packed", "~v1,;1~Packed"),
         ] {
             assert!(std::panic::catch_unwind(|| check(&changed)).is_err());

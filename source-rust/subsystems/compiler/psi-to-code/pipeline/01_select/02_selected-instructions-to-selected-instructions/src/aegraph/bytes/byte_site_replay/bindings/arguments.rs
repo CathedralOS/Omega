@@ -388,7 +388,7 @@ mod tests {
         {
             let copy = format!("{instruction}~CopyI64~{source}.0.Use,{destination}.0.Def,");
             coverage.read(&format!(
-                "DAGBYTES4 Aarch64 1 {block} 0 1 0![]!!{copy}~1~4~[]~[]~[]~{operation},;!{source},!{copy}~0~4~[]~[]~[]~{operation},; rewrite 4 4 0/,0 0 input~0@0"
+                "DAGBYTES5 Aarch64 1 {block} 0 1 - 0![]!!{copy}~1~4~[]~[]~[]~{operation},;!{source},!{copy}~0~4~[]~[]~[]~{operation},; rewrite 4 4 0/,0 0 input~0@0"
             ));
         }
         coverage.read("DAGSTAGE1 2 0 Aarch64 8 1");

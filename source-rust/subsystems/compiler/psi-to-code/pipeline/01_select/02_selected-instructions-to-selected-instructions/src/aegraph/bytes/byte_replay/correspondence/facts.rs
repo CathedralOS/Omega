@@ -117,32 +117,6 @@ impl Fact {
     }
 }
 
-pub(super) fn compare(mut incoming: Vec<Fact>, retained: Vec<Fact>) -> Check<[usize; 4]> {
-    let count = incoming.len();
-    let mut commuted = 0;
-    for mut observed in retained {
-        let index = if let Some(index) = incoming.iter().position(|expected| *expected == observed)
-        {
-            index
-        } else {
-            // Swapping the arguments preserves the mathematical result and
-            // overflow predicate of addition and multiplication only.
-            if !matches!(observed.operation, "Add(_,_)" | "Mul(_,_)") {
-                return Err(Invalid("proof token or subjects differ"));
-            }
-            observed.arguments.reverse();
-            commuted += 1;
-            incoming
-                .iter()
-                .position(|expected| *expected == observed)
-                .ok_or(Invalid("proof token or subjects differ"))?
-        };
-        incoming.swap_remove(index);
-    }
-    let discharged = incoming.iter().filter(|fact| fact.unconditional()).count();
-    Ok([count, count - incoming.len(), commuted, discharged])
-}
-
 // A producer-supplied index selects one occurrence, never a set of
 // interchangeable facts. Verify the complete subject before consuming it.
 pub(super) fn compare_indexed(
