@@ -227,3 +227,83 @@ public machine test_frame_store_unbounded_slices()
     let bad_reenter: |fs|::PopSliceResult = |entry|::enter_parked_frames_slice(entered.state, @mutable slots_16[..], 999u64, parked.parked);
     assert_true(!bad_reenter.ok);
 }
+
+public machine test_frame_store_rejects_corrupted_freelist_and_cycles()
+    satisfies InterpreterFrameAndCleanupTests::run
+    crashes? Trap {
+    // 1. Corrupted out-of-range non-sentinel vacant pointer fails closed in both fixed and slice stores.
+    let s0: |fs|::FrameStore = |fs|::new_frame_store();
+    let s1: |fs|::FrameStore = |fs|::push_frame(s0, 10u64);
+    let corrupt_vacant_fixed: |fs|::FrameStore = |fs|::FrameStore {
+        len: s1.len,
+        current: s1.current,
+        vacant: 99u64,
+        slots: s1.slots
+    };
+    let after_bad_push_fixed: |fs|::FrameStore = |fs|::push_frame(corrupt_vacant_fixed, 20u64);
+    assert_true(after_bad_push_fixed.len == s1.len && after_bad_push_fixed.current == s1.current && after_bad_push_fixed.vacant == 99u64);
+
+    // Vacant slot pointing to an active saved caller must fail closed without clobbering it.
+    let alias_vacant_fixed: |fs|::FrameStore = |fs|::FrameStore {
+        len: s1.len,
+        current: s1.current,
+        vacant: 0u64,
+        slots: s1.slots
+    };
+    let after_alias_push_fixed: |fs|::FrameStore = |fs|::push_frame(alias_vacant_fixed, 20u64);
+    assert_true(after_alias_push_fixed.current == s1.current && after_alias_push_fixed.slots[0u64].saved_tag == 10u64);
+
+    // 2. Unbounded slice store: corrupted non-sentinel vacant pointer, saved-slot reuse, and saved-leaf push fail closed.
+    mutable slots_8: [|fs|::FrameSlot; 8];
+    |entry|::init_frame_slots_slice(@mutable slots_8[..]);
+    let st0: |fs|::FrameStoreState = |entry|::new_frame_store_state();
+    let p1: |fs|::PushSliceResult = |entry|::push_frame_slice(st0, @mutable slots_8[..], 100u64);
+    assert_true(p1.ok);
+    let p2: |fs|::PushSliceResult = |entry|::push_frame_slice(p1.state, @mutable slots_8[..], 200u64);
+    assert_true(p2.ok);
+
+    let bad_vac_state: |fs|::FrameStoreState = |fs|::FrameStoreState { len: p2.state.len, current: p2.state.current, vacant: 42u64 };
+    let bad_vac_push: |fs|::PushSliceResult = |entry|::push_frame_slice(bad_vac_state, @mutable slots_8[..], 300u64);
+    assert_true(!bad_vac_push.ok && bad_vac_push.state.vacant == 42u64);
+
+    let saved_vac_state: |fs|::FrameStoreState = |fs|::FrameStoreState { len: p2.state.len, current: p2.state.current, vacant: 1u64 };
+    let saved_vac_push: |fs|::PushSliceResult = |entry|::push_frame_slice(saved_vac_state, @mutable slots_8[..], 300u64);
+    assert_true(!saved_vac_push.ok && slots_8[1u64].has_saved && slots_8[1u64].saved_tag == 200u64);
+
+    // 3. Self-caller loop fails closed in pop_frame_slice without aliasing current and vacant.
+    mutable self_loop_slots: [|fs|::FrameSlot; 4];
+    |entry|::init_frame_slots_slice(@mutable self_loop_slots[..]);
+    self_loop_slots[0u64] = |fs|::FrameSlot { caller: 0u64, has_saved: true, saved_tag: 77u64 };
+    let self_loop_state: |fs|::FrameStoreState = |fs|::FrameStoreState { len: 1u64, current: 0u64, vacant: |fs|::NO_FRAME_SLOT };
+    let self_pop: |fs|::PopSliceResult = |entry|::pop_frame_slice(self_loop_state, @mutable self_loop_slots[..]);
+    assert_true(!self_pop.ok);
+
+    // 4. Cyclic active chain (2 -> 1 -> 2) fails closed in park_frames_slice so slot 2 cannot be both live and parked.
+    mutable cycle_slots: [|fs|::FrameSlot; 4];
+    |entry|::init_frame_slots_slice(@mutable cycle_slots[..]);
+    cycle_slots[0u64] = |fs|::FrameSlot {
+        caller: |fs|::NO_FRAME_SLOT,
+        has_saved: true,
+        saved_tag: 1u64
+    };
+    cycle_slots[1u64] = |fs|::FrameSlot { caller: 2u64, has_saved: true, saved_tag: 2u64 };
+    cycle_slots[2u64] = |fs|::FrameSlot { caller: 1u64, has_saved: false, saved_tag: 0u64 };
+    let cycle_state: |fs|::FrameStoreState = |fs|::FrameStoreState { len: 3u64, current: 2u64, vacant: |fs|::NO_FRAME_SLOT };
+    let cycle_park: |fs|::ParkSliceResult = |entry|::park_frames_slice(cycle_state, @mutable cycle_slots[..], 1u64, 99u64);
+    assert_true(!cycle_park.ok);
+
+    // 5. Re-entering a parked descriptor while current already holds a saved frame or overlaps vacant fails closed.
+    let valid_park: |fs|::ParkSliceResult = |entry|::park_frames_slice(p2.state, @mutable slots_8[..], 1u64, 555u64);
+    assert_true(valid_park.ok);
+    let vacant_overlap_state: |fs|::FrameStoreState = |fs|::FrameStoreState {
+        len: valid_park.state.len,
+        current: valid_park.state.current,
+        vacant: 1u64
+    };
+    let bad_vac_enter: |fs|::PopSliceResult = |entry|::enter_parked_frames_slice(vacant_overlap_state, @mutable slots_8[..], 666u64, valid_park.parked);
+    assert_true(!bad_vac_enter.ok);
+
+    // Positive: valid re-entry with clean state still succeeds.
+    let ok_enter: |fs|::PopSliceResult = |entry|::enter_parked_frames_slice(valid_park.state, @mutable slots_8[..], 666u64, valid_park.parked);
+    assert_true(ok_enter.ok && ok_enter.saved_tag == 555u64 && ok_enter.state.current == 2u64);
+}
