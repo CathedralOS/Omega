@@ -241,6 +241,30 @@ fn weighted_order_counterexamples_still_satisfy_the_unprojected_premises() {
 }
 
 #[test]
+fn weighted_counterexample_keeps_a_large_coefficient_on_the_right() {
+    let carrier = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+    let (values, context) = integer_parameters(1, carrier);
+    let count = Term::MathValue {
+        value: ValueId::new(1).unwrap(),
+        source_type: carrier,
+    };
+    let literal = |value| Term::literal(IntegerValue::Unsigned(value));
+    let facts = [Proposition::IntegerMathLessOrEqual(
+        literal(2),
+        count.clone(),
+    )];
+    let scaled = Term::Multiply(Box::new(count), Box::new(literal(1 << 31)));
+    let total = add(scaled, 0);
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
+    // At the least feasible count, equality refutes only the strict goal.
+    let strict = Proposition::IntegerMathLessThan(literal(1 << 32), total.clone());
+    let weak = Proposition::IntegerMathLessOrEqual(literal(1 << 32), total);
+    assert!(prover.order_counterexample(&strict).is_some());
+    assert!(prover.order_counterexample(&weak).is_none());
+}
+
+#[test]
 fn sixty_four_step_chain_replays_under_floor_only() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let count = 65u64;

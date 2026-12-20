@@ -122,8 +122,17 @@ public machine seed_carrier_edges(
     }
 }
 
-// Add `left <= right` (or `left < right` when `strict == true`):
-// `u + c1 <= v + c2` <=> `u - v <= c2 - c1` (`from: v, to: u, weight: c2 - c1 - strict`).
+// Intermediate offsets can be wider than the stored edge. Narrow only
+// after applying the strict step or folding the complete weighted term.
+machine compact_offset(
+    offset: i128
+) -> |po|::OptI64 {
+    transition offset >= (|po|::I64_MIN_VAL as i128) && offset <= (|po|::I64_MAX_VAL as i128) {
+        true -> |po|::OptI64 { present: true, value: offset as i64 },
+        false -> |po|::OptI64 { .. }
+    }
+}
+
 public machine add_le_edge(
     edges: @mutable [DiffEdge],
     edge_count: u64,
@@ -134,38 +143,15 @@ public machine add_le_edge(
 ) -> EdgePushResult
     requires edge_count <= edges.length
     ensures result.edge_count <= edges.length {
-    match left.node < node_count {
-        false -> EdgePushResult { ok: false, edge_count: edge_count },
-        true ->
-            match right.node < node_count {
-                false -> EdgePushResult { ok: false, edge_count: edge_count },
-                true -> {
-                    let d1: |po|::OptI64 = |po|::checked_sub_i64(right.offset, left.offset);
-                    match d1.present {
-                        false -> EdgePushResult { ok: false, edge_count: edge_count },
-                        true -> {
-                            let w: |po|::OptI64 = match strict {
-                                true -> |po|::checked_sub_i64(d1.value, 1i64),
-                                false -> d1
-                            };
-                            match w.present {
-                                false -> EdgePushResult { ok: false, edge_count: edge_count },
-                                true ->
-                                    match edge_count < edges.length {
-                                        false -> EdgePushResult { ok: false, edge_count: edge_count },
-                                        true -> {
-                                            edges[edge_count] = DiffEdge { from: right.node, to: left.node, weight: w.value };
-                                            EdgePushResult { ok: true, edge_count: edge_count + 1u64 }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-    }
+    let relation: u64 = match strict {
+        true -> ATOM_LESS_THAN,
+        false -> ATOM_LESS_OR_EQUAL
+    };
+    add_atom_edges(edges, edge_count, node_count, OrderAtom { left: left, right: right, relation: relation })
 }
 
+// For left + a <= right + b, the edge from right to left weighs b - a.
+// Strict order subtracts one. Equality needs both directions or neither.
 public machine add_atom_edges(
     edges: @mutable [DiffEdge],
     edge_count: u64,
@@ -174,23 +160,43 @@ public machine add_atom_edges(
 ) -> EdgePushResult
     requires edge_count <= edges.length
     ensures result.edge_count <= edges.length {
-    match atom.relation == ATOM_LESS_THAN {
-        true -> add_le_edge(edges, edge_count, node_count, atom.left, atom.right, true),
-        false ->
-            match atom.relation == ATOM_LESS_OR_EQUAL {
-                true -> add_le_edge(edges, edge_count, node_count, atom.left, atom.right, false),
-                false ->
-                    match atom.relation == ATOM_EQUAL {
-                        true -> {
-                            let r1: EdgePushResult = add_le_edge(edges, edge_count, node_count, atom.left, atom.right, false);
-                            match r1.ok {
-                                false -> r1,
-                                true -> add_le_edge(edges, r1.edge_count, node_count, atom.right, atom.left, false)
-                            }
-                        },
-                        false -> EdgePushResult { ok: false, edge_count: edge_count }
-                    }
+    let rejected: EdgePushResult = EdgePushResult { edge_count: edge_count, .. };
+    let difference: i128 = (atom.right.offset as i128) - (atom.left.offset as i128);
+    let weight: |po|::OptI64 = match {
+        atom.relation == ATOM_LESS_THAN -> compact_offset(difference - 1),
+        atom.relation == ATOM_LESS_OR_EQUAL || atom.relation == ATOM_EQUAL -> compact_offset(difference),
+        _ -> |po|::OptI64 { .. }
+    };
+    transition {
+        !weight.present || atom.left.node >= node_count || atom.right.node >= node_count -> rejected,
+        edge_count >= edges.length -> rejected,
+        atom.relation == ATOM_EQUAL -> {
+            let reverse: |po|::OptI64 = |po|::checked_neg_i64(weight.value);
+            transition {
+                !reverse.present || edge_count + 1 >= edges.length -> rejected,
+                _ -> {
+                    edges[edge_count] = DiffEdge {
+                        from: atom.right.node,
+                        to: atom.left.node,
+                        weight: weight.value
+                    };
+                    edges[edge_count + 1] = DiffEdge {
+                        from: atom.left.node,
+                        to: atom.right.node,
+                        weight: reverse.value
+                    };
+                    EdgePushResult { ok: true, edge_count: edge_count + 2 }
+                }
             }
+        },
+        _ -> {
+            edges[edge_count] = DiffEdge {
+                from: atom.right.node,
+                to: atom.left.node,
+                weight: weight.value
+            };
+            EdgePushResult { ok: true, edge_count: edge_count + 1 }
+        }
     }
 }
 
@@ -392,61 +398,22 @@ public machine violate_goal(
     requires edge_count <= edges.length
     requires node_count <= dist.length
     requires node_count >= 1u64 {
-    match goal.relation == ATOM_LESS_OR_EQUAL {
-        true -> {
-            let r: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.right, goal.left, true);
-            match r.ok {
-                false -> false,
-                true -> solve_bellman_ford(edges, r.edge_count, node_count, dist)
-            }
-        },
-        false ->
-            match goal.relation == ATOM_LESS_THAN {
-                true -> {
-                    let r: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.right, goal.left, false);
-                    match r.ok {
-                        false -> false,
-                        true -> solve_bellman_ford(edges, r.edge_count, node_count, dist)
-                    }
-                },
-                false ->
-                    match goal.relation == ATOM_NOT_EQUAL {
-                        true -> {
-                            let r1: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.left, goal.right, false);
-                            match r1.ok {
-                                false -> false,
-                                true -> {
-                                    let r2: EdgePushResult = add_le_edge(edges, r1.edge_count, node_count, goal.right, goal.left, false);
-                                    match r2.ok {
-                                        false -> false,
-                                        true -> solve_bellman_ford(edges, r2.edge_count, node_count, dist)
-                                    }
-                                }
-                            }
-                        },
-                        false ->
-                            match goal.relation == ATOM_EQUAL {
-                                true -> {
-                                    let r1: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.left, goal.right, true);
-                                    match r1.ok {
-                                        false -> false,
-                                        true ->
-                                            match solve_bellman_ford(edges, r1.edge_count, node_count, dist) {
-                                                true -> true,
-                                                false -> {
-                                                    let r2: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.right, goal.left, true);
-                                                    match r2.ok {
-                                                        false -> false,
-                                                        true -> solve_bellman_ford(edges, r2.edge_count, node_count, dist)
-                                                    }
-                                                }
-                                            }
-                                    }
-                                },
-                                false -> false
-                            }
-                    }
-            }
+    let first: EdgePushResult = match {
+        goal.relation == ATOM_LESS_OR_EQUAL -> add_le_edge(edges, edge_count, node_count, goal.right, goal.left, true),
+        goal.relation == ATOM_LESS_THAN -> add_le_edge(edges, edge_count, node_count, goal.right, goal.left, false),
+        goal.relation == ATOM_NOT_EQUAL -> add_atom_edges(edges, edge_count, node_count, OrderAtom { left: goal.left, right: goal.right, relation: ATOM_EQUAL }),
+        goal.relation == ATOM_EQUAL -> add_le_edge(edges, edge_count, node_count, goal.left, goal.right, true),
+        _ -> EdgePushResult { edge_count: edge_count, .. }
+    };
+    transition {
+        first.ok && solve_bellman_ford(edges, first.edge_count, node_count, dist) -> true,
+        goal.relation != ATOM_EQUAL -> false,
+        // Either strict orientation can refute equality. The reverse
+        // direction may fit even if the first weight did not.
+        _ -> {
+            let reverse: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.right, goal.left, true);
+            reverse.ok && solve_bellman_ford(edges, reverse.edge_count, node_count, dist)
+        }
     }
 }
 
@@ -626,32 +593,8 @@ public machine lower_endpoint(
     }
 }
 
-machine checked_mul_i64(
-    a: i64,
-    b: i64
-) -> |po|::OptI64 {
-    let limit: i64 = 1073741824i64;
-    let neg_limit: i64 = -1073741824i64;
-    match a >= neg_limit {
-        false -> |po|::OptI64 { present: false, value: 0i64 },
-        true ->
-            match a <= limit {
-                false -> |po|::OptI64 { present: false, value: 0i64 },
-                true ->
-                    match b >= neg_limit {
-                        false -> |po|::OptI64 { present: false, value: 0i64 },
-                        true ->
-                            match b <= limit {
-                                false -> |po|::OptI64 { present: false, value: 0i64 },
-                                true -> |po|::OptI64 { present: true, value: a * b }
-                            }
-                    }
-            }
-    }
-}
-
-// Fix a weighted subject at its least feasible value and fold `(value + offset) * coeff`
-// into the goal atom (`WeightedTerm::fix_in`).
+// WeightedTerm::fix_in pins one subject at its least feasible value.
+// Validate the reduced goal and both edge slots before changing the graph.
 public machine fix_weighted_in(
     term: WeightedTerm,
     edges: @mutable [DiffEdge],
@@ -666,118 +609,65 @@ public machine fix_weighted_in(
     requires node_count <= lower_scratch.length
     requires node_count >= 1u64
     ensures result.edge_count <= edges.length {
-    let lo: |po|::OptI64 = lower_endpoint(edges, edge_count, carriers, node_count, term.node, lower_scratch);
-    match lo.present {
-        false -> WeightedFixResult {
-                ok: false,
-                edge_count: edge_count,
-                fixed_value: 0i64,
-                goal: goal
-            },
-        true -> {
-            let neg_val: |po|::OptI64 = |po|::checked_neg_i64(lo.value);
-            let shifted: |po|::OptI64 = |po|::checked_add_i64(lo.value, term.offset);
-            match neg_val.present {
-                false -> WeightedFixResult {
-                        ok: false,
-                        edge_count: edge_count,
-                        fixed_value: 0i64,
-                        goal: goal
-                    },
+    let rejected: WeightedFixResult = WeightedFixResult { edge_count: edge_count, goal: goal, .. };
+    transition {
+        term.node == |po|::SUBJECT_ZERO || term.node >= node_count -> rejected,
+        edge_count >= edges.length -> rejected,
+        edge_count + 1 >= edges.length -> rejected,
+        _ -> {
+            let minimum: |po|::OptI64 = lower_endpoint(edges, edge_count, carriers, node_count, term.node, lower_scratch);
+            let original: i64 = match term.on_left {
+                true -> goal.left.offset,
+                false -> goal.right.offset
+            };
+            let reduced: |po|::OptI64 = folded_offset(original, minimum.value, term);
+            let pinned: EdgePushResult = match minimum.present && reduced.present {
+                false -> EdgePushResult { edge_count: edge_count, .. },
                 true ->
-                    match shifted.present {
-                        false -> WeightedFixResult {
-                                ok: false,
-                                edge_count: edge_count,
-                                fixed_value: 0i64,
-                                goal: goal
-                            },
-                        true -> {
-                            let prod: |po|::OptI64 = checked_mul_i64(shifted.value, term.coefficient);
-                            match prod.present {
-                                false -> WeightedFixResult {
-                                        ok: false,
-                                        edge_count: edge_count,
-                                        fixed_value: 0i64,
-                                        goal: goal
-                                    },
-                                true ->
-                                    match edge_count < edges.length {
-                                        false -> WeightedFixResult {
-                                                ok: false,
-                                                edge_count: edge_count,
-                                                fixed_value: 0i64,
-                                                goal: goal
-                                            },
-                                        true ->
-                                            match edge_count + 1u64 < edges.length {
-                                                false -> WeightedFixResult {
-                                                        ok: false,
-                                                        edge_count: edge_count,
-                                                        fixed_value: 0i64,
-                                                        goal: goal
-                                                    },
-                                                true -> {
-                                                    edges[edge_count] = DiffEdge { from: |po|::SUBJECT_ZERO, to: term.node, weight: lo.value };
-                                                    edges[edge_count + 1u64] = DiffEdge {
-                                                        from: term.node,
-                                                        to: |po|::SUBJECT_ZERO,
-                                                        weight: neg_val.value
-                                                    };
-                                                    match term.on_left {
-                                                        true -> {
-                                                            let new_off: |po|::OptI64 = |po|::checked_add_i64(goal.left.offset, prod.value);
-                                                            match new_off.present {
-                                                                false -> WeightedFixResult {
-                                                                        ok: false,
-                                                                        edge_count: edge_count,
-                                                                        fixed_value: 0i64,
-                                                                        goal: goal
-                                                                    },
-                                                                true ->
-                                                                    WeightedFixResult {
-                                                                        ok: true,
-                                                                        edge_count: edge_count + 2u64,
-                                                                        fixed_value: lo.value,
-                                                                        goal: OrderAtom {
-                                                                            left: OrderTerm { node: goal.left.node, offset: new_off.value },
-                                                                            right: goal.right,
-                                                                            relation: goal.relation
-                                                                        }
-                                                                    }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            let new_off: |po|::OptI64 = |po|::checked_add_i64(goal.right.offset, prod.value);
-                                                            match new_off.present {
-                                                                false -> WeightedFixResult {
-                                                                        ok: false,
-                                                                        edge_count: edge_count,
-                                                                        fixed_value: 0i64,
-                                                                        goal: goal
-                                                                    },
-                                                                true ->
-                                                                    WeightedFixResult {
-                                                                        ok: true,
-                                                                        edge_count: edge_count + 2u64,
-                                                                        fixed_value: lo.value,
-                                                                        goal: OrderAtom {
-                                                                            left: goal.left,
-                                                                            right: OrderTerm { node: goal.right.node, offset: new_off.value },
-                                                                            relation: goal.relation
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
+                    add_atom_edges(
+                        edges,
+                        edge_count,
+                        node_count,
+                        OrderAtom {
+                            left: OrderTerm { node: term.node, offset: 0 },
+                            right: OrderTerm { node: |po|::SUBJECT_ZERO, offset: minimum.value },
+                            relation: ATOM_EQUAL
                         }
+                    )
+            };
+            transition pinned.ok {
+                false -> rejected,
+                true -> {
+                    mutable updated: OrderAtom = goal;
+                    match term.on_left {
+                        true -> {
+                            updated.left.offset = reduced.value;
+                        },
+                        false -> {
+                            updated.right.offset = reduced.value;
+                        }
+                    };
+                    WeightedFixResult {
+                        ok: true,
+                        edge_count: pinned.edge_count,
+                        fixed_value: minimum.value,
+                        goal: updated
                     }
+                }
             }
         }
+    }
+
+    // Only the final offset must fit in i64. A product that saturates
+    // i128 stays outside i64 even after adding the original i64 offset.
+    machine folded_offset(
+        original: i64,
+        minimum: i64,
+        term: WeightedTerm
+    ) -> |po|::OptI64 {
+        let shifted: i128 = (minimum as i128) + (term.offset as i128);
+        let product: i128 = shifted *| (term.coefficient as i128);
+        compact_offset(product +| (original as i128))
     }
 }
 

@@ -438,6 +438,115 @@ public machine test_positive_cycle_contradiction()
     assert_true(c2.step_count == 2u64);
 }
 
+public machine test_strict_edge_checks_the_final_weight()
+    satisfies OrderingTests::run
+    crashes? Trap {
+    mutable edges: [|ce|::DiffEdge; 1];
+    let lower: |ce|::OrderTerm = |ce|::OrderTerm { node: 0, offset: -1 };
+    let upper: |ce|::OrderTerm = |ce|::OrderTerm { node: 1, offset: |po|::I64_MAX_VAL };
+    let result: |ce|::EdgePushResult = |ce|::add_le_edge(@mutable edges[..], 0, 2, lower, upper, true);
+    assert_true(result.ok && result.edge_count == 1 && edges[0].weight == |po|::I64_MAX_VAL);
+    assert_true(edges[0].from == 1 && edges[0].to == 0);
+    let too_large: |ce|::EdgePushResult = |ce|::add_le_edge(@mutable edges[..], 0, 2, lower, upper, false);
+    assert_true(!too_large.ok && too_large.edge_count == 0);
+}
+
+public machine test_equality_never_leaves_a_single_direction()
+    satisfies OrderingTests::run
+    crashes? Trap {
+    mutable edges: [|ce|::DiffEdge; 2];
+    edges[0].weight = 73;
+    mutable atom: |ce|::OrderAtom = |ce|::OrderAtom {
+        left: |ce|::OrderTerm { node: 1, offset: 0 },
+        right: |ce|::OrderTerm { node: 0, offset: 2 },
+        relation: |ce|::ATOM_EQUAL
+    };
+    let short: |ce|::EdgePushResult = |ce|::add_atom_edges(@mutable edges[..1], 0, 2, atom);
+    assert_true(!short.ok && short.edge_count == 0 && edges[0].weight == 73);
+    atom.right.offset = |po|::I64_MIN_VAL;
+    let overflow: |ce|::EdgePushResult = |ce|::add_atom_edges(@mutable edges[..], 0, 2, atom);
+    assert_true(!overflow.ok && overflow.edge_count == 0 && edges[0].weight == 73);
+}
+
+public machine test_equality_tries_the_representable_reverse_order()
+    satisfies OrderingTests::run
+    crashes? Trap {
+    mutable edges: [|ce|::DiffEdge; 1];
+    mutable assignment: [i64; 2];
+    let goal: |ce|::OrderAtom = |ce|::OrderAtom {
+        left: |ce|::OrderTerm { node: 1, offset: |po|::I64_MAX_VAL },
+        right: |ce|::OrderTerm { node: 0, offset: -1 },
+        relation: |ce|::ATOM_EQUAL
+    };
+    assert_true(|ce|::violate_goal(@mutable edges[..], 0, 2, goal, @mutable assignment[..]));
+    assert_true(assignment[0] == 0 && assignment[1] == 0);
+}
+
+public machine test_failed_weighted_projection_preserves_edges()
+    satisfies OrderingTests::run
+    crashes? Trap {
+    let carriers: [u64; 2] = [|po|::CARRIER_NONE, |po|::CARRIER_U16];
+    mutable lower: [i64; 2];
+    mutable edges: [|ce|::DiffEdge; 2];
+    edges[0].weight = 73;
+    edges[1].weight = -73;
+    let goal: |ce|::OrderAtom = |ce|::OrderAtom {
+        left: |ce|::OrderTerm { offset: |po|::I64_MAX_VAL, .. },
+        relation: |ce|::ATOM_LESS_THAN,
+        ..
+    };
+    let scaled: |ce|::WeightedTerm = |ce|::WeightedTerm { node: 1, offset: 1, coefficient: 1, on_left: true };
+    let overflow: |ce|::WeightedFixResult = |ce|::fix_weighted_in(scaled, @mutable edges[..], 0, @carriers[..], 2, goal, @mutable lower[..]);
+    assert_true(!overflow.ok && overflow.edge_count == 0 && overflow.goal.left.offset == goal.left.offset);
+    assert_true(edges[0].weight == 73 && edges[1].weight == -73);
+    let full: |ce|::WeightedFixResult = |ce|::fix_weighted_in(scaled, @mutable edges[..1], 0, @carriers[..], 2, |ce|::OrderAtom { .. }, @mutable lower[..]);
+    assert_true(!full.ok && full.edge_count == 0 && edges[0].weight == 73);
+}
+
+public machine test_only_the_final_weighted_offset_must_fit()
+    satisfies OrderingTests::run
+    crashes? Trap {
+    let carriers: [u64; 2] = [|po|::CARRIER_NONE, |po|::CARRIER_U16];
+    mutable lower: [i64; 2];
+    mutable edges: [|ce|::DiffEdge; 3];
+    edges[0] = |ce|::DiffEdge { from: 1, to: 0, weight: -1 };
+    // (1 + i64::MAX) * 1 + i64::MIN = 0. The intermediate sum needs 65 bits.
+    let scaled: |ce|::WeightedTerm = |ce|::WeightedTerm {
+        node: 1,
+        offset: |po|::I64_MAX_VAL,
+        coefficient: 1,
+        on_left: true
+    };
+    let goal: |ce|::OrderAtom = |ce|::OrderAtom {
+        left: |ce|::OrderTerm { offset: |po|::I64_MIN_VAL, .. },
+        relation: |ce|::ATOM_LESS_OR_EQUAL,
+        ..
+    };
+    let fixed: |ce|::WeightedFixResult = |ce|::fix_weighted_in(scaled, @mutable edges[..], 1, @carriers[..], 2, goal, @mutable lower[..]);
+    assert_true(fixed.ok && fixed.fixed_value == 1 && fixed.goal.left.offset == 0);
+}
+
+public machine test_large_weighted_projection_on_right()
+    satisfies OrderingTests::run
+    crashes? Trap {
+    let carriers: [u64; 2] = [|po|::CARRIER_NONE, |po|::CARRIER_U16];
+    mutable lower: [i64; 2];
+    mutable edges: [|ce|::DiffEdge; 3];
+    // The premise 2 <= count makes 2 the least feasible value.
+    edges[0] = |ce|::DiffEdge { from: 1, to: 0, weight: -2 };
+    let goal: |ce|::OrderAtom = |ce|::OrderAtom {
+        left: |ce|::OrderTerm { offset: 4294967296, .. },
+        relation: |ce|::ATOM_LESS_THAN,
+        ..
+    };
+    let scaled: |ce|::WeightedTerm = |ce|::WeightedTerm { node: 1, offset: 0, coefficient: 2147483648, on_left: false };
+    let fixed: |ce|::WeightedFixResult = |ce|::fix_weighted_in(scaled, @mutable edges[..], 1, @carriers[..], 2, goal, @mutable lower[..]);
+    assert_true(fixed.ok && fixed.edge_count == 3 && fixed.fixed_value == 2);
+    assert_true(fixed.goal.right.offset == 4294967296 && fixed.goal.left.offset == goal.left.offset);
+    assert_true(edges[1].from == 0 && edges[1].to == 1 && edges[1].weight == 2);
+    assert_true(edges[2].from == 1 && edges[2].to == 0 && edges[2].weight == -2);
+}
+
 // 4. Counterexample Bellman-Ford solver + weighted lower-endpoint projection.
 public machine test_counterexample_and_weighted_projection()
     satisfies OrderingTests::run
