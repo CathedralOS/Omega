@@ -1882,3 +1882,7 @@ pr238_subrange_diff_le_suffix_missing_guard_bad	refuse	2	0	copy_fields(@mutable 
 pr238_subrange_diff_le_suffix_wrong_start_bad	refuse	2	0	copy_fields(@mutable table.match_fields[used..], @pending.items[first..end], 0u64)
 pr238_subrange_diff_le_suffix_wrong_used_bad	refuse	2	0	copy_fields(@mutable table.match_fields[used..], @pending.items[first..end], 0u64)
 pr238_subrange_diff_le_suffix_gt_bad	refuse	2	0	copy_fields(@mutable table.match_fields[used..], @pending.items[first..end], 0u64)
+pr239_same_bounds_subrange_eq_ok	exit	42
+pr239_same_bounds_subrange_wrong_start_bad	refuse	2	0	copy_two(@pending.items[first..end], @pending.ends[other..end])
+pr239_same_bounds_subrange_wrong_end_bad	refuse	2	0	copy_two(@pending.items[first..end], @pending.ends[first..other])
+pr239_same_bounds_subrange_strict_bad	refuse	2	0	copy_two(@pending.items[first..end], @pending.ends[first..end])

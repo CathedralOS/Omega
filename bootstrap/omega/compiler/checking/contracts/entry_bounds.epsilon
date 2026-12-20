@@ -11655,8 +11655,16 @@ machine OmegaScalarCompiler::prove_subrange_pair_length_order(
     machine check_both_sub(rsub: OmegaSliceSubrange) {
         let llen: i32 = self.subrange_exact_length_expr(state_index, lsub);
         let rlen: i32 = self.subrange_exact_length_expr(state_index, rsub);
-        transition (llen >= 0) && (rlen >= 0) &&
-            (self.prove_call_scalar_order(source, state_index, before, llen, rlen, guard, truth, strict, 4) == 1) {
+        transition ((strict == 0) && (lsub.start >= 0) && (lsub.end >= 0) &&
+            (rsub.start >= 0) && (rsub.end >= 0) &&
+            (self.stable_predicate(state_index, lsub.start) == 1) &&
+            (self.stable_predicate(state_index, lsub.end) == 1) &&
+            (self.stable_predicate(state_index, rsub.start) == 1) &&
+            (self.stable_predicate(state_index, rsub.end) == 1) &&
+            (self.same_scalar_expr(lsub.start, rsub.start) == 1) &&
+            (self.same_scalar_expr(lsub.end, rsub.end) == 1)) ||
+            ((llen >= 0) && (rlen >= 0) &&
+             (self.prove_call_scalar_order(source, state_index, before, llen, rlen, guard, truth, strict, 4) == 1)) {
             true -> 1
             _ -> check_rlen_matches_ldiff(rsub, llen, rlen)
         }
