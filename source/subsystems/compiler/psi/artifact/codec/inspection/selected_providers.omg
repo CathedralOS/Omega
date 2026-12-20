@@ -7,6 +7,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_crash_routes.omg as routes;
 // bound body again against its own declaration before linking any call.
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -141,7 +142,8 @@ machine bind_external_boundaries(
     transition i < bodies.length {
         false -> {},
         true -> {
-            match bodies[i].callee == 0 {
+            // A sealed stream is neither an imported symbol nor a host exit.
+            match bodies[i].callee == 0 && !|execution|::is_alpha_stream(boundaries[i].execution) {
                 true -> {
                     let row: |calling|::BoundaryMachineRow = boundaries[i];
                     let ext_index: u64 = find_external(external_boundaries, row.boundary_id, 0);
@@ -458,6 +460,7 @@ machine install_body(
     result: @mutable |scope|::ProviderBody
 ) -> bool {
     transition {
+        |execution|::is_alpha_stream(boundary.execution) -> false,
         !local_body(bytes, row, boundary, body) || boundary.has_crash_routes != (body.crash_route_count != 0) -> false,
         _ -> {
             let mask: u8 = match boundary.has_crash_routes {
