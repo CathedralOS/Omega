@@ -324,7 +324,6 @@ pub(crate) fn declare<'a, 'b>(
     bodies: &'b IdTable<MachineId, Body>,
     signatures: impl Iterator<Item = &'b Signature>,
     byte_domains: &[crate::body::SourceByteDomain],
-    _typed_source: Option<()>,
     mut identities: TerminalIdentityTableBuilder,
 ) -> Checked<Declared<'a>> {
     let mut field_identities = FieldIdentityTable::default();

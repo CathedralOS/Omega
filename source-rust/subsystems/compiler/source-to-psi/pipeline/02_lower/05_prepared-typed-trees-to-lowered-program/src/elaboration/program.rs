@@ -5,8 +5,8 @@ use super::storage::finish_storage;
 use crate::body::{self, Body, RecordType, Signature, Termination, ValueType};
 use crate::publication::SourceOrigin;
 use crate::{
-    Elaboration, Unpositioned, callables, components, declare, lower, publication, qualifications,
-    read, references,
+    Elaboration, Unpositioned, callables, components, declare, lower, qualifications, read,
+    references,
 };
 use arena::IdTable;
 use semantic_vocabulary::{MachineId, StructuralTypeId};
@@ -79,7 +79,6 @@ pub(crate) fn lower_side_table_program(
         &[],
         callables,
         boundaries,
-        &publication::reach::ServiceMap,
         publication,
         declarations,
         Some((field_openings, schemas)),
@@ -130,7 +129,6 @@ pub(super) fn lower_program_with_parallel(
     requirements: &[MachineId],
     callables: &callables::CallableNamespace,
     boundaries: &declare::boundaries::BoundaryNamespace,
-    services: &publication::reach::ServiceMap,
     publication: terminal_codec::TerminalPublication,
     declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
     packages: Option<(
@@ -235,7 +233,6 @@ pub(super) fn lower_program_with_parallel(
             )
             .chain(boundaries.rows.values().map(|boundary| &boundary.signature)),
         &[][..],
-        None,
         identities,
     )?;
     if let Some((openings, _)) = packages {
@@ -279,32 +276,11 @@ pub(super) fn lower_program_with_parallel(
     module.identities = declared.identities;
     module.types.structural_types = declared.structural_types;
     module.layouts.native_layouts = declared.native_layouts;
-    {}
     let mut tables = CheckTables::default();
-    {}
-    let mut plain_primitives: Vec<_> = declared
-        .records
-        .primitive_types()
-        .filter_map(|(value_type, structural_type)| match value_type {
-            ValueType::Scalar(scalar_type, qualifier) if qualifier.is_none() => {
-                Some((scalar_type, structural_type))
-            }
-            _ => None,
-        })
-        .collect();
-    if plain_primitives.len() > 1 {
-        if !plain_primitives.is_sorted() {
-            plain_primitives.sort_unstable();
-        }
-        plain_primitives.dedup();
-    }
     let mut qualifications = qualifications::Qualifications::declare(
-        diagnostic,
-        None,
         std::mem::take(&mut module.identities),
         declared.structural_domains,
-        &plain_primitives,
-    )?;
+    );
     qualifications.declare_applications(diagnostic, domains)?;
     for entry in toolchain_records {
         if let Some(declaration) = module
@@ -667,7 +643,6 @@ pub(super) fn lower_program_with_parallel(
             .proofs
             .theorem_applications
             .extend(lowered.theorem_applications);
-        {}
         tables.machines.push(lowered.tables);
         sources.push(lowered.sources);
         module
@@ -692,7 +667,6 @@ pub(super) fn lower_program_with_parallel(
             }
         }
     }
-    {}
     if module.execution.packages.sites.len() > 1
         && !module
             .execution
@@ -706,7 +680,6 @@ pub(super) fn lower_program_with_parallel(
             .sites
             .sort_unstable_by_key(|site| (site.machine, site.operation));
     }
-    {}
     qualifications.mirror_policy_primitive_domains(domains, diagnostic, records)?;
     if !signatures.theorems.is_empty() {
         module
@@ -785,10 +758,8 @@ pub(super) fn lower_program_with_parallel(
         &outcomes,
         &declared.records,
         callables,
-        services,
         &mut qualifications,
         &mut module,
-        None,
     )?;
     callables.publish(
         diagnostic,
@@ -797,10 +768,8 @@ pub(super) fn lower_program_with_parallel(
         &declared.records,
         boundaries,
         &tables,
-        services,
         &mut qualifications,
         &mut module,
-        None,
     )?;
     module.execution.callables.declaration_envelopes = declaration_envelopes;
     let external_provider_candidates = Vec::new();
@@ -866,7 +835,6 @@ pub(super) fn lower_program_with_parallel(
             }
         }
     }
-    {}
     let mut program = Elaboration {
         purpose: terminal_check_tables::program::PublicationPurpose::Program,
         installation_bound_refinement: None,

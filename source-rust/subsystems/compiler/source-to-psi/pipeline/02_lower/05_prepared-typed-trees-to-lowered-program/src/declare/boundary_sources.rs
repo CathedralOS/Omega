@@ -162,7 +162,6 @@ impl BoundaryDeclarationSource {
 }
 
 pub(crate) fn boundary_declaration(
-    _typed: Option<()>,
     _domain_sources: &arena::IdTable<
         semantic_vocabulary::DomainSemanticId,
         terminal_check_tables::program::DomainSource,
@@ -269,7 +268,6 @@ pub(crate) fn checked_declaration(
 /// A bodyless callable commits to its complete retained operational ceiling.
 /// Service identities are portable declaration identities, never module slots.
 pub(crate) fn provider_declaration(
-    _typed: Option<()>,
     domain_sources: &arena::IdTable<
         semantic_vocabulary::DomainSemanticId,
         terminal_check_tables::program::DomainSource,
@@ -278,12 +276,10 @@ pub(crate) fn provider_declaration(
     signature: &Signature,
     proof: &terminal_psi::MachineContract,
     envelope: &terminal_psi::TerminalCallableEnvelope,
-    services: &crate::publication::reach::ServiceMap,
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<CheckedMachineDeclaration, &'static str> {
     let mut declaration = boundary_declaration(
-        None,
         domain_sources,
         source,
         signature,
@@ -297,11 +293,8 @@ pub(crate) fn provider_declaration(
         b"omega.lowered-boundary-contract.v1\0",
     ));
     declaration.contract.hash(&mut commitment);
-    for service in &envelope.service_reach {
-        services
-            .identity(*service)
-            .ok_or("native contract service is outside its canonical map")?
-            .hash(&mut commitment);
+    if !envelope.service_reach.is_empty() {
+        return Err("native contract contains unresolved service reach");
     }
     0xffu8.hash(&mut commitment);
     for invocation in &envelope.invocations {
@@ -315,12 +308,8 @@ pub(crate) fn provider_declaration(
                 0u8.hash(&mut commitment);
                 position.hash(&mut commitment);
             }
-            terminal_psi::TerminalCallableInvocation::Service(service) => {
-                1u8.hash(&mut commitment);
-                services
-                    .identity(*service)
-                    .ok_or("native invocation is outside its canonical service map")?
-                    .hash(&mut commitment);
+            terminal_psi::TerminalCallableInvocation::Service(_) => {
+                return Err("native contract contains an unresolved service invocation");
             }
         }
     }

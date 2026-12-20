@@ -90,10 +90,8 @@ impl BoundaryNamespace {
         outcomes: &IdTable<MachineId, Outcome>,
         records: &crate::lower::places::Records<'_>,
         callables: &crate::callables::CallableNamespace,
-        services: &crate::publication::reach::ServiceMap,
         qualifications: &mut crate::qualifications::Qualifications,
         module: &mut TerminalModule,
-        _declarations: Option<()>,
     ) -> Checked<()> {
         let foreign = |detail: &str| crate::publication::identity(context, detail);
         let refusal = |detail: &str| Refusal {
@@ -111,7 +109,7 @@ impl BoundaryNamespace {
         }
         qualifications.identities = std::mem::take(&mut module.identities).into_builder();
         for (id, source) in self.rows.iter() {
-            let envelope = services.envelope(context, &source.envelope)?;
+            let envelope = source.envelope.lower(context)?;
             let header = crate::lower::signature_header(
                 context,
                 &source.signature,
@@ -195,13 +193,11 @@ impl BoundaryNamespace {
                 continue;
             }
             let declaration = crate::declare::provider_declaration(
-                None,
                 &qualifications.domain_sources,
                 &source.declaration,
                 &source.signature,
                 &header.proof,
                 &envelope,
-                services,
                 &module.types.structural_types,
                 &mut qualifications.identities,
             )

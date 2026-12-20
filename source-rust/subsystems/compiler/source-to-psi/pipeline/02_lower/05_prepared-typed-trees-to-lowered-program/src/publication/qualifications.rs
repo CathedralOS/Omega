@@ -538,13 +538,7 @@ impl Qualifications {
     }
 
     /// Use the same module-local IDs and issuer tables as the declaration reader.
-    pub fn declare(
-        diagnostic: MachineId,
-        _source: Option<()>,
-        identities: TerminalIdentityTable,
-        structural: StructuralDomains,
-        plain_primitives: &[(ScalarType, StructuralTypeId)],
-    ) -> Checked<Self> {
+    pub fn declare(identities: TerminalIdentityTable, structural: StructuralDomains) -> Self {
         let mut domain_sources = arena::IdTable::default();
         let mut initial_semantic: Vec<_> = structural
             .declarations
@@ -594,8 +588,7 @@ impl Qualifications {
                 qualification_hash(&(declared, actual))
             },
         );
-        let _ = (diagnostic, _source, plain_primitives);
-        Ok(result)
+        result
     }
 
     pub(crate) fn declare_issued_domains(
@@ -1932,13 +1925,9 @@ mod tests {
 
     fn empty_qualifications() -> Qualifications {
         Qualifications::declare(
-            MachineId::new(1).expect("machine id"),
-            None,
             TerminalIdentityTable::default(),
             StructuralDomains::default(),
-            &[],
         )
-        .expect("empty qualifications")
     }
 
     #[test]
