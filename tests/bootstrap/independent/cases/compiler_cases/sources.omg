@@ -192,10 +192,15 @@ public machine join_path(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
+    let win32_verbatim: bool = base.length >= 4u64 && base[0] == 92u8 && base[1] == 92u8 && (base[2] == 63u8 || base[2] == 46u8) && base[3] == 92u8;
+    let separator_byte: u8 = match win32_verbatim {
+        true -> 92u8,
+        false -> 47u8
+    };
     mutable active: |buf|::ByteBuffer = move output;
     |buf|::buffer_clear(@mutable active);
     transition base.length == 0u64 {
-        true -> |buf|::buffer_push_slice(move active, child),
+        true -> push_child(move active, child, win32_verbatim),
         false -> {
             transition |buf|::buffer_push_slice(move active, base) {
                 |buf|::BufferGrowOutcome::Failed { buffer as kept } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept },
@@ -203,13 +208,54 @@ public machine join_path(
                     let last: u8 = base[base.length - 1u64];
                     let needs_sep: bool = last != 47u8 && last != 92u8 && child.length > 0u64 && child[0] != 47u8 && child[0] != 92u8;
                     transition needs_sep {
-                        true ->
-                            match |buf|::buffer_push_byte(move with_base, 47u8) {
+                        true -> {
+                            transition |buf|::buffer_push_byte(move with_base, separator_byte) {
                                 |buf|::BufferGrowOutcome::Failed { buffer as kept } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept },
-                                |buf|::BufferGrowOutcome::Ok { buffer as with_sep } -> |buf|::buffer_push_slice(move with_sep, child)
-                            },
-                        false -> |buf|::buffer_push_slice(move with_base, child)
+                                |buf|::BufferGrowOutcome::Ok { buffer as with_sep } -> push_child(move with_sep, child, win32_verbatim)
+                            }
+                        },
+                        false -> push_child(move with_base, child, win32_verbatim)
                     }
+                }
+            }
+        }
+    }
+
+    machine push_child(
+        target: |buf|::ByteBuffer,
+        child: @[u8],
+        normalize: bool
+    ) -> |buf|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition normalize {
+            false -> |buf|::buffer_push_slice(move target, child),
+            true -> push_normalized_child(move target, child, 0u64)
+        }
+    }
+
+    machine push_normalized_child(
+        target: |buf|::ByteBuffer,
+        child: @[u8],
+        byte_index: u64
+    ) -> |buf|::BufferGrowOutcome
+        requires byte_index <= child.length
+        terminates by child.length - byte_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition byte_index == child.length {
+            true -> |buf|::BufferGrowOutcome::Ok { buffer: move target },
+            false -> {
+                let current_byte: u8 = child[byte_index];
+                let emitted_byte: u8 = match current_byte == 47u8 {
+                    true -> 92u8,
+                    false -> current_byte
+                };
+                transition |buf|::buffer_push_byte(move target, emitted_byte) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buf|::BufferGrowOutcome::Ok { buffer as grown } -> push_normalized_child(move grown, child, byte_index + 1u64)
                 }
             }
         }
@@ -224,31 +270,53 @@ public machine find_repo_root(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    mutable env_buf: [u8; 4096];
-    mutable has_env: bool = false;
-    mutable env_len: u64 = 0u64;
-    match |args_svc|::ProcessEnvironmentReader::read_variable("OMEGA_REPO_ROOT", @mutable env_buf[..]) {
-        |args_svc|::EnvironmentRead::Ok { length } -> {
-            match length > 0u64 && length <= 4096u64 {
-                true -> {
-                    has_env = true;
-                    env_len = length;
-                },
-                false -> {}
-            };
-        },
-        _ -> {}
-    };
-    transition has_env && env_len <= 4096u64 {
-        true -> {
-            mutable active: |buf|::ByteBuffer = move output;
-            |buf|::buffer_clear(@mutable active);
-            transition |buf|::buffer_push_slice(move active, @env_buf[0..env_len]) {
-                |buf|::BufferGrowOutcome::Failed { buffer as kept } -> RootOutcome::Failed { buffer: move kept },
-                |buf|::BufferGrowOutcome::Ok { buffer as filled } -> RootOutcome::Ok { buffer: move filled }
-            }
-        },
-        false -> blocks? probe_parents(move output, 0u64)
+    mutable cleared: |buf|::ByteBuffer = move output;
+    |buf|::buffer_clear(@mutable cleared);
+    blocks? read_env_or_probe(move cleared)
+
+    machine query_repo_root_env(
+        target_buffer: @mutable |buf|::ByteBuffer
+    ) -> |args_svc|::EnvironmentRead
+        reaches |proc_auth|::ProcessArguments {
+        let active_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |buf|::Placement, u8>(@mutable target_buffer.run);
+        |args_svc|::ProcessEnvironmentReader::read_variable("OMEGA_REPO_ROOT", active_slice)
+    }
+
+    machine read_env_or_probe(
+        active_buffer: |buf|::ByteBuffer
+    ) -> RootOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        mutable active: |buf|::ByteBuffer = move active_buffer;
+        let outcome: |args_svc|::EnvironmentRead = query_repo_root_env(@mutable active);
+        transition outcome {
+            |args_svc|::EnvironmentRead::Ok { length } -> {
+                transition length > 0u64 && length <= active.run.count {
+                    true -> {
+                        active.length = length;
+                        RootOutcome::Ok { buffer: move active }
+                    },
+                    false -> blocks? probe_parents(move active, 0u64)
+                }
+            },
+            |args_svc|::EnvironmentRead::InsufficientStorage { required } -> {
+                transition required > active.run.count {
+                    false -> blocks? probe_parents(move active, 0u64),
+                    true -> {
+                        transition |buf|::buffer_ensure_capacity(move active, required) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept } -> RootOutcome::Failed { buffer: move kept },
+                            |buf|::BufferGrowOutcome::Ok { buffer as grown } -> blocks? read_env_or_probe(move grown)
+                        }
+                    }
+                }
+            },
+            |args_svc|::EnvironmentRead::Missing -> blocks? probe_parents(move active, 0u64),
+            |args_svc|::EnvironmentRead::InvalidEncoding -> blocks? probe_parents(move active, 0u64),
+            |args_svc|::EnvironmentRead::Unsupported -> blocks? probe_parents(move active, 0u64)
+        }
     }
 
     machine probe_parents(
@@ -277,20 +345,20 @@ public machine find_repo_root(
                         transition |buf|::buffer_push_slice(move candidate, "/TASKS_BOOTSTRAP.md") {
                             |buf|::BufferGrowOutcome::Failed { buffer as kept } -> RootOutcome::Failed { buffer: move kept },
                             |buf|::BufferGrowOutcome::Ok { buffer as marker_path } -> {
-                                let marker_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@marker_path.run);
-                                let found: bool = match marker_path.length <= marker_raw.length {
-                                    true -> blocks? host_path_exists(@marker_raw[0..marker_path.length]),
+                                let marker_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@marker_path.run);
+                                let found: bool = match marker_path.length <= marker_storage.length {
+                                    true -> blocks? host_path_exists(@marker_storage[0..marker_path.length]),
                                     false -> false
                                 };
                                 transition found {
                                     true -> {
-                                        mutable final_buf: |buf|::ByteBuffer = move marker_path;
-                                        match candidate_len <= final_buf.run.count {
+                                        mutable resolved_buffer: |buf|::ByteBuffer = move marker_path;
+                                        match candidate_len <= resolved_buffer.run.count {
                                             true -> {
-                                                final_buf.length = candidate_len;
-                                                RootOutcome::Ok { buffer: move final_buf }
+                                                resolved_buffer.length = candidate_len;
+                                                RootOutcome::Ok { buffer: move resolved_buffer }
                                             },
-                                            false -> RootOutcome::Failed { buffer: move final_buf }
+                                            false -> RootOutcome::Failed { buffer: move resolved_buffer }
                                         }
                                     },
                                     false -> blocks? probe_parents(move marker_path, depth + 1u64)

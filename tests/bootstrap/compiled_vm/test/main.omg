@@ -1,0 +1,2442 @@
+use {compiled_bootstrap}/cases.omg as case_lib;
+use {compiled_bootstrap}/process.omg as process_lib;
+use {compiled_bootstrap}/requests.omg as request_lib;
+use {compiler_cases}/alpha_stamp.omg as stamp_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {conformance_vectors}/vectors.omg as vector_lib;
+use {gamma_compiler}/compiler.omg as compiler_lib;
+use {gamma_compiler}/tape.omg as tape_lib;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as error_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Differential compiled-Gamma checks and the real Delta/Epsilon/Omega customers
+// matching `tests/bootstrap/compiled_vm/test.py`.
+const GAMMA_EVALUATOR_TAPE_SIZE: u64 = 8447u64;
+const MODE_RUNNER: u8 = 0u8;
+const MODE_INTERNAL_GAMMA_CLI: u8 = 1u8;
+const MODE_INTERNAL_GAMMA_STDIO: u8 = 2u8;
+
+data TestOptions [linear] {
+    valid: bool;
+    exit_code: i32;
+    run_mode: u8;
+    customer_only: bool;
+    controls_only: bool;
+    epsilon: bool;
+    omega: bool;
+    omega_controls: bool;
+    omega_values: bool;
+    omega_control: bool;
+    omega_storage: bool;
+    omega_utf8: bool;
+    timeout_seconds: u64;
+    omega_timeout_seconds: u64;
+    has_gamma_override: bool;
+    gamma_override_path: |buffer_lib|::ByteBuffer;
+    cli_source_path: |buffer_lib|::ByteBuffer;
+    cli_output_path: |buffer_lib|::ByteBuffer;
+}
+
+machine close_test_options(
+    options: TestOptions
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        valid as _,
+        exit_code as _,
+        run_mode as _,
+        customer_only as _,
+        controls_only as _,
+        epsilon as _,
+        omega as _,
+        omega_controls as _,
+        omega_values as _,
+        omega_control as _,
+        omega_storage as _,
+        omega_utf8 as _,
+        timeout_seconds as _,
+        omega_timeout_seconds as _,
+        has_gamma_override as _,
+        gamma_override_path,
+        cli_source_path,
+        cli_output_path
+    } = move options;
+    |buffer_lib|::buffer_close(move gamma_override_path);
+    |buffer_lib|::buffer_close(move cli_source_path);
+    |buffer_lib|::buffer_close(move cli_output_path);
+}
+
+machine open_buffer_or_trap(
+    capacity: u64
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(capacity) {
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine parse_test_options(
+) -> TestOptions
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let gamma_empty: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+    let source_empty: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+    let output_empty: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+    let invoke_stdio: bool = match |process_lib|::read_argument_dynamic(0u64, open_buffer_or_trap(256u64)) {
+        |process_lib|::DynamicArgumentOutcome::Ok { buffer as zero_arg_buffer } -> {
+            let zero_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@zero_arg_buffer.run);
+            let matched: bool = zero_arg_buffer.length > 0u64 && zero_arg_buffer.length <= zero_storage.length && match |buffer_lib|::bytes_find_from(
+                    @zero_storage[0..zero_arg_buffer.length],
+                    "gamma-stdin-compiler",
+                    0u64
+                ) {
+                |buffer_lib|::FindOutcome::Found { .. } -> true,
+                |buffer_lib|::FindOutcome::Missing -> false
+            };
+            |buffer_lib|::buffer_close(move zero_arg_buffer);
+            matched
+        },
+        |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            false
+        },
+        |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            false
+        }
+    };
+    let initial_mode: u8 = match invoke_stdio {
+        true -> MODE_INTERNAL_GAMMA_STDIO,
+        false -> MODE_RUNNER
+    };
+    parse_step(
+        1u64,
+        initial_mode,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        false,
+        0u64,
+        false,
+        move gamma_empty,
+        move source_empty,
+        move output_empty
+    )
+
+    machine bad_test_options(
+        gamma_override_path: |buffer_lib|::ByteBuffer,
+        cli_source_path: |buffer_lib|::ByteBuffer,
+        cli_output_path: |buffer_lib|::ByteBuffer,
+        message: @[u8]
+    ) -> TestOptions
+        reaches |process_auth|::StandardError {
+        |error_console|::ErrorConsole::write("compiled_vm_test: ");
+        |error_console|::ErrorConsole::write_line(message);
+        TestOptions {
+            valid: false,
+            exit_code: 2,
+            run_mode: MODE_RUNNER,
+            customer_only: false,
+            controls_only: false,
+            epsilon: false,
+            omega: false,
+            omega_controls: false,
+            omega_values: false,
+            omega_control: false,
+            omega_storage: false,
+            omega_utf8: false,
+            timeout_seconds: 0u64,
+            omega_timeout_seconds: 0u64,
+            has_gamma_override: false,
+            gamma_override_path: move gamma_override_path,
+            cli_source_path: move cli_source_path,
+            cli_output_path: move cli_output_path
+        }
+    }
+
+    machine parse_step(
+        argument_index: u64,
+        run_mode: u8,
+        customer_only: bool,
+        controls_only: bool,
+        epsilon: bool,
+        omega: bool,
+        omega_controls: bool,
+        omega_values: bool,
+        omega_control: bool,
+        omega_storage: bool,
+        omega_utf8: bool,
+        timeout_seconds: u64,
+        has_omega_timeout: bool,
+        omega_timeout_seconds: u64,
+        has_gamma_override: bool,
+        gamma_override_path: |buffer_lib|::ByteBuffer,
+        cli_source_path: |buffer_lib|::ByteBuffer,
+        cli_output_path: |buffer_lib|::ByteBuffer
+    ) -> TestOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition |process_lib|::read_argument_dynamic(argument_index, open_buffer_or_trap(4096u64)) {
+            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                let resolved_omega_timeout: u64 = match has_omega_timeout {
+                    true -> omega_timeout_seconds,
+                    false -> timeout_seconds
+                };
+                match run_mode == MODE_INTERNAL_GAMMA_CLI && (cli_source_path.length == 0u64 || cli_output_path.length == 0u64) {
+                    true -> bad_test_options(move gamma_override_path, move cli_source_path, move cli_output_path, "missing internal gamma CLI paths"),
+                    false ->
+                        TestOptions {
+                            valid: true,
+                            exit_code: 0,
+                            run_mode: run_mode,
+                            customer_only: customer_only,
+                            controls_only: controls_only,
+                            epsilon: epsilon,
+                            omega: omega,
+                            omega_controls: omega_controls,
+                            omega_values: omega_values,
+                            omega_control: omega_control,
+                            omega_storage: omega_storage,
+                            omega_utf8: omega_utf8,
+                            timeout_seconds: timeout_seconds,
+                            omega_timeout_seconds: resolved_omega_timeout,
+                            has_gamma_override: has_gamma_override,
+                            gamma_override_path: move gamma_override_path,
+                            cli_source_path: move cli_source_path,
+                            cli_output_path: move cli_output_path
+                        }
+                }
+            },
+            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                bad_test_options(move gamma_override_path, move cli_source_path, move cli_output_path, "failed to read argument")
+            },
+            |process_lib|::DynamicArgumentOutcome::Ok { buffer as arg_buffer } -> {
+                let argument_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@arg_buffer.run);
+                transition arg_buffer.length > 0u64 && arg_buffer.length <= argument_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move arg_buffer);
+                        bad_test_options(move gamma_override_path, move cli_source_path, move cli_output_path, "empty argument")
+                    },
+                    true -> {
+                        let flag_kind: u8 = classify_flag(@argument_storage[0..arg_buffer.length]);
+                        |buffer_lib|::buffer_close(move arg_buffer);
+                        dispatch_token(
+                            argument_index,
+                            flag_kind,
+                            run_mode,
+                            customer_only,
+                            controls_only,
+                            epsilon,
+                            omega,
+                            omega_controls,
+                            omega_values,
+                            omega_control,
+                            omega_storage,
+                            omega_utf8,
+                            timeout_seconds,
+                            has_omega_timeout,
+                            omega_timeout_seconds,
+                            has_gamma_override,
+                            move gamma_override_path,
+                            move cli_source_path,
+                            move cli_output_path
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine classify_flag(
+        token: @[u8]
+    ) -> u8
+        reaches none {
+        transition |buffer_lib|::bytes_equal(token, "--customer-only") {
+            true -> 1u8,
+            false ->
+                match |buffer_lib|::bytes_equal(token, "--controls-only") {
+                    true -> 2u8,
+                    false ->
+                        match |buffer_lib|::bytes_equal(token, "--epsilon") {
+                            true -> 3u8,
+                            false ->
+                                match |buffer_lib|::bytes_equal(token, "--omega") {
+                                    true -> 4u8,
+                                    false ->
+                                        match |buffer_lib|::bytes_equal(token, "--omega-controls") {
+                                            true -> 5u8,
+                                            false ->
+                                                match |buffer_lib|::bytes_equal(token, "--omega-values") {
+                                                    true -> 6u8,
+                                                    false ->
+                                                        match |buffer_lib|::bytes_equal(token, "--omega-control") {
+                                                            true -> 7u8,
+                                                            false ->
+                                                                match |buffer_lib|::bytes_equal(token, "--omega-storage") {
+                                                                    true -> 8u8,
+                                                                    false ->
+                                                                        match |buffer_lib|::bytes_equal(token, "--omega-utf8") {
+                                                                            true -> 9u8,
+                                                                            false ->
+                                                                                match |buffer_lib|::bytes_equal(token, "--internal-gamma-stdio") {
+                                                                                    true -> 10u8,
+                                                                                    false ->
+                                                                                        match |buffer_lib|::bytes_equal(token, "--seconds") {
+                                                                                            true -> 11u8,
+                                                                                            false ->
+                                                                                                match |buffer_lib|::bytes_equal(token, "--omega-timeout") {
+                                                                                                    true -> 12u8,
+                                                                                                    false ->
+                                                                                                        match |buffer_lib|::bytes_equal(token, "--gamma") {
+                                                                                                            true -> 13u8,
+                                                                                                            false ->
+                                                                                                                match |buffer_lib|::bytes_equal(
+                                                                                                                        token,
+                                                                                                                        "--internal-gamma-cli"
+                                                                                                                    ) {
+                                                                                                                    true -> 14u8,
+                                                                                                                    false -> 0u8
+                                                                                                                }
+                                                                                                        }
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine dispatch_token(
+        argument_index: u64,
+        flag_kind: u8,
+        run_mode: u8,
+        customer_only: bool,
+        controls_only: bool,
+        epsilon: bool,
+        omega: bool,
+        omega_controls: bool,
+        omega_values: bool,
+        omega_control: bool,
+        omega_storage: bool,
+        omega_utf8: bool,
+        timeout_seconds: u64,
+        has_omega_timeout: bool,
+        omega_timeout_seconds: u64,
+        has_gamma_override: bool,
+        gamma_override_path: |buffer_lib|::ByteBuffer,
+        cli_source_path: |buffer_lib|::ByteBuffer,
+        cli_output_path: |buffer_lib|::ByteBuffer
+    ) -> TestOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let next_index: u64 = argument_index +% 1u64;
+        transition flag_kind {
+            1u8 ->
+                parse_step(
+                    next_index,
+                    run_mode,
+                    true,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            2u8 ->
+                parse_step(
+                    next_index,
+                    run_mode,
+                    customer_only,
+                    true,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            3u8 ->
+                parse_step(
+                    next_index,
+                    run_mode,
+                    customer_only,
+                    controls_only,
+                    true,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            4u8 ->
+                parse_step(
+                    next_index,
+                    run_mode,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    true,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            5u8 ->
+                parse_step(
+                    next_index,
+                    run_mode,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    true,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            6u8 ->
+                parse_step(
+                    next_index,
+                    run_mode,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    true,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            7u8 ->
+                parse_step(
+                    next_index,
+                    run_mode,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    true,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            8u8 ->
+                parse_step(
+                    next_index,
+                    run_mode,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    true,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            9u8 ->
+                parse_step(
+                    next_index,
+                    run_mode,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    true,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            10u8 ->
+                parse_step(
+                    next_index,
+                    MODE_INTERNAL_GAMMA_STDIO,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            11u8 ->
+                read_timeout_flag(
+                    argument_index,
+                    false,
+                    run_mode,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            12u8 ->
+                read_timeout_flag(
+                    argument_index,
+                    true,
+                    run_mode,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            13u8 -> {
+                |buffer_lib|::buffer_close(move gamma_override_path);
+                transition |process_lib|::read_argument_dynamic(next_index, open_buffer_or_trap(4096u64)) {
+                    |process_lib|::DynamicArgumentOutcome::Ok { buffer as path_buffer } -> {
+                        transition path_buffer.length == 0u64 {
+                            true -> bad_test_options(move path_buffer, move cli_source_path, move cli_output_path, "invalid --gamma path"),
+                            false ->
+                                parse_step(
+                                    argument_index +% 2u64,
+                                    run_mode,
+                                    customer_only,
+                                    controls_only,
+                                    epsilon,
+                                    omega,
+                                    omega_controls,
+                                    omega_values,
+                                    omega_control,
+                                    omega_storage,
+                                    omega_utf8,
+                                    timeout_seconds,
+                                    has_omega_timeout,
+                                    omega_timeout_seconds,
+                                    true,
+                                    move path_buffer,
+                                    move cli_source_path,
+                                    move cli_output_path
+                                )
+                        }
+                    },
+                    |process_lib|::DynamicArgumentOutcome::End { buffer as kept } ->
+                        bad_test_options(move kept, move cli_source_path, move cli_output_path, "missing --gamma path"),
+                    |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } ->
+                        bad_test_options(move kept, move cli_source_path, move cli_output_path, "missing --gamma path")
+                }
+            },
+            14u8 ->
+                read_internal_cli_pair(
+                    argument_index,
+                    customer_only,
+                    controls_only,
+                    epsilon,
+                    omega,
+                    omega_controls,
+                    omega_values,
+                    omega_control,
+                    omega_storage,
+                    omega_utf8,
+                    timeout_seconds,
+                    has_omega_timeout,
+                    omega_timeout_seconds,
+                    has_gamma_override,
+                    move gamma_override_path,
+                    move cli_source_path,
+                    move cli_output_path
+                ),
+            _ -> bad_test_options(move gamma_override_path, move cli_source_path, move cli_output_path, "unrecognized argument")
+        }
+    }
+
+    machine read_timeout_flag(
+        argument_index: u64,
+        is_omega_flag: bool,
+        run_mode: u8,
+        customer_only: bool,
+        controls_only: bool,
+        epsilon: bool,
+        omega: bool,
+        omega_controls: bool,
+        omega_values: bool,
+        omega_control: bool,
+        omega_storage: bool,
+        omega_utf8: bool,
+        timeout_seconds: u64,
+        has_omega_timeout: bool,
+        omega_timeout_seconds: u64,
+        has_gamma_override: bool,
+        gamma_override_path: |buffer_lib|::ByteBuffer,
+        cli_source_path: |buffer_lib|::ByteBuffer,
+        cli_output_path: |buffer_lib|::ByteBuffer
+    ) -> TestOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition |process_lib|::read_argument_dynamic(argument_index +% 1u64, open_buffer_or_trap(256u64)) {
+            |process_lib|::DynamicArgumentOutcome::Ok { buffer as value_buffer } -> {
+                let value_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@value_buffer.run);
+                let parsed: |buffer_lib|::ParseU64Outcome = match value_buffer.length > 0u64 && value_buffer.length <= value_storage.length {
+                    false -> |buffer_lib|::ParseU64Outcome::Invalid,
+                    true -> |buffer_lib|::parse_u64(@value_storage[0..value_buffer.length])
+                };
+                |buffer_lib|::buffer_close(move value_buffer);
+                transition parsed {
+                    |buffer_lib|::ParseU64Outcome::Invalid ->
+                        bad_test_options(move gamma_override_path, move cli_source_path, move cli_output_path, "timeout must be positive"),
+                    |buffer_lib|::ParseU64Outcome::Ok { value as parsed_seconds } -> {
+                        transition parsed_seconds == 0u64 {
+                            true -> bad_test_options(move gamma_override_path, move cli_source_path, move cli_output_path, "timeout must be positive"),
+                            false -> {
+                                let next_timeout: u64 = match is_omega_flag {
+                                    true -> timeout_seconds,
+                                    false -> parsed_seconds
+                                };
+                                let next_has_omega: bool = has_omega_timeout || is_omega_flag;
+                                let next_omega_timeout: u64 = match is_omega_flag {
+                                    true -> parsed_seconds,
+                                    false -> omega_timeout_seconds
+                                };
+                                parse_step(
+                                    argument_index +% 2u64,
+                                    run_mode,
+                                    customer_only,
+                                    controls_only,
+                                    epsilon,
+                                    omega,
+                                    omega_controls,
+                                    omega_values,
+                                    omega_control,
+                                    omega_storage,
+                                    omega_utf8,
+                                    next_timeout,
+                                    next_has_omega,
+                                    next_omega_timeout,
+                                    has_gamma_override,
+                                    move gamma_override_path,
+                                    move cli_source_path,
+                                    move cli_output_path
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                bad_test_options(move gamma_override_path, move cli_source_path, move cli_output_path, "missing timeout value")
+            },
+            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                bad_test_options(move gamma_override_path, move cli_source_path, move cli_output_path, "missing timeout value")
+            }
+        }
+    }
+
+    machine read_internal_cli_pair(
+        argument_index: u64,
+        customer_only: bool,
+        controls_only: bool,
+        epsilon: bool,
+        omega: bool,
+        omega_controls: bool,
+        omega_values: bool,
+        omega_control: bool,
+        omega_storage: bool,
+        omega_utf8: bool,
+        timeout_seconds: u64,
+        has_omega_timeout: bool,
+        omega_timeout_seconds: u64,
+        has_gamma_override: bool,
+        gamma_override_path: |buffer_lib|::ByteBuffer,
+        cli_source_path: |buffer_lib|::ByteBuffer,
+        cli_output_path: |buffer_lib|::ByteBuffer
+    ) -> TestOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        |buffer_lib|::buffer_close(move cli_source_path);
+        |buffer_lib|::buffer_close(move cli_output_path);
+        transition |process_lib|::read_argument_dynamic(argument_index +% 1u64, open_buffer_or_trap(4096u64)) {
+            |process_lib|::DynamicArgumentOutcome::Ok { buffer as first_argument_buffer } -> {
+                transition first_argument_buffer.length == 0u64 {
+                    true -> bad_test_options(move gamma_override_path, move first_argument_buffer, open_buffer_or_trap(4096u64), "invalid source argument"),
+                    false -> {
+                        transition |process_lib|::read_argument_dynamic(argument_index +% 2u64, open_buffer_or_trap(4096u64)) {
+                            |process_lib|::DynamicArgumentOutcome::Ok { buffer as second_argument_buffer } -> {
+                                transition second_argument_buffer.length == 0u64 {
+                                    true ->
+                                        bad_test_options(
+                                            move gamma_override_path,
+                                            move first_argument_buffer,
+                                            move second_argument_buffer,
+                                            "invalid output argument"
+                                        ),
+                                    false ->
+                                        parse_step(
+                                            argument_index +% 3u64,
+                                            MODE_INTERNAL_GAMMA_CLI,
+                                            customer_only,
+                                            controls_only,
+                                            epsilon,
+                                            omega,
+                                            omega_controls,
+                                            omega_values,
+                                            omega_control,
+                                            omega_storage,
+                                            omega_utf8,
+                                            timeout_seconds,
+                                            has_omega_timeout,
+                                            omega_timeout_seconds,
+                                            has_gamma_override,
+                                            move gamma_override_path,
+                                            move first_argument_buffer,
+                                            move second_argument_buffer
+                                        )
+                                }
+                            },
+                            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } ->
+                                bad_test_options(move gamma_override_path, move first_argument_buffer, move kept, "missing internal output argument"),
+                            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } ->
+                                bad_test_options(move gamma_override_path, move first_argument_buffer, move kept, "missing internal output argument")
+                        }
+                    }
+                }
+            },
+            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } ->
+                bad_test_options(move gamma_override_path, move kept, open_buffer_or_trap(4096u64), "missing internal source argument"),
+            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } ->
+                bad_test_options(move gamma_override_path, move kept, open_buffer_or_trap(4096u64), "missing internal source argument")
+        }
+    }
+}
+
+machine run_internal_gamma_stdio(
+) -> i32
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let stdin_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(65536u64);
+    transition blocks? |process_lib|::read_stdin_all(move stdin_init) {
+        |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            |error_console|::ErrorConsole::write_line("gamma: failed to read stdin");
+            249
+        },
+        |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
+            let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+            transition source_buffer.length <= source_storage.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move source_buffer);
+                    249
+                },
+                true -> {
+                    let compiled: |compiler_lib|::GammaCompileOutcome = |compiler_lib|::compile_gamma(@source_storage[0..source_buffer.length]);
+                    |buffer_lib|::buffer_close(move source_buffer);
+                    let |compiler_lib|::GammaCompileOutcome { ok, error_code, tape_bytes } = move compiled;
+                    transition !ok {
+                        true -> {
+                            |buffer_lib|::buffer_close(move tape_bytes);
+                            249
+                        },
+                        false -> {
+                            let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_bytes.run);
+                            transition tape_bytes.length <= tape_storage.length {
+                                false -> {
+                                    |buffer_lib|::buffer_close(move tape_bytes);
+                                    249
+                                },
+                                true -> {
+                                    |console|::Console::write(@tape_storage[0..tape_bytes.length]);
+                                    |buffer_lib|::buffer_close(move tape_bytes);
+                                    0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_internal_gamma_cli(
+    source_path: @[u8],
+    output_path: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let source_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(65536u64);
+    transition blocks? |process_lib|::read_host_file_exact(source_path, move source_init) {
+        |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            |error_console|::ErrorConsole::write_line("Gamma compilation refused: failed to read source file");
+            1
+        },
+        |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
+            let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+            transition source_buffer.length <= source_storage.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move source_buffer);
+                    1
+                },
+                true -> {
+                    let compiled: |compiler_lib|::GammaCompileOutcome = |compiler_lib|::compile_gamma(@source_storage[0..source_buffer.length]);
+                    |buffer_lib|::buffer_close(move source_buffer);
+                    let |compiler_lib|::GammaCompileOutcome { ok, error_code, tape_bytes } = move compiled;
+                    transition !ok {
+                        true -> {
+                            |buffer_lib|::buffer_close(move tape_bytes);
+                            |error_console|::ErrorConsole::write("Gamma compilation refused: ");
+                            |error_console|::ErrorConsole::write_line(|compiler_lib|::compile_error_message(error_code));
+                            1
+                        },
+                        false -> {
+                            let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_bytes.run);
+                            transition tape_bytes.length <= tape_storage.length {
+                                false -> {
+                                    |buffer_lib|::buffer_close(move tape_bytes);
+                                    1
+                                },
+                                true -> {
+                                    let wrote: bool = blocks? |process_lib|::replace_file_atomic(output_path, @tape_storage[0..tape_bytes.length]);
+                                    |buffer_lib|::buffer_close(move tape_bytes);
+                                    transition wrote {
+                                        true -> 0,
+                                        false -> 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_tape_capacity_control(
+    repository_root: @[u8],
+    work_directory: @[u8],
+    target_kind: u8,
+    timeout_seconds: u64
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let limits: |tape_lib|::GammaLimits = |tape_lib|::default_limits();
+    transition |tape_lib|::tape_open(limits.tape_capacity) {
+        |tape_lib|::TapeOpenOutcome::Failed -> false,
+        |tape_lib|::TapeOpenOutcome::Ok { emitter } -> {
+            let last_label: |tape_lib|::LabelId = |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_FUNCTION, identifier: 0u64 };
+            let call_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move emitter, |tape_lib|::OP_CALL, last_label);
+            let halt_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move call_emitter, |tape_lib|::OP_HALT, 255u8);
+            let used_bytes: u64 = halt_emitter.code_bytes.length +% 13u64;
+            transition halt_emitter.ok && used_bytes <= 16777212u64 {
+                false -> {
+                    |tape_lib|::tape_close(move halt_emitter);
+                    false
+                },
+                true -> {
+                    let pad_bytes: u64 = 16777212u64 - used_bytes;
+                    let padded: |tape_lib|::TapeEmitter = |tape_lib|::tape_pad_zeros(move halt_emitter, pad_bytes);
+                    let marked: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move padded, last_label);
+                    let loaded_imm: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move marked, |tape_lib|::OP_IMM, 0u8, 65u64);
+                    let wrote_byte: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move loaded_imm, |tape_lib|::OP_WRITE, 0u8);
+                    let valid_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_bare(move wrote_byte, |tape_lib|::OP_RET);
+                    transition valid_emitter.ok {
+                        false -> {
+                            |tape_lib|::tape_close(move valid_emitter);
+                            false
+                        },
+                        true ->
+                            blocks? verify_overflow_and_execute(
+                                repository_root,
+                                work_directory,
+                                target_kind,
+                                timeout_seconds,
+                                limits.tape_capacity,
+                                move valid_emitter,
+                                last_label
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_overflow_and_execute(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64,
+        tape_capacity: u64,
+        valid_emitter: |tape_lib|::TapeEmitter,
+        last_label: |tape_lib|::LabelId
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let extra_refusal_ok: bool = check_extra_byte_refusal(tape_capacity, last_label);
+        transition !extra_refusal_ok {
+            true -> {
+                |tape_lib|::tape_close(move valid_emitter);
+                false
+            },
+            false -> {
+                transition |tape_lib|::tape_finish(move valid_emitter) {
+                    |tape_lib|::TapeFinishOutcome::Failed { tape_bytes, error_code as _ } -> {
+                        |buffer_lib|::buffer_close(move tape_bytes);
+                        false
+                    },
+                    |tape_lib|::TapeFinishOutcome::Ok { tape_bytes } -> {
+                        let capacity_ok: bool = blocks? run_capacity_artifact(repository_root, work_directory, target_kind, timeout_seconds, @tape_bytes);
+                        |buffer_lib|::buffer_close(move tape_bytes);
+                        match capacity_ok {
+                            true -> {
+                                |console|::Console::write_line("controls: full seed hole executed through final ret and refused one extra byte");
+                            },
+                            false -> {}
+                        };
+                        capacity_ok
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_extra_byte_refusal(
+        tape_capacity: u64,
+        last_label: |tape_lib|::LabelId
+    ) -> bool
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |tape_lib|::tape_open(tape_capacity) {
+            |tape_lib|::TapeOpenOutcome::Failed -> false,
+            |tape_lib|::TapeOpenOutcome::Ok { emitter } -> {
+                let call_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move emitter, |tape_lib|::OP_CALL, last_label);
+                let halt_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move call_emitter, |tape_lib|::OP_HALT, 255u8);
+                let used_bytes: u64 = halt_emitter.code_bytes.length +% 13u64;
+                transition halt_emitter.ok && used_bytes <= 16777212u64 {
+                    false -> {
+                        |tape_lib|::tape_close(move halt_emitter);
+                        false
+                    },
+                    true -> {
+                        let pad_bytes: u64 = 16777212u64 - used_bytes;
+                        let padded: |tape_lib|::TapeEmitter = |tape_lib|::tape_pad_zeros(move halt_emitter, pad_bytes);
+                        let marked: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move padded, last_label);
+                        let loaded_imm: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move marked, |tape_lib|::OP_IMM, 0u8, 65u64);
+                        let wrote_byte: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move loaded_imm, |tape_lib|::OP_WRITE, 0u8);
+                        let ret_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_bare(move wrote_byte, |tape_lib|::OP_RET);
+                        let extra: |tape_lib|::TapeEmitter = |tape_lib|::emit_bare(move ret_one, |tape_lib|::OP_RET);
+                        let message: @[u8] = |tape_lib|::error_message(extra.error_code);
+                        let has_seed_hole: bool = match |buffer_lib|::bytes_find_from(message, "seed hole", 0u64) {
+                            |buffer_lib|::FindOutcome::Found { .. } -> true,
+                            |buffer_lib|::FindOutcome::Missing -> false
+                        };
+                        let rejected: bool = !extra.ok && has_seed_hole;
+                        |tape_lib|::tape_close(move extra);
+                        rejected
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_capacity_artifact(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64,
+        tape_bytes: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_bytes.run);
+        transition tape_bytes.length <= tape_storage.length {
+            false -> false,
+            true -> {
+                let tape_slice: @[u8] = @tape_storage[0..tape_bytes.length];
+                let tape_path_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+                transition |case_lib|::build_work_file_path(work_directory, "capacity.tape", "", move tape_path_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as tape_path } -> {
+                        let tape_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_path.run);
+                        let wrote_tape: bool = match tape_path.length <= tape_path_storage.length {
+                            true -> blocks? |source_lib|::write_host_file(@tape_path_storage[0..tape_path.length], tape_slice),
+                            false -> false
+                        };
+                        |buffer_lib|::buffer_close(move tape_path);
+                        transition !wrote_tape {
+                            true -> false,
+                            false -> {
+                                let exec_path_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+                                transition |case_lib|::build_work_file_path(work_directory, "capacity", "", move exec_path_init) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path } -> {
+                                        let exec_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path.run);
+                                        transition exec_path.length <= exec_path_storage.length {
+                                            false -> {
+                                                |buffer_lib|::buffer_close(move exec_path);
+                                                false
+                                            },
+                                            true -> {
+                                                let executed: bool = match |stamp_lib|::seed_cache_open() {
+                                                    |stamp_lib|::SeedCacheOutcome::Failed -> false,
+                                                    |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
+                                                        let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
+                                                            repository_root,
+                                                            target_kind,
+                                                            move cache,
+                                                            tape_slice,
+                                                            @exec_path_storage[0..exec_path.length],
+                                                            "",
+                                                            timeout_seconds
+                                                        );
+                                                        let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@outcome.stdout_buffer.run);
+                                                        let matched: bool = outcome.ok && !outcome.signaled && outcome.exit_code == 0u32 && outcome.stdout_buffer.length == 1u64
+                                                            && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
+                                                            @output_storage[0..1u64],
+                                                            "A"
+                                                        );
+                                                        |request_lib|::alpha_vm_outcome_close(move outcome);
+                                                        matched
+                                                    }
+                                                };
+                                                |buffer_lib|::buffer_close(move exec_path);
+                                                executed
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_host_compiler_controls(
+    repository_root: @[u8],
+    work_directory: @[u8],
+    target_kind: u8,
+    self_executable: @[u8],
+    compiler_executable: @[u8],
+    compiler_mode: u8,
+    timeout_seconds: u64
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition !blocks? run_tape_capacity_control(repository_root, work_directory, target_kind, timeout_seconds) {
+        true -> false,
+        false -> {
+            transition !blocks? check_refused_cli_preserves_prior_artifact(work_directory, self_executable, compiler_executable, compiler_mode, timeout_seconds) {
+                true -> false,
+                false -> {
+                    transition !blocks? check_nine_storage_boundaries(repository_root, work_directory, target_kind, timeout_seconds) {
+                        true -> false,
+                        false -> {
+                            |console|::Console::write_line("controls: 9 compiled storage-boundary observations; refused CLI preserves prior artifact");
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_refused_cli_preserves_prior_artifact(
+        work_directory: @[u8],
+        self_executable: @[u8],
+        compiler_executable: @[u8],
+        compiler_mode: u8,
+        timeout_seconds: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let invalid_path_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+        transition |case_lib|::build_work_file_path(work_directory, "invalid.gamma", "", move invalid_path_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as invalid_path } -> {
+                let existing_path_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+                transition |case_lib|::build_work_file_path(work_directory, "existing.tape", "", move existing_path_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::buffer_close(move invalid_path);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as existing_path } -> {
+                        let ok: bool = blocks? verify_refusal_paths(
+                            @invalid_path,
+                            @existing_path,
+                            self_executable,
+                            compiler_executable,
+                            compiler_mode,
+                            timeout_seconds
+                        );
+                        |buffer_lib|::buffer_close(move existing_path);
+                        |buffer_lib|::buffer_close(move invalid_path);
+                        ok
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_refusal_paths(
+        invalid_path: @|buffer_lib|::ByteBuffer,
+        existing_path: @|buffer_lib|::ByteBuffer,
+        self_executable: @[u8],
+        compiler_executable: @[u8],
+        compiler_mode: u8,
+        timeout_seconds: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let invalid_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@invalid_path.run);
+        let existing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@existing_path.run);
+        transition invalid_path.length <= invalid_storage.length && existing_path.length <= existing_storage.length {
+            false -> false,
+            true -> {
+                let invalid_slice: @[u8] = @invalid_storage[0..invalid_path.length];
+                let existing_slice: @[u8] = @existing_storage[0..existing_path.length];
+                let bad_source: @[u8] = |vector_lib|::invalid_gamma_source(0u64);
+                let wrote_bad: bool = blocks? |source_lib|::write_host_file(invalid_slice, bad_source);
+                let wrote_prior: bool = match wrote_bad {
+                    true -> blocks? |source_lib|::write_host_file(existing_slice, "previous artifact"),
+                    false -> false
+                };
+                transition !wrote_prior {
+                    true -> false,
+                    false -> {
+                        let empty_environment: [@[u8]; 0] = [];
+                        let run_result: |process_lib|::ProcessRunResult = match compiler_mode == |case_lib|::GAMMA_MODE_FILE_ARGS {
+                            true -> {
+                                let cli_arguments: [@[u8]; 2] = [invalid_slice, existing_slice];
+                                blocks? |process_lib|::execute_process(compiler_executable, @cli_arguments[..], "", @empty_environment[..], "", timeout_seconds)
+                            },
+                            false -> {
+                                let internal_arguments: [@[u8]; 3] = ["--internal-gamma-cli", invalid_slice, existing_slice];
+                                blocks? |process_lib|::execute_process(
+                                    self_executable,
+                                    @internal_arguments[..],
+                                    "",
+                                    @empty_environment[..],
+                                    "",
+                                    timeout_seconds
+                                )
+                            }
+                        };
+                        let refused_ok: bool = run_result.ok && run_result.exited && run_result.exit_code == 1u32 && run_result.stdout_buffer.length == 0u64;
+                        |process_lib|::process_run_result_close(move run_result);
+                        transition !refused_ok {
+                            true -> false,
+                            false -> {
+                                let read_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+                                transition blocks? |process_lib|::read_host_file_exact(existing_slice, move read_init) {
+                                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |source_lib|::ReadFileOutcome::Ok { buffer as prior_buffer } -> {
+                                        let prior_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prior_buffer.run);
+                                        let preserved: bool = prior_buffer.length <= prior_storage.length && |buffer_lib|::bytes_equal(
+                                            @prior_storage[0..prior_buffer.length],
+                                            "previous artifact"
+                                        );
+                                        |buffer_lib|::buffer_close(move prior_buffer);
+                                        preserved
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_nine_storage_boundaries(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let defaults: |tape_lib|::GammaLimits = |tape_lib|::default_limits();
+        let input_limits: |tape_lib|::GammaLimits = |tape_lib|::GammaLimits {
+            stack_base: defaults.stack_base,
+            stack_end: defaults.stack_end,
+            input_base: defaults.input_base,
+            input_end: defaults.input_base +% 2u64,
+            output_base: defaults.output_base,
+            output_end: defaults.output_end,
+            heap_base: defaults.heap_base,
+            heap_end: defaults.heap_end,
+            max_call_depth: defaults.max_call_depth,
+            tape_capacity: defaults.tape_capacity
+        };
+        let output_limits: |tape_lib|::GammaLimits = |tape_lib|::GammaLimits {
+            stack_base: defaults.stack_base,
+            stack_end: defaults.stack_end,
+            input_base: defaults.input_base,
+            input_end: defaults.input_end,
+            output_base: defaults.output_base,
+            output_end: defaults.output_base +% 2u64,
+            heap_base: defaults.heap_base,
+            heap_end: defaults.heap_end,
+            max_call_depth: defaults.max_call_depth,
+            tape_capacity: defaults.tape_capacity
+        };
+        let heap_limits: |tape_lib|::GammaLimits = |tape_lib|::GammaLimits {
+            stack_base: defaults.stack_base,
+            stack_end: defaults.stack_end,
+            input_base: defaults.input_base,
+            input_end: defaults.input_end,
+            output_base: defaults.output_base,
+            output_end: defaults.output_end,
+            heap_base: defaults.heap_base,
+            heap_end: defaults.heap_base +% 32u64,
+            max_call_depth: defaults.max_call_depth,
+            tape_capacity: defaults.tape_capacity
+        };
+        let stack_limits: |tape_lib|::GammaLimits = |tape_lib|::GammaLimits {
+            stack_base: defaults.stack_base,
+            stack_end: defaults.stack_base +% 32u64,
+            input_base: defaults.input_base,
+            input_end: defaults.input_end,
+            output_base: defaults.output_base,
+            output_end: defaults.output_end,
+            heap_base: defaults.heap_base,
+            heap_end: defaults.heap_end,
+            max_call_depth: defaults.max_call_depth,
+            tape_capacity: defaults.tape_capacity
+        };
+        let check_one: bool = blocks? check_single_boundary(
+            repository_root,
+            work_directory,
+            target_kind,
+            timeout_seconds,
+            "(def main () Int (input))",
+            "AB",
+            input_limits,
+            0u32,
+            "\x02"
+        );
+        let check_two: bool = match check_one {
+            true ->
+                blocks? check_single_boundary(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    timeout_seconds,
+                    "(def main () Int 0)",
+                    "ABC",
+                    input_limits,
+                    3u32,
+                    ""
+                ),
+            false -> false
+        };
+        let check_three: bool = match check_two {
+            true ->
+                blocks? check_single_boundary(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    timeout_seconds,
+                    "(def $application () Int 1) (def main () Int (pair 0 1))",
+                    "ABC",
+                    input_limits,
+                    253u32,
+                    ""
+                ),
+            false -> false
+        };
+        let check_four: bool = match check_three {
+            true ->
+                blocks? check_single_boundary(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    timeout_seconds,
+                    "(def main () Int (let x Int (write 65) 66))",
+                    "",
+                    output_limits,
+                    0u32,
+                    "AB"
+                ),
+            false -> false
+        };
+        let check_five: bool = match check_four {
+            true ->
+                blocks? check_single_boundary(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    timeout_seconds,
+                    "(def main () Int (let ((x Int (write 65)) (y Int (write 66))) 67))",
+                    "",
+                    output_limits,
+                    3u32,
+                    ""
+                ),
+            false -> false
+        };
+        let check_six: bool = match check_five {
+            true ->
+                blocks? check_single_boundary(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    timeout_seconds,
+                    "(def main () Int (first (pair 42 43)))",
+                    "",
+                    heap_limits,
+                    0u32,
+                    "*"
+                ),
+            false -> false
+        };
+        let check_seven: bool = match check_six {
+            true ->
+                blocks? check_single_boundary(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    timeout_seconds,
+                    "(def main () Int (first (pair (pair 42 43) 44)))",
+                    "",
+                    heap_limits,
+                    3u32,
+                    ""
+                ),
+            false -> false
+        };
+        let check_eight: bool = match check_seven {
+            true ->
+                blocks? check_single_boundary(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    timeout_seconds,
+                    "(def main () Int 42)",
+                    "",
+                    stack_limits,
+                    0u32,
+                    "*"
+                ),
+            false -> false
+        };
+        match check_eight {
+            true ->
+                blocks? check_single_boundary(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    timeout_seconds,
+                    "(def main () Int (+ 20 22))",
+                    "",
+                    stack_limits,
+                    3u32,
+                    ""
+                ),
+            false -> false
+        }
+    }
+
+    machine check_single_boundary(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64,
+        source_bytes: @[u8],
+        stdin_bytes: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        expected_exit: u32,
+        expected_stdout: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let compiled: |compiler_lib|::GammaCompileOutcome = |compiler_lib|::compile_gamma_with_limits(source_bytes, limits);
+        let |compiler_lib|::GammaCompileOutcome { ok, error_code as _, tape_bytes } = move compiled;
+        transition !ok {
+            true -> {
+                |buffer_lib|::buffer_close(move tape_bytes);
+                false
+            },
+            false -> {
+                let matched: bool = blocks? execute_bounded_tape(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    timeout_seconds,
+                    @tape_bytes,
+                    stdin_bytes,
+                    expected_exit,
+                    expected_stdout
+                );
+                |buffer_lib|::buffer_close(move tape_bytes);
+                matched
+            }
+        }
+    }
+
+    machine execute_bounded_tape(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64,
+        tape_bytes: @|buffer_lib|::ByteBuffer,
+        stdin_bytes: @[u8],
+        expected_exit: u32,
+        expected_stdout: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_bytes.run);
+        transition tape_bytes.length <= tape_storage.length {
+            false -> false,
+            true -> {
+                let exec_path_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+                transition |case_lib|::build_work_file_path(work_directory, "boundary-program", "", move exec_path_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path } -> {
+                        let executable_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path.run);
+                        transition exec_path.length <= executable_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move exec_path);
+                                false
+                            },
+                            true -> {
+                                let matched: bool = match |stamp_lib|::seed_cache_open() {
+                                    |stamp_lib|::SeedCacheOutcome::Failed -> false,
+                                    |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
+                                        let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
+                                            repository_root,
+                                            target_kind,
+                                            move cache,
+                                            @tape_storage[0..tape_bytes.length],
+                                            @executable_storage[0..exec_path.length],
+                                            stdin_bytes,
+                                            timeout_seconds
+                                        );
+                                        let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@outcome.stdout_buffer.run);
+                                        let passed: bool = outcome.ok && !outcome.signaled && outcome.exit_code == expected_exit && outcome.stdout_buffer.length == expected_stdout.length
+                                            && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
+                                            @output_storage[0..outcome.stdout_buffer.length],
+                                            expected_stdout
+                                        );
+                                        |request_lib|::alpha_vm_outcome_close(move outcome);
+                                        passed
+                                    }
+                                };
+                                |buffer_lib|::buffer_close(move exec_path);
+                                matched
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine materialize_reference_evaluator(
+    repository_root: @[u8],
+    work_directory: @[u8],
+    timeout_seconds: u64
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let tape_path_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+    transition |source_lib|::join_path(repository_root, "bootstrap/gamma/interpreter/gamma_evaluator_bytecode.tape", move tape_path_init) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            false
+        },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as tape_path } -> {
+            let tape_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_path.run);
+            transition tape_path.length <= tape_path_storage.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move tape_path);
+                    false
+                },
+                true -> {
+                    let read_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(16384u64);
+                    let verify_outcome: |source_lib|::ReadFileOutcome = blocks? |request_lib|::verify_file_identity(
+                        @tape_path_storage[0..tape_path.length],
+                        GAMMA_EVALUATOR_TAPE_SIZE,
+                        "b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a",
+                        move read_init
+                    );
+                    |buffer_lib|::buffer_close(move tape_path);
+                    transition verify_outcome {
+                        |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                            |buffer_lib|::buffer_close(move kept);
+                            false
+                        },
+                        |source_lib|::ReadFileOutcome::Ok { buffer as verified_tape } -> {
+                            let ok: bool = blocks? stamp_reference_path(repository_root, work_directory, @verified_tape);
+                            |buffer_lib|::buffer_close(move verified_tape);
+                            ok
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine stamp_reference_path(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        verified_tape: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let verified_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@verified_tape.run);
+        transition verified_tape.length <= verified_storage.length {
+            false -> false,
+            true -> {
+                let reference_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+                transition |case_lib|::build_work_file_path(work_directory, "reference", "", move reference_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as reference_path } -> {
+                        let reference_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reference_path.run);
+                        transition reference_path.length <= reference_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move reference_path);
+                                false
+                            },
+                            true -> {
+                                let stamped: bool = match |stamp_lib|::seed_cache_open() {
+                                    |stamp_lib|::SeedCacheOutcome::Failed -> false,
+                                    |stamp_lib|::SeedCacheOutcome::Ok { cache } ->
+                                        match blocks? |request_lib|::stamp_alpha_tape_bytes(
+                                                repository_root,
+                                                move cache,
+                                                @verified_storage[0..verified_tape.length],
+                                                @reference_storage[0..reference_path.length]
+                                            ) {
+                                            |stamp_lib|::StampOutcome::Ok { cache as returned } -> {
+                                                |stamp_lib|::seed_cache_close(move returned);
+                                                true
+                                            },
+                                            |stamp_lib|::StampOutcome::Failed { cache as returned } -> {
+                                                |stamp_lib|::seed_cache_close(move returned);
+                                                false
+                                            }
+                                        }
+                                };
+                                |buffer_lib|::buffer_close(move reference_path);
+                                stamped
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_runner_suite(
+    options: @TestOptions
+) -> i32
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    let repo_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+    transition blocks? |source_lib|::find_repo_root(move repo_init) {
+        |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            |error_console|::ErrorConsole::write_line("compiled_vm_test: could not locate Omega repository root");
+            1
+        },
+        |source_lib|::RootOutcome::Ok { buffer as repo_buffer } -> {
+            let repository_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@repo_buffer.run);
+            transition repo_buffer.length <= repository_storage.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move repo_buffer);
+                    1
+                },
+                true -> {
+                    let repository_root: @[u8] = @repository_storage[0..repo_buffer.length];
+                    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                    let work_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+                    transition |source_lib|::join_path(repository_root, "build/compiled-vm-", move work_init) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |buffer_lib|::buffer_close(move kept);
+                            |buffer_lib|::buffer_close(move repo_buffer);
+                            1
+                        },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as work_prefixed } -> {
+                            transition |buffer_lib|::buffer_push_u64_decimal(move work_prefixed, ticks) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |buffer_lib|::buffer_close(move kept);
+                                    |buffer_lib|::buffer_close(move repo_buffer);
+                                    1
+                                },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as work_buffer } -> {
+                                    let work_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@work_buffer.run);
+                                    transition work_buffer.length <= work_storage.length {
+                                        false -> {
+                                            |buffer_lib|::buffer_close(move work_buffer);
+                                            |buffer_lib|::buffer_close(move repo_buffer);
+                                            1
+                                        },
+                                        true -> {
+                                            let work_directory: @[u8] = @work_storage[0..work_buffer.length];
+                                            let ok: bool = blocks? drive_work_directory(repository_root, work_directory, options);
+                                            _ = blocks? |process_lib|::remove_directory_tree_if_exists(work_directory);
+                                            |buffer_lib|::buffer_close(move work_buffer);
+                                            |buffer_lib|::buffer_close(move repo_buffer);
+                                            match ok {
+                                                true -> 0,
+                                                false -> 1
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drive_work_directory(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        options: @TestOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition !blocks? |source_lib|::host_ensure_dir_all(work_directory) {
+            true -> {
+                |error_console|::ErrorConsole::write_line("compiled_vm_test: failed to create work directory");
+                false
+            },
+            false -> {
+                let target_kind: u8 = blocks? |request_lib|::detect_native_target();
+                transition !blocks? materialize_reference_evaluator(repository_root, work_directory, options.timeout_seconds) {
+                    true -> {
+                        |error_console|::ErrorConsole::write_line("compiled_vm_test: failed to materialize Gamma reference evaluator");
+                        false
+                    },
+                    false -> {
+                        transition |process_lib|::read_argument_dynamic(0u64, open_buffer_or_trap(4096u64)) {
+                            |process_lib|::DynamicArgumentOutcome::Ok { buffer as self_argument_buffer } -> {
+                                let ok: bool = blocks? execute_with_self_buffer(repository_root, work_directory, target_kind, @self_argument_buffer, options);
+                                |buffer_lib|::buffer_close(move self_argument_buffer);
+                                ok
+                            },
+                            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: missing argv[0]");
+                                false
+                            },
+                            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: failed to read argv[0]");
+                                false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine execute_with_self_buffer(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        self_argument_buffer: @|buffer_lib|::ByteBuffer,
+        options: @TestOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let self_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@self_argument_buffer.run);
+        transition self_argument_buffer.length > 0u64 && self_argument_buffer.length <= self_bytes.length {
+            false -> false,
+            true -> blocks? execute_requested_suites(repository_root, work_directory, target_kind, @self_bytes[0..self_argument_buffer.length], options)
+        }
+    }
+
+    machine execute_requested_suites(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        self_executable: @[u8],
+        options: @TestOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let ref_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+        transition |case_lib|::build_work_file_path(work_directory, "reference", "", move ref_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as reference_buffer } -> {
+                let ok: bool = blocks? execute_with_reference_buffer(repository_root, work_directory, target_kind, self_executable, @reference_buffer, options);
+                |buffer_lib|::buffer_close(move reference_buffer);
+                ok
+            }
+        }
+    }
+
+    machine execute_with_reference_buffer(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        self_executable: @[u8],
+        reference_buffer: @|buffer_lib|::ByteBuffer,
+        options: @TestOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let reference_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reference_buffer.run);
+        transition reference_buffer.length <= reference_storage.length {
+            false -> false,
+            true -> {
+                let reference_slice: @[u8] = @reference_storage[0..reference_buffer.length];
+                transition options.has_gamma_override {
+                    true -> blocks? run_with_gamma_override(repository_root, work_directory, target_kind, self_executable, reference_slice, options),
+                    false -> blocks? run_with_self_compiler_copy(repository_root, work_directory, target_kind, self_executable, reference_slice, options)
+                }
+            }
+        }
+    }
+
+    machine run_with_self_compiler_copy(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        self_executable: @[u8],
+        reference_slice: @[u8],
+        options: @TestOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let suffix: @[u8] = |request_lib|::native_extension(target_kind);
+        let compiler_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
+        transition |case_lib|::build_work_file_path(work_directory, "gamma-stdin-compiler", suffix, move compiler_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as compiler_path_buffer } -> {
+                let ok: bool = blocks? install_and_run_from_path(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    self_executable,
+                    @compiler_path_buffer,
+                    reference_slice,
+                    options
+                );
+                |buffer_lib|::buffer_close(move compiler_path_buffer);
+                ok
+            }
+        }
+    }
+
+    machine install_and_run_from_path(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        self_executable: @[u8],
+        compiler_path_buffer: @|buffer_lib|::ByteBuffer,
+        reference_slice: @[u8],
+        options: @TestOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let compiler_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_path_buffer.run);
+        transition compiler_path_buffer.length <= compiler_storage.length {
+            false -> false,
+            true -> {
+                let compiler_slice: @[u8] = @compiler_storage[0..compiler_path_buffer.length];
+                let installed: bool = blocks? install_compiler_copy(self_executable, compiler_slice);
+                transition installed {
+                    false -> {
+                        |error_console|::ErrorConsole::write_line("compiled_vm_test: failed to install internal gamma compiler copy");
+                        false
+                    },
+                    true ->
+                        blocks? run_controls_and_customers(
+                            repository_root,
+                            work_directory,
+                            target_kind,
+                            self_executable,
+                            compiler_slice,
+                            |case_lib|::GAMMA_MODE_STDIN_STDOUT,
+                            reference_slice,
+                            options
+                        )
+                }
+            }
+        }
+    }
+
+    machine run_with_gamma_override(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        self_executable: @[u8],
+        reference_slice: @[u8],
+        options: @TestOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let gamma_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.gamma_override_path.run);
+        transition options.gamma_override_path.length > 0u64 && options.gamma_override_path.length <= gamma_storage.length {
+            false -> {
+                |error_console|::ErrorConsole::write_line("compiled_vm_test: invalid --gamma executable path");
+                false
+            },
+            true -> {
+                let gamma_override_slice: @[u8] = @gamma_storage[0..options.gamma_override_path.length];
+                transition blocks? |source_lib|::host_path_exists(gamma_override_slice) {
+                    false -> {
+                        |error_console|::ErrorConsole::write("compiled_vm_test: --gamma executable not found: ");
+                        |error_console|::ErrorConsole::write_line(gamma_override_slice);
+                        false
+                    },
+                    true -> {
+                        let compiler_mode: u8 = blocks? probe_gamma_override_mode(work_directory, gamma_override_slice, options.timeout_seconds);
+                        transition compiler_mode == 255u8 {
+                            true -> {
+                                |error_console|::ErrorConsole::write("compiled_vm_test: --gamma executable failed compiler probe: ");
+                                |error_console|::ErrorConsole::write_line(gamma_override_slice);
+                                false
+                            },
+                            false ->
+                                blocks? run_controls_and_customers(
+                                    repository_root,
+                                    work_directory,
+                                    target_kind,
+                                    self_executable,
+                                    gamma_override_slice,
+                                    compiler_mode,
+                                    reference_slice,
+                                    options
+                                )
+                        }
+                    }
+                }
+            }
+        }
+
+        machine probe_gamma_override_mode(
+            work_directory: @[u8],
+            gamma_executable: @[u8],
+            timeout_seconds: u64
+        ) -> u8
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
+            transition |case_lib|::build_work_file_path(work_directory, "gamma-probe.gamma", "", open_buffer_or_trap(4096u64)) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    255u8
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as probe_source_buffer } -> {
+                    transition |case_lib|::build_work_file_path(work_directory, "gamma-probe.tape", "", open_buffer_or_trap(4096u64)) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |buffer_lib|::buffer_close(move kept);
+                            |buffer_lib|::buffer_close(move probe_source_buffer);
+                            255u8
+                        },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as probe_tape_buffer } -> {
+                            let detected: u8 = blocks? run_gamma_probe_paths(gamma_executable, timeout_seconds, @probe_source_buffer, @probe_tape_buffer);
+                            |buffer_lib|::buffer_close(move probe_tape_buffer);
+                            |buffer_lib|::buffer_close(move probe_source_buffer);
+                            detected
+                        }
+                    }
+                }
+            }
+        }
+
+        machine run_gamma_probe_paths(
+            gamma_executable: @[u8],
+            timeout_seconds: u64,
+            probe_source_buffer: @|buffer_lib|::ByteBuffer,
+            probe_tape_buffer: @|buffer_lib|::ByteBuffer
+        ) -> u8
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
+            let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@probe_source_buffer.run);
+            let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@probe_tape_buffer.run);
+            transition probe_source_buffer.length <= source_storage.length && probe_tape_buffer.length <= tape_storage.length {
+                false -> 255u8,
+                true -> {
+                    let probe_source_path: @[u8] = @source_storage[0..probe_source_buffer.length];
+                    let probe_tape_path: @[u8] = @tape_storage[0..probe_tape_buffer.length];
+                    let trivial_source: @[u8] = "(def main () Int 42)";
+                    let file_cli_ok: bool = match blocks? |source_lib|::write_host_file(probe_source_path, trivial_source) {
+                        false -> false,
+                        true -> {
+                            let args: [@[u8]; 2] = [probe_source_path, probe_tape_path];
+                            let empty_env: [@[u8]; 0] = [];
+                            let cli_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_process(
+                                gamma_executable,
+                                @args[..],
+                                "",
+                                @empty_env[..],
+                                "",
+                                timeout_seconds
+                            );
+                            let cli_exited_ok: bool = cli_run.ok && cli_run.exited && cli_run.exit_code == 0u32;
+                            |process_lib|::process_run_result_close(move cli_run);
+                            match cli_exited_ok {
+                                false -> false,
+                                true ->
+                                    match blocks? |process_lib|::read_host_file_exact(probe_tape_path, open_buffer_or_trap(4096u64)) {
+                                        |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                            |buffer_lib|::buffer_close(move kept);
+                                            false
+                                        },
+                                        |source_lib|::ReadFileOutcome::Ok { buffer as probe_tape } -> {
+                                            let non_empty: bool = probe_tape.length > 0u64;
+                                            |buffer_lib|::buffer_close(move probe_tape);
+                                            non_empty
+                                        }
+                                    }
+                            }
+                        }
+                    };
+                    transition file_cli_ok {
+                        true -> |case_lib|::GAMMA_MODE_FILE_ARGS,
+                        false -> {
+                            let stdin_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                gamma_executable,
+                                trivial_source,
+                                timeout_seconds
+                            );
+                            let stdin_ok: bool = stdin_run.ok && stdin_run.exited && stdin_run.exit_code == 0u32 && stdin_run.stderr_buffer.length == 0u64
+                                && stdin_run.stdout_buffer.length > 0u64;
+                            |process_lib|::process_run_result_close(move stdin_run);
+                            match stdin_ok {
+                                true -> |case_lib|::GAMMA_MODE_STDIN_STDOUT,
+                                false -> 255u8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine install_compiler_copy(
+        self_executable: @[u8],
+        destination_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let self_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(1048576u64);
+        transition blocks? |process_lib|::read_host_file_exact(self_executable, move self_init) {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |source_lib|::ReadFileOutcome::Ok { buffer as self_bytes } -> {
+                let wrote: bool = blocks? write_buffer_atomic(@self_bytes, destination_path);
+                |buffer_lib|::buffer_close(move self_bytes);
+                match wrote {
+                    true -> blocks? |process_lib|::chmod_executable(destination_path),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine write_buffer_atomic(
+        source_buffer: @|buffer_lib|::ByteBuffer,
+        destination_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let source_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        transition source_buffer.length <= source_bytes.length {
+            false -> false,
+            true -> blocks? |process_lib|::replace_file_atomic(destination_path, @source_bytes[0..source_buffer.length])
+        }
+    }
+
+    machine run_controls_and_customers(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        target_kind: u8,
+        self_executable: @[u8],
+        compiler_executable: @[u8],
+        compiler_mode: u8,
+        evaluator_executable: @[u8],
+        options: @TestOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        mutable ok: bool = true;
+        match !options.customer_only {
+            true -> {
+                let controls_result: |case_lib|::ControlsOutcome = blocks? |case_lib|::run_controls_with_compiler_mode(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    compiler_executable,
+                    compiler_mode,
+                    true,
+                    evaluator_executable,
+                    |case_lib|::REALIZE_STAMP,
+                    options.timeout_seconds
+                );
+                let host_ok: bool = match controls_result.ok {
+                    true ->
+                        match blocks? run_host_compiler_controls(
+                                repository_root,
+                                work_directory,
+                                target_kind,
+                                self_executable,
+                                compiler_executable,
+                                compiler_mode,
+                                options.timeout_seconds
+                            ) {
+                            true -> true,
+                            false -> {
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: host compiler controls failed");
+                                false
+                            }
+                        },
+                    false -> {
+                        |error_console|::ErrorConsole::write_line("compiled_vm_test: controls failed");
+                        false
+                    }
+                };
+                ok = host_ok;
+            },
+            false -> {}
+        };
+        let need_epsilon: bool = options.epsilon || options.omega || options.omega_controls || options.omega_values || options.omega_control || options.omega_storage
+            || options.omega_utf8;
+        match ok && !options.controls_only {
+            true -> {
+                ok = blocks? |case_lib|::run_delta_customer_with_compiler_mode(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    compiler_executable,
+                    compiler_mode,
+                    true,
+                    evaluator_executable,
+                    |case_lib|::REALIZE_STAMP,
+                    options.timeout_seconds
+                );
+                match ok {
+                    false -> {
+                        |error_console|::ErrorConsole::write_line("compiled_vm_test: Delta customer failed");
+                    },
+                    true -> {}
+                };
+                match ok && need_epsilon {
+                    true -> {
+                        ok = blocks? |case_lib|::run_epsilon_customer_with_compiler_mode(
+                            repository_root,
+                            work_directory,
+                            target_kind,
+                            compiler_executable,
+                            compiler_mode,
+                            |case_lib|::REALIZE_STAMP,
+                            false,
+                            options.timeout_seconds
+                        );
+                        match ok {
+                            false -> {
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: Epsilon customer failed");
+                            },
+                            true -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match ok && options.omega {
+                    true -> {
+                        ok = blocks? |case_lib|::run_omega_customer(repository_root, work_directory, target_kind, false, options.omega_timeout_seconds);
+                        match ok {
+                            false -> {
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: Omega customer failed");
+                            },
+                            true -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match ok && options.omega_controls {
+                    true -> {
+                        ok = blocks? |case_lib|::run_omega_customer(repository_root, work_directory, target_kind, true, options.omega_timeout_seconds);
+                        match ok {
+                            false -> {
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: Omega controls customer failed");
+                            },
+                            true -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match ok && options.omega_values {
+                    true -> {
+                        ok = blocks? |case_lib|::run_omega_multi_executable_gate(
+                            repository_root,
+                            work_directory,
+                            target_kind,
+                            0u8,
+                            options.omega_timeout_seconds
+                        );
+                        match ok {
+                            false -> {
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: Omega values gate failed");
+                            },
+                            true -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match ok && options.omega_control {
+                    true -> {
+                        ok = blocks? |case_lib|::run_omega_multi_executable_gate(
+                            repository_root,
+                            work_directory,
+                            target_kind,
+                            1u8,
+                            options.omega_timeout_seconds
+                        );
+                        match ok {
+                            false -> {
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: Omega control gate failed");
+                            },
+                            true -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match ok && options.omega_storage {
+                    true -> {
+                        ok = blocks? |case_lib|::run_omega_multi_executable_gate(
+                            repository_root,
+                            work_directory,
+                            target_kind,
+                            2u8,
+                            options.omega_timeout_seconds
+                        );
+                        match ok {
+                            false -> {
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: Omega storage gate failed");
+                            },
+                            true -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match ok && options.omega_utf8 {
+                    true -> {
+                        ok = blocks? |case_lib|::run_omega_utf8_customer(repository_root, work_directory, target_kind, -1i64, options.omega_timeout_seconds);
+                        match ok {
+                            false -> {
+                                |error_console|::ErrorConsole::write_line("compiled_vm_test: Omega UTF-8 customer failed");
+                            },
+                            true -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+        ok
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    let options: TestOptions = parse_test_options();
+    transition !options.valid {
+        true -> {
+            let status: i32 = options.exit_code;
+            close_test_options(move options);
+            |process_exit|::ProcessExit::exit_process(status);
+        },
+        false -> {
+            let status: i32 = blocks? dispatch_mode(@options);
+            close_test_options(move options);
+            |process_exit|::ProcessExit::exit_process(status);
+        }
+    }
+
+    machine dispatch_mode(
+        options: @TestOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        transition options.run_mode == MODE_INTERNAL_GAMMA_STDIO {
+            true -> blocks? run_internal_gamma_stdio(),
+            false -> {
+                transition options.run_mode == MODE_INTERNAL_GAMMA_CLI {
+                    true -> blocks? run_internal_gamma_cli_from_options(options),
+                    false -> blocks? run_runner_suite(options)
+                }
+            }
+        }
+    }
+
+    machine run_internal_gamma_cli_from_options(
+        options: @TestOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let source_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.cli_source_path.run);
+        let output_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.cli_output_path.run);
+        transition options.cli_source_path.length <= source_bytes.length && options.cli_output_path.length <= output_bytes.length {
+            false -> 1,
+            true -> blocks? run_internal_gamma_cli(@source_bytes[0..options.cli_source_path.length], @output_bytes[0..options.cli_output_path.length])
+        }
+    }
+}

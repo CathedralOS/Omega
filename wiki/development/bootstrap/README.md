@@ -82,7 +82,7 @@ For a full-chain check, run the chosen lower stages from the seed on the same
 inputs. Keep the fast run and the replay identified by their actual hosts.
 The separate Gamma construction tests also offer an explicit `--accelerated`
 mode that uses a Python compiler during development.
-[Acceleration contract](../../../bootstrap/CONTRACT.md#acceleration-and-native-execution) · [Gamma construction tests](../../../tests/bootstrap/compiled_vm/source_test.py)
+[Acceleration contract](../../../bootstrap/CONTRACT.md#acceleration-and-native-execution) · [Gamma construction tests](../../../tests/bootstrap/compiled_vm/source_test/build.omg)
 
 ### Run records and reuse
 

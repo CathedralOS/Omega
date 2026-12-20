@@ -1,0 +1,663 @@
+use native_process.omg as api;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Win32 (`kernel32.dll`) provider for `NativeProcessHost` allowing explicit
+// `INVALID_HANDLE_VALUE` standard handle bindings (`bad_in` / `bad_out`)
+// alongside real pipe stdin feeding and stdout byte counting.
+const INVALID_HANDLE_VALUE: u64 = 18446744073709551615u64;
+const STARTF_USESTDHANDLES: u64 = 256u64;
+const HANDLE_FLAG_INHERIT: u32 = 1u32;
+const CREATE_NEW_PROCESS_GROUP: u32 = 512u32;
+const WAIT_OBJECT_0: u32 = 0u32;
+const INFINITE: u32 = 4294967295u32;
+const GENERIC_WRITE: u32 = 1073741824u32;
+const FILE_SHARE_RW: u32 = 3u32;
+const OPEN_EXISTING: u32 = 3u32;
+const FILE_ATTRIBUTE_NORMAL: u32 = 128u32;
+const ERROR_BROKEN_PIPE: u32 = 109u32;
+const ERROR_NO_DATA: u32 = 232u32;
+const WIN32_PIPE_CHUNK: u64 = 16384u64;
+
+public boundary trait Win32NativeProcessIo {
+    machine get_last_error(
+    ) -> u32
+        reaches none;
+
+    machine create_pipe(
+        read_pipe: @mutable u64,
+        write_pipe: @mutable u64,
+        security_attrs: @[u64; 3],
+        size: u32
+    ) -> i32
+        reaches none;
+
+    machine set_handle_information(
+        handle: u64,
+        mask: u32,
+        flags: u32
+    ) -> i32
+        reaches none;
+
+    machine open_nul_device(
+        path: @[u16; 4],
+        desired_access: u32,
+        share_mode: u32,
+        security_attrs: @[u64; 3],
+        creation_disposition: u32,
+        flags_and_attributes: u32,
+        template: u64
+    ) -> u64
+        requires template == 0u64
+        reaches none
+        blocks?;
+
+    machine create_process_inherit(
+        app_name: u64,
+        cmd_line: @mutable [u16; 32768],
+        proc_attrs: u64,
+        thread_attrs: u64,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: u64,
+        current_dir: u64,
+        startup_info: @[u64; 13],
+        process_info: @mutable [u64; 3]
+    ) -> i32
+        requires app_name == 0u64 && proc_attrs == 0u64 && thread_attrs == 0u64 && environment == 0u64 && current_dir == 0u64
+        reaches none
+        blocks?;
+
+    machine peek_named_pipe(
+        handle: u64,
+        buffer: u64,
+        buffer_size: u32,
+        bytes_read: u64,
+        available: @mutable u32,
+        message_remaining: u64
+    ) -> i32
+        requires buffer == 0u64 && buffer_size == 0u32 && bytes_read == 0u64 && message_remaining == 0u64
+        reaches none
+        blocks?;
+
+    machine read_file(
+        handle: u64,
+        buffer: @mutable [u8; 16384],
+        length: u32,
+        transferred: @mutable u32,
+        overlapped: u64
+    ) -> i32
+        requires overlapped == 0u64
+        reaches none
+        blocks?;
+
+    machine write_file(
+        handle: u64,
+        bytes: @[u8; 16384],
+        length: u32,
+        transferred: @mutable u32,
+        overlapped: u64
+    ) -> i32
+        requires overlapped == 0u64
+        reaches none
+        blocks?;
+
+    machine wait_for_single_object(
+        handle: u64,
+        timeout_millis: u32
+    ) -> u32
+        reaches none
+        blocks?;
+
+    machine get_exit_code_process(
+        handle: u64,
+        exit_code: @mutable u32
+    ) -> i32
+        reaches none;
+
+    machine close_handle(
+        handle: u64
+    ) -> i32
+        reaches none;
+}
+
+machine failed_outcome(
+) -> |api|::SpecialProcessOutcome
+    reaches none {
+    |api|::SpecialProcessOutcome {
+        ok: false,
+        exited: false,
+        exit_code: 0u32,
+        signaled: false,
+        signal_number: 0u32,
+        max_rss_kib: 0u64,
+        stdout_byte_count: 0u64
+    }
+}
+
+machine encode_quoted_command(
+    executable: @[u8],
+    destination: @mutable [u16; 32768]
+) -> bool
+    reaches none {
+    transition executable.length == 0u64 || executable.length > 32764u64 {
+        true -> false,
+        false -> {
+            destination[0] = 34u16;
+            let written: i64 = encode_utf8_units(executable, destination, 0u64, 1u64);
+            transition written > 0i64 && (written as u64) <= 32764u64 {
+                false -> false,
+                true -> {
+                    destination[1u64 + (written as u64)] = 34u16;
+                    destination[2u64 + (written as u64)] = 0u16;
+                    true
+                }
+            }
+        }
+    }
+
+    machine encode_utf8_units(
+        source: @[u8],
+        destination: @mutable [u16; 32768],
+        source_index: u64,
+        destination_offset: u64
+    ) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none {
+        transition source_index == source.length {
+            true -> (destination_offset - 1u64) as i64,
+            false -> {
+                let first: u8 = source[source_index];
+                transition first == 0u8 || destination_offset >= 32764u64 {
+                    true -> -1i64,
+                    false -> {
+                        transition first < 128u8 {
+                            true -> {
+                                destination[destination_offset] = first as u16;
+                                encode_utf8_units(source, destination, source_index + 1u64, destination_offset + 1u64)
+                            },
+                            false -> {
+                                transition (first & 224u8) == 192u8 {
+                                    true -> {
+                                        transition source_index + 1u64 < source.length {
+                                            false -> -1i64,
+                                            true -> {
+                                                let second: u8 = source[source_index + 1u64];
+                                                let valid_cont: bool = (second & 192u8) == 128u8;
+                                                let code_point: u32 = (((first & 31u8) as u32) << 6u32) | ((second & 63u8) as u32);
+                                                transition valid_cont && code_point >= 128u32 && code_point <= 65535u32 {
+                                                    false -> -1i64,
+                                                    true -> {
+                                                        destination[destination_offset] = code_point as u16;
+                                                        encode_utf8_units(source, destination, source_index + 2u64, destination_offset + 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        transition (first & 240u8) == 224u8 {
+                                            true -> {
+                                                transition source_index + 2u64 < source.length {
+                                                    false -> -1i64,
+                                                    true -> {
+                                                        let second: u8 = source[source_index + 1u64];
+                                                        let third: u8 = source[source_index + 2u64];
+                                                        let valid_cont: bool = (second & 192u8) == 128u8 && (third & 192u8) == 128u8;
+                                                        let code_point: u32 = (((first & 15u8) as u32) << 12u32) | (((second & 63u8) as u32) << 6u32) | ((third & 63u8) as u32);
+                                                        let non_surrogate: bool = code_point < 55296u32 || code_point > 57343u32;
+                                                        transition valid_cont && code_point >= 2048u32 && code_point <= 65535u32 && non_surrogate {
+                                                            false -> -1i64,
+                                                            true -> {
+                                                                destination[destination_offset] = code_point as u16;
+                                                                encode_utf8_units(source, destination, source_index + 3u64, destination_offset + 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                transition (first & 248u8) == 240u8 && source_index + 3u64 < source.length && destination_offset + 1u64 < 32764u64 {
+                                                    false -> -1i64,
+                                                    true -> {
+                                                        let second: u8 = source[source_index + 1u64];
+                                                        let third: u8 = source[source_index + 2u64];
+                                                        let fourth: u8 = source[source_index + 3u64];
+                                                        let valid_cont: bool = (second & 192u8) == 128u8 && (third & 192u8) == 128u8 && (fourth & 192u8) == 128u8;
+                                                        let code_point: u32 = (((first & 7u8) as u32) << 18u32) | (((second & 63u8) as u32) << 12u32) | (((third & 63u8) as u32) << 6u32) | ((fourth & 63u8) as u32);
+                                                        transition valid_cont && code_point >= 65536u32 && code_point <= 1114111u32 {
+                                                            false -> -1i64,
+                                                            true -> {
+                                                                let reduced: u32 = code_point - 65536u32;
+                                                                let high_unit: u32 = 55296u32 + (reduced >> 10u32);
+                                                                let low_unit: u32 = 56320u32 + (reduced & 1023u32);
+                                                                transition high_unit <= 65535u32 && low_unit <= 65535u32 {
+                                                                    false -> -1i64,
+                                                                    true -> {
+                                                                        destination[destination_offset] = high_unit as u16;
+                                                                        destination[destination_offset + 1u64] = low_unit as u16;
+                                                                        encode_utf8_units(source, destination, source_index + 4u64, destination_offset + 2u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine close_if_valid_handle(
+    handle: u64
+)
+    reaches none {
+    transition handle != 0u64 && handle != INVALID_HANDLE_VALUE {
+        true -> {
+            _ = Win32NativeProcessIo::close_handle(handle);
+        },
+        false -> {}
+    }
+}
+
+data Win32RunResult [copy] {
+    ok: bool;
+    exit_code: u32;
+    stdout_byte_count: u64;
+}
+
+data Win32PipeEnds [copy] {
+    ok: bool;
+    child_handle: u64;
+    parent_handle: u64;
+}
+
+machine open_win32_pipe(
+    is_input: bool,
+    sa_inherit: @[u64; 3]
+) -> Win32PipeEnds
+    reaches none {
+    mutable read_end: u64 = 0u64;
+    mutable write_end: u64 = 0u64;
+    let created: i32 = Win32NativeProcessIo::create_pipe(@mutable read_end, @mutable write_end, sa_inherit, 0u32);
+    transition created != 0i32 {
+        false -> Win32PipeEnds { ok: false, child_handle: 0u64, parent_handle: 0u64 },
+        true -> {
+            let child_end: u64 = match is_input {
+                true -> read_end,
+                false -> write_end
+            };
+            let parent_end: u64 = match is_input {
+                true -> write_end,
+                false -> read_end
+            };
+            let non_inherit_ok: i32 = Win32NativeProcessIo::set_handle_information(parent_end, HANDLE_FLAG_INHERIT, 0u32);
+            transition non_inherit_ok != 0i32 {
+                true -> Win32PipeEnds { ok: true, child_handle: child_end, parent_handle: parent_end },
+                false -> {
+                    close_if_valid_handle(read_end);
+                    close_if_valid_handle(write_end);
+                    Win32PipeEnds { ok: false, child_handle: 0u64, parent_handle: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+machine copy_win32_chunk(
+    source: @[u8],
+    source_offset: u64,
+    destination: @mutable [u8; 16384],
+    byte_index: u64,
+    count: u64
+)
+    requires source_offset <= source.length && count <= 16384u64 && count <= source.length - source_offset && byte_index <= count
+    terminates by count - byte_index
+    reaches none {
+    transition byte_index < count {
+        false -> {},
+        true -> {
+            destination[byte_index] = source[source_offset + byte_index];
+            copy_win32_chunk(source, source_offset, destination, byte_index + 1u64, count)
+        }
+    }
+}
+
+machine drain_win32_available(
+    stdout_handle: u64,
+    io_chunk: @mutable [u8; 16384],
+    accumulated: u64
+) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none {
+    mutable available: u32 = 0u32;
+    let peeked: i32 = blocks? Win32NativeProcessIo::peek_named_pipe(stdout_handle, 0u64, 0u32, 0u64, @mutable available, 0u64);
+    transition peeked == 0i32 {
+        true -> {
+            let last_error: u32 = Win32NativeProcessIo::get_last_error();
+            let eof: bool = last_error == ERROR_BROKEN_PIPE || last_error == ERROR_NO_DATA;
+            Win32RunResult { ok: eof, exit_code: 0u32, stdout_byte_count: accumulated }
+        },
+        false -> {
+            transition available == 0u32 {
+                true -> Win32RunResult { ok: true, exit_code: 0u32, stdout_byte_count: accumulated },
+                false -> {
+                    let wanted: u32 = match (available as u64) <= WIN32_PIPE_CHUNK {
+                        true -> available,
+                        false -> 16384u32
+                    };
+                    mutable transferred: u32 = 0u32;
+                    let read_ok: i32 = blocks? Win32NativeProcessIo::read_file(stdout_handle, io_chunk, wanted, @mutable transferred, 0u64);
+                    transition read_ok == 0i32 {
+                        true -> {
+                            let read_error: u32 = Win32NativeProcessIo::get_last_error();
+                            let eof: bool = read_error == ERROR_BROKEN_PIPE || read_error == ERROR_NO_DATA;
+                            Win32RunResult { ok: eof, exit_code: 0u32, stdout_byte_count: accumulated }
+                        },
+                        false ->
+                            match transferred == 0u32 {
+                                true -> Win32RunResult { ok: true, exit_code: 0u32, stdout_byte_count: accumulated },
+                                false -> blocks? drain_win32_available(stdout_handle, io_chunk, accumulated +% (transferred as u64))
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pump_win32_stdin_and_drain(
+    parent_stdin: u64,
+    stdin_bytes: @[u8],
+    stdin_offset: u64,
+    parent_stdout: u64,
+    close_stdout: bool,
+    io_chunk: @mutable [u8; 16384],
+    accumulated: u64
+) -> Win32RunResult
+    requires stdin_offset <= stdin_bytes.length
+    blocks?
+    terminates?
+    reaches none {
+    let drain_step: Win32RunResult = match close_stdout {
+        true -> Win32RunResult { ok: true, exit_code: 0u32, stdout_byte_count: accumulated },
+        false -> blocks? drain_win32_available(parent_stdout, io_chunk, accumulated)
+    };
+    transition !drain_step.ok {
+        true -> drain_step,
+        false -> {
+            transition stdin_offset == stdin_bytes.length {
+                true -> Win32RunResult {
+                        ok: true,
+                        exit_code: 0u32,
+                        stdout_byte_count: drain_step.stdout_byte_count
+                    },
+                false -> {
+                    let remaining: u64 = stdin_bytes.length - stdin_offset;
+                    let batch_size: u64 = match remaining <= WIN32_PIPE_CHUNK {
+                        true -> remaining,
+                        false -> WIN32_PIPE_CHUNK
+                    };
+                    copy_win32_chunk(stdin_bytes, stdin_offset, io_chunk, 0u64, batch_size);
+                    mutable transferred: u32 = 0u32;
+                    let write_ok: i32 = blocks? Win32NativeProcessIo::write_file(parent_stdin, io_chunk, batch_size as u32, @mutable transferred, 0u64);
+                    transition write_ok == 0i32 {
+                        true -> {
+                            let write_error: u32 = Win32NativeProcessIo::get_last_error();
+                            let pipe_closed: bool = write_error == ERROR_BROKEN_PIPE || write_error == ERROR_NO_DATA;
+                            Win32RunResult {
+                                ok: pipe_closed,
+                                exit_code: 0u32,
+                                stdout_byte_count: drain_step.stdout_byte_count
+                            }
+                        },
+                        false ->
+                            match transferred > 0u32 && (transferred as u64) <= remaining {
+                                false -> Win32RunResult {
+                                        ok: false,
+                                        exit_code: 0u32,
+                                        stdout_byte_count: drain_step.stdout_byte_count
+                                    },
+                                true ->
+                                    blocks? pump_win32_stdin_and_drain(
+                                        parent_stdin,
+                                        stdin_bytes,
+                                        stdin_offset + (transferred as u64),
+                                        parent_stdout,
+                                        close_stdout,
+                                        io_chunk,
+                                        drain_step.stdout_byte_count
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_win32_to_eof(
+    stdout_handle: u64,
+    io_chunk: @mutable [u8; 16384],
+    accumulated: u64
+) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none {
+    mutable transferred: u32 = 0u32;
+    let read_ok: i32 = blocks? Win32NativeProcessIo::read_file(stdout_handle, io_chunk, 16384u32, @mutable transferred, 0u64);
+    transition read_ok == 0i32 {
+        true -> {
+            let read_error: u32 = Win32NativeProcessIo::get_last_error();
+            let eof: bool = read_error == ERROR_BROKEN_PIPE || read_error == ERROR_NO_DATA;
+            Win32RunResult { ok: eof, exit_code: 0u32, stdout_byte_count: accumulated }
+        },
+        false ->
+            match transferred == 0u32 {
+                true -> Win32RunResult { ok: true, exit_code: 0u32, stdout_byte_count: accumulated },
+                false -> blocks? drain_win32_to_eof(stdout_handle, io_chunk, accumulated +% (transferred as u64))
+            }
+    }
+}
+
+machine win32_finish_io_and_wait(
+    process_handle: u64,
+    parent_stdin: u64,
+    parent_stdout: u64,
+    stdin_bytes: @[u8],
+    close_stdin: bool,
+    close_stdout: bool
+) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none {
+    mutable io_chunk: [u8; 16384];
+    let write_result: Win32RunResult = match close_stdin {
+        true -> Win32RunResult { ok: true, exit_code: 0u32, stdout_byte_count: 0u64 },
+        false -> blocks? pump_win32_stdin_and_drain(parent_stdin, stdin_bytes, 0u64, parent_stdout, close_stdout, @mutable io_chunk, 0u64)
+    };
+    close_if_valid_handle(parent_stdin);
+    let drain_result: Win32RunResult = match !write_result.ok || close_stdout {
+        true -> write_result,
+        false -> blocks? drain_win32_to_eof(parent_stdout, @mutable io_chunk, write_result.stdout_byte_count)
+    };
+    close_if_valid_handle(parent_stdout);
+    let wait_result: u32 = blocks? Win32NativeProcessIo::wait_for_single_object(process_handle, INFINITE);
+    mutable exit_code: u32 = 1u32;
+    let got_code: i32 = Win32NativeProcessIo::get_exit_code_process(process_handle, @mutable exit_code);
+    close_if_valid_handle(process_handle);
+    transition drain_result.ok && wait_result == WAIT_OBJECT_0 && got_code != 0i32 {
+        false -> Win32RunResult {
+                ok: false,
+                exit_code: 0u32,
+                stdout_byte_count: drain_result.stdout_byte_count
+            },
+        true -> Win32RunResult {
+                ok: true,
+                exit_code: exit_code,
+                stdout_byte_count: drain_result.stdout_byte_count
+            }
+    }
+}
+
+machine win32_spawn_and_wait(
+    executable: @[u8],
+    stdin_bytes: @[u8],
+    close_stdin: bool,
+    close_stdout: bool
+) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch {
+    mutable command_units: [u16; 32768];
+    transition encode_quoted_command(executable, @mutable command_units) {
+        false -> Win32RunResult { ok: false, exit_code: 0u32, stdout_byte_count: 0u64 },
+        true -> {
+            let nul_path: [u16; 4] = [78u16, 85u16, 76u16, 0u16];
+            let sa_stdin: [u64; 3] = [24u64, 0u64, 1u64];
+            let sa_stdout: [u64; 3] = [24u64, 0u64, 1u64];
+            let sa_stderr: [u64; 3] = [24u64, 0u64, 1u64];
+            let stdin_pair: Win32PipeEnds = match close_stdin {
+                true -> Win32PipeEnds {
+                        ok: true,
+                        child_handle: INVALID_HANDLE_VALUE,
+                        parent_handle: 0u64
+                    },
+                false -> open_win32_pipe(true, @sa_stdin)
+            };
+            let stdout_pair: Win32PipeEnds = match !stdin_pair.ok {
+                true -> Win32PipeEnds { ok: false, child_handle: 0u64, parent_handle: 0u64 },
+                false ->
+                    match close_stdout {
+                        true -> Win32PipeEnds {
+                                ok: true,
+                                child_handle: INVALID_HANDLE_VALUE,
+                                parent_handle: 0u64
+                            },
+                        false -> open_win32_pipe(false, @sa_stdout)
+                    }
+            };
+            let stderr_handle: u64 = blocks? Win32NativeProcessIo::open_nul_device(
+                @nul_path,
+                GENERIC_WRITE,
+                FILE_SHARE_RW,
+                @sa_stderr,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                0u64
+            );
+            let handles_valid: bool = stdin_pair.ok && stdout_pair.ok && stderr_handle != 0u64 && stderr_handle != INVALID_HANDLE_VALUE;
+            transition !handles_valid {
+                true -> {
+                    close_if_valid_handle(stdin_pair.child_handle);
+                    close_if_valid_handle(stdin_pair.parent_handle);
+                    close_if_valid_handle(stdout_pair.child_handle);
+                    close_if_valid_handle(stdout_pair.parent_handle);
+                    close_if_valid_handle(stderr_handle);
+                    Win32RunResult { ok: false, exit_code: 0u32, stdout_byte_count: 0u64 }
+                },
+                false -> {
+                    mutable startup_info: [u64; 13];
+                    startup_info[0] = 104u64;
+                    startup_info[7] = STARTF_USESTDHANDLES << 32u64;
+                    startup_info[10] = stdin_pair.child_handle;
+                    startup_info[11] = stdout_pair.child_handle;
+                    startup_info[12] = stderr_handle;
+                    mutable process_info: [u64; 3];
+                    let created: i32 = blocks? Win32NativeProcessIo::create_process_inherit(
+                        0u64,
+                        @mutable command_units,
+                        0u64,
+                        0u64,
+                        1i32,
+                        CREATE_NEW_PROCESS_GROUP,
+                        0u64,
+                        0u64,
+                        @startup_info,
+                        @mutable process_info
+                    );
+                    close_if_valid_handle(stdin_pair.child_handle);
+                    close_if_valid_handle(stdout_pair.child_handle);
+                    close_if_valid_handle(stderr_handle);
+                    transition created == 0i32 {
+                        true -> {
+                            close_if_valid_handle(stdin_pair.parent_handle);
+                            close_if_valid_handle(stdout_pair.parent_handle);
+                            Win32RunResult { ok: false, exit_code: 0u32, stdout_byte_count: 0u64 }
+                        },
+                        false -> {
+                            close_if_valid_handle(process_info[1]);
+                            blocks? win32_finish_io_and_wait(
+                                process_info[0],
+                                stdin_pair.parent_handle,
+                                stdout_pair.parent_handle,
+                                stdin_bytes,
+                                close_stdin,
+                                close_stdout
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public WindowsNativeProcessHost satisfies |api|::NativeProcessHost {
+    machine run_special(
+        executable: @[u8],
+        stdin_bytes: @[u8],
+        close_stdin: bool,
+        close_stdout: bool,
+        memory_limit_bytes: u64
+    ) -> |api|::SpecialProcessOutcome
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition memory_limit_bytes > 0u64 {
+            true -> failed_outcome(),
+            false -> {
+                let run_result: Win32RunResult = blocks? win32_spawn_and_wait(executable, stdin_bytes, close_stdin, close_stdout);
+                transition !run_result.ok {
+                    true -> failed_outcome(),
+                    false ->
+                        |api|::SpecialProcessOutcome {
+                            ok: true,
+                            exited: true,
+                            exit_code: run_result.exit_code,
+                            signaled: false,
+                            signal_number: 0u32,
+                            max_rss_kib: 0u64,
+                            stdout_byte_count: run_result.stdout_byte_count
+                        }
+                }
+            }
+        }
+    }
+
+    machine create_symlink(
+        target_path: @[u8],
+        link_path: @[u8]
+    ) -> bool
+        blocks?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let _unused_target: u64 = target_path.length;
+        let _unused_link: u64 = link_path.length;
+        false
+    }
+}

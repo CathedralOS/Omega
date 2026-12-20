@@ -258,7 +258,7 @@ for `--diagnostic`.
 [controls_values.epsilon](../../conformance/omega/values/controls_values.epsilon) uses
 an internal entry selector to test parameter, local, and call lowering plus
 negative cases, emitting length-framed tapes for Alpha execution.
-`python3 tests/bootstrap/compiled_vm/source_test.py --omega-values` builds that
+`tests/bootstrap/compiled_vm/source_test/build.omg` (`--omega-values`) builds that
 path from source and saves the packed compiler, input, request, and output
 (historical timings stay tied to their original sources). This test is separate
 from public OCREQ validation.

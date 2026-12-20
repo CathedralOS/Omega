@@ -93,7 +93,7 @@ Running that Gamma on the three input bytes `41 00 42` produced
 refusal for the truncated header `DCR` and another for a function declared
 to return `Bytes` that returned `42`. The cold construction tests rerun the
 byte-doubling customer on empty, embedded-NUL and all-256-byte payloads.
-[Construction tests and customer](../../../tests/bootstrap/linux-seed-construction.py)
+[Construction tests and customer](../../../tests/bootstrap/linux_seed_construction/build.omg)
 
 ## Earlier Delta compiler measurements
 

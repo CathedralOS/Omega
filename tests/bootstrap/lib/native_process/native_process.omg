@@ -1,0 +1,40 @@
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Portable native OS process extensions needed where `ConsoleProcessService`
+// intentionally abstracts handles or limits (`INVALID_HANDLE_VALUE` / closed fds,
+// `RLIMIT_AS`, child `ru_maxrss` peak memory, and POSIX `symlink`).
+public data SpecialProcessOutcome {
+    ok: bool;
+    exited: bool;
+    exit_code: u32;
+    signaled: bool;
+    signal_number: u32;
+    max_rss_kib: u64;
+    stdout_byte_count: u64;
+}
+
+public boundary trait NativeProcessHost {
+    machine run_special(
+        executable: @[u8],
+        stdin_bytes: @[u8],
+        close_stdin: bool,
+        close_stdout: bool,
+        memory_limit_bytes: u64
+    ) -> SpecialProcessOutcome
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+
+    machine create_symlink(
+        target_path: @[u8],
+        link_path: @[u8]
+    ) -> bool
+        blocks?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort;
+}

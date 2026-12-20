@@ -1571,7 +1571,8 @@ call invalidation, overlapping argument loans and local-backed tail transfers.
 The parser and compiler contain no special cases for these helper names.
 
 ```sh
-python3 tests/bootstrap/compiled_vm/source_test.py --omega-storage
+omega build --build-dir /tmp/compiled-vm-source-test tests/bootstrap/compiled_vm/source_test/build.omg
+/tmp/compiled-vm-source-test/omega-program --omega-storage
 ```
 
 The `--omega-control` source-built customer extracts the exact canonical
@@ -1582,7 +1583,7 @@ source-owned controls exercise parallel transfers, skipped looping operands,
 nested comparisons, type/arity/range/grammar refusals and reset behavior:
 
 ```sh
-python3 tests/bootstrap/compiled_vm/source_test.py --omega-control
+/tmp/compiled-vm-source-test/omega-program --omega-control
 ```
 
 Extraction and request framing supply bytes, not language meaning; no compiler
@@ -1593,16 +1594,16 @@ semantics, nested argument calls, caller preservation, forward calls, state
 transfers, and refusal/reset behavior. Run it through the source-built peer:
 
 ```sh
-python3 tests/bootstrap/compiled_vm/source_test.py --omega-values
+/tmp/compiled-vm-source-test/omega-program --omega-values
 ```
 
 This reconstructs the source Gamma compiler and its successor evaluators before
 running the manifested bootstrap compiler and executing its emitted artifacts.
-It does not use Python to supply language semantics. Python frames and checks
-bytes; the native Alpha seed and documented source/tape admission remain trust
-inputs. The development comparator can also run these controls with
-`python3 tests/bootstrap/compiled_vm/test.py --omega-values` and retains its separately
-disclosed Python semantic dependency.
+Host framing checks bytes without supplying language semantics; the native Alpha
+seed and documented source/tape admission remain trust inputs. The development
+comparator (`tests/bootstrap/compiled_vm/test/build.omg`, run with `--omega-values`)
+can also run these controls and retains its separately disclosed reference model
+dependency.
 
 The scalar failure paths also record the canonical OCOUT outcome tuple
 (outcome tag, coordinate space, code, coordinate, canonical ordinals, limit,

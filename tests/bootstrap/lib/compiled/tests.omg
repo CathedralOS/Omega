@@ -1,0 +1,156 @@
+use cases.omg as case_lib;
+use requests.omg as request_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait CompiledBootstrapTests {
+    machine run()
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_frame_gamma_request()
+    satisfies CompiledBootstrapTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            require_true(false);
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as init } -> {
+            match |request_lib|::frame_gamma_request("abc", "xy", move init) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    require_true(false);
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as framed } -> {
+                    let expected: [u8; 9] = [3u8, 0u8, 0u8, 0u8, 97u8, 98u8, 99u8, 120u8, 121u8];
+                    require_true(check_framed_prefix(@framed, 9u64, @expected[..]));
+                    |buffer_lib|::buffer_close(move framed);
+                }
+            };
+        }
+    };
+}
+
+machine check_framed_prefix(
+    framed: @|buffer_lib|::ByteBuffer,
+    expected_length: u64,
+    expected_prefix: @[u8]
+) -> bool
+    reaches |virtual_memory|::OsPageMemory {
+    let framed_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@framed.run);
+    transition framed.length == expected_length && framed.length <= framed_storage.length && expected_prefix.length <= framed.length {
+        false -> false,
+        true -> |buffer_lib|::bytes_starts_with(@framed_storage[0..framed.length], expected_prefix)
+    }
+}
+
+machine check_framed_at_least(
+    framed: @|buffer_lib|::ByteBuffer,
+    minimum_length: u64,
+    expected_prefix: @[u8]
+) -> bool
+    reaches |virtual_memory|::OsPageMemory {
+    let framed_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@framed.run);
+    transition framed.length >= minimum_length && framed.length <= framed_storage.length && expected_prefix.length <= framed.length {
+        false -> false,
+        true -> |buffer_lib|::bytes_starts_with(@framed_storage[0..framed.length], expected_prefix)
+    }
+}
+
+public machine test_frame_delta_request()
+    satisfies CompiledBootstrapTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            require_true(false);
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as init } -> {
+            match |request_lib|::frame_delta_request("sub", "sup", 2u32, move init) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    require_true(false);
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as framed } -> {
+                    require_true(check_framed_prefix(@framed, 22u64, "DCREQ\x01\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00sub"));
+                    |buffer_lib|::buffer_close(move framed);
+                }
+            };
+        }
+    };
+}
+
+public machine test_frame_epsilon_request()
+    satisfies CompiledBootstrapTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            require_true(false);
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as init } -> {
+            match |request_lib|::frame_epsilon_request("cl", "src", "in", move init) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    require_true(false);
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as framed } -> {
+                    require_true(check_framed_prefix(@framed, 57u64, "EEREQ\x01\x00\x00\x01\x00\x00\x00\x03\x00\x00\x00\x02\x00\x00\x00"));
+                    |buffer_lib|::buffer_close(move framed);
+                }
+            };
+        }
+    };
+}
+
+public machine test_frame_ocreq_request()
+    satisfies CompiledBootstrapTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            require_true(false);
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as init } -> {
+            match |request_lib|::frame_ocreq_request("machine main() -> i32 { 42 }", "program.omg", move init) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    require_true(false);
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as framed } -> {
+                    require_true(check_framed_at_least(@framed, 81u64, "OCREQ\x01\x00\x00"));
+                    |buffer_lib|::buffer_close(move framed);
+                }
+            };
+        }
+    };
+}
+
+public machine test_compile_program_outcome_constant()
+    satisfies CompiledBootstrapTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    require_true(|case_lib|::REALIZE_STAMP == 0u8 && |case_lib|::REALIZE_NATIVE == 1u8);
+}

@@ -1,0 +1,471 @@
+use native_process.omg as api;
+use posix_darwin.omg as darwin_impl;
+use posix_linux.omg as linux_impl;
+use windows.omg as win_impl;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine configure_windows_x86(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|api|::NativeProcessHost, |win_impl|::WindowsNativeProcessHost>(builder, windows_x86_64);
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::get_last_error>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::create_pipe>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreatePipe" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::set_handle_information>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "SetHandleInformation" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::open_nul_device>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileW" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::create_process_inherit>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateProcessW" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::peek_named_pipe>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "PeekNamedPipe" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::read_file>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadFile" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::write_file>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WriteFile" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::wait_for_single_object>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::get_exit_code_process>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetExitCodeProcess" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::close_handle>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+}
+
+machine configure_windows_arm64(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|api|::NativeProcessHost, |win_impl|::WindowsNativeProcessHost>(builder, windows_arm64);
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::get_last_error>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::create_pipe>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreatePipe" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::set_handle_information>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "SetHandleInformation" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::open_nul_device>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileW" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::create_process_inherit>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateProcessW" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::peek_named_pipe>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "PeekNamedPipe" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::read_file>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadFile" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::write_file>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WriteFile" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::wait_for_single_object>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::get_exit_code_process>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetExitCodeProcess" }
+        }
+    );
+    Build::bind_native::<|win_impl|::Win32NativeProcessIo::close_handle>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+}
+
+machine configure_linux_x86(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|api|::NativeProcessHost, |linux_impl|::LinuxX86NativeProcessHost>(builder, linux_x86_64);
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::close>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 3 });
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::clone_fork>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 56 });
+    Build::bind_native::<|linux_impl|::LinuxX86CStringIo::execve>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 59 });
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::wait4>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 61 });
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::fcntl>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 72 });
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::exit_group>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 231 });
+    Build::bind_native::<|linux_impl|::LinuxX86CStringIo::openat>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 257 });
+    Build::bind_native::<|linux_impl|::LinuxX86CStringIo::symlinkat>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 266 });
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::dup3>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 292 });
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::pipe2>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 293 });
+    Build::bind_native::<|linux_impl|::LinuxX86NativeProcessIo::prlimit64>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 302 });
+}
+
+machine configure_linux_arm64(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|api|::NativeProcessHost, |linux_impl|::LinuxArm64NativeProcessHost>(builder, linux_arm64);
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::dup3>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 24 });
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::fcntl>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 25 });
+    Build::bind_native::<|linux_impl|::LinuxArm64CStringIo::symlinkat>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 36 });
+    Build::bind_native::<|linux_impl|::LinuxArm64CStringIo::openat>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 56 });
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::close>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 57 });
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::pipe2>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 59 });
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::exit_group>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 94 });
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::clone_fork>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 220 });
+    Build::bind_native::<|linux_impl|::LinuxArm64CStringIo::execve>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 221 });
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::wait4>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 260 });
+    Build::bind_native::<|linux_impl|::LinuxArm64NativeProcessIo::prlimit64>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 261 });
+}
+
+machine configure_darwin_arm64(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|api|::NativeProcessHost, |darwin_impl|::DarwinArm64NativeProcessHost>(builder, macos_arm64);
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::pipe>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pipe" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::fork>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fork" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::setrlimit>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_setrlimit"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::dup2>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup2" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::fcntl>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___fcntl"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64CStringIo::execve>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_execve"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64CStringIo::symlink>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_symlink"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64Errno::slot>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___error"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::wait4>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_wait4" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::read>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::write>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::close>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinArm64NativeProcessIo::exit_now>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "__exit" }
+        }
+    );
+}
+
+machine configure_darwin_x86(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|api|::NativeProcessHost, |darwin_impl|::DarwinX86NativeProcessHost>(builder, macos_x86_64);
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::pipe>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pipe" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::fork>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fork" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::setrlimit>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_setrlimit"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::dup2>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup2" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::fcntl>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___fcntl"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86CStringIo::execve>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_execve"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86CStringIo::symlink>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_symlink"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86Errno::slot>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___error"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::wait4>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_wait4" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::read>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::write>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::close>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
+        }
+    );
+    Build::bind_native::<|darwin_impl|::DarwinX86NativeProcessIo::exit_now>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "__exit" }
+        }
+    );
+}
+
+machine build<'selection>(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_process" };
+    let allowed: [BoundaryServiceReference; 12] = [
+        Build::service::<|proc_auth|::ProcessArguments>(builder),
+        Build::service::<|proc_auth|::StandardInput>(builder),
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|proc_auth|::StandardError>(builder),
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|launch_auth|::ProgramLaunch>(builder),
+        Build::service::<|time_host|::TimeHost>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder),
+        Build::service::<|fs_auth|::FilesystemContentRead>(builder),
+        Build::service::<|fs_auth|::FilesystemContentWrite>(builder),
+        Build::service::<|fs_auth|::FilesystemMetadataQuery>(builder),
+        Build::service::<|fs_auth|::FilesystemNamespaceMutation>(builder)
+    ];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @allowed[..]);
+    let cases_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../independent/cases/compiler_cases" });
+    _ = |dependency|::add(builder, cases_dep, @allowed[..]);
+
+    configure_windows_x86(builder);
+    configure_windows_arm64(builder);
+    configure_linux_x86(builder);
+    configure_linux_arm64(builder);
+    configure_darwin_arm64(builder);
+    configure_darwin_x86(builder);
+}

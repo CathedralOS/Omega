@@ -157,17 +157,24 @@ To inspect labeled functions, drop `,-s` from the linker flags and run
 
 The Linux test script checks every stamped image against the audited seed,
 verifies each static executable, compiles two modified Gamma programs, runs
-them on different inputs, and tests malformed inputs. Run
-`python3 tests/bootstrap/linux-seed-construction.py` for native images or
-`python3 tests/bootstrap/linux-seed-construction.py --alpha` for Alpha tapes.
+them on different inputs, and tests malformed inputs. Build and run
+`tests/bootstrap/linux_seed_construction/build.omg` for native images or with
+`--alpha` for Alpha tapes:
+
+```sh
+omega build --target linux_x86_64 --build-dir /tmp/linux-seed-construction tests/bootstrap/linux_seed_construction/build.omg
+/tmp/linux-seed-construction/omega-program        # native images
+/tmp/linux-seed-construction/omega-program --alpha
+```
+
 Add `--delta` to also test the Delta source tree, malformed manifests, and
 compiling and running a Delta program.
 
 Every profile checks the admitted and rebuilt Beta tapes and the Gamma
 evaluator tape against the repository copies. It checks their stamped
 executables against the Linux Alpha seed, reconstructs the exact compiler
-request, and compares all three Gamma images. Python runs these checks
-outside the construction and must have assertions enabled. The launcher
+request, and compares all three Gamma images. The Omega test executable runs these
+checks outside the construction. The launcher
 and its children receive an empty search path or environment.
 
 A passing `--delta` test reaches a compiled Delta customer. It does not

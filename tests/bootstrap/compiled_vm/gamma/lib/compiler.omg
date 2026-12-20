@@ -1,0 +1,3217 @@
+use tape.omg as tape_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Development Gamma-to-Alpha compiler in pure Omega matching
+// `tests/bootstrap/compiled_vm/gamma.py` with configurable memory limits.
+const NODE_INT: u64 = 0u64;
+const NODE_IDENT: u64 = 1u64;
+const NODE_LIST: u64 = 2u64;
+
+const NODE_STRIDE: u64 = 40u64;
+const FUNC_STRIDE: u64 = 48u64;
+const ENV_STRIDE: u64 = 24u64;
+const MISSING_NODE: u64 = 0xFFFFFFFFFFFFFFFFu64;
+const SIGN_BIT: u64 = 0x8000000000000000u64;
+const ALL_ONES: u64 = 0xFFFFFFFFFFFFFFFFu64;
+
+public const ERR_COMPILE_NONE: u8 = 0u8;
+public const ERR_FORBIDDEN_BYTE: u8 = 1u8;
+public const ERR_MALFORMED_CHAR: u8 = 2u8;
+public const ERR_NESTING_LIMIT: u8 = 3u8;
+public const ERR_UNMATCHED_CLOSE: u8 = 4u8;
+public const ERR_UNCLOSED_LIST: u8 = 5u8;
+public const ERR_EXPECTED_DEF: u8 = 6u8;
+public const ERR_INVALID_FUNC: u8 = 7u8;
+public const ERR_INVALID_APP_MARKER: u8 = 8u8;
+public const ERR_INVALID_PARAM: u8 = 9u8;
+public const ERR_DUPLICATE_PARAM: u8 = 10u8;
+public const ERR_MISSING_MAIN: u8 = 11u8;
+public const ERR_UNBOUND_NAME: u8 = 12u8;
+public const ERR_MISSING_OPERATOR: u8 = 13u8;
+public const ERR_IF_ARITY: u8 = 14u8;
+public const ERR_MALFORMED_LET: u8 = 15u8;
+public const ERR_INVALID_LET_BINDER: u8 = 16u8;
+public const ERR_INVALID_CALL: u8 = 17u8;
+public const ERR_UNKNOWN_OPERATOR: u8 = 18u8;
+public const ERR_TAPE_CAPACITY: u8 = 19u8;
+public const ERR_ALLOC_FAILED: u8 = 20u8;
+
+public machine compile_error_message(
+    error_code: u8
+) -> @[u8]
+    reaches none {
+    transition error_code {
+        1u8 -> "Gamma source contains a forbidden byte",
+        2u8 -> "malformed character literal",
+        3u8 -> "authored list nesting exceeds 255",
+        4u8 -> "unmatched closing parenthesis",
+        5u8 -> "unclosed list",
+        6u8 -> "expected (def NAME ((PARAM Int)...) Int BODY)",
+        7u8 -> "invalid or duplicate function",
+        8u8 -> "invalid application marker",
+        9u8 -> "invalid parameter",
+        10u8 -> "duplicate parameter",
+        11u8 -> "exactly one nullary main is required",
+        12u8 -> "unbound name",
+        13u8 -> "expression requires an operator",
+        14u8 -> "if requires three operands",
+        15u8 -> "malformed let",
+        16u8 -> "invalid or shadowed let binder",
+        17u8 -> "invalid function arity or marker call",
+        18u8 -> "unknown operator or wrong arity",
+        19u8 -> "compiled tape exceeds the Alpha seed hole",
+        20u8 -> "compiler allocation failed",
+        _ -> "Gamma compilation failed"
+    }
+}
+
+public data GammaCompileOutcome [linear] {
+    ok: bool;
+    error_code: u8;
+    tape_bytes: |buffer_lib|::ByteBuffer;
+}
+
+public machine close_compile_outcome(
+    outcome: GammaCompileOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let { ok as _, error_code as _, tape_bytes } = move outcome;
+    |buffer_lib|::buffer_close(move tape_bytes);
+}
+
+data ParseOutcome [linear] {
+    ok: bool;
+    error_code: u8;
+    nodes: |buffer_lib|::ByteBuffer;
+    first_root: u64;
+    last_root: u64;
+    root_count: u64;
+}
+
+data QuotedWordResult [copy] {
+    ok: bool;
+    value: u64;
+    next_cursor: u64;
+}
+
+data NodeRecord [copy] {
+    kind: u64;
+    value_a: u64;
+    value_b: u64;
+    child_count: u64;
+    next_sibling: u64;
+}
+
+data FunctionRecord [copy] {
+    name_start: u64;
+    name_length: u64;
+    params_node: u64;
+    param_count: u64;
+    body_node: u64;
+    reserved: u64;
+}
+
+data CompilerState [linear] {
+    ok: bool;
+    error_code: u8;
+    application: bool;
+    parameter_count: u64;
+    locals_count: u64;
+    nodes: |buffer_lib|::ByteBuffer;
+    functions: |buffer_lib|::ByteBuffer;
+    env: |buffer_lib|::ByteBuffer;
+    emitter: |tape_lib|::TapeEmitter;
+}
+
+machine open_empty_buffer(
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine close_compiler_state(
+    state: CompilerState
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        ok as _,
+        error_code as _,
+        application as _,
+        parameter_count as _,
+        locals_count as _,
+        nodes,
+        functions,
+        env,
+        emitter
+    } = move state;
+    |buffer_lib|::buffer_close(move nodes);
+    |buffer_lib|::buffer_close(move functions);
+    |buffer_lib|::buffer_close(move env);
+    |tape_lib|::tape_close(move emitter);
+}
+
+machine fail_compiler_state(
+    state: CompilerState,
+    error_code: u8
+) -> CompilerState
+    reaches none {
+    let {
+        ok as _,
+        error_code as _,
+        application,
+        parameter_count,
+        locals_count,
+        nodes,
+        functions,
+        env,
+        emitter
+    } = move state;
+    CompilerState {
+        ok: false,
+        error_code: error_code,
+        application: application,
+        parameter_count: parameter_count,
+        locals_count: locals_count,
+        nodes: move nodes,
+        functions: move functions,
+        env: move env,
+        emitter: move emitter
+    }
+}
+
+machine is_ascii_whitespace(
+    byte_value: u8
+) -> bool
+    reaches none {
+    byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || byte_value == 32u8
+}
+
+machine is_allowed_gamma_byte(
+    byte_value: u8
+) -> bool
+    reaches none {
+    byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || (byte_value >= 32u8 && byte_value <= 126u8)
+}
+
+machine verify_allowed_bytes(
+    source: @[u8],
+    offset: u64
+) -> bool
+    requires offset <= source.length
+    terminates by source.length - offset
+    reaches none {
+    transition offset == source.length {
+        true -> true,
+        false ->
+            match is_allowed_gamma_byte(source[offset]) {
+                false -> false,
+                true -> verify_allowed_bytes(source, offset + 1u64)
+            }
+    }
+}
+
+machine read_node(
+    nodes: @|buffer_lib|::ByteBuffer,
+    node_id: u64
+) -> NodeRecord
+    reaches none {
+    let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@nodes.run);
+    transition node_id <= (ALL_ONES / NODE_STRIDE) {
+        false -> NodeRecord {
+                kind: MISSING_NODE,
+                value_a: 0u64,
+                value_b: 0u64,
+                child_count: 0u64,
+                next_sibling: MISSING_NODE
+            },
+        true -> {
+            let offset: u64 = node_id * NODE_STRIDE;
+            transition nodes.length <= raw_bytes.length && nodes.length >= NODE_STRIDE && offset <= nodes.length - NODE_STRIDE && offset <= ALL_ONES - NODE_STRIDE {
+                false -> NodeRecord {
+                        kind: MISSING_NODE,
+                        value_a: 0u64,
+                        value_b: 0u64,
+                        child_count: 0u64,
+                        next_sibling: MISSING_NODE
+                    },
+                true -> {
+                    let slice: @[u8] = @raw_bytes[0..nodes.length];
+                    NodeRecord {
+                        kind: |tape_lib|::read_u64_le_at(slice, offset),
+                        value_a: |tape_lib|::read_u64_le_at(slice, offset + 8u64),
+                        value_b: |tape_lib|::read_u64_le_at(slice, offset + 16u64),
+                        child_count: |tape_lib|::read_u64_le_at(slice, offset + 24u64),
+                        next_sibling: |tape_lib|::read_u64_le_at(slice, offset + 32u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_node_field(
+    nodes: @mutable |buffer_lib|::ByteBuffer,
+    node_id: u64,
+    field_offset: u64,
+    value: u64
+) -> bool
+    requires field_offset <= 32u64
+    reaches none {
+    transition node_id <= (ALL_ONES / NODE_STRIDE) {
+        false -> false,
+        true -> {
+            let base: u64 = node_id * NODE_STRIDE;
+            transition base <= ALL_ONES - field_offset {
+                false -> false,
+                true -> |tape_lib|::write_u64_le_at(nodes, base + field_offset, value)
+            }
+        }
+    }
+}
+
+machine append_node(
+    nodes: |buffer_lib|::ByteBuffer,
+    record: NodeRecord
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable bytes: [u8; 40];
+    write_word_at(@mutable bytes, 0u64, record.kind);
+    write_word_at(@mutable bytes, 8u64, record.value_a);
+    write_word_at(@mutable bytes, 16u64, record.value_b);
+    write_word_at(@mutable bytes, 24u64, record.child_count);
+    write_word_at(@mutable bytes, 32u64, record.next_sibling);
+    |buffer_lib|::buffer_push_slice(move nodes, @bytes[..])
+
+    machine write_word_at(
+        target: @mutable [u8; 40],
+        offset: u64,
+        value: u64
+    )
+        requires offset <= 32u64
+        reaches none {
+        target [offset] = (value & 255u64) as u8;
+        target [offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+        target [offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+        target [offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+        target [offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+        target [offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+        target [offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+        target [offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
+    }
+}
+
+machine parse_quoted_word(
+    source: @[u8],
+    quote_start: u64
+) -> QuotedWordResult
+    requires quote_start < source.length
+    terminates?
+    reaches none {
+    step_quoted(source, quote_start + 1u64, 0u64, 0u64)
+
+    machine step_quoted(
+        source: @[u8],
+        cursor: u64,
+        decoded_value: u64,
+        decoded_count: u64
+    ) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none {
+        transition cursor == source.length {
+            true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: cursor },
+            false -> {
+                let current_byte: u8 = source[cursor];
+                let next_position: u64 = cursor + 1u64;
+                transition current_byte == 39u8 {
+                    true ->
+                        match decoded_count > 0u64 {
+                            true -> QuotedWordResult { ok: true, value: decoded_value, next_cursor: next_position },
+                            false -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position }
+                        },
+                    false ->
+                        match decoded_count == 8u64 {
+                            true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position },
+                            false -> {
+                                transition current_byte == 92u8 {
+                                    true ->
+                                        match next_position == source.length {
+                                            true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position },
+                                            false -> {
+                                                let escape_byte: u8 = source[next_position];
+                                                let resolved: u8 = match escape_byte == 110u8 {
+                                                    true -> 10u8,
+                                                    false ->
+                                                        match escape_byte == 115u8 {
+                                                            true -> 32u8,
+                                                            false -> 0u8
+                                                        }
+                                                };
+                                                match resolved == 0u8 {
+                                                    true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position },
+                                                    false -> {
+                                                        let shifted: u64 = (resolved as u64) << (decoded_count * 8u64);
+                                                        step_quoted(source, next_position + 1u64, decoded_value | shifted, decoded_count + 1u64)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    false ->
+                                        match current_byte < 32u8 {
+                                            true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position },
+                                            false -> {
+                                                let shifted: u64 = (current_byte as u64) << (decoded_count * 8u64);
+                                                step_quoted(source, next_position, decoded_value | shifted, decoded_count + 1u64)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine try_parse_decimal_word(
+    token: @[u8]
+) -> QuotedWordResult
+    reaches none {
+    transition token.length == 0u64 {
+        true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: 0u64 },
+        false -> {
+            let is_negative: bool = token[0] == 45u8;
+            let start_digit: u64 = match is_negative {
+                true -> 1u64,
+                false -> 0u64
+            };
+            transition start_digit < token.length {
+                false -> QuotedWordResult { ok: false, value: 0u64, next_cursor: 0u64 },
+                true -> accumulate_digits(token, start_digit, is_negative, 0u64)
+            }
+        }
+    }
+
+    machine accumulate_digits(
+        token: @[u8],
+        offset: u64,
+        is_negative: bool,
+        accumulator: u64
+    ) -> QuotedWordResult
+        requires offset <= token.length
+        terminates by token.length - offset
+        reaches none {
+        transition offset == token.length {
+            true -> {
+                let final_value: u64 = match is_negative {
+                    true -> 0u64 -% accumulator,
+                    false -> accumulator
+                };
+                QuotedWordResult { ok: true, value: final_value, next_cursor: offset }
+            },
+            false -> {
+                let digit_byte: u8 = token[offset];
+                transition digit_byte >= 48u8 && digit_byte <= 57u8 {
+                    false -> QuotedWordResult { ok: false, value: 0u64, next_cursor: offset },
+                    true -> {
+                        let digit: u64 = (digit_byte - 48u8) as u64;
+                        let next_acc: u64 = (accumulator *% 10u64) +% digit;
+                        accumulate_digits(token, offset + 1u64, is_negative, next_acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_gamma_source(
+    source: @[u8]
+) -> ParseOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition verify_allowed_bytes(source, 0u64) {
+        false ->
+            ParseOutcome {
+                ok: false,
+                error_code: ERR_FORBIDDEN_BYTE,
+                nodes: open_empty_buffer(),
+                first_root: MISSING_NODE,
+                last_root: MISSING_NODE,
+                root_count: 0u64
+            },
+        true ->
+            match |buffer_lib|::buffer_open(65536u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed ->
+                    ParseOutcome {
+                        ok: false,
+                        error_code: ERR_ALLOC_FAILED,
+                        nodes: open_empty_buffer(),
+                        first_root: MISSING_NODE,
+                        last_root: MISSING_NODE,
+                        root_count: 0u64
+                    },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as nodes_init } -> {
+                    mutable stack: [u64; 256];
+                    parse_loop(source, 0u64, move nodes_init, @mutable stack, 0u64, MISSING_NODE, MISSING_NODE, 0u64)
+                }
+            }
+    }
+
+    machine skip_comment(
+        source: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= source.length
+        ensures result <= source.length
+        terminates by source.length - cursor
+        reaches none {
+        transition cursor == source.length {
+            true -> cursor,
+            false ->
+                match source[cursor] == 10u8 || source[cursor] == 13u8 {
+                    true -> cursor,
+                    false -> skip_comment(source, cursor + 1u64)
+                }
+        }
+    }
+
+    machine scan_token_end(
+        source: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= source.length
+        ensures result >= cursor && result <= source.length
+        terminates by source.length - cursor
+        reaches none {
+        transition cursor == source.length {
+            true -> cursor,
+            false -> {
+                let byte_value: u8 = source[cursor];
+                match is_ascii_whitespace(byte_value) || byte_value == 40u8 || byte_value == 41u8 || byte_value == 59u8 {
+                    true -> cursor,
+                    false -> scan_token_end(source, cursor + 1u64)
+                }
+            }
+        }
+    }
+
+    machine parse_loop(
+        source: @[u8],
+        cursor: u64,
+        nodes: |buffer_lib|::ByteBuffer,
+        stack: @mutable [u64; 256],
+        depth: u64,
+        first_root: u64,
+        last_root: u64,
+        root_count: u64
+    ) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == source.length {
+            true ->
+                match depth != 0u64 {
+                    true ->
+                        ParseOutcome {
+                            ok: false,
+                            error_code: ERR_UNCLOSED_LIST,
+                            nodes: move nodes,
+                            first_root: first_root,
+                            last_root: last_root,
+                            root_count: root_count
+                        },
+                    false ->
+                        ParseOutcome {
+                            ok: true,
+                            error_code: ERR_COMPILE_NONE,
+                            nodes: move nodes,
+                            first_root: first_root,
+                            last_root: last_root,
+                            root_count: root_count
+                        }
+                },
+            false -> {
+                let current_byte: u8 = source[cursor];
+                transition is_ascii_whitespace(current_byte) {
+                    true -> parse_loop(source, cursor + 1u64, move nodes, stack, depth, first_root, last_root, root_count),
+                    false -> {
+                        transition current_byte == 59u8 {
+                            true -> {
+                                let after_comment: u64 = skip_comment(source, cursor + 1u64);
+                                parse_loop(source, after_comment, move nodes, stack, depth, first_root, last_root, root_count)
+                            },
+                            false -> {
+                                transition current_byte == 40u8 {
+                                    true -> {
+                                        transition depth >= 255u64 {
+                                            true ->
+                                                ParseOutcome {
+                                                    ok: false,
+                                                    error_code: ERR_NESTING_LIMIT,
+                                                    nodes: move nodes,
+                                                    first_root: first_root,
+                                                    last_root: last_root,
+                                                    root_count: root_count
+                                                },
+                                            false -> {
+                                                let list_record: NodeRecord = NodeRecord {
+                                                    kind: NODE_LIST,
+                                                    value_a: MISSING_NODE,
+                                                    value_b: MISSING_NODE,
+                                                    child_count: 0u64,
+                                                    next_sibling: MISSING_NODE
+                                                };
+                                                let list_id: u64 = nodes.length / NODE_STRIDE;
+                                                transition append_node(move nodes, list_record) {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                        ParseOutcome {
+                                                            ok: false,
+                                                            error_code: ERR_ALLOC_FAILED,
+                                                            nodes: move kept,
+                                                            first_root: first_root,
+                                                            last_root: last_root,
+                                                            root_count: root_count
+                                                        },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_nodes } -> {
+                                                        stack[depth] = list_id;
+                                                        transition depth == 0u64 {
+                                                            true -> {
+                                                                let attached_nodes: |buffer_lib|::ByteBuffer = attach_root_node(
+                                                                    move next_nodes,
+                                                                    last_root,
+                                                                    list_id
+                                                                );
+                                                                let next_first: u64 = match last_root == MISSING_NODE {
+                                                                    true -> list_id,
+                                                                    false -> first_root
+                                                                };
+                                                                parse_loop(
+                                                                    source,
+                                                                    cursor + 1u64,
+                                                                    move attached_nodes,
+                                                                    stack,
+                                                                    depth + 1u64,
+                                                                    next_first,
+                                                                    list_id,
+                                                                    root_count +% 1u64
+                                                                )
+                                                            },
+                                                            false -> {
+                                                                let parent_id: u64 = stack[depth - 1u64];
+                                                                let attached_nodes: |buffer_lib|::ByteBuffer = attach_child_node(
+                                                                    move next_nodes,
+                                                                    parent_id,
+                                                                    list_id
+                                                                );
+                                                                parse_loop(
+                                                                    source,
+                                                                    cursor + 1u64,
+                                                                    move attached_nodes,
+                                                                    stack,
+                                                                    depth + 1u64,
+                                                                    first_root,
+                                                                    last_root,
+                                                                    root_count
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        transition current_byte == 41u8 {
+                                            true ->
+                                                match depth == 0u64 {
+                                                    true ->
+                                                        ParseOutcome {
+                                                            ok: false,
+                                                            error_code: ERR_UNMATCHED_CLOSE,
+                                                            nodes: move nodes,
+                                                            first_root: first_root,
+                                                            last_root: last_root,
+                                                            root_count: root_count
+                                                        },
+                                                    false ->
+                                                        parse_loop(source, cursor + 1u64, move nodes, stack, depth - 1u64, first_root, last_root, root_count)
+                                                },
+                                            false -> {
+                                                transition current_byte == 39u8 {
+                                                    true -> {
+                                                        let quoted: QuotedWordResult = parse_quoted_word(source, cursor);
+                                                        transition quoted.ok && quoted.next_cursor <= source.length {
+                                                            false ->
+                                                                ParseOutcome {
+                                                                    ok: false,
+                                                                    error_code: ERR_MALFORMED_CHAR,
+                                                                    nodes: move nodes,
+                                                                    first_root: first_root,
+                                                                    last_root: last_root,
+                                                                    root_count: root_count
+                                                                },
+                                                            true -> {
+                                                                let atom: NodeRecord = NodeRecord {
+                                                                    kind: NODE_INT,
+                                                                    value_a: quoted.value,
+                                                                    value_b: 0u64,
+                                                                    child_count: 0u64,
+                                                                    next_sibling: MISSING_NODE
+                                                                };
+                                                                push_atom_and_continue(
+                                                                    source,
+                                                                    quoted.next_cursor,
+                                                                    move nodes,
+                                                                    atom,
+                                                                    stack,
+                                                                    depth,
+                                                                    first_root,
+                                                                    last_root,
+                                                                    root_count
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let token_end: u64 = scan_token_end(source, cursor);
+                                                        let token_slice: @[u8] = @source[cursor..token_end];
+                                                        let int_check: QuotedWordResult = try_parse_decimal_word(token_slice);
+                                                        let atom: NodeRecord = match int_check.ok {
+                                                            true ->
+                                                                NodeRecord {
+                                                                    kind: NODE_INT,
+                                                                    value_a: int_check.value,
+                                                                    value_b: 0u64,
+                                                                    child_count: 0u64,
+                                                                    next_sibling: MISSING_NODE
+                                                                },
+                                                            false ->
+                                                                NodeRecord {
+                                                                    kind: NODE_IDENT,
+                                                                    value_a: cursor,
+                                                                    value_b: token_end - cursor,
+                                                                    child_count: 0u64,
+                                                                    next_sibling: MISSING_NODE
+                                                                }
+                                                        };
+                                                        push_atom_and_continue(
+                                                            source,
+                                                            token_end,
+                                                            move nodes,
+                                                            atom,
+                                                            stack,
+                                                            depth,
+                                                            first_root,
+                                                            last_root,
+                                                            root_count
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_atom_and_continue(
+        source: @[u8],
+        next_cursor: u64,
+        nodes: |buffer_lib|::ByteBuffer,
+        atom: NodeRecord,
+        stack: @mutable [u64; 256],
+        depth: u64,
+        first_root: u64,
+        last_root: u64,
+        root_count: u64
+    ) -> ParseOutcome
+        requires next_cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let atom_id: u64 = nodes.length / NODE_STRIDE;
+        transition append_node(move nodes, atom) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                ParseOutcome {
+                    ok: false,
+                    error_code: ERR_ALLOC_FAILED,
+                    nodes: move kept,
+                    first_root: first_root,
+                    last_root: last_root,
+                    root_count: root_count
+                },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_nodes } -> {
+                transition depth == 0u64 {
+                    true -> {
+                        let attached_nodes: |buffer_lib|::ByteBuffer = attach_root_node(move next_nodes, last_root, atom_id);
+                        let next_first: u64 = match last_root == MISSING_NODE {
+                            true -> atom_id,
+                            false -> first_root
+                        };
+                        parse_loop(source, next_cursor, move attached_nodes, stack, depth, next_first, atom_id, root_count +% 1u64)
+                    },
+                    false -> {
+                        let parent_id: u64 = stack[depth - 1u64];
+                        let attached_nodes: |buffer_lib|::ByteBuffer = attach_child_node(move next_nodes, parent_id, atom_id);
+                        parse_loop(source, next_cursor, move attached_nodes, stack, depth, first_root, last_root, root_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine attach_root_node(
+        nodes: |buffer_lib|::ByteBuffer,
+        last_root: u64,
+        node_id: u64
+    ) -> |buffer_lib|::ByteBuffer
+        reaches none {
+        transition last_root == MISSING_NODE {
+            true -> move nodes,
+            false -> {
+                mutable active_nodes: |buffer_lib|::ByteBuffer = move nodes;
+                _ = write_node_field(@mutable active_nodes, last_root, 32u64, node_id);
+                move active_nodes
+            }
+        }
+    }
+
+    machine attach_child_node(
+        nodes: |buffer_lib|::ByteBuffer,
+        parent_id: u64,
+        node_id: u64
+    ) -> |buffer_lib|::ByteBuffer
+        reaches none {
+        mutable active_nodes: |buffer_lib|::ByteBuffer = move nodes;
+        let parent_record: NodeRecord = read_node(@active_nodes, parent_id);
+        _ = write_node_field(@mutable active_nodes, parent_id, 16u64, node_id);
+        _ = write_node_field(@mutable active_nodes, parent_id, 24u64, parent_record.child_count +% 1u64);
+        transition parent_record.value_b == MISSING_NODE {
+            true -> {
+                _ = write_node_field(@mutable active_nodes, parent_id, 8u64, node_id);
+                move active_nodes
+            },
+            false -> {
+                _ = write_node_field(@mutable active_nodes, parent_record.value_b, 32u64, node_id);
+                move active_nodes
+            }
+        }
+    }
+}
+
+machine ident_equals(
+    source: @[u8],
+    node: NodeRecord,
+    literal: @[u8]
+) -> bool
+    reaches none {
+    transition node.kind == NODE_IDENT && node.value_b == literal.length && node.value_a <= source.length && source.length - node.value_a >= literal.length {
+        false -> false,
+        true -> |buffer_lib|::bytes_equal(@source[node.value_a..node.value_a + literal.length], literal)
+    }
+}
+
+machine ident_text(
+    source: @[u8],
+    node: NodeRecord
+) -> @[u8]
+    reaches none {
+    transition node.kind == NODE_IDENT && node.value_a <= source.length && node.value_b <= source.length - node.value_a {
+        false -> "",
+        true -> @source[node.value_a..node.value_a + node.value_b]
+    }
+}
+
+machine nth_child(
+    nodes: @|buffer_lib|::ByteBuffer,
+    list_node: NodeRecord,
+    target_index: u64
+) -> u64
+    reaches none {
+    walk_children(nodes, list_node.value_a, target_index)
+
+    machine walk_children(
+        nodes: @|buffer_lib|::ByteBuffer,
+        current_id: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+        reaches none {
+        transition current_id == MISSING_NODE {
+            true -> MISSING_NODE,
+            false ->
+                match remaining == 0u64 {
+                    true -> current_id,
+                    false -> {
+                        let rec: NodeRecord = read_node(nodes, current_id);
+                        walk_children(nodes, rec.next_sibling, remaining - 1u64)
+                    }
+                }
+        }
+    }
+}
+
+machine read_function(
+    functions: @|buffer_lib|::ByteBuffer,
+    function_index: u64
+) -> FunctionRecord
+    reaches none {
+    let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@functions.run);
+    transition function_index <= (ALL_ONES / FUNC_STRIDE) {
+        false -> FunctionRecord {
+                name_start: 0u64,
+                name_length: 0u64,
+                params_node: MISSING_NODE,
+                param_count: 0u64,
+                body_node: MISSING_NODE,
+                reserved: 0u64
+            },
+        true -> {
+            let offset: u64 = function_index * FUNC_STRIDE;
+            transition functions.length <= raw_bytes.length && functions.length >= FUNC_STRIDE && offset <= functions.length - FUNC_STRIDE && offset <= ALL_ONES - FUNC_STRIDE {
+                false ->
+                    FunctionRecord {
+                        name_start: 0u64,
+                        name_length: 0u64,
+                        params_node: MISSING_NODE,
+                        param_count: 0u64,
+                        body_node: MISSING_NODE,
+                        reserved: 0u64
+                    },
+                true -> {
+                    let slice: @[u8] = @raw_bytes[0..functions.length];
+                    FunctionRecord {
+                        name_start: |tape_lib|::read_u64_le_at(slice, offset),
+                        name_length: |tape_lib|::read_u64_le_at(slice, offset + 8u64),
+                        params_node: |tape_lib|::read_u64_le_at(slice, offset + 16u64),
+                        param_count: |tape_lib|::read_u64_le_at(slice, offset + 24u64),
+                        body_node: |tape_lib|::read_u64_le_at(slice, offset + 32u64),
+                        reserved: |tape_lib|::read_u64_le_at(slice, offset + 40u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_function(
+    functions: |buffer_lib|::ByteBuffer,
+    record: FunctionRecord
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable bytes: [u8; 48];
+    write_fn_word(@mutable bytes, 0u64, record.name_start);
+    write_fn_word(@mutable bytes, 8u64, record.name_length);
+    write_fn_word(@mutable bytes, 16u64, record.params_node);
+    write_fn_word(@mutable bytes, 24u64, record.param_count);
+    write_fn_word(@mutable bytes, 32u64, record.body_node);
+    write_fn_word(@mutable bytes, 40u64, record.reserved);
+    |buffer_lib|::buffer_push_slice(move functions, @bytes[..])
+
+    machine write_fn_word(
+        target: @mutable [u8; 48],
+        offset: u64,
+        value: u64
+    )
+        requires offset <= 40u64
+        reaches none {
+        target [offset] = (value & 255u64) as u8;
+        target [offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+        target [offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+        target [offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+        target [offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+        target [offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+        target [offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+        target [offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
+    }
+}
+
+machine find_function_index(
+    source: @[u8],
+    functions: @|buffer_lib|::ByteBuffer,
+    name_slice: @[u8],
+    current_index: u64,
+    total_count: u64
+) -> u64
+    requires current_index <= total_count
+    terminates by total_count - current_index
+    reaches none {
+    transition current_index == total_count {
+        true -> MISSING_NODE,
+        false -> {
+            let record: FunctionRecord = read_function(functions, current_index);
+            transition record.name_length == name_slice.length && record.name_start <= source.length && source.length - record.name_start >= name_slice.length {
+                false -> find_function_index(source, functions, name_slice, current_index + 1u64, total_count),
+                true -> {
+                    transition |buffer_lib|::bytes_equal(@source[record.name_start..record.name_start + name_slice.length], name_slice) {
+                        true -> current_index,
+                        false -> find_function_index(source, functions, name_slice, current_index + 1u64, total_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_builtin_operator(
+    name_slice: @[u8]
+) -> bool
+    reaches none {
+    |buffer_lib|::bytes_equal(name_slice, "+") || |buffer_lib|::bytes_equal(name_slice, "-") || |buffer_lib|::bytes_equal(name_slice, "*") || |buffer_lib|::bytes_equal(
+        name_slice,
+        "/"
+    ) || |buffer_lib|::bytes_equal(name_slice, "%") || |buffer_lib|::bytes_equal(name_slice, "eq") || |buffer_lib|::bytes_equal(name_slice, "lt")
+        || |buffer_lib|::bytes_equal(name_slice, "pair") || |buffer_lib|::bytes_equal(name_slice, "read") || |buffer_lib|::bytes_equal(name_slice, "write")
+        || |buffer_lib|::bytes_equal(name_slice, "first") || |buffer_lib|::bytes_equal(name_slice, "second") || |buffer_lib|::bytes_equal(name_slice, "input")
+}
+
+machine builtin_arity(
+    name_slice: @[u8]
+) -> u64
+    reaches none {
+    transition |buffer_lib|::bytes_equal(name_slice, "input") {
+        true -> 0u64,
+        false ->
+            match |buffer_lib|::bytes_equal(name_slice, "read") || |buffer_lib|::bytes_equal(name_slice, "write") || |buffer_lib|::bytes_equal(
+                    name_slice,
+                    "first"
+                ) || |buffer_lib|::bytes_equal(name_slice, "second") {
+                true -> 1u64,
+                false ->
+                    match is_builtin_operator(name_slice) {
+                        true -> 2u64,
+                        false -> MISSING_NODE
+                    }
+            }
+    }
+}
+
+machine is_application_marker_root(
+    source: @[u8],
+    nodes: @|buffer_lib|::ByteBuffer,
+    root_id: u64
+) -> bool
+    reaches none {
+    let root_node: NodeRecord = read_node(nodes, root_id);
+    transition root_node.kind == NODE_LIST && root_node.child_count == 5u64 {
+        false -> false,
+        true -> {
+            let child0: NodeRecord = read_node(nodes, nth_child(nodes, root_node, 0u64));
+            let child1: NodeRecord = read_node(nodes, nth_child(nodes, root_node, 1u64));
+            let child2: NodeRecord = read_node(nodes, nth_child(nodes, root_node, 2u64));
+            let child3: NodeRecord = read_node(nodes, nth_child(nodes, root_node, 3u64));
+            let child4: NodeRecord = read_node(nodes, nth_child(nodes, root_node, 4u64));
+            ident_equals(source, child0, "def") && ident_equals(source, child1, "$application") && child2.kind == NODE_LIST && child2.child_count == 0u64
+                && ident_equals(source, child3, "Int") && child4.kind == NODE_INT && child4.value_a == 1u64
+        }
+    }
+}
+
+machine is_application_marker_with_empty_check(
+    source: @[u8],
+    nodes: @|buffer_lib|::ByteBuffer,
+    first_root: u64
+) -> bool
+    reaches none {
+    transition first_root == MISSING_NODE {
+        true -> false,
+        false -> is_application_marker_root(source, nodes, first_root)
+    }
+}
+
+machine collect_declarations(
+    source: @[u8],
+    state: CompilerState,
+    first_root: u64
+) -> CompilerState
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let is_app: bool = is_application_marker_with_empty_check(source, @state.nodes, first_root);
+    let {
+        ok,
+        error_code,
+        application as _,
+        parameter_count,
+        locals_count,
+        nodes,
+        functions,
+        env,
+        emitter
+    } = move state;
+    let updated: CompilerState = CompilerState {
+        ok: ok,
+        error_code: error_code,
+        application: is_app,
+        parameter_count: parameter_count,
+        locals_count: locals_count,
+        nodes: move nodes,
+        functions: move functions,
+        env: move env,
+        emitter: move emitter
+    };
+    walk_roots(source, move updated, first_root, 0u64)
+
+    machine walk_roots(
+        source: @[u8],
+        state: CompilerState,
+        root_id: u64,
+        root_index: u64
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition root_id == MISSING_NODE {
+            true -> {
+                let total_functions: u64 = state.functions.length / FUNC_STRIDE;
+                let main_function_index: u64 = find_function_index(source, @state.functions, "main", 0u64, total_functions);
+                transition main_function_index == MISSING_NODE {
+                    true -> fail_compiler_state(move state, ERR_MISSING_MAIN),
+                    false -> {
+                        let main_record: FunctionRecord = read_function(@state.functions, main_function_index);
+                        transition main_record.param_count == 0u64 {
+                            true -> move state,
+                            false -> fail_compiler_state(move state, ERR_MISSING_MAIN)
+                        }
+                    }
+                }
+            },
+            false -> {
+                let root_node: NodeRecord = read_node(@state.nodes, root_id);
+                transition root_node.kind == NODE_LIST && root_node.child_count == 5u64 {
+                    false -> fail_compiler_state(move state, ERR_EXPECTED_DEF),
+                    true -> {
+                        let child0: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, root_node, 0u64));
+                        let child1: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, root_node, 1u64));
+                        let params_id: u64 = nth_child(@state.nodes, root_node, 2u64);
+                        let params_node: NodeRecord = read_node(@state.nodes, params_id);
+                        let child3: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, root_node, 3u64));
+                        let body_id: u64 = nth_child(@state.nodes, root_node, 4u64);
+                        transition ident_equals(source, child0, "def") && ident_equals(source, child3, "Int") {
+                            false -> fail_compiler_state(move state, ERR_EXPECTED_DEF),
+                            true -> {
+                                transition child1.kind == NODE_IDENT && params_node.kind == NODE_LIST {
+                                    false -> fail_compiler_state(move state, ERR_INVALID_FUNC),
+                                    true -> {
+                                        let ident_slice: @[u8] = ident_text(source, child1);
+                                        let total_funcs: u64 = state.functions.length / FUNC_STRIDE;
+                                        let duplicate_fn: bool = find_function_index(source, @state.functions, ident_slice, 0u64, total_funcs) != MISSING_NODE;
+                                        transition duplicate_fn {
+                                            true -> fail_compiler_state(move state, ERR_INVALID_FUNC),
+                                            false -> {
+                                                transition |buffer_lib|::bytes_equal(ident_slice, "$application") && (!state.application || root_index != 0u64) {
+                                                    true -> fail_compiler_state(move state, ERR_INVALID_APP_MARKER),
+                                                    false -> {
+                                                        let param_err: u8 = validate_params(source, @state.nodes, params_node.value_a, params_node.value_a);
+                                                        transition param_err != ERR_COMPILE_NONE {
+                                                            true -> fail_compiler_state(move state, param_err),
+                                                            false -> {
+                                                                let fn_record: FunctionRecord = FunctionRecord {
+                                                                    name_start: child1.value_a,
+                                                                    name_length: child1.value_b,
+                                                                    params_node: params_id,
+                                                                    param_count: params_node.child_count,
+                                                                    body_node: body_id,
+                                                                    reserved: 0u64
+                                                                };
+                                                                let {
+                                                                    ok,
+                                                                    error_code,
+                                                                    application,
+                                                                    parameter_count,
+                                                                    locals_count,
+                                                                    nodes,
+                                                                    functions,
+                                                                    env,
+                                                                    emitter
+                                                                } = move state;
+                                                                transition append_function(move functions, fn_record) {
+                                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                        CompilerState {
+                                                                            ok: false,
+                                                                            error_code: ERR_ALLOC_FAILED,
+                                                                            application: application,
+                                                                            parameter_count: parameter_count,
+                                                                            locals_count: locals_count,
+                                                                            nodes: move nodes,
+                                                                            functions: move kept,
+                                                                            env: move env,
+                                                                            emitter: move emitter
+                                                                        },
+                                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_funcs } -> {
+                                                                        let next_state: CompilerState = CompilerState {
+                                                                            ok: ok,
+                                                                            error_code: error_code,
+                                                                            application: application,
+                                                                            parameter_count: parameter_count,
+                                                                            locals_count: locals_count,
+                                                                            nodes: move nodes,
+                                                                            functions: move next_funcs,
+                                                                            env: move env,
+                                                                            emitter: move emitter
+                                                                        };
+                                                                        walk_roots(source, move next_state, root_node.next_sibling, root_index +% 1u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_params(
+        source: @[u8],
+        nodes: @|buffer_lib|::ByteBuffer,
+        first_param: u64,
+        current_param: u64
+    ) -> u8
+        terminates?
+        reaches none {
+        transition current_param == MISSING_NODE {
+            true -> ERR_COMPILE_NONE,
+            false -> {
+                let param_rec: NodeRecord = read_node(nodes, current_param);
+                transition param_rec.kind == NODE_LIST && param_rec.child_count == 2u64 {
+                    false -> ERR_INVALID_PARAM,
+                    true -> {
+                        let pname: NodeRecord = read_node(nodes, nth_child(nodes, param_rec, 0u64));
+                        let ptype: NodeRecord = read_node(nodes, nth_child(nodes, param_rec, 1u64));
+                        transition pname.kind == NODE_IDENT && ident_equals(source, ptype, "Int") {
+                            false -> ERR_INVALID_PARAM,
+                            true -> {
+                                let name_slice: @[u8] = ident_text(source, pname);
+                                transition param_exists_before(source, nodes, first_param, current_param, name_slice) {
+                                    true -> ERR_DUPLICATE_PARAM,
+                                    false -> validate_params(source, nodes, first_param, param_rec.next_sibling)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine param_exists_before(
+        source: @[u8],
+        nodes: @|buffer_lib|::ByteBuffer,
+        cursor: u64,
+        stop_id: u64,
+        target_name: @[u8]
+    ) -> bool
+        terminates?
+        reaches none {
+        transition cursor == stop_id || cursor == MISSING_NODE {
+            true -> false,
+            false -> {
+                let param_rec: NodeRecord = read_node(nodes, cursor);
+                let pname: NodeRecord = read_node(nodes, nth_child(nodes, param_rec, 0u64));
+                match ident_equals(source, pname, target_name) {
+                    true -> true,
+                    false -> param_exists_before(source, nodes, param_rec.next_sibling, stop_id, target_name)
+                }
+            }
+        }
+    }
+}
+
+machine push_env_binding(
+    env: |buffer_lib|::ByteBuffer,
+    name_start: u64,
+    name_length: u64,
+    slot_index: u64
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let encoded: [u8; 24] = [
+        (name_start & 255u64) as u8,
+        ((name_start >> 8u64) & 255u64) as u8,
+        ((name_start >> 16u64) & 255u64) as u8,
+        ((name_start >> 24u64) & 255u64) as u8,
+        ((name_start >> 32u64) & 255u64) as u8,
+        ((name_start >> 40u64) & 255u64) as u8,
+        ((name_start >> 48u64) & 255u64) as u8,
+        ((name_start >> 56u64) & 255u64) as u8,
+        (name_length & 255u64) as u8,
+        ((name_length >> 8u64) & 255u64) as u8,
+        ((name_length >> 16u64) & 255u64) as u8,
+        ((name_length >> 24u64) & 255u64) as u8,
+        ((name_length >> 32u64) & 255u64) as u8,
+        ((name_length >> 40u64) & 255u64) as u8,
+        ((name_length >> 48u64) & 255u64) as u8,
+        ((name_length >> 56u64) & 255u64) as u8,
+        (slot_index & 255u64) as u8,
+        ((slot_index >> 8u64) & 255u64) as u8,
+        ((slot_index >> 16u64) & 255u64) as u8,
+        ((slot_index >> 24u64) & 255u64) as u8,
+        ((slot_index >> 32u64) & 255u64) as u8,
+        ((slot_index >> 40u64) & 255u64) as u8,
+        ((slot_index >> 48u64) & 255u64) as u8,
+        ((slot_index >> 56u64) & 255u64) as u8
+    ];
+    |buffer_lib|::buffer_push_slice(move env, @encoded[..])
+}
+
+machine find_env_slot(
+    source: @[u8],
+    env: @|buffer_lib|::ByteBuffer,
+    env_byte_limit: u64,
+    name_slice: @[u8]
+) -> u64
+    reaches none {
+    let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@env.run);
+    transition env_byte_limit <= env.length && env.length <= raw_bytes.length {
+        false -> MISSING_NODE,
+        true -> scan_env(source, @raw_bytes[0..env_byte_limit], name_slice, 0u64)
+    }
+
+    machine scan_env(
+        source: @[u8],
+        env_bytes: @[u8],
+        name_slice: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= env_bytes.length
+        terminates by env_bytes.length - offset
+        reaches none {
+        transition env_bytes.length >= ENV_STRIDE && offset <= env_bytes.length - ENV_STRIDE {
+            false -> MISSING_NODE,
+            true -> {
+                let binding_start: u64 = |tape_lib|::read_u64_le_at(env_bytes, offset);
+                let binding_length: u64 = |tape_lib|::read_u64_le_at(env_bytes, offset + 8u64);
+                transition binding_length == name_slice.length && binding_start <= source.length && source.length - binding_start >= binding_length {
+                    false -> scan_env(source, env_bytes, name_slice, offset + ENV_STRIDE),
+                    true -> {
+                        transition |buffer_lib|::bytes_equal(@source[binding_start..binding_start + binding_length], name_slice) {
+                            true -> |tape_lib|::read_u64_le_at(env_bytes, offset + 16u64),
+                            false -> scan_env(source, env_bytes, name_slice, offset + ENV_STRIDE)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine update_with_emitter(
+    ok: bool,
+    error_code: u8,
+    application: bool,
+    parameter_count: u64,
+    locals_count: u64,
+    nodes: |buffer_lib|::ByteBuffer,
+    functions: |buffer_lib|::ByteBuffer,
+    env: |buffer_lib|::ByteBuffer,
+    emitter: |tape_lib|::TapeEmitter
+) -> CompilerState
+    reaches none {
+    let final_ok: bool = ok && emitter.ok;
+    let final_err: u8 = match ok && !emitter.ok {
+        true -> ERR_TAPE_CAPACITY,
+        false -> error_code
+    };
+    CompilerState {
+        ok: final_ok,
+        error_code: final_err,
+        application: application,
+        parameter_count: parameter_count,
+        locals_count: locals_count,
+        nodes: move nodes,
+        functions: move functions,
+        env: move env,
+        emitter: move emitter
+    }
+}
+
+const TASK_STRIDE: u64 = 48u64;
+const TASK_EXPR: u64 = 1u64;
+const TASK_IF_COND_END: u64 = 2u64;
+const TASK_IF_ELSE_MARK: u64 = 3u64;
+const TASK_IF_DONE_MARK: u64 = 4u64;
+const TASK_LET_BIND: u64 = 5u64;
+const TASK_LET_LIST: u64 = 6u64;
+const TASK_LET_LIST_BIND: u64 = 7u64;
+const TASK_ARG_LIST: u64 = 8u64;
+const TASK_CALL: u64 = 9u64;
+const TASK_BUILTIN: u64 = 10u64;
+
+data CompileWorkTask [copy] {
+    kind: u64;
+    field_a: u64;
+    field_b: u64;
+    field_c: u64;
+    field_d: u64;
+    field_e: u64;
+}
+
+data WorklistState [linear] {
+    ok: bool;
+    worklist: |buffer_lib|::ByteBuffer;
+}
+
+machine compile_expr(
+    source: @[u8],
+    limits: |tape_lib|::GammaLimits,
+    state: CompilerState,
+    expr_id: u64,
+    env_byte_limit: u64,
+    is_tail: bool
+) -> CompilerState
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition !state.ok {
+        true -> move state,
+        false -> {
+            transition |buffer_lib|::buffer_open(4096u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> fail_compiler_state(move state, ERR_ALLOC_FAILED),
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as opened_worklist } -> {
+                    let tail_flag: u64 = match is_tail {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let initial_work: WorklistState = append_compile_task(
+                        WorklistState { ok: true, worklist: move opened_worklist },
+                        TASK_EXPR,
+                        expr_id,
+                        env_byte_limit,
+                        tail_flag,
+                        0u64,
+                        0u64
+                    );
+                    let { ok as push_ok, worklist } = move initial_work;
+                    transition !push_ok {
+                        true -> {
+                            |buffer_lib|::buffer_close(move worklist);
+                            fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                        },
+                        false -> compile_worklist_loop(source, limits, move state, move worklist)
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_task_word(
+        target: @mutable [u8; 48],
+        offset: u64,
+        word_value: u64
+    )
+        requires offset <= 40u64
+        reaches none {
+        target [offset] = (word_value & 255u64) as u8;
+        target [offset + 1u64] = ((word_value >> 8u64) & 255u64) as u8;
+        target [offset + 2u64] = ((word_value >> 16u64) & 255u64) as u8;
+        target [offset + 3u64] = ((word_value >> 24u64) & 255u64) as u8;
+        target [offset + 4u64] = ((word_value >> 32u64) & 255u64) as u8;
+        target [offset + 5u64] = ((word_value >> 40u64) & 255u64) as u8;
+        target [offset + 6u64] = ((word_value >> 48u64) & 255u64) as u8;
+        target [offset + 7u64] = ((word_value >> 56u64) & 255u64) as u8;
+    }
+
+    machine append_compile_task(
+        worklist_state: WorklistState,
+        task_kind: u64,
+        field_a: u64,
+        field_b: u64,
+        field_c: u64,
+        field_d: u64,
+        field_e: u64
+    ) -> WorklistState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let { ok, worklist } = move worklist_state;
+        transition !ok {
+            true -> WorklistState { ok: false, worklist: move worklist },
+            false -> {
+                mutable task_bytes: [u8; 48];
+                write_task_word(@mutable task_bytes, 0u64, task_kind);
+                write_task_word(@mutable task_bytes, 8u64, field_a);
+                write_task_word(@mutable task_bytes, 16u64, field_b);
+                write_task_word(@mutable task_bytes, 24u64, field_c);
+                write_task_word(@mutable task_bytes, 32u64, field_d);
+                write_task_word(@mutable task_bytes, 40u64, field_e);
+                transition |buffer_lib|::buffer_push_slice(move worklist, @task_bytes[..]) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> WorklistState { ok: false, worklist: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> WorklistState { ok: true, worklist: move grown }
+                }
+            }
+        }
+    }
+
+    machine pop_compile_task(
+        worklist: @mutable |buffer_lib|::ByteBuffer
+    ) -> CompileWorkTask
+        reaches none {
+        let current_length: u64 = worklist.length;
+        let raw_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@worklist.run);
+        transition current_length >= TASK_STRIDE && current_length <= raw_bytes.length {
+            false -> CompileWorkTask {
+                    kind: 0u64,
+                    field_a: 0u64,
+                    field_b: 0u64,
+                    field_c: 0u64,
+                    field_d: 0u64,
+                    field_e: 0u64
+                },
+            true -> {
+                let offset: u64 = current_length - TASK_STRIDE;
+                let slice: @[u8] = @raw_bytes[0..current_length];
+                let task: CompileWorkTask = CompileWorkTask {
+                    kind: |tape_lib|::read_u64_le_at(slice, offset),
+                    field_a: |tape_lib|::read_u64_le_at(slice, offset + 8u64),
+                    field_b: |tape_lib|::read_u64_le_at(slice, offset + 16u64),
+                    field_c: |tape_lib|::read_u64_le_at(slice, offset + 24u64),
+                    field_d: |tape_lib|::read_u64_le_at(slice, offset + 32u64),
+                    field_e: |tape_lib|::read_u64_le_at(slice, offset + 40u64)
+                };
+                worklist.length = offset;
+                task
+            }
+        }
+    }
+
+    machine emit_tail_copy_loop(
+        emitter: |tape_lib|::TapeEmitter,
+        remaining: u64
+    ) -> |tape_lib|::TapeEmitter
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition remaining == 0u64 {
+            true -> move emitter,
+            false -> {
+                let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move emitter, |tape_lib|::OP_LOAD, 0u8, 8u8);
+                let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move step_one, |tape_lib|::OP_STORE, 9u8, 0u8);
+                let step_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move step_two, 8u8, 8u64);
+                let step_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move step_three, 9u8, 8u64);
+                let step_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move step_four, |tape_lib|::OP_LOAD, 0u8, 8u8);
+                let step_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move step_five, |tape_lib|::OP_STORE, 9u8, 0u8);
+                let step_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move step_six, 8u8, 8u64);
+                let step_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move step_seven, 9u8, 8u64);
+                emit_tail_copy_loop(move step_eight, remaining - 1u64)
+            }
+        }
+    }
+
+    machine compile_worklist_loop(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition !state.ok || worklist.length < TASK_STRIDE {
+            true -> {
+                |buffer_lib|::buffer_close(move worklist);
+                move state
+            },
+            false -> {
+                mutable active_worklist: |buffer_lib|::ByteBuffer = move worklist;
+                let task: CompileWorkTask = pop_compile_task(@mutable active_worklist);
+                transition task.kind {
+                    1u64 -> handle_task_expr(source, limits, move state, move active_worklist, task),
+                    2u64 -> handle_task_if_cond_end(source, limits, move state, move active_worklist, task),
+                    3u64 -> handle_task_if_else_mark(source, limits, move state, move active_worklist, task),
+                    4u64 -> handle_task_if_done_mark(source, limits, move state, move active_worklist, task),
+                    5u64 -> handle_task_let_bind(source, limits, move state, move active_worklist, task),
+                    6u64 -> handle_task_let_list(source, limits, move state, move active_worklist, task),
+                    7u64 -> handle_task_let_list_bind(source, limits, move state, move active_worklist, task),
+                    8u64 -> handle_task_arg_list(source, limits, move state, move active_worklist, task),
+                    9u64 -> handle_task_call(source, limits, move state, move active_worklist, task),
+                    10u64 -> handle_task_builtin(source, limits, move state, move active_worklist, task),
+                    _ -> {
+                        |buffer_lib|::buffer_close(move active_worklist);
+                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_task_expr(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let task_expr_id: u64 = task.field_a;
+        let task_env_limit: u64 = task.field_b;
+        let task_tail_flag: u64 = task.field_c;
+        let expr_node: NodeRecord = read_node(@state.nodes, task_expr_id);
+        transition expr_node.kind == NODE_INT {
+            true -> {
+                let {
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count,
+                    locals_count,
+                    nodes,
+                    functions,
+                    env,
+                    emitter
+                } = move state;
+                let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move emitter, |tape_lib|::OP_IMM, 0u8, expr_node.value_a);
+                let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move step_one, |tape_lib|::OP_IMM, 1u8, 0u64);
+                let step_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_push(move step_two, limits.stack_end);
+                let updated: CompilerState = update_with_emitter(
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count,
+                    locals_count,
+                    move nodes,
+                    move functions,
+                    move env,
+                    move step_three
+                );
+                compile_worklist_loop(source, limits, move updated, move worklist)
+            },
+            false -> {
+                transition expr_node.kind == NODE_IDENT {
+                    true -> {
+                        let name_slice: @[u8] = ident_text(source, expr_node);
+                        let slot: u64 = find_env_slot(source, @state.env, task_env_limit, name_slice);
+                        transition slot == MISSING_NODE {
+                            true -> {
+                                |buffer_lib|::buffer_close(move worklist);
+                                fail_compiler_state(move state, ERR_UNBOUND_NAME)
+                            },
+                            false -> {
+                                let {
+                                    ok,
+                                    error_code,
+                                    application,
+                                    parameter_count,
+                                    locals_count,
+                                    nodes,
+                                    functions,
+                                    env,
+                                    emitter
+                                } = move state;
+                                let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_slot(move emitter, slot, false);
+                                let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_push(move step_one, limits.stack_end);
+                                let updated: CompilerState = update_with_emitter(
+                                    ok,
+                                    error_code,
+                                    application,
+                                    parameter_count,
+                                    locals_count,
+                                    move nodes,
+                                    move functions,
+                                    move env,
+                                    move step_two
+                                );
+                                compile_worklist_loop(source, limits, move updated, move worklist)
+                            }
+                        }
+                    },
+                    false -> {
+                        transition expr_node.kind == NODE_LIST && expr_node.child_count >= 1u64 {
+                            false -> {
+                                |buffer_lib|::buffer_close(move worklist);
+                                fail_compiler_state(move state, ERR_MISSING_OPERATOR)
+                            },
+                            true -> {
+                                let operator_node: NodeRecord = read_node(@state.nodes, expr_node.value_a);
+                                transition operator_node.kind == NODE_IDENT {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move worklist);
+                                        fail_compiler_state(move state, ERR_MISSING_OPERATOR)
+                                    },
+                                    true -> {
+                                        let operator_slice: @[u8] = ident_text(source, operator_node);
+                                        let argument_count: u64 = expr_node.child_count - 1u64;
+                                        let first_argument_id: u64 = operator_node.next_sibling;
+                                        transition |buffer_lib|::bytes_equal(operator_slice, "if") {
+                                            true ->
+                                                schedule_if_expr(
+                                                    source,
+                                                    limits,
+                                                    move state,
+                                                    move worklist,
+                                                    first_argument_id,
+                                                    argument_count,
+                                                    task_env_limit,
+                                                    task_tail_flag
+                                                ),
+                                            false -> {
+                                                transition |buffer_lib|::bytes_equal(operator_slice, "let") {
+                                                    true ->
+                                                        schedule_let_expr(
+                                                            source,
+                                                            limits,
+                                                            move state,
+                                                            move worklist,
+                                                            first_argument_id,
+                                                            argument_count,
+                                                            task_env_limit,
+                                                            task_tail_flag
+                                                        ),
+                                                    false ->
+                                                        schedule_call_or_builtin(
+                                                            source,
+                                                            limits,
+                                                            move state,
+                                                            move worklist,
+                                                            operator_node,
+                                                            operator_slice,
+                                                            first_argument_id,
+                                                            argument_count,
+                                                            task_env_limit,
+                                                            task_tail_flag
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine schedule_if_expr(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        first_argument_id: u64,
+        argument_count: u64,
+        env_limit: u64,
+        tail_flag: u64
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition argument_count == 3u64 {
+            false -> {
+                |buffer_lib|::buffer_close(move worklist);
+                fail_compiler_state(move state, ERR_IF_ARITY)
+            },
+            true -> {
+                let cond_record: NodeRecord = read_node(@state.nodes, first_argument_id);
+                let then_id: u64 = cond_record.next_sibling;
+                let then_record: NodeRecord = read_node(@state.nodes, then_id);
+                let else_id: u64 = then_record.next_sibling;
+                let {
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count,
+                    locals_count,
+                    nodes,
+                    functions,
+                    env,
+                    emitter
+                } = move state;
+                mutable active_emitter: |tape_lib|::TapeEmitter = move emitter;
+                let other_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable active_emitter);
+                let done_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable active_emitter);
+                let state_after_labels: CompilerState = update_with_emitter(
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count,
+                    locals_count,
+                    move nodes,
+                    move functions,
+                    move env,
+                    move active_emitter
+                );
+                let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
+                let work_one: WorklistState = append_compile_task(move work_zero, TASK_IF_DONE_MARK, done_label.kind, done_label.identifier, 0u64, 0u64, 0u64);
+                let work_two: WorklistState = append_compile_task(move work_one, TASK_EXPR, else_id, env_limit, tail_flag, 0u64, 0u64);
+                let work_three: WorklistState = append_compile_task(
+                    move work_two,
+                    TASK_IF_ELSE_MARK,
+                    other_label.kind,
+                    other_label.identifier,
+                    done_label.kind,
+                    done_label.identifier,
+                    0u64
+                );
+                let work_four: WorklistState = append_compile_task(move work_three, TASK_EXPR, then_id, env_limit, tail_flag, 0u64, 0u64);
+                let work_five: WorklistState = append_compile_task(move work_four, TASK_IF_COND_END, other_label.kind, other_label.identifier, 0u64, 0u64, 0u64);
+                let work_six: WorklistState = append_compile_task(move work_five, TASK_EXPR, first_argument_id, env_limit, 0u64, 0u64, 0u64);
+                let { ok as push_ok, worklist as pushed_worklist } = move work_six;
+                transition !push_ok {
+                    true -> {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move state_after_labels, ERR_ALLOC_FAILED)
+                    },
+                    false -> compile_worklist_loop(source, limits, move state_after_labels, move pushed_worklist)
+                }
+            }
+        }
+    }
+
+    machine handle_task_if_cond_end(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let other_label: |tape_lib|::LabelId = |tape_lib|::LabelId { kind: task.field_a, identifier: task.field_b };
+        let {
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            nodes,
+            functions,
+            env,
+            emitter
+        } = move state;
+        let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_pop(move emitter, 0u8, 1u8);
+        let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(
+            move step_one,
+            |tape_lib|::OP_JNZ,
+            1u8,
+            |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_TRAP, identifier: 0u64 }
+        );
+        let step_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move step_two, |tape_lib|::OP_JZ, 0u8, other_label);
+        let updated: CompilerState = update_with_emitter(
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            move nodes,
+            move functions,
+            move env,
+            move step_three
+        );
+        compile_worklist_loop(source, limits, move updated, move worklist)
+    }
+
+    machine handle_task_if_else_mark(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let other_label: |tape_lib|::LabelId = |tape_lib|::LabelId { kind: task.field_a, identifier: task.field_b };
+        let done_label: |tape_lib|::LabelId = |tape_lib|::LabelId { kind: task.field_c, identifier: task.field_d };
+        let {
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            nodes,
+            functions,
+            env,
+            emitter
+        } = move state;
+        let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move emitter, |tape_lib|::OP_JMP, done_label);
+        let step_two: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move step_one, other_label);
+        let updated: CompilerState = update_with_emitter(
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            move nodes,
+            move functions,
+            move env,
+            move step_two
+        );
+        compile_worklist_loop(source, limits, move updated, move worklist)
+    }
+
+    machine handle_task_if_done_mark(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let done_label: |tape_lib|::LabelId = |tape_lib|::LabelId { kind: task.field_a, identifier: task.field_b };
+        let {
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            nodes,
+            functions,
+            env,
+            emitter
+        } = move state;
+        let step_one: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move emitter, done_label);
+        let updated: CompilerState = update_with_emitter(
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            move nodes,
+            move functions,
+            move env,
+            move step_one
+        );
+        compile_worklist_loop(source, limits, move updated, move worklist)
+    }
+
+    machine schedule_let_expr(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        first_argument_id: u64,
+        argument_count: u64,
+        env_limit: u64,
+        tail_flag: u64
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let arg_zero: NodeRecord = read_node(@state.nodes, first_argument_id);
+        let arg_one_id: u64 = arg_zero.next_sibling;
+        let arg_one: NodeRecord = read_node(@state.nodes, arg_one_id);
+        transition argument_count == 4u64 && ident_equals(source, arg_one, "Int") {
+            true -> {
+                let value_id: u64 = arg_one.next_sibling;
+                let value_record: NodeRecord = read_node(@state.nodes, value_id);
+                let body_id: u64 = value_record.next_sibling;
+                transition arg_zero.kind == NODE_IDENT {
+                    false -> {
+                        |buffer_lib|::buffer_close(move worklist);
+                        fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
+                    },
+                    true -> {
+                        let binder_name: @[u8] = ident_text(source, arg_zero);
+                        let shadowed: bool = find_env_slot(source, @state.env, env_limit, binder_name) != MISSING_NODE;
+                        transition shadowed {
+                            true -> {
+                                |buffer_lib|::buffer_close(move worklist);
+                                fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
+                            },
+                            false -> {
+                                let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
+                                let work_one: WorklistState = append_compile_task(
+                                    move work_zero,
+                                    TASK_LET_BIND,
+                                    first_argument_id,
+                                    env_limit,
+                                    body_id,
+                                    tail_flag,
+                                    0u64
+                                );
+                                let work_two: WorklistState = append_compile_task(move work_one, TASK_EXPR, value_id, env_limit, 0u64, 0u64, 0u64);
+                                let { ok as push_ok, worklist as pushed_worklist } = move work_two;
+                                transition !push_ok {
+                                    true -> {
+                                        |buffer_lib|::buffer_close(move pushed_worklist);
+                                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                                    },
+                                    false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            false -> {
+                transition argument_count == 2u64 && arg_zero.kind == NODE_LIST {
+                    false -> {
+                        |buffer_lib|::buffer_close(move worklist);
+                        fail_compiler_state(move state, ERR_MALFORMED_LET)
+                    },
+                    true -> {
+                        let next_work: WorklistState = append_compile_task(
+                            move WorklistState { ok: true, worklist: move worklist },
+                            TASK_LET_LIST,
+                            arg_zero.value_a,
+                            arg_one_id,
+                            env_limit,
+                            tail_flag,
+                            0u64
+                        );
+                        let { ok as push_ok, worklist as pushed_worklist } = move next_work;
+                        transition !push_ok {
+                            true -> {
+                                |buffer_lib|::buffer_close(move pushed_worklist);
+                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                            },
+                            false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_task_let_bind(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let binder_id: u64 = task.field_a;
+        let env_limit: u64 = task.field_b;
+        let body_id: u64 = task.field_c;
+        let tail_flag: u64 = task.field_d;
+        let binder_node: NodeRecord = read_node(@state.nodes, binder_id);
+        let {
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            nodes,
+            functions,
+            env,
+            emitter
+        } = move state;
+        let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_pop(move emitter, 0u8, 1u8);
+        let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_slot(move step_one, locals_count, true);
+        mutable active_env: |buffer_lib|::ByteBuffer = move env;
+        active_env.length = env_limit;
+        transition push_env_binding(move active_env, binder_node.value_a, binder_node.value_b, locals_count) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move worklist);
+                CompilerState {
+                    ok: false,
+                    error_code: ERR_ALLOC_FAILED,
+                    application: application,
+                    parameter_count: parameter_count,
+                    locals_count: locals_count,
+                    nodes: move nodes,
+                    functions: move functions,
+                    env: move kept,
+                    emitter: move step_two
+                }
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_env } -> {
+                let next_limit: u64 = next_env.length;
+                let next_state: CompilerState = update_with_emitter(
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count,
+                    locals_count +% 1u64,
+                    move nodes,
+                    move functions,
+                    move next_env,
+                    move step_two
+                );
+                let next_work: WorklistState = append_compile_task(
+                    move WorklistState { ok: true, worklist: move worklist },
+                    TASK_EXPR,
+                    body_id,
+                    next_limit,
+                    tail_flag,
+                    0u64,
+                    0u64
+                );
+                let { ok as push_ok, worklist as pushed_worklist } = move next_work;
+                transition !push_ok {
+                    true -> {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move next_state, ERR_ALLOC_FAILED)
+                    },
+                    false -> compile_worklist_loop(source, limits, move next_state, move pushed_worklist)
+                }
+            }
+        }
+    }
+
+    machine handle_task_let_list(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let binding_id: u64 = task.field_a;
+        let body_id: u64 = task.field_b;
+        let current_env_limit: u64 = task.field_c;
+        let tail_flag: u64 = task.field_d;
+        transition binding_id == MISSING_NODE {
+            true -> {
+                let next_work: WorklistState = append_compile_task(
+                    move WorklistState { ok: true, worklist: move worklist },
+                    TASK_EXPR,
+                    body_id,
+                    current_env_limit,
+                    tail_flag,
+                    0u64,
+                    0u64
+                );
+                let { ok as push_ok, worklist as pushed_worklist } = move next_work;
+                transition !push_ok {
+                    true -> {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                    },
+                    false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
+                }
+            },
+            false -> {
+                let binding_record: NodeRecord = read_node(@state.nodes, binding_id);
+                transition binding_record.kind == NODE_LIST && binding_record.child_count == 3u64 {
+                    false -> {
+                        |buffer_lib|::buffer_close(move worklist);
+                        fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
+                    },
+                    true -> {
+                        let binder_id: u64 = nth_child(@state.nodes, binding_record, 0u64);
+                        let binder_record: NodeRecord = read_node(@state.nodes, binder_id);
+                        let type_record: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, binding_record, 1u64));
+                        let value_id: u64 = nth_child(@state.nodes, binding_record, 2u64);
+                        transition binder_record.kind == NODE_IDENT && ident_equals(source, type_record, "Int") {
+                            false -> {
+                                |buffer_lib|::buffer_close(move worklist);
+                                fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
+                            },
+                            true -> {
+                                let name_slice: @[u8] = ident_text(source, binder_record);
+                                let shadowed: bool = find_env_slot(source, @state.env, current_env_limit, name_slice) != MISSING_NODE;
+                                transition shadowed {
+                                    true -> {
+                                        |buffer_lib|::buffer_close(move worklist);
+                                        fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
+                                    },
+                                    false -> {
+                                        let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
+                                        let work_one: WorklistState = append_compile_task(
+                                            move work_zero,
+                                            TASK_LET_LIST_BIND,
+                                            binder_id,
+                                            current_env_limit,
+                                            binding_record.next_sibling,
+                                            body_id,
+                                            tail_flag
+                                        );
+                                        let work_two: WorklistState = append_compile_task(
+                                            move work_one,
+                                            TASK_EXPR,
+                                            value_id,
+                                            current_env_limit,
+                                            0u64,
+                                            0u64,
+                                            0u64
+                                        );
+                                        let { ok as push_ok, worklist as pushed_worklist } = move work_two;
+                                        transition !push_ok {
+                                            true -> {
+                                                |buffer_lib|::buffer_close(move pushed_worklist);
+                                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                                            },
+                                            false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_task_let_list_bind(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let binder_id: u64 = task.field_a;
+        let current_env_limit: u64 = task.field_b;
+        let next_binding_id: u64 = task.field_c;
+        let body_id: u64 = task.field_d;
+        let tail_flag: u64 = task.field_e;
+        let binder_record: NodeRecord = read_node(@state.nodes, binder_id);
+        let {
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            nodes,
+            functions,
+            env,
+            emitter
+        } = move state;
+        let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_pop(move emitter, 0u8, 1u8);
+        let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_slot(move step_one, locals_count, true);
+        mutable active_env: |buffer_lib|::ByteBuffer = move env;
+        active_env.length = current_env_limit;
+        transition push_env_binding(move active_env, binder_record.value_a, binder_record.value_b, locals_count) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move worklist);
+                CompilerState {
+                    ok: false,
+                    error_code: ERR_ALLOC_FAILED,
+                    application: application,
+                    parameter_count: parameter_count,
+                    locals_count: locals_count,
+                    nodes: move nodes,
+                    functions: move functions,
+                    env: move kept,
+                    emitter: move step_two
+                }
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_env } -> {
+                let next_limit: u64 = next_env.length;
+                let next_state: CompilerState = update_with_emitter(
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count,
+                    locals_count +% 1u64,
+                    move nodes,
+                    move functions,
+                    move next_env,
+                    move step_two
+                );
+                let next_work: WorklistState = append_compile_task(
+                    move WorklistState { ok: true, worklist: move worklist },
+                    TASK_LET_LIST,
+                    next_binding_id,
+                    body_id,
+                    next_limit,
+                    tail_flag,
+                    0u64
+                );
+                let { ok as push_ok, worklist as pushed_worklist } = move next_work;
+                transition !push_ok {
+                    true -> {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move next_state, ERR_ALLOC_FAILED)
+                    },
+                    false -> compile_worklist_loop(source, limits, move next_state, move pushed_worklist)
+                }
+            }
+        }
+    }
+
+    machine schedule_call_or_builtin(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        operator_node: NodeRecord,
+        operator_slice: @[u8],
+        first_argument_id: u64,
+        argument_count: u64,
+        env_limit: u64,
+        tail_flag: u64
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total_functions: u64 = state.functions.length / FUNC_STRIDE;
+        let function_index: u64 = find_function_index(source, @state.functions, operator_slice, 0u64, total_functions);
+        transition function_index != MISSING_NODE && !is_builtin_operator(operator_slice) {
+            true -> {
+                let target_function: FunctionRecord = read_function(@state.functions, function_index);
+                transition |buffer_lib|::bytes_equal(operator_slice, "$application") || argument_count != target_function.param_count {
+                    true -> {
+                        |buffer_lib|::buffer_close(move worklist);
+                        fail_compiler_state(move state, ERR_INVALID_CALL)
+                    },
+                    false -> {
+                        let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
+                        let work_one: WorklistState = append_compile_task(move work_zero, TASK_CALL, function_index, argument_count, tail_flag, 0u64, 0u64);
+                        let work_two: WorklistState = append_compile_task(move work_one, TASK_ARG_LIST, first_argument_id, env_limit, 0u64, 0u64, 0u64);
+                        let { ok as push_ok, worklist as pushed_worklist } = move work_two;
+                        transition !push_ok {
+                            true -> {
+                                |buffer_lib|::buffer_close(move pushed_worklist);
+                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                            },
+                            false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
+                        }
+                    }
+                }
+            },
+            false -> {
+                let expected_arity: u64 = builtin_arity(operator_slice);
+                transition expected_arity == MISSING_NODE || argument_count != expected_arity {
+                    true -> {
+                        |buffer_lib|::buffer_close(move worklist);
+                        fail_compiler_state(move state, ERR_UNKNOWN_OPERATOR)
+                    },
+                    false -> {
+                        let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
+                        let work_one: WorklistState = append_compile_task(
+                            move work_zero,
+                            TASK_BUILTIN,
+                            operator_node.value_a,
+                            operator_node.value_b,
+                            argument_count,
+                            0u64,
+                            0u64
+                        );
+                        let work_two: WorklistState = append_compile_task(move work_one, TASK_ARG_LIST, first_argument_id, env_limit, 0u64, 0u64, 0u64);
+                        let { ok as push_ok, worklist as pushed_worklist } = move work_two;
+                        transition !push_ok {
+                            true -> {
+                                |buffer_lib|::buffer_close(move pushed_worklist);
+                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                            },
+                            false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_task_arg_list(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let argument_id: u64 = task.field_a;
+        let env_limit: u64 = task.field_b;
+        transition argument_id == MISSING_NODE {
+            true -> compile_worklist_loop(source, limits, move state, move worklist),
+            false -> {
+                let argument_record: NodeRecord = read_node(@state.nodes, argument_id);
+                let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
+                let work_one: WorklistState = append_compile_task(move work_zero, TASK_ARG_LIST, argument_record.next_sibling, env_limit, 0u64, 0u64, 0u64);
+                let work_two: WorklistState = append_compile_task(move work_one, TASK_EXPR, argument_id, env_limit, 0u64, 0u64, 0u64);
+                let { ok as push_ok, worklist as pushed_worklist } = move work_two;
+                transition !push_ok {
+                    true -> {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                    },
+                    false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
+                }
+            }
+        }
+    }
+
+    machine handle_task_call(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let function_index: u64 = task.field_a;
+        let argument_count: u64 = task.field_b;
+        let tail_flag: u64 = task.field_c;
+        let function_label: |tape_lib|::LabelId = |tape_lib|::LabelId {
+            kind: |tape_lib|::LABEL_KIND_FUNCTION,
+            identifier: function_index
+        };
+        let {
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            nodes,
+            functions,
+            env,
+            emitter
+        } = move state;
+        let updated: CompilerState = match tail_flag != 0u64 {
+            true -> {
+                let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_slot(move emitter, parameter_count, false);
+                let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move step_one, |tape_lib|::OP_MOV, 14u8, 0u8);
+                let step_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move step_two, |tape_lib|::OP_MOV, 8u8, |tape_lib|::REG_SP);
+                let negative_arg_bytes: u64 = 0u64 -% (16u64 *% argument_count);
+                let step_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move step_three, 8u8, negative_arg_bytes);
+                let step_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move step_four, |tape_lib|::OP_MOV, 9u8, |tape_lib|::REG_FP);
+                let step_six: |tape_lib|::TapeEmitter = emit_tail_copy_loop(move step_five, argument_count);
+                let step_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move step_six, |tape_lib|::OP_MOV, |tape_lib|::REG_SP, 9u8);
+                let step_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move step_seven, |tape_lib|::OP_MOV, |tape_lib|::REG_FP, 14u8);
+                let step_nine: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move step_eight, |tape_lib|::OP_JMP, function_label);
+                update_with_emitter(ok, error_code, application, parameter_count, locals_count, move nodes, move functions, move env, move step_nine)
+            },
+            false -> {
+                let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move emitter, |tape_lib|::REG_DEPTH, 1u64);
+                let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_bound(
+                    move step_one,
+                    |tape_lib|::REG_DEPTH,
+                    limits.max_call_depth,
+                    |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_STACK_ERROR, identifier: 0u64 }
+                );
+                let step_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move step_two, |tape_lib|::OP_CALL, function_label);
+                let step_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_push(move step_three, limits.stack_end);
+                update_with_emitter(ok, error_code, application, parameter_count, locals_count, move nodes, move functions, move env, move step_four)
+            }
+        };
+        compile_worklist_loop(source, limits, move updated, move worklist)
+    }
+
+    machine handle_task_builtin(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        worklist: |buffer_lib|::ByteBuffer,
+        task: CompileWorkTask
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let name_start: u64 = task.field_a;
+        let name_length: u64 = task.field_b;
+        let argument_count: u64 = task.field_c;
+        transition name_start <= source.length && name_length <= source.length - name_start {
+            false -> {
+                |buffer_lib|::buffer_close(move worklist);
+                fail_compiler_state(move state, ERR_UNKNOWN_OPERATOR)
+            },
+            true -> {
+                let operator_slice: @[u8] = @source[name_start..name_start + name_length];
+                let {
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count,
+                    locals_count,
+                    nodes,
+                    functions,
+                    env,
+                    emitter
+                } = move state;
+                let popped_emitter: |tape_lib|::TapeEmitter = emit_builtin_pops(move emitter, argument_count);
+                let emitted: |tape_lib|::TapeEmitter = emit_builtin_operation(limits, move popped_emitter, operator_slice, argument_count);
+                let with_push: |tape_lib|::TapeEmitter = |tape_lib|::emit_push(move emitted, limits.stack_end);
+                let updated: CompilerState = update_with_emitter(
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count,
+                    locals_count,
+                    move nodes,
+                    move functions,
+                    move env,
+                    move with_push
+                );
+                compile_worklist_loop(source, limits, move updated, move worklist)
+            }
+        }
+    }
+
+    machine emit_builtin_pops(
+        emitter: |tape_lib|::TapeEmitter,
+        argument_count: u64
+    ) -> |tape_lib|::TapeEmitter
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let after_second: |tape_lib|::TapeEmitter = match argument_count == 2u64 {
+            true -> |tape_lib|::emit_pop(move emitter, 2u8, 3u8),
+            false -> move emitter
+        };
+        match argument_count >= 1u64 {
+            true -> |tape_lib|::emit_pop(move after_second, 0u8, 1u8),
+            false -> move after_second
+        }
+    }
+
+    machine emit_builtin_operation(
+        limits: |tape_lib|::GammaLimits,
+        emitter: |tape_lib|::TapeEmitter,
+        operator_slice: @[u8],
+        arg_count: u64
+    ) -> |tape_lib|::TapeEmitter
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let trap_label: |tape_lib|::LabelId = |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_TRAP, identifier: 0u64 };
+        transition |buffer_lib|::bytes_equal(operator_slice, "pair") {
+            true -> {
+                let pair_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move emitter, |tape_lib|::OP_MOV, 10u8, |tape_lib|::REG_HP);
+                let pair_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move pair_one, 10u8, 32u64);
+                let pair_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_bound(
+                    move pair_two,
+                    10u8,
+                    limits.heap_end,
+                    |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_HEAP_ERROR, identifier: 0u64 }
+                );
+                let pair_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move pair_three, |tape_lib|::OP_MOV, 4u8, |tape_lib|::REG_HP);
+                let pair_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move pair_four, |tape_lib|::OP_STORE, |tape_lib|::REG_HP, 0u8);
+                let pair_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move pair_five, |tape_lib|::REG_HP, 8u64);
+                let pair_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move pair_six, |tape_lib|::OP_STORE, |tape_lib|::REG_HP, 1u8);
+                let pair_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move pair_seven, |tape_lib|::REG_HP, 8u64);
+                let pair_nine: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move pair_eight, |tape_lib|::OP_STORE, |tape_lib|::REG_HP, 2u8);
+                let pair_ten: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move pair_nine, |tape_lib|::REG_HP, 8u64);
+                let pair_eleven: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move pair_ten, |tape_lib|::OP_STORE, |tape_lib|::REG_HP, 3u8);
+                let pair_twelve: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move pair_eleven, |tape_lib|::REG_HP, 8u64);
+                let pair_thirteen: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move pair_twelve, |tape_lib|::OP_MOV, 0u8, 4u8);
+                |tape_lib|::emit_ri(move pair_thirteen, |tape_lib|::OP_IMM, 1u8, 1u64)
+            },
+            false -> {
+                transition |buffer_lib|::bytes_equal(operator_slice, "first") || |buffer_lib|::bytes_equal(operator_slice, "second") {
+                    true -> {
+                        let proj_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move emitter, |tape_lib|::OP_JZ, 1u8, trap_label);
+                        let proj_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move proj_one, |tape_lib|::OP_MOV, 10u8, 0u8);
+                        let proj_three: |tape_lib|::TapeEmitter = match |buffer_lib|::bytes_equal(operator_slice, "second") {
+                            true -> |tape_lib|::emit_add_imm(move proj_two, 10u8, 16u64),
+                            false -> move proj_two
+                        };
+                        let proj_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move proj_three, |tape_lib|::OP_LOAD, 0u8, 10u8);
+                        let proj_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move proj_four, 10u8, 8u64);
+                        |tape_lib|::emit_rr(move proj_five, |tape_lib|::OP_LOAD, 1u8, 10u8)
+                    },
+                    false -> {
+                        let guarded_first: |tape_lib|::TapeEmitter = match arg_count >= 1u64 {
+                            true -> |tape_lib|::emit_label_ri(move emitter, |tape_lib|::OP_JNZ, 1u8, trap_label),
+                            false -> move emitter
+                        };
+                        let guarded_second: |tape_lib|::TapeEmitter = match arg_count == 2u64 {
+                            true -> |tape_lib|::emit_label_ri(move guarded_first, |tape_lib|::OP_JNZ, 3u8, trap_label),
+                            false -> move guarded_first
+                        };
+                        let operated: |tape_lib|::TapeEmitter = emit_scalar_builtin(limits, move guarded_second, operator_slice, trap_label);
+                        |tape_lib|::emit_ri(move operated, |tape_lib|::OP_IMM, 1u8, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_scalar_builtin(
+        limits: |tape_lib|::GammaLimits,
+        emitter: |tape_lib|::TapeEmitter,
+        operator_slice: @[u8],
+        trap_label: |tape_lib|::LabelId
+    ) -> |tape_lib|::TapeEmitter
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::bytes_equal(operator_slice, "+") {
+            true -> |tape_lib|::emit_rr(move emitter, |tape_lib|::OP_ADD, 0u8, 2u8),
+            false ->
+                match |buffer_lib|::bytes_equal(operator_slice, "-") {
+                    true -> |tape_lib|::emit_rr(move emitter, |tape_lib|::OP_SUB, 0u8, 2u8),
+                    false ->
+                        match |buffer_lib|::bytes_equal(operator_slice, "*") {
+                            true -> |tape_lib|::emit_rr(move emitter, |tape_lib|::OP_MUL, 0u8, 2u8),
+                            false ->
+                                match |buffer_lib|::bytes_equal(operator_slice, "/") || |buffer_lib|::bytes_equal(operator_slice, "%") {
+                                    true -> {
+                                        mutable active_emitter: |tape_lib|::TapeEmitter = move emitter;
+                                        let good_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable active_emitter);
+                                        let after_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable active_emitter);
+                                        let div_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(
+                                            move active_emitter,
+                                            |tape_lib|::OP_JZ,
+                                            2u8,
+                                            trap_label
+                                        );
+                                        let div_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move div_one, |tape_lib|::OP_IMM, 4u8, SIGN_BIT);
+                                        let div_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(
+                                            move div_two,
+                                            |tape_lib|::OP_JEQ,
+                                            0u8,
+                                            4u8,
+                                            good_label
+                                        );
+                                        let div_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move div_three, |tape_lib|::OP_JMP, after_label);
+                                        let div_five: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move div_four, good_label);
+                                        let div_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move div_five, |tape_lib|::OP_IMM, 4u8, ALL_ONES);
+                                        let div_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(
+                                            move div_six,
+                                            |tape_lib|::OP_JEQ,
+                                            2u8,
+                                            4u8,
+                                            trap_label
+                                        );
+                                        let div_eight: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move div_seven, after_label);
+                                        let alpha_opcode: u8 = match |buffer_lib|::bytes_equal(operator_slice, "/") {
+                                            true -> |tape_lib|::OP_DIV,
+                                            false -> |tape_lib|::OP_MOD
+                                        };
+                                        |tape_lib|::emit_rr(move div_eight, alpha_opcode, 0u8, 2u8)
+                                    },
+                                    false ->
+                                        match |buffer_lib|::bytes_equal(operator_slice, "eq") || |buffer_lib|::bytes_equal(operator_slice, "lt") {
+                                            true -> {
+                                                mutable active_emitter: |tape_lib|::TapeEmitter = move emitter;
+                                                let yes_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable active_emitter);
+                                                let done_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable active_emitter);
+                                                let compare_opcode: u8 = match |buffer_lib|::bytes_equal(operator_slice, "eq") {
+                                                    true -> |tape_lib|::OP_JEQ,
+                                                    false -> |tape_lib|::OP_JLT
+                                                };
+                                                let cmp_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(
+                                                    move active_emitter,
+                                                    compare_opcode,
+                                                    0u8,
+                                                    2u8,
+                                                    yes_label
+                                                );
+                                                let cmp_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move cmp_one, |tape_lib|::OP_IMM, 0u8, 0u64);
+                                                let cmp_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move cmp_two, |tape_lib|::OP_JMP, done_label);
+                                                let cmp_four: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move cmp_three, yes_label);
+                                                let cmp_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move cmp_four, |tape_lib|::OP_IMM, 0u8, 1u64);
+                                                |tape_lib|::tape_mark(move cmp_five, done_label)
+                                            },
+                                            false ->
+                                                match |buffer_lib|::bytes_equal(operator_slice, "input") {
+                                                    true -> |tape_lib|::emit_rr(move emitter, |tape_lib|::OP_MOV, 0u8, |tape_lib|::REG_IN_LEN),
+                                                    false ->
+                                                        match |buffer_lib|::bytes_equal(operator_slice, "read") {
+                                                            true -> {
+                                                                mutable active_emitter: |tape_lib|::TapeEmitter = move emitter;
+                                                                let good_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable active_emitter);
+                                                                let read_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(
+                                                                    move active_emitter,
+                                                                    |tape_lib|::OP_IMM,
+                                                                    4u8,
+                                                                    0u64
+                                                                );
+                                                                let read_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(
+                                                                    move read_one,
+                                                                    |tape_lib|::OP_JLT,
+                                                                    0u8,
+                                                                    4u8,
+                                                                    trap_label
+                                                                );
+                                                                let read_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(
+                                                                    move read_two,
+                                                                    |tape_lib|::OP_JLT,
+                                                                    0u8,
+                                                                    |tape_lib|::REG_IN_LEN,
+                                                                    good_label
+                                                                );
+                                                                let read_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(
+                                                                    move read_three,
+                                                                    |tape_lib|::OP_JMP,
+                                                                    trap_label
+                                                                );
+                                                                let read_five: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move read_four, good_label);
+                                                                let read_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(
+                                                                    move read_five,
+                                                                    0u8,
+                                                                    limits.input_base
+                                                                );
+                                                                |tape_lib|::emit_rr(move read_six, |tape_lib|::OP_LOADB, 0u8, 0u8)
+                                                            },
+                                                            false ->
+                                                                |tape_lib|::emit_label_i(
+                                                                    move emitter,
+                                                                    |tape_lib|::OP_CALL,
+                                                                    |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_BUFFER_BYTE, identifier: 0u64 }
+                                                                )
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine compile_gamma(
+    source: @[u8]
+) -> GammaCompileOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    compile_gamma_with_limits(source, |tape_lib|::default_limits())
+}
+
+public machine compile_gamma_with_limits(
+    source: @[u8],
+    limits: |tape_lib|::GammaLimits
+) -> GammaCompileOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let parsed: ParseOutcome = parse_gamma_source(source);
+    let {
+        ok as parse_ok,
+        error_code as parse_err,
+        nodes as parsed_nodes,
+        first_root,
+        last_root as _,
+        root_count as _
+    } = move parsed;
+    transition !parse_ok {
+        true -> {
+            |buffer_lib|::buffer_close(move parsed_nodes);
+            GammaCompileOutcome {
+                ok: false,
+                error_code: parse_err,
+                tape_bytes: open_empty_buffer()
+            }
+        },
+        false ->
+            match |buffer_lib|::buffer_open(4096u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move parsed_nodes);
+                    GammaCompileOutcome {
+                        ok: false,
+                        error_code: ERR_ALLOC_FAILED,
+                        tape_bytes: open_empty_buffer()
+                    }
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as funcs_init } ->
+                    match |buffer_lib|::buffer_open(4096u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                            |buffer_lib|::buffer_close(move funcs_init);
+                            |buffer_lib|::buffer_close(move parsed_nodes);
+                            GammaCompileOutcome {
+                                ok: false,
+                                error_code: ERR_ALLOC_FAILED,
+                                tape_bytes: open_empty_buffer()
+                            }
+                        },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as env_init } ->
+                            match |tape_lib|::tape_open(limits.tape_capacity) {
+                                |tape_lib|::TapeOpenOutcome::Failed -> {
+                                    |buffer_lib|::buffer_close(move env_init);
+                                    |buffer_lib|::buffer_close(move funcs_init);
+                                    |buffer_lib|::buffer_close(move parsed_nodes);
+                                    GammaCompileOutcome {
+                                        ok: false,
+                                        error_code: ERR_ALLOC_FAILED,
+                                        tape_bytes: open_empty_buffer()
+                                    }
+                                },
+                                |tape_lib|::TapeOpenOutcome::Ok { emitter as emitter_init } -> {
+                                    let initial_state: CompilerState = CompilerState {
+                                        ok: true,
+                                        error_code: ERR_COMPILE_NONE,
+                                        application: false,
+                                        parameter_count: 0u64,
+                                        locals_count: 0u64,
+                                        nodes: move parsed_nodes,
+                                        functions: move funcs_init,
+                                        env: move env_init,
+                                        emitter: move emitter_init
+                                    };
+                                    let declared: CompilerState = collect_declarations(source, move initial_state, first_root);
+                                    transition !declared.ok {
+                                        true -> {
+                                            let err: u8 = declared.error_code;
+                                            close_compiler_state(move declared);
+                                            GammaCompileOutcome { ok: false, error_code: err, tape_bytes: open_empty_buffer() }
+                                        },
+                                        false -> emit_complete_program(source, limits, move declared)
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine emit_complete_program(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState
+    ) -> GammaCompileOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total_functions: u64 = state.functions.length / FUNC_STRIDE;
+        let main_function_index: u64 = find_function_index(source, @state.functions, "main", 0u64, total_functions);
+        let {
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            nodes,
+            functions,
+            env,
+            emitter
+        } = move state;
+        let init_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move emitter, |tape_lib|::OP_IMM, |tape_lib|::REG_SP, limits.stack_base);
+        let init_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move init_one, |tape_lib|::OP_IMM, |tape_lib|::REG_FP, 0u64);
+        let init_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move init_two, |tape_lib|::OP_IMM, |tape_lib|::REG_HP, limits.heap_base);
+        let init_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move init_three, |tape_lib|::OP_IMM, |tape_lib|::REG_IN_LEN, 0u64);
+        let init_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move init_four, |tape_lib|::OP_IMM, |tape_lib|::REG_OUT_LEN, 0u64);
+        mutable read_label_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move init_five, |tape_lib|::OP_IMM, |tape_lib|::REG_DEPTH, 1u64);
+
+        let read_loop: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable read_label_emitter);
+        let read_done: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable read_label_emitter);
+        let read_one: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move read_label_emitter, read_loop);
+        let read_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move read_one, |tape_lib|::OP_READ, 0u8);
+        let read_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move read_two, |tape_lib|::OP_IMM, 1u8, ALL_ONES);
+        let read_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(move read_three, |tape_lib|::OP_JEQ, 0u8, 1u8, read_done);
+        let read_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move read_four, |tape_lib|::OP_MOV, 10u8, |tape_lib|::REG_IN_LEN);
+        let read_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move read_five, 10u8, 1u64);
+        let input_limit: u64 = limits.input_end -% limits.input_base;
+        let read_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_bound(
+            move read_six,
+            10u8,
+            input_limit,
+            |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_INPUT_ERROR, identifier: 0u64 }
+        );
+        let read_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move read_seven, |tape_lib|::OP_MOV, 10u8, |tape_lib|::REG_IN_LEN);
+        let read_nine: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move read_eight, 10u8, limits.input_base);
+        let read_ten: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move read_nine, |tape_lib|::OP_STOREB, 10u8, 0u8);
+        let read_eleven: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move read_ten, |tape_lib|::REG_IN_LEN, 1u64);
+        let read_twelve: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move read_eleven, |tape_lib|::OP_JMP, read_loop);
+        let read_thirteen: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move read_twelve, read_done);
+        let after_main: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(
+            move read_thirteen,
+            |tape_lib|::OP_CALL,
+            |tape_lib|::LabelId {
+                kind: |tape_lib|::LABEL_KIND_FUNCTION,
+                identifier: main_function_index
+            }
+        );
+
+        let trap_label: |tape_lib|::LabelId = |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_TRAP, identifier: 0u64 };
+        let after_epilogue: |tape_lib|::TapeEmitter = match application {
+            true -> emit_application_epilogue(move after_main, trap_label),
+            false -> emit_bare_epilogue(move after_main, trap_label)
+        };
+
+        mutable flush_label_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move after_epilogue, |tape_lib|::OP_IMM, 8u8, 0u64);
+        let flush_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable flush_label_emitter);
+        let flushed_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable flush_label_emitter);
+        let flush_one: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move flush_label_emitter, flush_label);
+        let flush_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(move flush_one, |tape_lib|::OP_JEQ, 8u8, |tape_lib|::REG_OUT_LEN, flushed_label);
+        let flush_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move flush_two, |tape_lib|::OP_MOV, 10u8, 8u8);
+        let flush_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move flush_three, 10u8, limits.output_base);
+        let flush_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move flush_four, |tape_lib|::OP_LOADB, 0u8, 10u8);
+        let flush_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move flush_five, |tape_lib|::OP_WRITE, 0u8);
+        let flush_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move flush_six, 8u8, 1u64);
+        let flush_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move flush_seven, |tape_lib|::OP_JMP, flush_label);
+        let flush_nine: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move flush_eight, flushed_label);
+        let after_halt: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move flush_nine, |tape_lib|::OP_HALT, 15u8);
+
+        let buffer_one: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(
+            move after_halt,
+            |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_BUFFER_BYTE, identifier: 0u64 }
+        );
+        let buffer_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move buffer_one, |tape_lib|::OP_IMM, 4u8, 0u64);
+        let buffer_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(move buffer_two, |tape_lib|::OP_JLT, 0u8, 4u8, trap_label);
+        let buffer_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move buffer_three, |tape_lib|::OP_IMM, 4u8, 255u64);
+        let buffer_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(move buffer_four, |tape_lib|::OP_JLT, 4u8, 0u8, trap_label);
+        let buffer_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move buffer_five, |tape_lib|::OP_MOV, 10u8, |tape_lib|::REG_OUT_LEN);
+        let buffer_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move buffer_six, 10u8, 1u64);
+        let output_limit: u64 = limits.output_end -% limits.output_base;
+        let buffer_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_bound(
+            move buffer_seven,
+            10u8,
+            output_limit,
+            |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_OUTPUT_ERROR, identifier: 0u64 }
+        );
+        let buffer_nine: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move buffer_eight, |tape_lib|::OP_MOV, 10u8, |tape_lib|::REG_OUT_LEN);
+        let buffer_ten: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move buffer_nine, 10u8, limits.output_base);
+        let buffer_eleven: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move buffer_ten, |tape_lib|::OP_STOREB, 10u8, 0u8);
+        let buffer_twelve: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move buffer_eleven, |tape_lib|::REG_OUT_LEN, 1u64);
+        let buffer_thirteen: |tape_lib|::TapeEmitter = |tape_lib|::emit_bare(move buffer_twelve, |tape_lib|::OP_RET);
+
+        let err_one: |tape_lib|::TapeEmitter = emit_error_handler(move buffer_thirteen, |tape_lib|::LABEL_KIND_TRAP, 249u64, 2u64, application);
+        let err_two: |tape_lib|::TapeEmitter = emit_error_handler(move err_one, |tape_lib|::LABEL_KIND_STACK_ERROR, 250u64, 3u64, application);
+        let err_three: |tape_lib|::TapeEmitter = emit_error_handler(move err_two, |tape_lib|::LABEL_KIND_HEAP_ERROR, 252u64, 3u64, application);
+        let err_four: |tape_lib|::TapeEmitter = emit_error_handler(move err_three, |tape_lib|::LABEL_KIND_INPUT_ERROR, 253u64, 3u64, application);
+        let final_runtime_emitter: |tape_lib|::TapeEmitter = emit_error_handler(move err_four, |tape_lib|::LABEL_KIND_OUTPUT_ERROR, 254u64, 3u64, application);
+
+        let prepared: CompilerState = update_with_emitter(
+            ok,
+            error_code,
+            application,
+            parameter_count,
+            locals_count,
+            move nodes,
+            move functions,
+            move env,
+            move final_runtime_emitter
+        );
+        let compiled_functions: CompilerState = compile_all_functions(source, limits, move prepared, 0u64, total_functions);
+        transition !compiled_functions.ok {
+            true -> {
+                let failure_code: u8 = compiled_functions.error_code;
+                close_compiler_state(move compiled_functions);
+                GammaCompileOutcome {
+                    ok: false,
+                    error_code: failure_code,
+                    tape_bytes: open_empty_buffer()
+                }
+            },
+            false -> {
+                let {
+                    ok as _,
+                    error_code as _,
+                    application as _,
+                    parameter_count as _,
+                    locals_count as _,
+                    nodes as final_nodes,
+                    functions as final_funcs,
+                    env as final_env,
+                    emitter as final_emitter
+                } = move compiled_functions;
+                |buffer_lib|::buffer_close(move final_nodes);
+                |buffer_lib|::buffer_close(move final_funcs);
+                |buffer_lib|::buffer_close(move final_env);
+                transition |tape_lib|::tape_finish(move final_emitter) {
+                    |tape_lib|::TapeFinishOutcome::Failed { tape_bytes, error_code as _ } -> {
+                        |buffer_lib|::buffer_close(move tape_bytes);
+                        GammaCompileOutcome {
+                            ok: false,
+                            error_code: ERR_TAPE_CAPACITY,
+                            tape_bytes: open_empty_buffer()
+                        }
+                    },
+                    |tape_lib|::TapeFinishOutcome::Ok { tape_bytes } ->
+                        GammaCompileOutcome {
+                            ok: true,
+                            error_code: ERR_COMPILE_NONE,
+                            tape_bytes: move tape_bytes
+                        }
+                }
+            }
+        }
+    }
+
+    machine emit_application_epilogue(
+        emitter: |tape_lib|::TapeEmitter,
+        trap_label: |tape_lib|::LabelId
+    ) -> |tape_lib|::TapeEmitter
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let app_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move emitter, |tape_lib|::OP_JZ, 1u8, trap_label);
+        let app_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move app_one, |tape_lib|::OP_MOV, 10u8, 0u8);
+        let app_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move app_two, |tape_lib|::OP_LOAD, 15u8, 10u8);
+        let app_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move app_three, 10u8, 8u64);
+        let app_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move app_four, |tape_lib|::OP_LOAD, 1u8, 10u8);
+        let app_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move app_five, |tape_lib|::OP_JNZ, 1u8, trap_label);
+        let app_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move app_six, 10u8, 8u64);
+        let app_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move app_seven, |tape_lib|::OP_LOAD, 2u8, 10u8);
+        let app_nine: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move app_eight, 10u8, 8u64);
+        let app_ten: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move app_nine, |tape_lib|::OP_LOAD, 3u8, 10u8);
+        let app_eleven: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move app_ten, |tape_lib|::OP_JNZ, 3u8, trap_label);
+        let app_twelve: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move app_eleven, |tape_lib|::OP_IMM, 4u8, 0u64);
+        let app_thirteen: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(move app_twelve, |tape_lib|::OP_JLT, 15u8, 4u8, trap_label);
+        let app_fourteen: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move app_thirteen, |tape_lib|::OP_IMM, 4u8, 254u64);
+        mutable label_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(move app_fourteen, |tape_lib|::OP_JLT, 4u8, 15u8, trap_label);
+        let discard_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable label_emitter);
+        let publish_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable label_emitter);
+        let branch_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move label_emitter, |tape_lib|::OP_JZ, 2u8, discard_label);
+        let branch_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move branch_one, |tape_lib|::OP_IMM, 4u8, 1u64);
+        let branch_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_rri(move branch_two, |tape_lib|::OP_JEQ, 2u8, 4u8, publish_label);
+        let branch_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move branch_three, |tape_lib|::OP_JMP, trap_label);
+        let branch_five: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move branch_four, discard_label);
+        let branch_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move branch_five, |tape_lib|::OP_JZ, 15u8, trap_label);
+        let branch_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move branch_six, |tape_lib|::OP_HALT, 15u8);
+        mutable valid_emitter: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move branch_seven, publish_label);
+        let valid_label: |tape_lib|::LabelId = |tape_lib|::tape_fresh_label(@mutable valid_emitter);
+        let tail_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move valid_emitter, |tape_lib|::OP_JZ, 15u8, valid_label);
+        let tail_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move tail_one, |tape_lib|::OP_JZ, |tape_lib|::REG_OUT_LEN, trap_label);
+        |tape_lib|::tape_mark(move tail_two, valid_label)
+    }
+
+    machine emit_bare_epilogue(
+        emitter: |tape_lib|::TapeEmitter,
+        trap_label: |tape_lib|::LabelId
+    ) -> |tape_lib|::TapeEmitter
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move emitter, |tape_lib|::OP_JNZ, 1u8, trap_label);
+        let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(
+            move step_one,
+            |tape_lib|::OP_CALL,
+            |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_BUFFER_BYTE, identifier: 0u64 }
+        );
+        |tape_lib|::emit_ri(move step_two, |tape_lib|::OP_IMM, 15u8, 0u64)
+    }
+
+    machine emit_error_handler(
+        emitter: |tape_lib|::TapeEmitter,
+        label_kind: u64,
+        app_status: u64,
+        bare_status: u64,
+        application: bool
+    ) -> |tape_lib|::TapeEmitter
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let code: u64 = match application {
+            true -> app_status,
+            false -> bare_status
+        };
+        let handler_one: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move emitter, |tape_lib|::LabelId { kind: label_kind, identifier: 0u64 });
+        let handler_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move handler_one, |tape_lib|::OP_IMM, 0u8, code);
+        |tape_lib|::emit_r(move handler_two, |tape_lib|::OP_HALT, 0u8)
+    }
+
+    machine compile_all_functions(
+        source: @[u8],
+        limits: |tape_lib|::GammaLimits,
+        state: CompilerState,
+        function_index: u64,
+        total_funcs: u64
+    ) -> CompilerState
+        requires function_index <= total_funcs
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition function_index == total_funcs || !state.ok {
+            true -> move state,
+            false -> {
+                let func_rec: FunctionRecord = read_function(@state.functions, function_index);
+                let params_node: NodeRecord = read_node(@state.nodes, func_rec.params_node);
+                let {
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count as _,
+                    locals_count as _,
+                    nodes,
+                    functions,
+                    env,
+                    emitter
+                } = move state;
+                let marked_emitter: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(
+                    move emitter,
+                    |tape_lib|::LabelId {
+                        kind: |tape_lib|::LABEL_KIND_FUNCTION,
+                        identifier: function_index
+                    }
+                );
+                let pro_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move marked_emitter, |tape_lib|::OP_MOV, 0u8, |tape_lib|::REG_FP);
+                let pro_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move pro_one, |tape_lib|::OP_IMM, 1u8, 0u64);
+                let pro_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move pro_two, |tape_lib|::OP_MOV, |tape_lib|::REG_FP, |tape_lib|::REG_SP);
+                let neg_frame_offset: u64 = 0u64 -% (16u64 *% func_rec.param_count);
+                let pro_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move pro_three, |tape_lib|::REG_FP, neg_frame_offset);
+                let pro_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_push(move pro_four, limits.stack_end);
+                let pro_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move pro_five, |tape_lib|::OP_IMM, 12u8, 0u64);
+                let reservation_offset: u64 = pro_six.code_bytes.length -% 8u64;
+                let pro_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move pro_six, |tape_lib|::OP_ADD, |tape_lib|::REG_SP, 12u8);
+                let pro_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_bound(
+                    move pro_seven,
+                    |tape_lib|::REG_SP,
+                    limits.stack_end,
+                    |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_STACK_ERROR, identifier: 0u64 }
+                );
+                mutable reset_env: |buffer_lib|::ByteBuffer = move env;
+                reset_env.length = 0u64;
+                let with_params: CompilerState = load_function_params(
+                    move CompilerState {
+                        ok: ok,
+                        error_code: error_code,
+                        application: application,
+                        parameter_count: func_rec.param_count,
+                        locals_count: func_rec.param_count +% 1u64,
+                        nodes: move nodes,
+                        functions: move functions,
+                        env: move reset_env,
+                        emitter: move pro_eight
+                    },
+                    params_node.value_a,
+                    0u64
+                );
+                let env_limit: u64 = with_params.env.length;
+                let after_body: CompilerState = compile_expr(source, limits, move with_params, func_rec.body_node, env_limit, true);
+                transition !after_body.ok {
+                    true -> move after_body,
+                    false -> {
+                        let {
+                            ok as b_ok,
+                            error_code as b_err,
+                            application as b_app,
+                            parameter_count as b_params,
+                            locals_count as b_locals,
+                            nodes as b_nodes,
+                            functions as b_funcs,
+                            env as b_env,
+                            emitter as b_emit
+                        } = move after_body;
+                        let frame_bytes: u64 = 16u64 *% (b_locals -% func_rec.param_count -% 1u64);
+                        mutable patch_target: |tape_lib|::TapeEmitter = move b_emit;
+                        _ = |tape_lib|::write_u64_le_at(@mutable patch_target.code_bytes, reservation_offset, frame_bytes);
+                        let epi_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_pop(move patch_target, 0u8, 1u8);
+                        let epi_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move epi_one, |tape_lib|::OP_MOV, 6u8, 0u8);
+                        let epi_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move epi_two, |tape_lib|::OP_MOV, 7u8, 1u8);
+                        let epi_four: |tape_lib|::TapeEmitter = |tape_lib|::emit_slot(move epi_three, func_rec.param_count, false);
+                        let epi_five: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move epi_four, |tape_lib|::OP_MOV, |tape_lib|::REG_SP, |tape_lib|::REG_FP);
+                        let epi_six: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move epi_five, |tape_lib|::OP_MOV, |tape_lib|::REG_FP, 0u8);
+                        let epi_seven: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move epi_six, |tape_lib|::OP_MOV, 0u8, 6u8);
+                        let epi_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move epi_seven, |tape_lib|::OP_MOV, 1u8, 7u8);
+                        let neg_one: u64 = 0u64 -% 1u64;
+                        let epi_nine: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move epi_eight, |tape_lib|::REG_DEPTH, neg_one);
+                        let patched_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_bare(move epi_nine, |tape_lib|::OP_RET);
+                        let next_state: CompilerState = CompilerState {
+                            ok: b_ok && patched_emitter.ok,
+                            error_code: match b_ok && !patched_emitter.ok {
+                                true -> ERR_TAPE_CAPACITY,
+                                false -> b_err
+                            },
+                            application: b_app,
+                            parameter_count: b_params,
+                            locals_count: b_locals,
+                            nodes: move b_nodes,
+                            functions: move b_funcs,
+                            env: move b_env,
+                            emitter: move patched_emitter
+                        };
+                        compile_all_functions(source, limits, move next_state, function_index + 1u64, total_funcs)
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_function_params(
+        state: CompilerState,
+        param_id: u64,
+        slot_index: u64
+    ) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition param_id == MISSING_NODE {
+            true -> move state,
+            false -> {
+                let param_rec: NodeRecord = read_node(@state.nodes, param_id);
+                let name_rec: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, param_rec, 0u64));
+                let {
+                    ok,
+                    error_code,
+                    application,
+                    parameter_count,
+                    locals_count,
+                    nodes,
+                    functions,
+                    env,
+                    emitter
+                } = move state;
+                transition push_env_binding(move env, name_rec.value_a, name_rec.value_b, slot_index) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                        CompilerState {
+                            ok: false,
+                            error_code: ERR_ALLOC_FAILED,
+                            application: application,
+                            parameter_count: parameter_count,
+                            locals_count: locals_count,
+                            nodes: move nodes,
+                            functions: move functions,
+                            env: move kept,
+                            emitter: move emitter
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_env } ->
+                        load_function_params(
+                            move CompilerState {
+                                ok: ok,
+                                error_code: error_code,
+                                application: application,
+                                parameter_count: parameter_count,
+                                locals_count: locals_count,
+                                nodes: move nodes,
+                                functions: move functions,
+                                env: move next_env,
+                                emitter: move emitter
+                            },
+                            param_rec.next_sibling,
+                            slot_index +% 1u64
+                        )
+                }
+            }
+        }
+    }
+}
