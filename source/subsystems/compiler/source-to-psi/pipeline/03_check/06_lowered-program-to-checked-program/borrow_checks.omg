@@ -594,7 +594,7 @@ machine finish_call_borrows(
                     transition {
                         carrier == |tside|::TYPE_UNIT || carrier == |tside|::TYPE_BOOL || |tside|::is_numeric_type(@typed.pool, carrier) ->
                             drain(program, typed, stack, next_top, budget - 1u64),
-                        kind == |tside|::TY_KIND_ARRAY -> {
+                        kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_CONST_INTEGER -> {
                             stack[next_top] = |tside|::type_data_a(@typed.pool, carrier);
                             drain(program, typed, stack, next_top + 1u64, budget - 1u64)
                         },
@@ -765,6 +765,17 @@ machine finish_call_borrows(
                                                     typed,
                                                     |tside|::type_data_a(@typed.pool, formal)
                                                 );
+                                                let base_id: u32 = argument.arg_a;
+                                                let base_idx: u64 = base_id as u64;
+                                                let peels_base_borrow: bool = active >= 2u64 && base_idx > 0u64 && base_idx < (id as u64) && base_idx <= program.insts.length
+                                                    && base_idx <= workspace.first_use.length && program.insts[base_idx - 1u64].op == |lpir|::OP_BORROW
+                                                    && program.insts[base_idx - 1u64].arg_b == access && workspace.loan_instruction[active - 2u64] == base_id
+                                                    && workspace.loan_access[active - 2u64] == |instruction_shapes|::reference_access(access)
+                                                    && workspace.first_use[base_idx - 1u64] == id;
+                                                let next_active: u64 = match peels_base_borrow {
+                                                    true -> active - 2u64,
+                                                    false -> active - 1u64
+                                                };
                                                 temporaries(
                                                     program,
                                                     typed,
@@ -774,7 +785,7 @@ machine finish_call_borrows(
                                                     block_idx,
                                                     first,
                                                     remaining - 1,
-                                                    active - 1,
+                                                    next_active,
                                                     isolated && safe,
                                                     has_other_ref
                                                 )

@@ -1142,6 +1142,10 @@ machine check_instruction(
                     match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                         true -> {
                             let source_slot: u64 = (inst.arg_a - 1u32) as u64;
+                            workspace.val_origin_local[inst_slot] = workspace.val_origin_local[source_slot];
+                            workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[source_slot];
+                            workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[source_slot];
+                            workspace.val_projection_writable[inst_slot] = |instruction_shapes|::reference_allows_write(typed, inst.type_id) && workspace.val_projection_writable[source_slot];
                             workspace.collection_lengths[inst_slot] = workspace.collection_lengths[source_slot];
                             let source_range: |cverdict|::Interval = verdict.ranges[source_slot];
                             match source_range.known {
