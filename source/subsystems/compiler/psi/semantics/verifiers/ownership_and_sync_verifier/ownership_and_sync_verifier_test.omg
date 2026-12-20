@@ -21,6 +21,7 @@ use {synchronization}/kernel.omg as sync_kernel;
 use {synchronization}/masked_cycles.omg as sync_masked;
 use {synchronization}/predicates.omg as sync_predicates;
 use {sync_model}/sync_model.omg;
+use {sync_model}/token_wait.omg;
 use {psi_semantics_sync_progress_and_reachability}/spin_reachability_and_boundaries.omg as sync_reach;
 use {psi_semantics_sync_facts_and_async_workers}/async_worker_mutations.omg as async_mutations;
 use {psi_semantics_sync_component_and_owned_steps}/selected_forwarding_and_owned_steps.omg as sync_forwarding;
@@ -532,6 +533,9 @@ machine init_valid_sync_and_borrows_input(
     returned_catalog: @mutable |returned_addresses|::BodyCatalog
 ) {
     // 1. Acyclic synchronization kernel, acyclic masked CFG, valid predicate implication & protocol progress.
+    sync_input.live_token_count = 0u64;
+    sync_input.projection_count = 0u64;
+    sync_input.interrupt_lock_count = 0u64;
     sync_input.kernel_node_count = 2u64;
     sync_input.kernel_conflict_masks[0u64] = 1u64;
     sync_input.kernel_conflict_masks[1u64] = 2u64;
@@ -3104,4 +3108,45 @@ public machine test_unbounded_affine_verifier_slices_and_fail_closed_bounds(
     test_affine_stage3_5_moves_access_slices(@$bundle);
     test_affine_stage6_7_partial_shapes_slices();
     test_affine_stage8_10_claims_and_schedule_slices(@$bundle);
+}
+
+public machine test_mixed_token_wait_and_interrupt_cycles(
+    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+)
+    satisfies OwnershipAndSyncVerifierTests::run
+    crashes? Trap {
+    init_valid_bundle(bundle);
+    let lock: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 1, start: 0, length: 0 };
+    let reply: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 2, start: 0, length: 0 };
+    mutable guard: |token_wait|::LiveToken;
+    guard.kind = |token_wait|::GUARD;
+    guard.held = lock;
+    guard.internal_wait = true;
+    guard.target = reply;
+    bundle.sync_and_borrows.live_tokens[0] = guard;
+    bundle.sync_and_borrows.live_token_count = 1;
+    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == 0u8);
+    mutable obligation: |token_wait|::LiveToken;
+    obligation.point = 1;
+    obligation.kind = |token_wait|::OBLIGATION;
+    obligation.held = reply;
+    obligation.internal_wait = true;
+    obligation.target = lock;
+    bundle.sync_and_borrows.live_tokens[1] = obligation;
+    bundle.sync_and_borrows.live_token_count = 2;
+    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
+
+    // Replace the forward wait with preemption by an installed handler.
+    bundle.sync_and_borrows.live_tokens[0].internal_wait = false;
+    bundle.sync_and_borrows.live_tokens[1].kind = |token_wait|::GUARD;
+    bundle.sync_and_borrows.interrupt_locks[0] = reply;
+    bundle.sync_and_borrows.interrupt_lock_count = 1;
+    bundle.sync_and_borrows.live_tokens[2].kind = |token_wait|::INTERRUPT_MASK_GUARD;
+    bundle.sync_and_borrows.live_tokens[2].point = 1;
+    bundle.sync_and_borrows.live_token_count = 3;
+    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
+    bundle.sync_and_borrows.live_tokens[3].kind = |token_wait|::INTERRUPT_MASK_GUARD;
+    bundle.sync_and_borrows.live_tokens[3].point = 0;
+    bundle.sync_and_borrows.live_token_count = 4;
+    require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == 0u8);
 }

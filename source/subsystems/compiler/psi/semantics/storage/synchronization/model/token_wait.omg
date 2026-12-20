@@ -1,0 +1,423 @@
+// Closed composition over lowered live-token facts. Roots are canonical
+// storage identities. Unresolved provider aliases use UNKNOWN_ROOT.
+public const UNKNOWN_ROOT: u64 = 18446744073709551615u64;
+public const FIELD: u64 = 0u64;
+public const INDEX: u64 = 1u64;
+public const REFERENT: u64 = 2u64;
+
+// Inclusive proved index bounds. A fixed index is a singleton, an
+// unconstrained runtime index spans the whole domain. Fields are singletons.
+public data Projection [copy] {
+    kind: u64;
+    lower: u64;
+    upper: u64;
+}
+
+public data PlacePath [copy] {
+    root: u64;
+    start: u64;
+    length: u64;
+}
+
+machine valid_projections(
+    projections: @[Projection],
+    position: u64
+) -> bool
+    requires position <= projections.length
+    terminates by projections.length - position {
+    match position < projections.length {
+        false -> true,
+        true -> {
+            let projection: Projection = projections[position];
+            let valid: bool = match projection.kind {
+                0u64 -> projection.lower == projection.upper,
+                1u64 -> projection.lower <= projection.upper,
+                2u64 -> projection.lower == 0u64 && projection.upper == 0u64,
+                _ -> false
+            };
+            match valid {
+                false -> false,
+                true -> valid_projections(projections, position + 1u64)
+            }
+        }
+    }
+}
+
+machine valid_path(
+    path: PlacePath,
+    projections: @[Projection]
+) -> bool {
+    path.start <= projections.length && path.length <= projections.length - path.start
+}
+
+machine compare_paths(
+    left: PlacePath,
+    right: PlacePath,
+    projections: @[Projection],
+    exact: bool,
+    depth: u64
+) -> bool
+    requires depth <= left.length && depth <= right.length
+    terminates by left.length - depth {
+    match depth == left.length || depth == right.length {
+        true -> !exact || left.length == right.length,
+        false ->
+            match left.start <= projections.length && depth < projections.length - left.start && right.start <= projections.length && depth < projections.length - right.start {
+                false -> !exact,
+                true -> {
+                    let first: Projection = projections[left.start + depth];
+                    let second: Projection = projections[right.start + depth];
+                    match first.kind != second.kind || first.kind > REFERENT || first.lower > first.upper || second.lower > second.upper {
+                        true -> !exact,
+                        false ->
+                            match (first.kind == FIELD || first.kind == INDEX) && (first.upper < second.lower || second.upper < first.lower) {
+                                true -> false,
+                                false ->
+                                    match exact && (first.lower != first.upper || second.lower != second.upper || first.lower != second.lower) {
+                                        true -> false,
+                                        false -> compare_paths(left, right, projections, exact, depth + 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine may_overlap(
+    left: PlacePath,
+    right: PlacePath,
+    projections: @[Projection]
+) -> bool {
+    left.root == UNKNOWN_ROOT || right.root == UNKNOWN_ROOT || !valid_path(left, projections) || !valid_path(right, projections) || (left.root == right.root
+        && compare_paths(left, right, projections, false, 0u64))
+}
+
+public machine must_equal(
+    left: PlacePath,
+    right: PlacePath,
+    projections: @[Projection]
+) -> bool {
+    left.root != UNKNOWN_ROOT && left.root == right.root && valid_path(left, projections) && valid_path(right, projections) && compare_paths(
+        left,
+        right,
+        projections,
+        true,
+        0u64
+    )
+}
+
+public const GUARD: u64 = 0u64;
+public const OBLIGATION: u64 = 1u64;
+public const CHANNEL_SENDER: u64 = 2u64;
+public const PERMIT: u64 = 3u64;
+public const INTERRUPT_MASK_GUARD: u64 = 4u64;
+
+public const PROVED: u32 = 0u32;
+public const RECOVERABLE_CRASH: u32 = 7u32;
+public const UNRANKED_BACK_EDGE: u32 = 8u32;
+public const TOKEN_ESCAPE: u32 = 9u32;
+public const MASKED_BLOCKING: u32 = 10u32;
+public const WAIT_CYCLE: u32 = 11u32;
+public const UNPROVED: u32 = 3u32;
+
+// One row per live token per program point. The producer repeats a point's
+// effects and internal wait target on every live row. Escape is token-local.
+// Domain abort and ranked recursion do not set the recoverable/unranked bits.
+public data LiveToken [copy] {
+    point: u64;
+    kind: u64;
+    held: PlacePath;
+    recoverable_crash: bool;
+    unranked_back_edge: bool;
+    stored_shared: bool;
+    passed_foreign: bool;
+    may_block: bool;
+    may_suspend: bool;
+    internal_wait: bool;
+    target: PlacePath;
+}
+
+machine local_rule(
+    token: LiveToken
+) -> u32 {
+    match token.kind > INTERRUPT_MASK_GUARD {
+        true -> UNPROVED,
+        false ->
+            match token.recoverable_crash {
+                true -> RECOVERABLE_CRASH,
+                false ->
+                    match token.unranked_back_edge {
+                        true -> UNRANKED_BACK_EDGE,
+                        false ->
+                            match token.stored_shared || token.passed_foreign {
+                                true -> TOKEN_ESCAPE,
+                                false ->
+                                    match token.kind == INTERRUPT_MASK_GUARD && (token.may_block || token.may_suspend) {
+                                        true -> MASKED_BLOCKING,
+                                        false -> PROVED
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine masked(
+    tokens: @[LiveToken],
+    point: u64,
+    position: u64
+) -> bool
+    requires position <= tokens.length
+    terminates by tokens.length - position {
+    match position < tokens.length {
+        false -> false,
+        true ->
+            match tokens[position].point == point && tokens[position].kind == INTERRUPT_MASK_GUARD {
+                true -> true,
+                false -> masked(tokens, point, position + 1u64)
+            }
+    }
+}
+
+// Each wait is a vertex in the line graph. Join target to next holder
+// directly, never transitively union potentially overlapping paths.
+public data WaitEdge [copy] {
+    held: PlacePath;
+    target: PlacePath;
+    incoming: u64;
+    removed: bool;
+}
+
+machine append_wait(
+    edges: @mutable [WaitEdge],
+    position: u64,
+    held: PlacePath,
+    target: PlacePath
+)
+    requires position < edges.length {
+    edges[position] = WaitEdge { held: held, target: target, incoming: 0u64, removed: false };
+}
+
+machine append_interrupts(
+    held: PlacePath,
+    installed: @[PlacePath],
+    projections: @[Projection],
+    edges: @mutable [WaitEdge],
+    handler: u64,
+    position: u64
+) -> u64
+    requires handler <= installed.length
+    terminates by installed.length - handler {
+    match handler < installed.length {
+        false -> position,
+        true ->
+            match position < edges.length && valid_path(installed[handler], projections) {
+                false -> UNKNOWN_ROOT,
+                true -> {
+                    append_wait(edges, position, held, installed[handler]);
+                    append_interrupts(held, installed, projections, edges, handler + 1u64, position + 1u64)
+                }
+            }
+    }
+}
+
+machine connected(
+    previous: WaitEdge,
+    following: WaitEdge,
+    projections: @[Projection],
+    exact: bool
+) -> bool {
+    match exact {
+        true -> must_equal(previous.target, following.held, projections),
+        false -> may_overlap(previous.target, following.held, projections)
+    }
+}
+
+machine count_incoming(
+    edges: @[WaitEdge],
+    projections: @[Projection],
+    exact: bool,
+    target: WaitEdge,
+    position: u64,
+    incoming: u64
+) -> u64
+    requires position <= edges.length
+    requires incoming <= position
+    ensures result <= edges.length
+    terminates by edges.length - position {
+    match position < edges.length {
+        false -> incoming,
+        true -> {
+            match connected(edges[position], target, projections, exact) {
+                true -> count_incoming(edges, projections, exact, target, position + 1u64, incoming + 1u64),
+                false -> count_incoming(edges, projections, exact, target, position + 1u64, incoming)
+            }
+        }
+    }
+}
+
+machine initialize(
+    edges: @mutable [WaitEdge],
+    projections: @[Projection],
+    exact: bool,
+    position: u64
+)
+    requires position <= edges.length
+    terminates by edges.length - position {
+    match position < edges.length {
+        false -> {},
+        true -> {
+            let target: WaitEdge = edges[position];
+            let incoming: u64 = count_incoming(@edges[..], projections, exact, target, 0u64, 0u64);
+            edges[position].incoming = incoming;
+            edges[position].removed = false;
+            initialize(edges, projections, exact, position + 1u64)
+        }
+    }
+}
+
+machine source_position(
+    edges: @[WaitEdge],
+    position: u64
+) -> u64
+    requires position <= edges.length
+    terminates by edges.length - position {
+    match position < edges.length {
+        false -> edges.length,
+        true ->
+            match !edges[position].removed && edges[position].incoming == 0u64 {
+                true -> position,
+                false -> source_position(edges, position + 1u64)
+            }
+    }
+}
+
+machine remove_outgoing(
+    edges: @mutable [WaitEdge],
+    projections: @[Projection],
+    exact: bool,
+    source: WaitEdge,
+    position: u64
+)
+    requires position <= edges.length
+    terminates by edges.length - position {
+    match position < edges.length {
+        false -> {},
+        true -> {
+            let target: WaitEdge = edges[position];
+            match target.incoming > 0u64 && connected(source, target, projections, exact) {
+                true -> {
+                    edges[position].incoming = target.incoming - 1u64;
+                },
+                false -> {}
+            };
+            remove_outgoing(edges, projections, exact, source, position + 1u64)
+        }
+    }
+}
+
+// Kahn elimination uses linear scratch and at most quadratic comparisons.
+machine eliminate(
+    edges: @mutable [WaitEdge],
+    projections: @[Projection],
+    exact: bool,
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    match remaining > 0u64 {
+        false -> true,
+        true -> {
+            let position: u64 = source_position(@edges[..], 0u64);
+            match position < edges.length {
+                false -> false,
+                true -> {
+                    let source: WaitEdge = edges[position];
+                    edges[position].removed = true;
+                    remove_outgoing(edges, projections, exact, source, 0u64);
+                    eliminate(edges, projections, exact, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine verify_token_wait_dag(
+    edges: @mutable [WaitEdge],
+    projections: @[Projection],
+    passes: u64
+) -> u32
+    requires passes <= 1u64
+    ensures result == PROVED || result == WAIT_CYCLE || result == UNPROVED
+    terminates by passes {
+    let exact: bool = passes == 0u64;
+    initialize(edges, projections, exact, 0u64);
+    match eliminate(edges, projections, exact, edges.length) {
+        true ->
+            match exact {
+                true -> UNPROVED,
+                false -> PROVED
+            },
+        false ->
+            match passes == 0u64 {
+                true -> WAIT_CYCLE,
+                false -> verify_token_wait_dag(edges, projections, 0u64)
+            }
+    }
+}
+
+public machine verify_linear_tokens(
+    tokens: @[LiveToken],
+    projections: @[Projection],
+    installed: @[PlacePath],
+    edges: @mutable [WaitEdge]
+) -> u32 {
+    match valid_projections(projections, 0u64) {
+        false -> UNPROVED,
+        true -> collect(tokens, projections, installed, edges, 0u64, 0u64)
+    }
+}
+
+machine collect(
+    tokens: @[LiveToken],
+    projections: @[Projection],
+    installed: @[PlacePath],
+    edges: @mutable [WaitEdge],
+    position: u64,
+    count: u64
+) -> u32
+    requires position <= tokens.length
+    terminates by tokens.length - position {
+    match count > edges.length || count == UNKNOWN_ROOT {
+        true -> UNPROVED,
+        false ->
+            match position < tokens.length {
+                false -> verify_token_wait_dag(@mutable edges[0u64..count], projections, 1u64),
+                true -> {
+                    let token: LiveToken = tokens[position];
+                    let status: u32 = local_rule(token);
+                    match status != PROVED {
+                        true -> status,
+                        false ->
+                            match !valid_path(token.held, projections) || (token.internal_wait && (!valid_path(token.target, projections) || count >= edges.length)) {
+                                true -> UNPROVED,
+                                false -> {
+                                    let after_wait: u64 = match token.internal_wait && count < edges.length {
+                                        false -> count,
+                                        true -> {
+                                            append_wait(edges, count, token.held, token.target);
+                                            count + 1u64
+                                        }
+                                    };
+                                    let next_count: u64 = match token.kind == GUARD && installed.length > 0u64 && !masked(tokens, token.point, 0u64) {
+                                        false -> after_wait,
+                                        true -> append_interrupts(token.held, installed, projections, edges, 0u64, after_wait)
+                                    };
+                                    collect(tokens, projections, installed, edges, position + 1u64, next_count)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

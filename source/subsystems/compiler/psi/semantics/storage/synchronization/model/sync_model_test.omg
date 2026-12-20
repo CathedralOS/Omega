@@ -1,3 +1,4 @@
+use token_wait.omg;
 use sync_model.omg as sm;
 
 public trait SyncModelTests {
@@ -1110,4 +1111,81 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
             }
         }
     }
+}
+
+machine token_status(
+    token: |token_wait|::LiveToken
+) -> u32 {
+    mutable tokens: [|token_wait|::LiveToken; 1];
+    mutable projections: [|token_wait|::Projection; 1];
+    mutable installed: [|token_wait|::PlacePath; 1];
+    mutable edges: [|token_wait|::WaitEdge; 1];
+    tokens[0] = token;
+    |token_wait|::verify_linear_tokens(@tokens[..], @projections[0..0], @installed[0..0], @mutable edges[..])
+}
+
+public machine test_live_token_effects()
+    satisfies SyncModelTests::run
+    crashes? Trap {
+    mutable token: |token_wait|::LiveToken;
+    token.kind = |token_wait|::GUARD;
+    token.may_block = true;
+    token.may_suspend = true;
+    require_true(token_status(token) == |token_wait|::PROVED);
+    token.recoverable_crash = true;
+    require_true(token_status(token) == |token_wait|::RECOVERABLE_CRASH);
+    token.recoverable_crash = false;
+    token.kind = |token_wait|::OBLIGATION;
+    require_true(token_status(token) == |token_wait|::PROVED);
+    token.unranked_back_edge = true;
+    require_true(token_status(token) == |token_wait|::UNRANKED_BACK_EDGE);
+    token.unranked_back_edge = false;
+    token.kind = |token_wait|::CHANNEL_SENDER;
+    require_true(token_status(token) == |token_wait|::PROVED);
+    token.stored_shared = true;
+    require_true(token_status(token) == |token_wait|::TOKEN_ESCAPE);
+    token.stored_shared = false;
+    token.kind = |token_wait|::PERMIT;
+    require_true(token_status(token) == |token_wait|::PROVED);
+    token.passed_foreign = true;
+    require_true(token_status(token) == |token_wait|::TOKEN_ESCAPE);
+    token.passed_foreign = false;
+    token.kind = |token_wait|::INTERRUPT_MASK_GUARD;
+    token.may_suspend = false;
+    require_true(token_status(token) == |token_wait|::MASKED_BLOCKING);
+    token.may_suspend = true;
+    token.may_block = false;
+    require_true(token_status(token) == |token_wait|::MASKED_BLOCKING);
+    token.may_suspend = false;
+    require_true(token_status(token) == |token_wait|::PROVED);
+    token.kind = 99u64;
+    require_true(token_status(token) == |token_wait|::UNPROVED);
+}
+
+public machine test_wait_place_identity()
+    satisfies SyncModelTests::run
+    crashes? Trap {
+    mutable tokens: [|token_wait|::LiveToken; 1];
+    mutable projections: [|token_wait|::Projection; 2];
+    mutable installed: [|token_wait|::PlacePath; 1];
+    mutable edges: [|token_wait|::WaitEdge; 1];
+    let left: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 1, start: 0, length: 1 };
+    let right: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 1, start: 1, length: 1 };
+    tokens[0].held = left;
+    tokens[0].internal_wait = true;
+    tokens[0].target = right;
+    projections[1].lower = 1;
+    projections[1].upper = 1;
+    require_true(!|token_wait|::may_overlap(left, right, @projections[..]));
+    require_true(|token_wait|::must_equal(left, left, @projections[..]));
+    projections[0].kind = |token_wait|::INDEX;
+    projections[1].kind = |token_wait|::INDEX;
+    projections[0].upper = 4;
+    require_true(|token_wait|::may_overlap(left, right, @projections[..]));
+    require_true(!|token_wait|::must_equal(left, left, @projections[..]));
+    require_true(|token_wait|::verify_linear_tokens(@tokens[..], @projections[..], @installed[0..0], @mutable edges[..]) == |token_wait|::UNPROVED);
+    projections[0].upper = 0;
+    require_true(|token_wait|::verify_linear_tokens(@tokens[..], @projections[..], @installed[0..0], @mutable edges[..]) == |token_wait|::PROVED);
+    tokens[0].target = left;
+    require_true(|token_wait|::verify_linear_tokens(@tokens[..], @projections[..], @installed[0..0], @mutable edges[..]) == |token_wait|::WAIT_CYCLE);
 }
