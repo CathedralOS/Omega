@@ -2752,3 +2752,73 @@ public machine test_policy_membership_heapsort_256_packages_and_baselines()
         }
     );
 }
+
+public machine test_omega_lock_v4_wire_encode_and_recover_atomicity()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap {
+    let payload_pool: @[u8] = "src_bodyacc_bodycomp_bodydec_body";
+    let occs_in: [|lfw|::LockOccurrenceWireRecord; 1] = [|lfw|::LockOccurrenceWireRecord { package_index: 0u64, purpose: |lfw|::PURPOSE_PRODUCT, execution_target_id: |lfw|::TARGET_NONE, checked_target_id: |lfw|::TARGET_LINUX_X86_64, acceptance_offset: 8u64, acceptance_length: 8u64, compilation_offset: 16u64, compilation_length: 9u64 }];
+    let targets_in: [|lfw|::LockTargetWireRecord; 1] = [|lfw|::LockTargetWireRecord { target_id: |lfw|::TARGET_LINUX_X86_64, source_offset: 0u64, source_length: 8u64, occurrence_offset: 0u64, occurrence_count: 1u64, decisions_offset: 25u64, decisions_length: 8u64 }];
+    let limits: |lfw|::LockWireLimits = |lfw|::LockWireLimits {
+        maximum_bytes: 2048u64,
+        maximum_targets: 4u64,
+        maximum_occurrences_per_target: 8u64
+    };
+
+    mutable full_out: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let enc_full: |lfw|::LockWireEncodeResult = |lfw|::encode_omega_lock_v4(@targets_in[..], 1u64, @occs_in[..], payload_pool, limits, @mutable full_out[..]);
+    let enc_len: u64 = enc_full.written;
+    require_true(enc_full.status == |lfw|::LOCK_WIRE_OK);
+    transition enc_len > 20u64 && enc_len <= full_out.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // 1. Encode into 1-byte-short buffer preserves sentinels; exact-fit succeeds.
+            mutable short_out: [u8; 1024] = zero_value::<[u8; 1024]>();
+            short_out[0u64] = 0xA5u8;
+            short_out[enc_len - 2u64] = 0x5Au8;
+            let enc_short: |lfw|::LockWireEncodeResult = |lfw|::encode_omega_lock_v4(
+                @targets_in[..],
+                1u64,
+                @occs_in[..],
+                payload_pool,
+                limits,
+                @mutable short_out[0u64..enc_len - 1u64]
+            );
+            require_true(enc_short.status == |lfw|::LOCK_WIRE_ERR_BYTE_LIMIT && enc_short.written == 0u64);
+            require_true(short_out[0u64] == 0xA5u8 && short_out[enc_len - 2u64] == 0x5Au8);
+
+            let tight_limits: |lfw|::LockWireLimits = |lfw|::LockWireLimits {
+                maximum_bytes: enc_len,
+                maximum_targets: 4u64,
+                maximum_occurrences_per_target: 8u64
+            };
+            let enc_exact: |lfw|::LockWireEncodeResult = |lfw|::encode_omega_lock_v4(
+                @targets_in[..],
+                1u64,
+                @occs_in[..],
+                payload_pool,
+                tight_limits,
+                @mutable short_out[0u64..enc_len]
+            );
+            require_true(enc_exact.status == |lfw|::LOCK_WIRE_OK && enc_exact.written == enc_len);
+
+            // 2. Recover with tampered trailer after valid target/occurrence preserves targets_out and occurrences_out sentinels.
+            mutable bad_wire: [u8; 1024] = full_out;
+            bad_wire[enc_len - 2u64] = 88u8;
+            mutable t_out: [|lfw|::LockTargetWireRecord; 2] = zero_value::<[|lfw|::LockTargetWireRecord; 2]>();
+            mutable o_out: [|lfw|::LockOccurrenceWireRecord; 2] = zero_value::<[|lfw|::LockOccurrenceWireRecord; 2]>();
+            t_out[0u64].target_id = 999u64;
+            o_out[0u64].package_index = 777u64;
+            let rec_bad: |lfw|::LockWireRecoveryResult = |lfw|::recover_omega_lock_v4(@bad_wire[0u64..enc_len], limits, @mutable t_out[..], @mutable o_out[..]);
+            require_true(rec_bad.status == |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING && rec_bad.target_count == 0u64 && rec_bad.occurrence_count == 0u64);
+            require_true(t_out[0u64].target_id == 999u64 && o_out[0u64].package_index == 777u64);
+
+            // 3. Valid recovery succeeds and populates targets_out and occurrences_out.
+            let rec_ok: |lfw|::LockWireRecoveryResult = |lfw|::recover_omega_lock_v4(@full_out[0u64..enc_len], limits, @mutable t_out[..], @mutable o_out[..]);
+            require_true(rec_ok.status == |lfw|::LOCK_WIRE_OK && rec_ok.target_count == 1u64 && rec_ok.occurrence_count == 1u64);
+            require_true(t_out[0u64].target_id == |lfw|::TARGET_LINUX_X86_64 && o_out[0u64].package_index == 0u64);
+        }
+    }
+}

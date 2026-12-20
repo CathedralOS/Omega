@@ -1354,3 +1354,171 @@ public machine test_validate_compilation_record_in_slice_and_large_hex()
     assert_true(rec_budget.remaining_owned_bytes == saved_owned);
     assert_true(rec_budget.remaining_elements == saved_elems);
 }
+
+public machine test_compilation_wire_atomicity_and_native_hex_precedence()
+    satisfies CompilationTextTests::run
+    crashes? Trap {
+    mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
+    compiler_id[0u64] = 0x11u8;
+    mutable pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
+    pkg_id[0u64] = 0x22u8;
+    mutable owner_id: [u8; 32] = zero_value::<[u8; 32]>();
+    owner_id[0u64] = 0x33u8;
+    mutable schema_id: [u8; 32] = zero_value::<[u8; 32]>();
+    schema_id[0u64] = 0x44u8;
+
+    let pool: @[u8] = "decl_onealpha_reqbeta_req";
+    let perms_in: [|cw|::CanonicalPermissionRecord; 2] = [
+        |cw|::CanonicalPermissionRecord {
+            schema: schema_id,
+            requirement_offset: 8u64,
+            requirement_length: 9u64,
+            class_mask: 0x0401u16
+        },
+        |cw|::CanonicalPermissionRecord {
+            schema: schema_id,
+            requirement_offset: 17u64,
+            requirement_length: 8u64,
+            class_mask: 0x0002u16
+        }
+    ];
+    let bindings_in: [|cw|::CanonicalBindingRecord; 1] = [|cw|::CanonicalBindingRecord { role_tag: |cw|::ROLE_CONSOLE_IO, owner: owner_id, declaration_offset: 0u64, declaration_length: 8u64, schema: schema_id, has_plan: false, plan: zero_value::<[u8; 32]>(), perm_offset: 0u64, perm_count: 2u64 }];
+    let native_in: [u8; 3] = [0xdeu8, 0xadu8, 0xbeu8];
+
+    mutable full_wire: [u8; 2048] = zero_value::<[u8; 2048]>();
+    let enc_ok: |cw|::CompilationEncodeResult = |cw|::encode_compilation_section(
+        @compiler_id,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @bindings_in[..],
+        1u64,
+        @perms_in[..],
+        pool,
+        @native_in[..],
+        2048u64,
+        @mutable full_wire[..]
+    );
+    let enc_len: u64 = enc_ok.written;
+    assert_true(enc_ok.status == |ct|::COMP_OK);
+    transition enc_len > 64u64 && enc_len <= full_wire.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // 1. Encode into 1-byte-short buffer preserves sentinel bytes; exact-fit succeeds.
+            mutable short_wire: [u8; 2048] = zero_value::<[u8; 2048]>();
+            short_wire[0u64] = 0xA5u8;
+            short_wire[enc_len - 2u64] = 0x5Au8;
+            let enc_short: |cw|::CompilationEncodeResult = |cw|::encode_compilation_section(
+                @compiler_id,
+                @pkg_id,
+                "product",
+                "omega.target-profile.v1:linux_x86_64",
+                "none",
+                @bindings_in[..],
+                1u64,
+                @perms_in[..],
+                pool,
+                @native_in[..],
+                2048u64,
+                @mutable short_wire[0u64..enc_len - 1u64]
+            );
+            assert_true(enc_short.status == |ct|::ERR_INVALID_FRAMING && enc_short.written == 0u64);
+            assert_true(short_wire[0u64] == 0xA5u8 && short_wire[enc_len - 2u64] == 0x5Au8);
+
+            let enc_exact: |cw|::CompilationEncodeResult = |cw|::encode_compilation_section(
+                @compiler_id,
+                @pkg_id,
+                "product",
+                "omega.target-profile.v1:linux_x86_64",
+                "none",
+                @bindings_in[..],
+                1u64,
+                @perms_in[..],
+                pool,
+                @native_in[..],
+                enc_len,
+                @mutable short_wire[0u64..enc_len]
+            );
+            assert_true(enc_exact.status == |ct|::COMP_OK && enc_exact.written == enc_len);
+
+            // 2. Recover with tampered trailer preserves budget, bindings_out, perms_out, and native_out atomically.
+            mutable tampered_trailer: [u8; 2048] = full_wire;
+            tampered_trailer[enc_len - 2u64] = 88u8;
+            mutable bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+            mutable out_b: [|cw|::CanonicalBindingRecord; 2] = zero_value::<[|cw|::CanonicalBindingRecord; 2]>();
+            mutable out_p: [|cw|::CanonicalPermissionRecord; 4] = zero_value::<[|cw|::CanonicalPermissionRecord; 4]>();
+            mutable out_n: [u8; 4] = [0x77u8, 0x88u8, 0x99u8, 0xAAu8];
+            out_b[0u64].role_tag = 999u64;
+            out_p[0u64].class_mask = 0x5555u16;
+            let rec_bad_trailer: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
+                @tampered_trailer[0u64..enc_len],
+                @pkg_id,
+                "product",
+                "omega.target-profile.v1:linux_x86_64",
+                "none",
+                @mutable bud,
+                @mutable out_b[..],
+                @mutable out_p[..],
+                @mutable out_n[..]
+            );
+            assert_true(rec_bad_trailer.status == |ct|::ERR_INVALID_FRAMING);
+            assert_true(bud.remaining_owned_bytes == 8192u64 && bud.remaining_elements == 64u64);
+            assert_true(out_b[0u64].role_tag == 999u64 && out_p[0u64].class_mask == 0x5555u16 && out_n[0u64] == 0x77u8);
+
+            // 3. Malformed native_bindings_v1 hex with undersized native_out (2 < 3) must report ERR_INVALID_FRAMING (not ERR_ALLOC_LIMIT)
+            //    and preserve budget and all output sentinels.
+            //    "end_compilation\n" is 16 bytes, preceding "\n" is 1 byte, so enc_len - 18 is the last hex char of native_bindings_v1.
+            mutable bad_hex_wire: [u8; 2048] = full_wire;
+            bad_hex_wire[enc_len - 18u64] = 65u8; // uppercase 'A' invalid in canonical lowercase hex
+            let rec_bad_hex_small_buf: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
+                @bad_hex_wire[0u64..enc_len],
+                @pkg_id,
+                "product",
+                "omega.target-profile.v1:linux_x86_64",
+                "none",
+                @mutable bud,
+                @mutable out_b[..],
+                @mutable out_p[..],
+                @mutable out_n[0u64..2u64]
+            );
+            assert_true(rec_bad_hex_small_buf.status == |ct|::ERR_INVALID_FRAMING);
+            assert_true(bud.remaining_owned_bytes == 8192u64 && bud.remaining_elements == 64u64);
+            assert_true(out_b[0u64].role_tag == 999u64 && out_p[0u64].class_mask == 0x5555u16 && out_n[0u64] == 0x77u8);
+
+            // 4. Valid native_bindings_v1 hex with undersized native_out (2 < 3) returns ERR_ALLOC_LIMIT and preserves budget & sentinels.
+            let rec_valid_hex_small_buf: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
+                @full_wire[0u64..enc_len],
+                @pkg_id,
+                "product",
+                "omega.target-profile.v1:linux_x86_64",
+                "none",
+                @mutable bud,
+                @mutable out_b[..],
+                @mutable out_p[..],
+                @mutable out_n[0u64..2u64]
+            );
+            assert_true(rec_valid_hex_small_buf.status == |ct|::ERR_ALLOC_LIMIT);
+            assert_true(bud.remaining_owned_bytes == 8192u64 && bud.remaining_elements == 64u64);
+            assert_true(out_b[0u64].role_tag == 999u64 && out_p[0u64].class_mask == 0x5555u16 && out_n[0u64] == 0x77u8);
+
+            // 5. Full valid recovery succeeds and commits budget.
+            let rec_ok: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
+                @full_wire[0u64..enc_len],
+                @pkg_id,
+                "product",
+                "omega.target-profile.v1:linux_x86_64",
+                "none",
+                @mutable bud,
+                @mutable out_b[..],
+                @mutable out_p[..],
+                @mutable out_n[..]
+            );
+            assert_true(rec_ok.status == |ct|::COMP_OK && rec_ok.binding_count == 1u64 && rec_ok.permission_count == 2u64 && rec_ok.native_byte_count == 3u64);
+            assert_true(out_n[0u64] == 0xdeu8 && out_n[1u64] == 0xadu8 && out_n[2u64] == 0xbeu8);
+            assert_true(bud.remaining_owned_bytes < 8192u64 && bud.remaining_elements < 64u64);
+        }
+    }
+}

@@ -538,8 +538,210 @@ machine check_targets_order_loop(
     }
 }
 
+data LockEncodeBudget [copy] {
+    fits: bool;
+    remaining: u64;
+}
+
+machine consume_lock_budget(
+    remaining: u64,
+    need: u64
+) -> LockEncodeBudget {
+    transition need <= remaining {
+        true -> LockEncodeBudget { fits: true, remaining: remaining - need },
+        false -> LockEncodeBudget { fits: false, remaining: 0u64 }
+    }
+}
+
+machine measure_framed_section_budget(
+    remaining: u64,
+    label_len: u64,
+    payload_len: u64
+) -> LockEncodeBudget {
+    let digits: u64 = count_decimal_digits_loop(payload_len, 1u64);
+    let s1: LockEncodeBudget = consume_lock_budget(remaining, label_len);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            let s2: LockEncodeBudget = consume_lock_budget(s1.remaining, digits + 2u64);
+            transition s2.fits {
+                false -> s2,
+                true -> consume_lock_budget(s2.remaining, payload_len)
+            }
+        }
+    }
+}
+
+machine measure_encode_occurrences_loop(
+    occurrences: @[LockOccurrenceWireRecord],
+    payload_pool_len: u64,
+    base_offset: u64,
+    rel_index: u64,
+    occ_count: u64,
+    remaining: u64
+) -> LockEncodeBudget
+    requires base_offset <= occurrences.length
+    requires occ_count <= occurrences.length - base_offset
+    requires rel_index <= occ_count
+    terminates by occ_count - rel_index {
+    transition rel_index < occ_count {
+        false -> LockEncodeBudget { fits: true, remaining: remaining },
+        true -> {
+            let occ: LockOccurrenceWireRecord = occurrences[base_offset + rel_index];
+            let acc_off: u64 = occ.acceptance_offset;
+            let acc_len: u64 = occ.acceptance_length;
+            let comp_off: u64 = occ.compilation_offset;
+            let comp_len: u64 = occ.compilation_length;
+            let valid_occ: bool = occ.purpose <= PURPOSE_BUILD && occ.execution_target_id <= MAX_TARGET_ID && occ.checked_target_id >= TARGET_ALPHA_BOOTSTRAP
+                && occ.checked_target_id <= MAX_TARGET_ID && acc_off <= payload_pool_len && acc_len <= payload_pool_len - acc_off && acc_len <= MAXIMUM_POLICY_TEXT_BYTES
+                && comp_off <= payload_pool_len && comp_len <= payload_pool_len - comp_off && comp_len <= MAXIMUM_POLICY_TEXT_BYTES;
+            transition !valid_occ {
+                true -> LockEncodeBudget { fits: false, remaining: 0u64 },
+                false -> {
+                    let exec_len: u64 = match occ.execution_target_id == TARGET_NONE {
+                        true -> 4u64,
+                        false -> target_profile_identity_bytes(occ.execution_target_id).length
+                    };
+                    // "occurrence " (11) + digits(pkg) + " " (1) + purpose + " " (1) + exec + " " (1) + checked + "\n" (1)
+                    let pkg_digits: u64 = count_decimal_digits_loop(occ.package_index, 1u64);
+                    let purpose_len: u64 = purpose_name_bytes(occ.purpose).length;
+                    let checked_len: u64 = target_profile_identity_bytes(occ.checked_target_id).length;
+                    let s1: LockEncodeBudget = consume_lock_budget(remaining, 15u64 + pkg_digits);
+                    transition s1.fits {
+                        false -> s1,
+                        true -> {
+                            let s2: LockEncodeBudget = consume_lock_budget(s1.remaining, purpose_len);
+                            transition s2.fits {
+                                false -> s2,
+                                true -> {
+                                    let s3: LockEncodeBudget = consume_lock_budget(s2.remaining, exec_len);
+                                    transition s3.fits {
+                                        false -> s3,
+                                        true -> {
+                                            let s4: LockEncodeBudget = consume_lock_budget(s3.remaining, checked_len);
+                                            transition s4.fits {
+                                                false -> s4,
+                                                true -> {
+                                                    let s5: LockEncodeBudget = measure_framed_section_budget(s4.remaining, "acceptance".length, acc_len);
+                                                    transition s5.fits {
+                                                        false -> s5,
+                                                        true -> {
+                                                            let s6: LockEncodeBudget = measure_framed_section_budget(
+                                                                s5.remaining,
+                                                                "compilation".length,
+                                                                comp_len
+                                                            );
+                                                            transition s6.fits {
+                                                                false -> s6,
+                                                                true ->
+                                                                    measure_encode_occurrences_loop(
+                                                                        occurrences,
+                                                                        payload_pool_len,
+                                                                        base_offset,
+                                                                        rel_index + 1u64,
+                                                                        occ_count,
+                                                                        s6.remaining
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_encode_targets_loop(
+    targets: @[LockTargetWireRecord],
+    occurrences: @[LockOccurrenceWireRecord],
+    payload_pool_len: u64,
+    target_index: u64,
+    target_count: u64,
+    remaining: u64
+) -> bool
+    requires target_count <= targets.length
+    requires target_index <= target_count
+    terminates by target_count - target_index {
+    transition target_index < target_count {
+        false -> "end\n".length <= remaining,
+        true -> {
+            let tgt: LockTargetWireRecord = targets[target_index];
+            let src_off: u64 = tgt.source_offset;
+            let src_len: u64 = tgt.source_length;
+            let dec_off: u64 = tgt.decisions_offset;
+            let dec_len: u64 = tgt.decisions_length;
+            let occ_off: u64 = tgt.occurrence_offset;
+            let occ_cnt: u64 = tgt.occurrence_count;
+            let valid_tgt: bool = tgt.target_id >= TARGET_ALPHA_BOOTSTRAP && tgt.target_id <= MAX_TARGET_ID && src_off <= payload_pool_len && src_len <= payload_pool_len - src_off
+                && src_len <= MAXIMUM_SOURCE_BYTES && dec_off <= payload_pool_len && dec_len <= payload_pool_len - dec_off && dec_len <= MAXIMUM_DECISION_BYTES
+                && occ_off <= occurrences.length && occ_cnt <= occurrences.length - occ_off;
+            transition !valid_tgt {
+                true -> false,
+                false -> {
+                    let tgt_name_len: u64 = target_profile_identity_bytes(tgt.target_id).length;
+                    let occ_digits: u64 = count_decimal_digits_loop(occ_cnt, 1u64);
+                    // "target " (7) + tgt_name + "\n" (1) + "occurrences " (12) + occ_digits + "\n" (1) + "end_target\n" (11) = 32 + occ_digits + tgt_name_len
+                    let s1: LockEncodeBudget = consume_lock_budget(remaining, 32u64 + occ_digits);
+                    transition s1.fits {
+                        false -> false,
+                        true -> {
+                            let s2: LockEncodeBudget = consume_lock_budget(s1.remaining, tgt_name_len);
+                            transition s2.fits {
+                                false -> false,
+                                true -> {
+                                    let s3: LockEncodeBudget = measure_framed_section_budget(s2.remaining, "source".length, src_len);
+                                    transition s3.fits {
+                                        false -> false,
+                                        true -> {
+                                            let s4: LockEncodeBudget = measure_encode_occurrences_loop(
+                                                occurrences,
+                                                payload_pool_len,
+                                                occ_off,
+                                                0u64,
+                                                occ_cnt,
+                                                s3.remaining
+                                            );
+                                            transition s4.fits {
+                                                false -> false,
+                                                true -> {
+                                                    let s5: LockEncodeBudget = measure_framed_section_budget(s4.remaining, "decisions".length, dec_len);
+                                                    transition s5.fits {
+                                                        false -> false,
+                                                        true ->
+                                                            measure_encode_targets_loop(
+                                                                targets,
+                                                                occurrences,
+                                                                payload_pool_len,
+                                                                target_index + 1u64,
+                                                                target_count,
+                                                                s5.remaining
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Encodes canonical `omega_lock 4` bytes directly into `output` matching
 // `source-rust/subsystems/package-manager/lockfile/text/writer.rs`.
+// Pre-validates all targets/occurrences and measures total capacity before mutating `output`.
 public machine encode_omega_lock_v4(
     targets: @[LockTargetWireRecord],
     target_count: u64,
@@ -559,14 +761,35 @@ public machine encode_omega_lock_v4(
                     transition order_rc != LOCK_WIRE_OK {
                         true -> LockWireEncodeResult { status: order_rc, written: 0u64 },
                         false -> {
-                            let c0: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
-                            let c1: WriteCursor = append_slice(output, c0, "omega_lock 4\n", limits.maximum_bytes);
-                            let c2: WriteCursor = append_row_u64(output, c1, "targets", target_count, limits.maximum_bytes);
-                            let c3: WriteCursor = encode_targets_loop(output, c2, targets, occurrences, payload_pool, 0u64, target_count, limits.maximum_bytes);
-                            let c4: WriteCursor = append_slice(output, c3, "end\n", limits.maximum_bytes);
-                            transition c4.ok {
-                                true -> LockWireEncodeResult { status: LOCK_WIRE_OK, written: c4.pos },
-                                false -> LockWireEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 }
+                            let effective_limit: u64 = match limits.maximum_bytes < output.length {
+                                true -> limits.maximum_bytes,
+                                false -> output.length
+                            };
+                            let tc_digits: u64 = count_decimal_digits_loop(target_count, 1u64);
+                            // "omega_lock 4\n" (13) + "targets " (8) + tc_digits + "\n" (1) = 22 + tc_digits
+                            let h_res: LockEncodeBudget = consume_lock_budget(effective_limit, 22u64 + tc_digits);
+                            transition h_res.fits && measure_encode_targets_loop(targets, occurrences, payload_pool.length, 0u64, target_count, h_res.remaining) {
+                                false -> LockWireEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                                true -> {
+                                    let c0: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
+                                    let c1: WriteCursor = append_slice(output, c0, "omega_lock 4\n", limits.maximum_bytes);
+                                    let c2: WriteCursor = append_row_u64(output, c1, "targets", target_count, limits.maximum_bytes);
+                                    let c3: WriteCursor = encode_targets_loop(
+                                        output,
+                                        c2,
+                                        targets,
+                                        occurrences,
+                                        payload_pool,
+                                        0u64,
+                                        target_count,
+                                        limits.maximum_bytes
+                                    );
+                                    let c4: WriteCursor = append_slice(output, c3, "end\n", limits.maximum_bytes);
+                                    transition c4.ok {
+                                        true -> LockWireEncodeResult { status: LOCK_WIRE_OK, written: c4.pos },
+                                        false -> LockWireEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1138,8 +1361,271 @@ machine wire_recovery_err(
     LockWireRecoveryResult { status: status, target_count: 0u64, occurrence_count: 0u64 }
 }
 
+machine verify_occurrences_loop(
+    text: @[u8],
+    offset: u64,
+    rel_index: u64,
+    occ_count: u64,
+    occ_used: u64,
+    occ_capacity: u64
+) -> OccLoopResult
+    requires offset <= text.length
+    requires rel_index <= occ_count
+    requires occ_used <= occ_capacity
+    ensures result.next_offset <= text.length
+    ensures result.occ_used <= occ_capacity
+    terminates by occ_count - rel_index {
+    transition rel_index < occ_count {
+        false -> OccLoopResult {
+                status: LOCK_WIRE_OK,
+                next_offset: offset,
+                occ_used: occ_used
+            },
+        true -> {
+            transition occ_used < occ_capacity {
+                false -> OccLoopResult {
+                        status: LOCK_WIRE_ERR_COUNT_LIMIT,
+                        next_offset: offset,
+                        occ_used: occ_used
+                    },
+                true -> {
+                    let occ_line: LineSplit = parse_labeled_field(text, offset, "occurrence");
+                    transition occ_line.found && 10u64 < occ_line.line_end - offset {
+                        false -> OccLoopResult {
+                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                next_offset: offset,
+                                occ_used: occ_used
+                            },
+                        true -> {
+                            let hdr: OccRowHeader = parse_occ_row_value(field_value_slice(text, offset, occ_line.line_end, 10u64));
+                            transition hdr.status != LOCK_WIRE_OK {
+                                true -> OccLoopResult { status: hdr.status, next_offset: offset, occ_used: occ_used },
+                                false -> {
+                                    let acc_sec: SectionReadResult = read_framed_section(text, occ_line.next_offset, "acceptance", MAXIMUM_POLICY_TEXT_BYTES);
+                                    transition !acc_sec.ok {
+                                        true -> OccLoopResult {
+                                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                next_offset: offset,
+                                                occ_used: occ_used
+                                            },
+                                        false -> {
+                                            let comp_sec: SectionReadResult = read_framed_section(
+                                                text,
+                                                acc_sec.next_offset,
+                                                "compilation",
+                                                MAXIMUM_POLICY_TEXT_BYTES
+                                            );
+                                            transition !comp_sec.ok {
+                                                true -> OccLoopResult {
+                                                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                        next_offset: offset,
+                                                        occ_used: occ_used
+                                                    },
+                                                false ->
+                                                    verify_occurrences_loop(
+                                                        text,
+                                                        comp_sec.next_offset,
+                                                        rel_index + 1u64,
+                                                        occ_count,
+                                                        occ_used + 1u64,
+                                                        occ_capacity
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_targets_loop(
+    text: @[u8],
+    offset: u64,
+    target_index: u64,
+    target_count: u64,
+    has_prev_target: bool,
+    prev_target_id: u64,
+    occ_used: u64,
+    occ_capacity: u64,
+    max_occ_per_target: u64
+) -> TargetLoopResult
+    requires offset <= text.length
+    requires target_index <= target_count
+    requires occ_used <= occ_capacity
+    ensures result.next_offset <= text.length
+    ensures result.occ_used <= occ_capacity
+    terminates by target_count - target_index {
+    transition target_index < target_count {
+        false -> TargetLoopResult {
+                status: LOCK_WIRE_OK,
+                next_offset: offset,
+                occ_used: occ_used
+            },
+        true -> {
+            let tgt_line: LineSplit = parse_labeled_field(text, offset, "target");
+            transition tgt_line.found && 6u64 < tgt_line.line_end - offset {
+                false -> TargetLoopResult {
+                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                        next_offset: offset,
+                        occ_used: occ_used
+                    },
+                true -> {
+                    let tgt_id: u64 = parse_target_profile_identity(field_value_slice(text, offset, tgt_line.line_end, 6u64));
+                    transition tgt_id == TARGET_NONE {
+                        true -> TargetLoopResult {
+                                status: LOCK_WIRE_ERR_TARGET_MISMATCH,
+                                next_offset: offset,
+                                occ_used: occ_used
+                            },
+                        false -> {
+                            let order_ok: bool = match has_prev_target {
+                                false -> true,
+                                true -> prev_target_id < tgt_id
+                            };
+                            transition !order_ok {
+                                true -> TargetLoopResult {
+                                        status: LOCK_WIRE_ERR_TARGET_ORDER,
+                                        next_offset: offset,
+                                        occ_used: occ_used
+                                    },
+                                false -> {
+                                    let src_sec: SectionReadResult = read_framed_section(text, tgt_line.next_offset, "source", MAXIMUM_SOURCE_BYTES);
+                                    transition !src_sec.ok {
+                                        true -> TargetLoopResult {
+                                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                next_offset: offset,
+                                                occ_used: occ_used
+                                            },
+                                        false -> {
+                                            let occ_start: u64 = src_sec.next_offset;
+                                            let occ_hdr: LineSplit = parse_labeled_field(text, occ_start, "occurrences");
+                                            transition occ_hdr.found && 11u64 < occ_hdr.line_end - occ_start {
+                                                false -> TargetLoopResult {
+                                                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                        next_offset: offset,
+                                                        occ_used: occ_used
+                                                    },
+                                                true -> {
+                                                    let occ_cnt_res: U64ParseResult = parse_canonical_u64(field_value_slice(
+                                                        text,
+                                                        occ_start,
+                                                        occ_hdr.line_end,
+                                                        11u64
+                                                    ));
+                                                    transition !occ_cnt_res.ok {
+                                                        true ->
+                                                            TargetLoopResult {
+                                                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                                next_offset: offset,
+                                                                occ_used: occ_used
+                                                            },
+                                                        false -> {
+                                                            let occ_cnt: u64 = occ_cnt_res.value;
+                                                            transition occ_cnt > max_occ_per_target {
+                                                                true ->
+                                                                    TargetLoopResult {
+                                                                        status: LOCK_WIRE_ERR_COUNT_LIMIT,
+                                                                        next_offset: offset,
+                                                                        occ_used: occ_used
+                                                                    },
+                                                                false -> {
+                                                                    let oloop: OccLoopResult = verify_occurrences_loop(
+                                                                        text,
+                                                                        occ_hdr.next_offset,
+                                                                        0u64,
+                                                                        occ_cnt,
+                                                                        occ_used,
+                                                                        occ_capacity
+                                                                    );
+                                                                    transition oloop.status != LOCK_WIRE_OK {
+                                                                        true ->
+                                                                            TargetLoopResult {
+                                                                                status: oloop.status,
+                                                                                next_offset: offset,
+                                                                                occ_used: occ_used
+                                                                            },
+                                                                        false -> {
+                                                                            let dec_sec: SectionReadResult = read_framed_section(
+                                                                                text,
+                                                                                oloop.next_offset,
+                                                                                "decisions",
+                                                                                MAXIMUM_DECISION_BYTES
+                                                                            );
+                                                                            transition !dec_sec.ok {
+                                                                                true ->
+                                                                                    TargetLoopResult {
+                                                                                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                                                        next_offset: offset,
+                                                                                        occ_used: occ_used
+                                                                                    },
+                                                                                false -> {
+                                                                                    let end_tgt_line: LineSplit = find_lf_loop(text, dec_sec.next_offset);
+                                                                                    transition !end_tgt_line.found {
+                                                                                        true ->
+                                                                                            TargetLoopResult {
+                                                                                                status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                                                                next_offset: offset,
+                                                                                                occ_used: occ_used
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let end_tgt_tok: @[u8] = slice_span(
+                                                                                                text,
+                                                                                                dec_sec.next_offset,
+                                                                                                end_tgt_line.line_end - dec_sec.next_offset
+                                                                                            );
+                                                                                            transition !bytes_equal(end_tgt_tok, "end_target") {
+                                                                                                true ->
+                                                                                                    TargetLoopResult {
+                                                                                                        status: LOCK_WIRE_ERR_INVALID_FRAMING,
+                                                                                                        next_offset: offset,
+                                                                                                        occ_used: occ_used
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    verify_targets_loop(
+                                                                                                        text,
+                                                                                                        end_tgt_line.next_offset,
+                                                                                                        target_index + 1u64,
+                                                                                                        target_count,
+                                                                                                        true,
+                                                                                                        tgt_id,
+                                                                                                        oloop.occ_used,
+                                                                                                        occ_capacity,
+                                                                                                        max_occ_per_target
+                                                                                                    )
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Parses and validates a canonical `omega_lock 4` envelope into zero-copy target
 // and occurrence spans, matching `lockfile/text/reader.rs::PackageLock::recover_text`.
+// Pre-verifies every target, occurrence, and exact `end\n` trailer before mutating
+// `targets_out` or `occurrences_out`.
 public machine recover_omega_lock_v4(
     text: @[u8],
     limits: LockWireLimits,
@@ -1177,28 +1663,44 @@ public machine recover_omega_lock_v4(
                                                             transition tcount > targets_out.length {
                                                                 true -> wire_recovery_err(LOCK_WIRE_ERR_COUNT_LIMIT),
                                                                 false -> {
-                                                                    let tloop: TargetLoopResult = recover_targets_loop(
+                                                                    let vloop: TargetLoopResult = verify_targets_loop(
                                                                         text,
                                                                         targets_line.next_offset,
                                                                         0u64,
                                                                         tcount,
+                                                                        false,
                                                                         0u64,
-                                                                        limits.maximum_occurrences_per_target,
-                                                                        targets_out,
-                                                                        occurrences_out
+                                                                        0u64,
+                                                                        occurrences_out.length,
+                                                                        limits.maximum_occurrences_per_target
                                                                     );
-                                                                    transition tloop.status != LOCK_WIRE_OK {
-                                                                        true -> wire_recovery_err(tloop.status),
+                                                                    transition vloop.status != LOCK_WIRE_OK {
+                                                                        true -> wire_recovery_err(vloop.status),
                                                                         false -> {
-                                                                            let trailer: @[u8] = @text[tloop.next_offset..text.length];
-                                                                            transition !bytes_equal(trailer, "end\n") {
+                                                                            let vtrailer: @[u8] = @text[vloop.next_offset..text.length];
+                                                                            transition !bytes_equal(vtrailer, "end\n") {
                                                                                 true -> wire_recovery_err(LOCK_WIRE_ERR_INVALID_FRAMING),
-                                                                                false ->
-                                                                                    LockWireRecoveryResult {
-                                                                                        status: LOCK_WIRE_OK,
-                                                                                        target_count: tcount,
-                                                                                        occurrence_count: tloop.occ_used
+                                                                                false -> {
+                                                                                    let tloop: TargetLoopResult = recover_targets_loop(
+                                                                                        text,
+                                                                                        targets_line.next_offset,
+                                                                                        0u64,
+                                                                                        tcount,
+                                                                                        0u64,
+                                                                                        limits.maximum_occurrences_per_target,
+                                                                                        targets_out,
+                                                                                        occurrences_out
+                                                                                    );
+                                                                                    transition tloop.status != LOCK_WIRE_OK {
+                                                                                        true -> wire_recovery_err(tloop.status),
+                                                                                        false ->
+                                                                                            LockWireRecoveryResult {
+                                                                                                status: LOCK_WIRE_OK,
+                                                                                                target_count: tcount,
+                                                                                                occurrence_count: tloop.occ_used
+                                                                                            }
                                                                                     }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
