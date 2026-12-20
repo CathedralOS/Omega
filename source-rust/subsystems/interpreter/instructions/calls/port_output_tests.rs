@@ -97,7 +97,7 @@ fn literal_and_runtime_operands_reach_the_supplied_port_handler() {
         Err(TerminalInterpretError::EffectRejected { .. })
     ));
     assert_eq!(ports.0.len(), 2);
-    assert_eq!(execution.effects.len(), 2);
+    assert_eq!(execution.effects().len(), 2);
 
     execution
         .values
@@ -114,4 +114,26 @@ fn literal_and_runtime_operands_reach_the_supplied_port_handler() {
         Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
     ));
     assert_eq!(ports.0.len(), 2);
+
+    execution.effects.stop();
+    execution
+        .execute_port_write(&immediate, &mut ports)
+        .unwrap();
+    assert_eq!(ports.0[2], (service, 0x20, 0x20));
+    assert_eq!(execution.effects().len(), 2);
+    let refused = Operation::unsuspended(
+        OperationId::new(3).unwrap(),
+        OperationResult::Unit,
+        OperationKind::PortWrite {
+            service,
+            port: 0x40,
+            value: 0x20,
+        },
+    );
+    assert!(matches!(
+        execution.execute_port_write(&refused, &mut ports),
+        Err(TerminalInterpretError::EffectRejected { .. })
+    ));
+    assert_eq!(ports.0.len(), 3);
+    assert_eq!(execution.effects().len(), 2);
 }

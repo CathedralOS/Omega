@@ -13,6 +13,34 @@ pub(crate) enum OperationFlow {
     Yield(TerminalExecutionStatus),
 }
 
+/// Host dispatch and custody checks always run. Only the optional history
+/// of completed effects can be omitted for output-only execution.
+#[derive(Default)]
+pub(crate) struct EffectHistory {
+    events: Vec<TerminalEffect>,
+    stopped: bool,
+}
+
+impl EffectHistory {
+    pub(crate) fn push(&mut self, effect: TerminalEffect) {
+        if !self.stopped {
+            self.events.push(effect);
+        }
+    }
+
+    pub(crate) fn stop(&mut self) {
+        self.stopped = true;
+    }
+
+    pub(crate) fn take(&mut self) -> Vec<TerminalEffect> {
+        std::mem::take(&mut self.events)
+    }
+
+    pub(super) fn recorded(&self) -> &[TerminalEffect] {
+        &self.events
+    }
+}
+
 pub struct TerminalExecution<'artifact> {
     // Evaluation policy, compilation-time helpers, and host environments.
     pub(crate) float_evaluation: crate::float_result_policy::FloatEvaluation,
@@ -130,7 +158,7 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) process_domain:
         Option<std::sync::Arc<crate::embedding::instance::SimulatedProcessDomain>>,
     pub(crate) established_erased_fields: Vec<TerminalEstablishedErasedField>,
-    pub(crate) effects: Vec<TerminalEffect>,
+    pub(crate) effects: EffectHistory,
     pub(crate) failed_call_result: Option<SuspendedCallResult>, // Retains outgoing backing when a frame allocation hits the storage budget.
     pub(crate) failed_return: Option<FailedReturn>,
     pub(super) _frame_storage: Option<EvaluationStorageLease>,

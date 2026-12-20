@@ -17,6 +17,40 @@ pub(super) enum EvaluatedConstArg {
     Machine(u32),
 }
 
+#[test]
+fn service_constants_agree_across_syntax_and_prepared_arguments() {
+    let mut syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(1));
+    let references = [17, 17, 18, 1].map(|value| {
+        let expression =
+            syntax
+                .expressions
+                .insert(syntax_trees::expression::ExpressionNode::Integer(
+                    numeric_literals::IntegerLiteral::from_value(value),
+                ));
+        syntax
+            .type_references
+            .insert(syntax_trees::types::TypeReferenceNode::ConstExpression(
+                expression,
+            ))
+    });
+    let dense = syntax.dense_index();
+    let resolved = ResolvedSideTable::from_dense_index(&dense);
+    let typed = TypedSideTable::default();
+    let prepared = PreparedSideTable::new();
+    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let number = context.intern_evaluated_const_u64_arg(17);
+    let flag = context.intern_evaluated_const_bool_arg(true);
+    let keys =
+        references.map(|reference| context.canonical_service_arg_from_ref(reference, &[], &[], 0));
+    assert_eq!(keys[0], keys[1]);
+    assert_eq!(
+        keys[0],
+        context.canonical_service_arg_from_type_id(number, 0)
+    );
+    assert_ne!(keys[0], keys[2]);
+    assert_ne!(keys[3], context.canonical_service_arg_from_type_id(flag, 0));
+}
+
 impl<'a> SideTableContext<'a> {
     /// Resolves both Stage 04 `PreparedConstValue` handles (`SPEC_ARG_CONST_VALUE_TAG`)
     /// and Stage 05 locally interned `u64`/`bool` const arguments (`LOCAL_EVALUATED_CONST_ARG_BIT`).

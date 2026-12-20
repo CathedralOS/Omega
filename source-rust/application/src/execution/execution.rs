@@ -245,10 +245,12 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
         run_directories,
         program_launch,
         guest_arguments,
-        if stream_output && !keep_artifacts {
+        if keep_artifacts {
+            psi::Output::Capture
+        } else if stream_output {
             psi::Output::Stream
         } else {
-            psi::Output::Capture
+            psi::Output::CaptureStreams
         },
     ));
     if keep_artifacts && let TerminalOutcome::Completed(observation) = &outcome {

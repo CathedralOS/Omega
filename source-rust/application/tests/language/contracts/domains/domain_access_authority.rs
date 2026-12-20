@@ -216,6 +216,41 @@ machine main() crashes? Trap {
         !out.status.success(),
         "non-ASCII [u8; 4] as +Ascii must reject:\n{report}"
     );
+
+    let overwritten = positive
+        .replace("let raw:", "mutable raw:")
+        .replace("let qualified:", "raw[1] = 255u8;\n    let qualified:");
+    let (output, report) = check_source(&overwritten);
+    assert!(
+        !output.status.success()
+            && (report.contains("byte-domain qualifications") || report.contains("ascii_only")),
+        "the original literal cannot prove ASCII after a write:\n{report}"
+    );
+}
+
+#[test]
+fn qualified_field_preserves_ascii_when_adding_utf8_to_a_local() {
+    let source = r#"
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]);
+domain [u8; 4]::Utf8 requires |bytes|::valid_utf8(@self[..]);
+data Header [copy] { label: [u8; 4] in Ascii; }
+machine consume(header: Header) -> u8 {
+    let text: [u8; 4] in Ascii & Utf8 = header.label as = Ascii + Utf8;
+    (text as - Ascii - Utf8)[0]
+}
+machine main() crashes? Trap {
+    let header: Header = Header { label: "ABCD" as + Ascii };
+    let first: u8 = consume(header);
+    transition first == 65u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_source_silent_return(source);
 }
 
 #[test]
