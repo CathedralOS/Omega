@@ -1,6 +1,9 @@
+use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 // Saved Psi goes through the same inspection, lowering and emission as a project build.
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as profile;
@@ -288,16 +291,13 @@ public machine test_linux_external_registration(
     satisfies SavedPsiPipelineTests::run
     crashes? Trap {
     mutable kinds: [u8; 8];
-    let boundary: |bridge|::ImportSource = |bridge|::ImportSource::Boundary { id: 17, param_count: 0, param_kinds: kinds };
-    let exit: |bridge|::ImportSource = |bridge|::ImportSource::ProcessExit;
+    let boundary: |bridge|::BoundaryImport = |bridge|::BoundaryImport { id: 17, param_count: 0, param_kinds: kinds };
     mutable linux: |bridge|::ExternalImports = |bridge|::no_imports();
     |fixtures|::require_ok(!|bridge|::register_linux_syscall(@mutable linux, boundary, 4294967296u64));
     |fixtures|::require_ok(|bridge|::register_linux_syscall(@mutable linux, boundary, 0u64));
     |fixtures|::require_ok(linux.table.count == 1 && linux.table.name_len == 0 && linux.table.entries[0].is_linux_syscall);
     |fixtures|::require_ok(linux.table.entries[0].boundary_id == 17 && linux.table.entries[0].syscall_number == 0);
-    |fixtures|::require_ok(|bridge|::register_linux_syscall(@mutable linux, exit, 0u64));
-    |fixtures|::require_ok(!|bridge|::register_linux_syscall(@mutable linux, exit, 0u64));
-    |fixtures|::require_ok(linux.table.count == 2 && linux.table.has_process_exit && linux.table.process_exit_import_index == 1);
+    |fixtures|::require_ok(!linux.table.has_process_exit);
 }
 
 public machine test_arm64_process_exit_imports(
@@ -305,14 +305,110 @@ public machine test_arm64_process_exit_imports(
 )
     satisfies SavedPsiPipelineTests::run
     crashes? Trap {
-    mutable linux: |bridge|::ExternalImports = |bridge|::no_imports();
-    |fixtures|::require_ok(|bridge|::register_process_exit(@mutable linux, |profile|::PROFILE_LINUX_ARM64));
-    |fixtures|::require_ok(linux.table.has_process_exit && linux.table.count == 1 && linux.table.name_len == 0 && linux.table.entries[0].is_linux_syscall);
-    mutable mac: |bridge|::ExternalImports = |bridge|::no_imports();
-    |fixtures|::require_ok(|bridge|::register_process_exit(@mutable mac, |profile|::PROFILE_MACOS_ARM64));
-    |fixtures|::require_ok(mac.table.has_process_exit && mac.table.count == 1 && !mac.table.entries[0].is_linux_syscall && mac.table.entries[0].symbol_len == 5);
-    |fixtures|::require_ok(!|bridge|::register_process_exit(@mutable mac, |profile|::PROFILE_MACOS_ARM64));
-    mutable unsupported: |bridge|::ExternalImports = |bridge|::no_imports();
-    |fixtures|::require_ok(!|bridge|::register_process_exit(@mutable unsupported, |profile|::PROFILE_WINDOWS_ARM64));
-    |fixtures|::require_ok(unsupported.table.count == 0);
+    // Publish a real ProcessExit completion carrying the signed status 42.
+    |fixtures|::seed_published_sum(bufs);
+    let input: @mutable |canonical_publish|::CanonicalPublishInput = @mutable bufs.publish_input;
+    let owner: u64 = |canonical_publish|::push_name_bytes(input, "{omega}::ProcessExit");
+    let name: u64 = |canonical_publish|::push_name_bytes(input, "{omega}::ProcessExit::exit_process");
+    input.services[0] = |canonical_publish|::PublishedServiceSpec { id: 1, name_start: owner, name_len: 20, .. };
+    input.service_count = 1;
+    let status: |canonical_publish|::PublishedScalarSpec = |canonical_publish|::PublishedScalarSpec { kind: |canonical_publish|::SCALAR_KIND_SIGNED, width: 32 };
+    |fixtures|::require_ok(|canonical_publish|::push_boundary_scalar_spec_param(input, status));
+    input.boundary_param_order[0] = |calling|::PARAMETER_KIND_SCALAR;
+    input.boundary_param_order_count = 1;
+    input.boundary_service_ids[0] = 1;
+    input.boundary_service_id_count = 1;
+    input.boundary_machines[0] = |canonical_publish|::PublishedBoundaryMachineSpec {
+        id: 1,
+        name_start: name,
+        name_len: 34,
+        owner_start: owner,
+        owner_len: 20,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        unconditional_termination: true,
+        param_order_count: 1,
+        scalar_param_count: 1,
+        result: |calling|::BoundaryCallResultWire { tag: |decl_tags|::CALL_RESULT_UNIT, .. },
+        fixed_reach_count: 1,
+        has_owning_service: true,
+        owning_service: 1,
+        service_ceiling_count: 1,
+        ..
+    };
+    input.boundary_machine_count = 1;
+    input.machine_service_ids[0] = 1;
+    input.machine_service_id_count = 1;
+    input.machines[0].promises.authored_reaches = true;
+    input.machines[0].service_reach_count = 1;
+    input.machines[0].result = |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() };
+    input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::signed_type(32) },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 42,
+        ..
+    };
+    input.op_count = 1;
+    input.blocks.rows[0].op_count = 1;
+    input.blocks.rows[0].exit = |scalar|::ScalarExit::ReturnUnit { edge: 1 };
+    input.external_exits[0] = |canonical_publish|::PublishedExternalExit {
+        block_slot: 0,
+        edge_id: 1,
+        boundary_id: 1,
+        kind: |canonical_publish|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        arg_val: 1
+    };
+    input.external_exit_count = 1;
+    // Application publication retains direct declarations before sealing.
+    // An unchecked wire row alone cannot satisfy native admission.
+    input.boundary_machines[0].source.package_key = input.machines[0].package_key;
+    |fixtures|::require_ok(|canonical_publish|::retain_direct_boundary_sources(input));
+    input.root_service_reach_concrete[0] = 1;
+    input.root_service_reach_concrete_count = 1;
+    |fixtures|::require_ok(|entry_fixture|::add_executable_entry(input, |profile|::profile_target_name(|profile|::PROFILE_LINUX_ARM64)));
+    |fixtures|::require_ok(|canonical_publish|::append_program_entry(
+        input,
+        |profile|::profile_target_name(|profile|::PROFILE_MACOS_ARM64),
+        0,
+        |entry_fixture|::sample_digest(8)
+    ));
+    |fixtures|::require_ok(|canonical_publish|::append_program_entry(
+        input,
+        |profile|::profile_target_name(|profile|::PROFILE_WINDOWS_ARM64),
+        0,
+        |entry_fixture|::sample_digest(9)
+    ));
+    let length: u64 = publish(bufs);
+    let windows: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_WINDOWS_ARM64, |fixtures|::all_opt_selections());
+    check_pe(@bufs.image_output[..], 43620);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.slot_call_count == 1);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.has_process_exit);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.count == 1);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.name_len == 23);
+
+    // The decoded program carries the same completion even without publication metadata.
+    mutable repeat: [u8; 65536];
+    mutable parameters: [|scalar|::ScalarValue; 0] = [];
+    mutable operations: [|scalar|::ScalarOperation; 1] = [bufs.bridge_workspace.operations[0]];
+    mutable arguments: [u64; 0] = [];
+    let again: |driver|::CanonicalNativeResult = |bridge|::compile_program(
+        |profile|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.inspection.summary,
+        @mutable parameters[..],
+        @mutable operations[..],
+        @mutable arguments[..],
+        @mutable bufs.bridge_workspace,
+        @mutable repeat[..]
+    );
+    |fixtures|::require_ok(again.admitted && again.image_byte_length == windows.image_byte_length && again.image_byte_length <= 65536);
+    |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], again.image_byte_length));
+    let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_ARM64, |fixtures|::all_opt_selections());
+    check_elf(@linux, @bufs.image_output[..], 183);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.entries[0].is_linux_syscall);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.name_len == 0);
+    _ = compile(bufs, length, |profile|::PROFILE_MACOS_ARM64, |fixtures|::all_opt_selections());
+    check_macho(@bufs.image_output[..], 16777228);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.entries[0].symbol_len == 5);
 }
