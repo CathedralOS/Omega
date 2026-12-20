@@ -175,12 +175,28 @@ fn attach_calling_with_abi(
             if req_text.is_empty() {
                 continue;
             }
+            let lookup_key = match required_abi {
+                Some(expected_abi) => {
+                    let base = expected_abi
+                        .requirement_identity
+                        .rsplit_once('#')
+                        .filter(|(_, suffix)| {
+                            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                        })
+                        .map_or(expected_abi.requirement_identity.as_str(), |(base, _)| base);
+                    if base != req_text {
+                        continue;
+                    }
+                    expected_abi.requirement_identity.as_str()
+                }
+                None => req_text,
+            };
             let first = index
                 .by_requirement
-                .partition_point(|(requirement, _)| *requirement < req_text);
+                .partition_point(|(requirement, _)| *requirement < lookup_key);
             for (_, position) in index.by_requirement[first..]
                 .iter()
-                .take_while(|(requirement, _)| *requirement == req_text)
+                .take_while(|(requirement, _)| *requirement == lookup_key)
             {
                 let application = &index.applications[*position];
                 if Some(application.target) != native_target

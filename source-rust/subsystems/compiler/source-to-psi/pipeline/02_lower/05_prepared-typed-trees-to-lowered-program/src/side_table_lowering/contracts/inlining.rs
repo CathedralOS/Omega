@@ -227,6 +227,56 @@ fn collect_clause_calls_in_expr(
                 collect_clause_calls_in_expr(context, scope, member.receiver, out)?;
             }
         }
+        ExpressionNode::Match(match_expr) => {
+            use syntax_trees::expression::MatchPattern;
+            let captures = context.syntax.expressions.match_captures(match_expr);
+            if captures.len() == 1 {
+                let subject_expr = context
+                    .syntax
+                    .expressions
+                    .match_subject(captures[0])
+                    .subject;
+                collect_clause_calls_in_expr(context, scope, subject_expr, out)?;
+                if let Ok(subject) = lower_contract_match_subject(context, scope, subject_expr) {
+                    let mut prior_conditions = Vec::new();
+                    for arm in context.syntax.expressions.match_arms(match_expr.arms) {
+                        let patterns = context.syntax.expressions.match_patterns(arm.patterns);
+                        if patterns.len() > 1 {
+                            continue;
+                        }
+                        let mut arm_scope = scope.clone();
+                        for prior in &prior_conditions {
+                            let mut negated = negate_proposition_for_premise(prior);
+                            push_flattened_proposition(&mut negated, &mut arm_scope.premises);
+                        }
+                        match patterns.first() {
+                            Some(MatchPattern::Value(val_expr)) => {
+                                collect_clause_calls_in_expr(context, &arm_scope, *val_expr, out)?;
+                                if let Ok(matched) = lower_contract_match_pattern(
+                                    context, &arm_scope, &subject, *val_expr,
+                                ) {
+                                    prior_conditions.push(matched.clone());
+                                    push_flattened_proposition(
+                                        &mut matched.clone(),
+                                        &mut arm_scope.premises,
+                                    );
+                                }
+                            }
+                            Some(MatchPattern::Wildcard) | None => {}
+                            Some(MatchPattern::Destructure(_)) => continue,
+                        }
+                        if arm.guard.is_valid() {
+                            collect_clause_calls_in_expr(context, &arm_scope, arm.guard, out)?;
+                            if let Ok(mut guard) = lower_proposition(context, &arm_scope, arm.guard)
+                            {
+                                push_flattened_proposition(&mut guard, &mut arm_scope.premises);
+                            }
+                        }
+                        collect_clause_calls_in_expr(context, &arm_scope, arm.value, out)?;
+                    }
+                }
+            }
+        }
         _ => {}
     }
     Ok(())

@@ -978,6 +978,16 @@ pub(super) fn negate_proposition_for_premise(prop: &Proposition) -> Proposition 
         Proposition::IntegerMathLessOrEqual(left, right) => {
             Proposition::IntegerMathLessThan(right.clone(), left.clone())
         }
+        Proposition::Equal(left, right) if matches!(left.scalar_type(), ScalarType::Integer(_)) => {
+            Proposition::Disjunction(vec![
+                Proposition::LessThan(left.clone(), right.clone()),
+                Proposition::LessThan(right.clone(), left.clone()),
+            ])
+        }
+        Proposition::IntegerMathEqual(left, right) => Proposition::Disjunction(vec![
+            Proposition::IntegerMathLessThan(left.clone(), right.clone()),
+            Proposition::IntegerMathLessThan(right.clone(), left.clone()),
+        ]),
         Proposition::Disjunction(parts) => {
             Proposition::Conjunction(parts.iter().map(negate_proposition_for_premise).collect())
         }

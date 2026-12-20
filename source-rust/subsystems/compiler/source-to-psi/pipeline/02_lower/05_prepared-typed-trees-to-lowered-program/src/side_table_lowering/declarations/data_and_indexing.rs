@@ -742,10 +742,39 @@ pub(super) fn is_mathematical_proof_only_machine(
                             || leaf == "IsMere"
                             || syntax.roots.mathematical_definitions.iter().any(|&h| {
                                 syntax.root_mathematical_definition(h).name.as_str(syntax) == leaf
+                                    && math_def_is_non_scalar_predicate(context, h)
                             })
                     }
                     _ => false,
                 }
             })
         })
+}
+
+/// Returns true unless `def_handle` is a monomorphic predicate whose parameters
+/// are all concrete runtime scalars (e.g. `let nonzero(v: i32): |proof|::Strict<0>`).
+/// Fail-closed: generic, nullary, or unresolved definitions return `true`.
+pub(super) fn math_def_is_non_scalar_predicate(
+    context: &SideTableContext<'_>,
+    def_handle: syntax_trees::item::MathematicalDefinitionHandle,
+) -> bool {
+    let syntax = context.syntax;
+    let def = syntax.root_mathematical_definition(def_handle);
+    if !def.type_parameters.is_empty() {
+        return true;
+    }
+    let params = syntax.items.mathematical_parameters(def.parameters);
+    if params.is_empty() {
+        return true;
+    }
+    params.iter().any(|&param_handle| {
+        let param = syntax.items.mathematical_parameter(param_handle);
+        match syntax.items.mathematical_type(param.ty) {
+            syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) => context
+                .type_reference_type(*type_ref)
+                .and_then(|ty| super::super::contracts::scalar_type_from_type_id(context, ty))
+                .is_none(),
+            _ => true,
+        }
+    })
 }

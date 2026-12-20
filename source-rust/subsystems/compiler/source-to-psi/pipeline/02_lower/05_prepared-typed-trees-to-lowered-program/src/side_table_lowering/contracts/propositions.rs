@@ -85,171 +85,31 @@ pub(super) fn lower_proposition(
             | BinaryOperator::LessOrEqual
             | BinaryOperator::Greater
             | BinaryOperator::GreaterOrEqual => {
-                if should_lower_as_rational_comparison(context, scope, bin.left, bin.right) {
-                    let left_math = lower_rational_math_term(context, scope, bin.left)?;
-                    let right_math = lower_rational_math_term(context, scope, bin.right)?;
-                    return lower_rational_math_comparison(
-                        scope,
-                        bin.operator,
-                        left_math,
-                        right_math,
-                    );
-                }
-                if matches!(
-                    bin.operator,
-                    BinaryOperator::Equal | BinaryOperator::NotEqual
-                ) && let Some(prop) = try_lower_boundary_float_semantics_equality(
-                    context,
-                    scope,
-                    bin.operator,
-                    bin.left,
-                    bin.right,
-                ) {
-                    return Ok(prop);
-                }
-                if matches!(
-                    bin.operator,
-                    BinaryOperator::Equal | BinaryOperator::NotEqual
-                ) && let Some(prop) = try_lower_type_equality_proposition(
-                    context,
-                    scope,
-                    bin.operator,
-                    bin.left,
-                    bin.right,
-                ) {
-                    return Ok(prop);
-                }
-                if matches!(
-                    bin.operator,
-                    BinaryOperator::Equal | BinaryOperator::NotEqual
-                ) && let Some(prop) = try_lower_boolean_equality_proposition(
-                    context,
-                    scope,
-                    bin.operator,
-                    bin.left,
-                    bin.right,
-                )? {
-                    return Ok(prop);
-                }
-                let left_hint = infer_operand_scalar_hint(context, scope, bin.left);
-                let right_hint = infer_operand_scalar_hint(context, scope, bin.right);
-                let (left_term, left_ty) =
-                    lower_scalar_term(context, scope, bin.left, left_hint.or(right_hint))?;
-                let (right_term, right_ty) =
-                    lower_scalar_term(context, scope, bin.right, right_hint.or(Some(left_ty)))?;
-                // Mixed-width integer comparisons in contracts embed both operands into
-                // unbounded integer math rather than truncating or rejecting cross-width checks.
-                if left_ty != right_ty
-                    && matches!(left_ty, ScalarType::Integer(_))
-                    && matches!(right_ty, ScalarType::Integer(_))
-                    && let (Some(left_math), Some(right_math)) = (
-                        IntegerMathTerm::embed(left_term.clone()),
-                        IntegerMathTerm::embed(right_term.clone()),
-                    )
+                if let ExpressionNode::Match(match_expr) =
+                    context.syntax.expressions.expression(bin.left).clone()
                 {
-                    return match bin.operator {
-                        BinaryOperator::Equal => crate::canonical::canonical_clause(
-                            Proposition::IntegerMathEqual(left_math, right_math),
-                            scope.machine_id,
-                        ),
-                        BinaryOperator::NotEqual => crate::canonical::disjunction(
-                            vec![
-                                Proposition::IntegerMathLessThan(
-                                    left_math.clone(),
-                                    right_math.clone(),
-                                ),
-                                Proposition::IntegerMathLessThan(right_math, left_math),
-                            ],
-                            scope.machine_id,
-                        ),
-                        BinaryOperator::Less => crate::canonical::canonical_clause(
-                            Proposition::IntegerMathLessThan(left_math, right_math),
-                            scope.machine_id,
-                        ),
-                        BinaryOperator::LessOrEqual => crate::canonical::canonical_clause(
-                            Proposition::IntegerMathLessOrEqual(left_math, right_math),
-                            scope.machine_id,
-                        ),
-                        BinaryOperator::Greater => crate::canonical::canonical_clause(
-                            Proposition::IntegerMathLessThan(right_math, left_math),
-                            scope.machine_id,
-                        ),
-                        BinaryOperator::GreaterOrEqual => crate::canonical::canonical_clause(
-                            Proposition::IntegerMathLessOrEqual(right_math, left_math),
-                            scope.machine_id,
-                        ),
-                        _ => unreachable!(),
-                    };
-                }
-                if let ScalarType::IeeeFloat(format) = left_ty {
-                    let (kind, left, right) = match bin.operator {
-                        BinaryOperator::Equal => {
-                            (IeeeFloatComparisonKind::Equal, left_term, right_term)
-                        }
-                        BinaryOperator::NotEqual => {
-                            (IeeeFloatComparisonKind::NotEqual, left_term, right_term)
-                        }
-                        BinaryOperator::Less => {
-                            (IeeeFloatComparisonKind::LessThan, left_term, right_term)
-                        }
-                        BinaryOperator::LessOrEqual => {
-                            (IeeeFloatComparisonKind::LessOrEqual, left_term, right_term)
-                        }
-                        BinaryOperator::Greater => {
-                            (IeeeFloatComparisonKind::LessThan, right_term, left_term)
-                        }
-                        BinaryOperator::GreaterOrEqual => {
-                            (IeeeFloatComparisonKind::LessOrEqual, right_term, left_term)
-                        }
-                        _ => unreachable!(),
-                    };
-                    let (left, right) = if kind.is_symmetric() && left > right {
-                        (right, left)
-                    } else {
-                        (left, right)
-                    };
-                    return crate::canonical::canonical_clause(
-                        Proposition::ScalarIeeeFloatComparison {
-                            kind,
-                            format,
-                            left,
-                            right,
-                        },
-                        scope.machine_id,
+                    return lower_match_comparison(
+                        context,
+                        scope,
+                        match_expr,
+                        bin.operator,
+                        bin.right,
+                        true,
                     );
                 }
-                match bin.operator {
-                    BinaryOperator::Equal => {
-                        crate::canonical::equal(left_term, right_term, scope.machine_id)
-                    }
-                    BinaryOperator::NotEqual => {
-                        if matches!(left_ty, ScalarType::Integer(_)) {
-                            crate::canonical::disjunction(
-                                vec![
-                                    Proposition::LessThan(left_term.clone(), right_term.clone()),
-                                    Proposition::LessThan(right_term, left_term),
-                                ],
-                                scope.machine_id,
-                            )
-                        } else {
-                            let eq =
-                                crate::canonical::equal(left_term, right_term, scope.machine_id)?;
-                            Ok(Proposition::Implication {
-                                premise: Box::new(eq),
-                                conclusion: Box::new(Proposition::Falsehood),
-                            })
-                        }
-                    }
-                    BinaryOperator::Less => Ok(Proposition::LessThan(left_term, right_term)),
-                    BinaryOperator::LessOrEqual => {
-                        Ok(Proposition::LessOrEqual(left_term, right_term))
-                    }
-                    BinaryOperator::Greater => Ok(Proposition::LessThan(right_term, left_term)),
-                    BinaryOperator::GreaterOrEqual => {
-                        Ok(Proposition::LessOrEqual(right_term, left_term))
-                    }
-                    _ => unreachable!(),
+                if let ExpressionNode::Match(match_expr) =
+                    context.syntax.expressions.expression(bin.right).clone()
+                {
+                    return lower_match_comparison(
+                        context,
+                        scope,
+                        match_expr,
+                        bin.operator,
+                        bin.left,
+                        false,
+                    );
                 }
+                lower_binary_comparison(context, scope, bin.operator, bin.left, bin.right)
             }
             _ => Err(refuse(
                 scope.machine_id,
@@ -449,6 +309,322 @@ pub(super) fn lower_proposition(
             }
         }
     }
+}
+
+pub(super) fn lower_binary_comparison(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    operator: BinaryOperator,
+    left_expr: ExpressionHandle,
+    right_expr: ExpressionHandle,
+) -> Checked<Proposition> {
+    if should_lower_as_rational_comparison(context, scope, left_expr, right_expr) {
+        let left_math = lower_rational_math_term(context, scope, left_expr)?;
+        let right_math = lower_rational_math_term(context, scope, right_expr)?;
+        return lower_rational_math_comparison(scope, operator, left_math, right_math);
+    }
+    if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+        && let Some(prop) = try_lower_boundary_float_semantics_equality(
+            context, scope, operator, left_expr, right_expr,
+        )
+    {
+        return Ok(prop);
+    }
+    if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+        && let Some(prop) =
+            try_lower_type_equality_proposition(context, scope, operator, left_expr, right_expr)
+    {
+        return Ok(prop);
+    }
+    if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+        && let Some(prop) =
+            try_lower_boolean_equality_proposition(context, scope, operator, left_expr, right_expr)?
+    {
+        return Ok(prop);
+    }
+    let left_hint = infer_operand_scalar_hint(context, scope, left_expr);
+    let right_hint = infer_operand_scalar_hint(context, scope, right_expr);
+    let (left_term, left_ty) =
+        lower_scalar_term(context, scope, left_expr, left_hint.or(right_hint))?;
+    let (right_term, right_ty) =
+        lower_scalar_term(context, scope, right_expr, right_hint.or(Some(left_ty)))?;
+    // Mixed-width integer comparisons in contracts embed both operands into
+    // unbounded integer math rather than truncating or rejecting cross-width checks.
+    if left_ty != right_ty
+        && matches!(left_ty, ScalarType::Integer(_))
+        && matches!(right_ty, ScalarType::Integer(_))
+        && let (Some(left_math), Some(right_math)) = (
+            IntegerMathTerm::embed(left_term.clone()),
+            IntegerMathTerm::embed(right_term.clone()),
+        )
+    {
+        return match operator {
+            BinaryOperator::Equal => crate::canonical::canonical_clause(
+                Proposition::IntegerMathEqual(left_math, right_math),
+                scope.machine_id,
+            ),
+            BinaryOperator::NotEqual => crate::canonical::disjunction(
+                vec![
+                    Proposition::IntegerMathLessThan(left_math.clone(), right_math.clone()),
+                    Proposition::IntegerMathLessThan(right_math, left_math),
+                ],
+                scope.machine_id,
+            ),
+            BinaryOperator::Less => crate::canonical::canonical_clause(
+                Proposition::IntegerMathLessThan(left_math, right_math),
+                scope.machine_id,
+            ),
+            BinaryOperator::LessOrEqual => crate::canonical::canonical_clause(
+                Proposition::IntegerMathLessOrEqual(left_math, right_math),
+                scope.machine_id,
+            ),
+            BinaryOperator::Greater => crate::canonical::canonical_clause(
+                Proposition::IntegerMathLessThan(right_math, left_math),
+                scope.machine_id,
+            ),
+            BinaryOperator::GreaterOrEqual => crate::canonical::canonical_clause(
+                Proposition::IntegerMathLessOrEqual(right_math, left_math),
+                scope.machine_id,
+            ),
+            _ => unreachable!(),
+        };
+    }
+    if let ScalarType::IeeeFloat(format) = left_ty {
+        let (kind, left, right) = match operator {
+            BinaryOperator::Equal => (IeeeFloatComparisonKind::Equal, left_term, right_term),
+            BinaryOperator::NotEqual => (IeeeFloatComparisonKind::NotEqual, left_term, right_term),
+            BinaryOperator::Less => (IeeeFloatComparisonKind::LessThan, left_term, right_term),
+            BinaryOperator::LessOrEqual => {
+                (IeeeFloatComparisonKind::LessOrEqual, left_term, right_term)
+            }
+            BinaryOperator::Greater => (IeeeFloatComparisonKind::LessThan, right_term, left_term),
+            BinaryOperator::GreaterOrEqual => {
+                (IeeeFloatComparisonKind::LessOrEqual, right_term, left_term)
+            }
+            _ => unreachable!(),
+        };
+        let (left, right) = if kind.is_symmetric() && left > right {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        return crate::canonical::canonical_clause(
+            Proposition::ScalarIeeeFloatComparison {
+                kind,
+                format,
+                left,
+                right,
+            },
+            scope.machine_id,
+        );
+    }
+    match operator {
+        BinaryOperator::Equal => crate::canonical::equal(left_term, right_term, scope.machine_id),
+        BinaryOperator::NotEqual => {
+            if matches!(left_ty, ScalarType::Integer(_)) {
+                crate::canonical::disjunction(
+                    vec![
+                        Proposition::LessThan(left_term.clone(), right_term.clone()),
+                        Proposition::LessThan(right_term, left_term),
+                    ],
+                    scope.machine_id,
+                )
+            } else {
+                let eq = crate::canonical::equal(left_term, right_term, scope.machine_id)?;
+                Ok(Proposition::Implication {
+                    premise: Box::new(eq),
+                    conclusion: Box::new(Proposition::Falsehood),
+                })
+            }
+        }
+        BinaryOperator::Less => Ok(Proposition::LessThan(left_term, right_term)),
+        BinaryOperator::LessOrEqual => Ok(Proposition::LessOrEqual(left_term, right_term)),
+        BinaryOperator::Greater => Ok(Proposition::LessThan(right_term, left_term)),
+        BinaryOperator::GreaterOrEqual => Ok(Proposition::LessOrEqual(right_term, left_term)),
+        _ => unreachable!(),
+    }
+}
+
+pub(super) enum ContractMatchSubject {
+    Boolean(Proposition),
+    IntegerMath(IntegerMathTerm),
+    Scalar(ScalarTerm, ScalarType),
+}
+
+pub(super) fn lower_contract_match_subject(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    subject_expr: ExpressionHandle,
+) -> Checked<ContractMatchSubject> {
+    let is_bool_comparison = matches!(
+        context.syntax.expressions.expression(subject_expr),
+        ExpressionNode::Binary(bin)
+            if matches!(
+                bin.operator,
+                BinaryOperator::Equal
+                    | BinaryOperator::NotEqual
+                    | BinaryOperator::Less
+                    | BinaryOperator::LessOrEqual
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterOrEqual
+                    | BinaryOperator::And
+                    | BinaryOperator::Or
+            )
+    ) || matches!(
+        context.syntax.expressions.expression(subject_expr),
+        ExpressionNode::Boolean(_)
+    );
+    if is_bool_comparison {
+        return lower_proposition(context, scope, subject_expr).map(ContractMatchSubject::Boolean);
+    }
+    if is_integer_math_expr(context, scope, subject_expr) {
+        return lower_integer_math_term(context, scope, subject_expr)
+            .map(ContractMatchSubject::IntegerMath);
+    }
+    lower_scalar_term(context, scope, subject_expr, None)
+        .map(|(term, ty)| ContractMatchSubject::Scalar(term, ty))
+}
+
+pub(super) fn lower_contract_match_pattern(
+    context: &SideTableContext<'_>,
+    arm_scope: &ClauseScope<'_>,
+    subject: &ContractMatchSubject,
+    pattern_expr: ExpressionHandle,
+) -> Checked<Proposition> {
+    match subject {
+        ContractMatchSubject::Boolean(subject_prop) => {
+            match context.syntax.expressions.expression(pattern_expr) {
+                ExpressionNode::Boolean(true) => Ok(subject_prop.clone()),
+                ExpressionNode::Boolean(false) => Ok(negate_proposition_for_premise(subject_prop)),
+                _ => {
+                    let pat = lower_proposition(context, arm_scope, pattern_expr)?;
+                    crate::canonical::conjunction(
+                        vec![
+                            Proposition::Implication {
+                                premise: Box::new(subject_prop.clone()),
+                                conclusion: Box::new(pat.clone()),
+                            },
+                            Proposition::Implication {
+                                premise: Box::new(pat),
+                                conclusion: Box::new(subject_prop.clone()),
+                            },
+                        ],
+                        arm_scope.machine_id,
+                    )
+                }
+            }
+        }
+        ContractMatchSubject::IntegerMath(subject_math) => {
+            let pat_math = lower_integer_math_term(context, arm_scope, pattern_expr)?;
+            lower_integer_math_comparison(
+                arm_scope.machine_id,
+                BinaryOperator::Equal,
+                subject_math.clone(),
+                pat_math,
+            )
+        }
+        ContractMatchSubject::Scalar(subject_term, subject_ty) => {
+            let (val_term, _) =
+                lower_scalar_term(context, arm_scope, pattern_expr, Some(*subject_ty))?;
+            crate::canonical::equal(subject_term.clone(), val_term, arm_scope.machine_id)
+        }
+    }
+}
+
+fn lower_match_comparison(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    match_expr: syntax_trees::expression::TableMatchExpression,
+    operator: BinaryOperator,
+    other_expr: ExpressionHandle,
+    match_on_left: bool,
+) -> Checked<Proposition> {
+    use syntax_trees::expression::MatchPattern;
+
+    let captures = context.syntax.expressions.match_captures(match_expr);
+    if captures.len() != 1 {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("contract match requires a single subject"),
+        ));
+    }
+    let subject_expr = context
+        .syntax
+        .expressions
+        .match_subject(captures[0])
+        .subject;
+    let arms = context.syntax.expressions.match_arms(match_expr.arms);
+    if arms.is_empty() {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("contract match requires at least one arm"),
+        ));
+    }
+    let subject = lower_contract_match_subject(context, scope, subject_expr)?;
+    let mut prior_conditions = Vec::new();
+    let mut clauses = Vec::new();
+    for arm in arms {
+        let patterns = context.syntax.expressions.match_patterns(arm.patterns);
+        if patterns.len() > 1 {
+            return Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("contract match arm requires a single pattern"),
+            ));
+        }
+        let mut arm_scope = scope.clone();
+        let mut arm_premises: Vec<Proposition> = prior_conditions
+            .iter()
+            .map(negate_proposition_for_premise)
+            .collect();
+        for premise in &arm_premises {
+            push_flattened_proposition(&mut premise.clone(), &mut arm_scope.premises);
+        }
+        match patterns.first() {
+            Some(MatchPattern::Value(val_expr)) => {
+                let matched =
+                    lower_contract_match_pattern(context, &arm_scope, &subject, *val_expr)?;
+                prior_conditions.push(matched.clone());
+                push_flattened_proposition(&mut matched.clone(), &mut arm_scope.premises);
+                arm_premises.push(matched);
+            }
+            Some(MatchPattern::Wildcard) | None => {}
+            Some(MatchPattern::Destructure(_)) => {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("destructure pattern on scalar subject in contract match"),
+                ));
+            }
+        }
+        if arm.guard.is_valid() {
+            let guard = lower_proposition(context, &arm_scope, arm.guard)?;
+            push_flattened_proposition(&mut guard.clone(), &mut arm_scope.premises);
+            arm_premises.push(guard);
+        }
+        let (lhs, rhs) = if match_on_left {
+            (arm.value, other_expr)
+        } else {
+            (other_expr, arm.value)
+        };
+        let mut body = lower_binary_comparison(context, &arm_scope, operator, lhs, rhs)?;
+        let mut body_clauses = Vec::new();
+        push_flattened_proposition(&mut body, &mut body_clauses);
+        if arm_premises.is_empty() {
+            clauses.extend(body_clauses);
+        } else {
+            let premise = crate::canonical::conjunction(arm_premises, scope.machine_id)?;
+            for conclusion in body_clauses {
+                clauses.push(Proposition::Implication {
+                    premise: Box::new(premise.clone()),
+                    conclusion: Box::new(conclusion),
+                });
+            }
+        }
+    }
+    crate::canonical::conjunction(clauses, scope.machine_id)
 }
 
 fn resolve_contract_match_case_index(
