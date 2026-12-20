@@ -155,7 +155,8 @@ impl TerminalExecution<'_> {
             }
             None => {
                 let home = self.structural_value(*destination)?;
-                if !path.is_empty()
+                if crate::engine::custody::place_is_claimed(&self.live_claims, *destination)
+                    || !path.is_empty()
                     || !home.path.is_empty()
                     || !matches!(self.structural_types().get(&home.structural_type),
             Some(declaration) if declaration.shape.is_shared_readable_byte_view())
@@ -165,6 +166,9 @@ impl TerminalExecution<'_> {
                 None
             }
         };
+        if crate::engine::custody::place_is_claimed(&self.live_claims, *source) {
+            return Err(malformed());
+        }
         let source_value = self.structural_value(*source)?;
         if !source_value.path.is_empty()
             || !matches!(self.structural_types().get(&source_value.structural_type),
@@ -221,8 +225,10 @@ impl TerminalExecution<'_> {
                 } else {
                     None
                 };
+                let parent = destination_field.parent.clone();
                 self.structural_byte_sequence_fields
                     .insert(destination_field, view)?;
+                self.invalidate_stored_provenance(&parent);
                 if let Some(frontier) = restored {
                     self.live_affine_frontier = frontier;
                 }

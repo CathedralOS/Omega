@@ -211,11 +211,13 @@ impl TerminalExecution<'_> {
             if stored_type != source.scalar_type {
                 return Err(malformed());
             }
+            self.require_guest_storage_mutation(&field.parent)?;
             let stored = self.scalar_field_cell_mut(&field)?.ok_or(malformed())?;
             if !checked_value(&stored.read()?, source) {
                 return Err(malformed());
             }
             stored.write(value)?;
+            self.invalidate_stored_provenance(&field.parent);
             Ok(())
         } else {
             if let Some(home) = &typed.home {

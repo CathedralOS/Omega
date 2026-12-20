@@ -310,7 +310,10 @@ impl TerminalExecution<'_> {
             crate::TerminalScalarValue::Integer {
                 scalar_type,
                 value: semantic_vocabulary::IntegerValue::Unsigned(raw),
-            } if scalar_type.sign() == IntegerSign::Unsigned && !scalar_type.is_address() => {
+            } if scalar_type.sign() == IntegerSign::Unsigned
+                && !scalar_type.is_address()
+                && scalar_type.admits(semantic_vocabulary::IntegerValue::Unsigned(raw)) =>
+            {
                 let width = match scalar_type.bits() {
                     Some(8) => 1,
                     Some(32) => 4,
@@ -545,5 +548,142 @@ mod tests {
         assert!(checked_array_write_end(4, 6, 4, Some(8), 16).is_err());
         assert!(checked_array_write_end(u64::MAX - 2, 0, 4, None, usize::MAX).is_err());
         assert!(checked_array_write_end(0, u64::MAX - 1, 4, None, usize::MAX).is_err());
+    }
+
+    #[test]
+    fn byte_sequence_write_rejects_out_of_range_unsigned_values() {
+        use super::*;
+        use crate::engine::calls::frames::tests::empty_program;
+        use crate::storage::byte_sequences::{ByteSequenceView, storage::ByteSequenceStorage};
+        use crate::{TerminalScalarValue, TerminalStructuralInputs, TerminalStructuralValue};
+        use semantic_vocabulary::{
+            IntegerValue, ObligationId, OperationId, StructuralTypeId, ValueId,
+        };
+        use std::sync::Arc;
+        use terminal_psi::{
+            BoundaryParameterKind, ByteSequenceCarrier, StructuralParameterDeclaration,
+            StructuralTypeDeclaration, StructuralTypeShape,
+        };
+
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        let ty = StructuralTypeId::new(1).unwrap();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: ty,
+                identity: Default::default(),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                    capacity: 4,
+                }),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        let destination = PlaceId::new(1).unwrap();
+        module.machines[0]
+            .parameter_order
+            .push(BoundaryParameterKind::Structural);
+        module.machines[0]
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place: destination,
+                position: 0,
+                structural_type: ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::Owned,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+        let args = [TerminalStructuralValue::minted(1, ty, Vec::new())];
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            TerminalStructuralInputs {
+                arguments: &args,
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        execution
+            .byte_sequence_values
+            .insert(
+                destination,
+                ByteSequenceBinding::Immutable(ByteSequenceView::new(
+                    ByteSequenceStorage::copy(b"abcd", None).unwrap(),
+                )),
+            )
+            .unwrap();
+        let index_id = ValueId::new(1).unwrap();
+        let length_id = ValueId::new(2).unwrap();
+        let value_id = ValueId::new(3).unwrap();
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        execution
+            .values
+            .insert(
+                index_id,
+                TerminalScalarValue::Integer {
+                    scalar_type: u64_ty,
+                    value: IntegerValue::Unsigned(0),
+                },
+            )
+            .unwrap();
+        execution
+            .values
+            .insert(
+                length_id,
+                TerminalScalarValue::Integer {
+                    scalar_type: u64_ty,
+                    value: IntegerValue::Unsigned(4),
+                },
+            )
+            .unwrap();
+        execution
+            .values
+            .insert(
+                value_id,
+                TerminalScalarValue::Integer {
+                    scalar_type: u8_ty,
+                    value: IntegerValue::Unsigned(300),
+                },
+            )
+            .unwrap();
+        let op = Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::ByteSequenceWrite {
+                destination: StructuralArgument::whole(
+                    destination,
+                    StructuralAccess::MutableBorrow,
+                ),
+                index: index_id,
+                value: value_id,
+                length: length_id,
+                obligation: ObligationId::new(1).unwrap(),
+            },
+        );
+        assert!(execution.execute_byte_sequence_write(&op).is_err());
+        assert_eq!(
+            execution
+                .byte_sequence_values
+                .require(&destination)
+                .unwrap()
+                .immutable()
+                .unwrap()
+                .bytes(),
+            b"abcd"
+        );
     }
 }
