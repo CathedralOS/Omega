@@ -1,0 +1,115 @@
+// Text arguments are borrowed from the suspended Build. Dependencies keep
+// a copy, while a repeated tag can match the bytes its group already owns.
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+
+machine readable(
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    view: |storage|::PlaceBinding
+) -> bool {
+    transition {
+        view.access != |tags|::ACCESS_SHARED_BORROW || view.layout.writable -> false,
+        view.kind == |storage|::PLACE_BYTES_SEMANTIC -> view.offset <= semantic.length && view.len <= semantic.length - view.offset,
+        view.kind == |storage|::PLACE_BYTES_ARENA ->
+            vm.byte_arena_used <= vm.byte_arena.length && view.offset <= vm.byte_arena_used && view.len <= vm.byte_arena_used - view.offset,
+        _ -> view.kind == |storage|::PLACE_ELEM_VIEW
+    }
+}
+
+data Byte [copy] {
+    case Invalid;
+    case Read(value: u8);
+}
+
+machine read(
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    view: |storage|::PlaceBinding,
+    index: u64
+) -> Byte {
+    let byte: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, vm, view, index);
+    let value: |values|::ScalarVal = byte.val;
+    transition {
+        !byte.found || value.tag != |values|::VAL_INT || value.sign != |places|::INT_WIRE_UNSIGNED || value.width_bits != 8 || value.hi != 0 || value.lo > 255 ->
+            Byte::Invalid,
+        _ -> Byte::Read { value: value.lo as u8 }
+    }
+}
+
+machine equals(
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    view: |storage|::PlaceBinding,
+    retained: @[u8]
+) -> bool {
+    view.len == retained.length && readable(semantic, vm, view) && compare(semantic, vm, view, retained, 0)
+
+    machine compare(
+        semantic: @[u8],
+        vm: @|storage|::InterpreterState,
+        view: |storage|::PlaceBinding,
+        retained: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= retained.length
+        terminates by retained.length - index {
+        transition {
+            index == retained.length -> true,
+            !matches(read(semantic, vm, view, index), retained[index]) -> false,
+            _ -> compare(semantic, vm, view, retained, index + 1)
+        }
+    }
+
+    machine matches(
+        byte: Byte,
+        expected: u8
+    ) -> bool {
+        match byte {
+            Byte::Invalid -> false,
+            Byte::Read { value } -> value == expected
+        }
+    }
+}
+
+machine retain(
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    view: |storage|::PlaceBinding,
+    output: @mutable [u8],
+    start: u64
+) -> bool {
+    transition {
+        start > output.length || view.len > output.length - start || !readable(semantic, vm, view) -> false,
+        _ -> {
+            let end: u64 = start + view.len;
+            copy(semantic, vm, view, @mutable output[start..end], 0) && |bytes|::valid_utf8(@output[start..end])
+        }
+    }
+
+    machine copy(
+        semantic: @[u8],
+        vm: @|storage|::InterpreterState,
+        view: |storage|::PlaceBinding,
+        output: @mutable [u8],
+        index: u64
+    ) -> bool
+        requires index <= output.length
+        terminates by output.length - index {
+        transition index == output.length {
+            true -> true,
+            false -> {
+                transition read(semantic, vm, view, index) {
+                    Byte::Invalid -> false,
+                    Byte::Read { value } -> {
+                        output[index] = value;
+                        copy(semantic, vm, view, output, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}

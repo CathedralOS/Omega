@@ -10,14 +10,13 @@ use {build_host_requests}/workspace_catalogs.omg as paths;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
+use host/request_text.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_declaration_encoding}/declarations/places.omg;
 use {wire}/record_views.omg as views;
 
 public data Source [copy] {
@@ -126,45 +125,9 @@ public machine retain(
     name: bool
 ) -> bool {
     transition {
-        view.access != |tags|::ACCESS_SHARED_BORROW || view.layout.writable -> false,
-        view.kind != |storage|::PLACE_BYTES_SEMANTIC && view.kind != |storage|::PLACE_BYTES_ARENA && view.kind != |storage|::PLACE_ELEM_VIEW -> false,
-        view.kind == |storage|::PLACE_BYTES_SEMANTIC && (view.offset > semantic.length || view.len > semantic.length - view.offset) -> false,
-        view.kind == |storage|::PLACE_BYTES_ARENA && (vm.byte_arena_used > vm.byte_arena.length || view.offset > vm.byte_arena_used || view.len > vm.byte_arena_used - view.offset) ->
-            false,
         start > output.length || view.len > output.length - start -> false,
-        _ -> {
-            let end: u64 = start + view.len;
-            transition copy(semantic, vm, view, @mutable output[start..end], 0) {
-                false -> false,
-                true -> |bytes|::valid_utf8(@output[start..end]) && (!name || |declarations|::project_name_is_valid(@output[start..end]))
-            }
-        }
-    }
-
-    machine copy(
-        semantic: @[u8],
-        vm: @|storage|::InterpreterState,
-        view: |storage|::PlaceBinding,
-        output: @mutable [u8],
-        index: u64
-    ) -> bool
-        requires index <= output.length
-        terminates by output.length - index {
-        transition index == output.length {
-            true -> true,
-            false -> {
-                let byte: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, vm, view, index);
-                let value: |values|::ScalarVal = byte.val;
-                transition {
-                    !byte.found || value.tag != |values|::VAL_INT || value.sign != |places|::INT_WIRE_UNSIGNED || value.width_bits != 8 || value.hi != 0 || value.lo > 255 ->
-                        false,
-                    _ -> {
-                        output[index] = value.lo as u8;
-                        copy(semantic, vm, view, output, index + 1)
-                    }
-                }
-            }
-        }
+        !|request_text|::retain(semantic, vm, view, output, start) -> false,
+        _ -> !name || |declarations|::project_name_is_valid(@output[start..start + view.len])
     }
 }
 

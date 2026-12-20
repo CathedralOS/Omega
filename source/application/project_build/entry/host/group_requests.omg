@@ -5,9 +5,8 @@ use activation/returned_tests.omg as tests;
 use host/binding_requests.omg as bindings;
 use host/binding_arguments.omg as binding;
 use {build_evaluation_host_results}/group_engines.omg as engines;
-use host/dependency_requests.omg as dependencies;
+use host/request_text.omg;
 use {omega}/language/core/collections/byte_observation.omg as observation;
-use {backend_target}/target_profile.omg as targets;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
@@ -478,30 +477,19 @@ machine retain_tag(
     vm: @|storage|::InterpreterState
 ) -> bool {
     let text: |storage|::PlaceBinding = vm.tmp_places[1];
-    let start: u64 = tags.used;
-    transition {
-        text.len == 0 || start > tags.bytes.length || text.len > tags.bytes.length - start -> false,
-        !|dependencies|::retain(semantic, vm, text, @mutable tags.bytes[..], start, false) -> false,
-        _ -> append_tag(tags, registration, text.len)
-    }
-}
-
-machine append_tag(
-    tags: @mutable |tickets|::GroupTags,
-    registration: u64,
-    length: u64
-) -> bool {
     let at: u64 = tags.count;
     let start: u64 = tags.used;
     transition {
-        at > tags.rows.length || start > tags.bytes.length || length > tags.bytes.length - start -> false,
-        !|observation|::no_nul(@tags.bytes[start..start + length]) -> false,
-        contains_tag(@tags.rows[..at], @tags.bytes[..start], registration, @tags.bytes[start..start + length], 0) -> true,
-        at == tags.rows.length -> false,
+        text.len == 0 || at > tags.rows.length || start > tags.bytes.length -> false,
+        // A duplicate needs neither a new slot nor temporary space in the pool.
+        contains_tag(@tags.rows[..at], @tags.bytes[..start], registration, semantic, vm, text, 0) -> true,
+        at == tags.rows.length || text.len > tags.bytes.length - start -> false,
+        !|request_text|::retain(semantic, vm, text, @mutable tags.bytes[..], start) -> false,
+        !|observation|::no_nul(@tags.bytes[start..start + text.len]) -> false,
         _ -> {
-            tags.rows[at] = |tickets|::GroupTag { registration: registration, start: start, length: length };
+            tags.rows[at] = |tickets|::GroupTag { registration: registration, start: start, length: text.len };
             tags.count = at + 1;
-            tags.used = start + length;
+            tags.used = start + text.len;
             true
         }
     }
@@ -510,7 +498,9 @@ machine append_tag(
         rows: @[|tickets|::GroupTag],
         bytes: @[u8],
         registration: u64,
-        name: @[u8],
+        semantic: @[u8],
+        vm: @|storage|::InterpreterState,
+        text: |storage|::PlaceBinding,
         index: u64
     ) -> bool
         requires index <= rows.length
@@ -519,10 +509,10 @@ machine append_tag(
             index == rows.length -> false,
             _ -> {
                 let row: |tickets|::GroupTag = rows[index];
+                let candidate: bool = row.registration == registration && row.length == text.len && row.start <= bytes.length && row.length <= bytes.length - row.start;
                 transition {
-                    row.registration == registration && row.start <= bytes.length && row.length <= bytes.length - row.start && |targets|::bytes_eq(@bytes[row.start..row.start + row.length], name) ->
-                        true,
-                    _ -> contains_tag(rows, bytes, registration, name, index + 1)
+                    candidate && |request_text|::equals(semantic, vm, text, @bytes[row.start..row.start + row.length]) -> true,
+                    _ -> contains_tag(rows, bytes, registration, semantic, vm, text, index + 1)
                 }
             }
         }
