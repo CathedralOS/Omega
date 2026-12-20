@@ -116,7 +116,7 @@ public machine test_arithmetic_and_integer_carriers(
     require_true(|arith|::arith_from_name(@t_name[..]) == |arith|::ARITH_TRAPPING);
     require_true(|arith|::arith_from_name(@e_name[..]) == |arith|::ARITH_NONE);
     require_true(|arith|::arith_operator_suffix_byte(|arith|::ARITH_WRAPPING) == 37u8);
-    require_true(|arith|::arith_combine(|arith|::ARITH_EXACT, |arith|::ARITH_TRAPPING) == |arith|::ARITH_TRAPPING);
+    require_true(|cio|::scalar_bin_selected_policy(|cio|::SCALAR_BIN_ADD, |arith|::ARITH_EXACT, |arith|::ARITH_TRAPPING) == |arith|::ARITH_TRAPPING);
 
     // Decimal shorthand parsing & formatting.
     let s_u8: [u8; 2] = "u8";
@@ -346,6 +346,13 @@ public machine test_intrinsics_and_core_integer_operators(
     // Exact + Exact rejected; Wrapping + Saturating rejected; differing widths on Add rejected.
     require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_ADD, op_u32_exact, op_u32_exact).some);
     require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_ADD, op_u32_wrap, op_u32_sat).some);
+    require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_ADD, op_u32_sat, op_u32_wrap).some);
+    require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_LESS, op_u32_wrap, op_u32_sat).some);
+    // A count retains its own qualification. Only the shifted value determines the result.
+    let mixed_shift: |cio|::OptCoreIntegerOperatorSignature = |cio|::core_int_op_select(|cio|::SCALAR_BIN_SHIFT_LEFT, op_u32_sat, op_u32_wrap);
+    require_true(mixed_shift.some && |cio|::core_int_op_result(mixed_shift.signature).operand.policy == |arith|::ARITH_SATURATING);
+    let exact_shift: |cio|::OptCoreIntegerOperatorSignature = |cio|::core_int_op_select(|cio|::SCALAR_BIN_SHIFT_LEFT, op_u32_exact, op_u32_wrap);
+    require_true(exact_shift.some && |cio|::core_int_op_result(exact_shift.signature).operand.policy == |arith|::ARITH_EXACT);
     require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_ADD, op_u32_wrap, op_u8_exact).some);
 
     // Shift allows differing width and count policy; value selects operation policy.
@@ -491,8 +498,8 @@ public machine test_float_semantics_catalog_and_contracts(
     require_true(|fsem|::predicate_ordered_interval(|fsem|::PRED_FINITE, 99u8, |fsem|::FLOAT_CLASS_NORMAL, true, true) == |fsem|::OPT_BOOL_NONE);
 
     // Invalid arithmetic domains and integer operands fail closed.
-    require_true(|arith|::arith_combine(|arith|::ARITH_NONE, |arith|::ARITH_EXACT) == |arith|::ARITH_NONE);
-    require_true(|arith|::arith_combine(|arith|::ARITH_EXACT, 99u8) == |arith|::ARITH_NONE);
+    require_true(|cio|::scalar_bin_selected_policy(|cio|::SCALAR_BIN_ADD, |arith|::ARITH_NONE, |arith|::ARITH_EXACT) == |arith|::ARITH_NONE);
+    require_true(|cio|::scalar_bin_selected_policy(|cio|::SCALAR_BIN_ADD, |arith|::ARITH_EXACT, 99u8) == |arith|::ARITH_NONE);
     let u32_carrier: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 32u64 };
     let bad_pol_op: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand { carrier: u32_carrier, policy: 99u8 };
     let valid_exact_op: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand { carrier: u32_carrier, policy: |arith|::ARITH_EXACT };
