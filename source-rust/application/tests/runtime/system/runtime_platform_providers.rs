@@ -37,6 +37,17 @@ fn anonymous_pipe_drains_before_eof_without_program_launch() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn pipe_wait_cancels_pending_transfers_without_losing_data() {
+    let build = include_str!("../../fixtures/console_process/run/pipe_activity/build.omg");
+    let main = include_str!("../../fixtures/console_process/run/pipe_activity/main.omg");
+    let directory =
+        program::project::stage("pipe-activity", &[("build.omg", build), ("main.omg", main)]);
+    let result = program::project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn mapped_file_checks_bounds_and_outlives_descriptor() {
     let build = include_str!("../../fixtures/filesystem/run/mapped_file/build.omg");
     let main = include_str!("../../fixtures/filesystem/run/mapped_file/main.omg");

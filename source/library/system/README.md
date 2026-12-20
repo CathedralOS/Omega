@@ -24,11 +24,12 @@ An empty request succeeds without a host call. On failure discard the entire
 destination: a prefix may already have been written. `Random::read` exposes
 a single request when the caller wants to handle short reads directly.
 
-Use `PipeProbe::wait_activity` between nonblocking attempts to drain two
-readers and feed a writer. Pass zero handles for unused pipes. Check the child,
-pipes and deadline again on every return; a wake does not prove EOF or success.
-Linux and macOS wait on the descriptors. Windows waits for process exit for
-at most 2 ms between probes because the pipes are synchronous.
+Use `PipeProbe::wait_activity` between attempts to drain child stdout and
+stderr. A zero handle omits a reader. Recheck the process, pipes and deadline
+on every return. When also feeding a nonblocking stdin, `wait_or_write` waits
+on one reader and attempts the next byte. Advance the input only on true.
+Use each pipe from a single owner. Windows waits for overlapped I/O or child
+exit and settles pending requests before returning. Unix polls descriptors.
 
 Linux reports process command labels from procfs. macOS reports process names from libSystem, with U+FFFD when a name is unavailable. Both replace invalid UTF-8 labels with U+FFFD. These labels are not paths. Enumeration grants no access to a process and does not query desktop windows.
 

@@ -124,13 +124,12 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
     ) -> |cp|::PipePairOutcome
         blocks?
         reaches none {
-        mutable reader: u64 = 0;
-        mutable writer: u64 = 0;
-        let status: u32 = |raw_cp|::WindowsConsoleProcessHost::create_pipe_raw(@mutable reader, @mutable writer);
+        mutable handles: [u64; 2];
+        let status: u32 = blocks? |raw_cp|::WindowsConsoleProcessHost::create_pipe_raw(@mutable handles);
         transition status == 0 {
             true -> |cp|::PipePairOutcome::Ok {
-                    reader: |cp|::PipeReader { handle: reader },
-                    writer: |cp|::PipeWriter { handle: writer }
+                    reader: |cp|::PipeReader { handle: handles[0] },
+                    writer: |cp|::PipeWriter { handle: handles[1] }
                 },
             false -> |cp|::PipePairOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(status) }
         }

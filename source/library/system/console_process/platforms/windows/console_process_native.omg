@@ -1,3 +1,4 @@
+use console_process/platforms/windows/pipes.omg;
 // Native Win32 (`kernel32.dll`) implementation of `WindowsConsoleProcessHost`
 // shared by `windows_x86_64` and `windows_arm64`.
 //
@@ -17,7 +18,6 @@ const STD_INPUT_HANDLE: u32 = 4294967286;
 const STD_OUTPUT_HANDLE: u32 = 4294967285;
 const STD_ERROR_HANDLE: u32 = 4294967284;
 const INVALID_HANDLE_VALUE: u64 = 18446744073709551615;
-const HANDLE_FLAG_INHERIT: u32 = 1;
 const STARTF_USESTDHANDLES: u64 = 256;
 const CREATE_SUSPENDED: u32 = 4;
 const CREATE_NEW_PROCESS_GROUP: u32 = 512;
@@ -43,30 +43,6 @@ boundary trait WindowsConsoleProcessIo {
     machine get_std_handle(
         std_id: u32
     ) -> u64
-        reaches none;
-
-    machine create_pipe(
-        read_pipe: @mutable u64,
-        write_pipe: @mutable u64,
-        security_attrs: @[u64; 3],
-        size: u32
-    ) -> i32
-        reaches none;
-
-    machine set_handle_information(
-        handle: u64,
-        mask: u32,
-        flags: u32
-    ) -> i32
-        reaches none;
-
-    machine set_named_pipe_handle_state(
-        handle: u64,
-        mode: @mutable u32,
-        max_collection_count: u64,
-        collect_data_timeout: u64
-    ) -> i32
-        requires max_collection_count == 0 && collect_data_timeout == 0
         reaches none;
 
     machine open_nul_device(
@@ -181,28 +157,6 @@ boundary trait WindowsConsoleProcessIo {
         message_remaining: u64
     ) -> i32
         requires buffer == 0 && buffer_size == 0 && bytes_read == 0 && message_remaining == 0
-        reaches none
-        blocks?;
-
-    machine read_file(
-        handle: u64,
-        buf: @mutable [u8; 16384],
-        len: u32,
-        transferred: @mutable u32,
-        overlapped: u64
-    ) -> i32
-        requires overlapped == 0
-        reaches none
-        blocks?;
-
-    machine write_file(
-        handle: u64,
-        buf: @[u8; 16384],
-        len: u32,
-        transferred: @mutable u32,
-        overlapped: u64
-    ) -> i32
-        requires overlapped == 0
         reaches none
         blocks?;
 
@@ -964,24 +918,17 @@ machine copy_from_16k(
     }
 }
 
-data StreamPair [copy] {
-    ok: bool;
-    child_handle: u64;
-    parent_handle: u64;
-    close_child: bool;
-    error_code: u32;
-}
-
 machine setup_stream(
     mode: i32,
     is_input: bool,
     std_id: u32,
     sa_inherit: @[u64; 3]
-) -> StreamPair
+) -> |pipes|::StreamPair
     blocks?
     reaches none {
     transition mode {
-        0 -> StreamPair {
+        0 ->
+            |pipes|::StreamPair {
                 ok: true,
                 child_handle: WindowsConsoleProcessIo::get_std_handle(std_id),
                 parent_handle: 0,
@@ -989,8 +936,8 @@ machine setup_stream(
                 error_code: 0
             },
         1 -> blocks? open_nul(is_input, sa_inherit),
-        2 -> open_pipe(is_input, sa_inherit),
-        _ -> StreamPair {
+        2 -> blocks? |pipes|::pipe_pair(is_input, true, sa_inherit),
+        _ -> |pipes|::StreamPair {
                 ok: false,
                 child_handle: 0,
                 parent_handle: 0,
@@ -1002,7 +949,7 @@ machine setup_stream(
     machine open_nul(
         is_input: bool,
         sa_inherit: @[u64; 3]
-    ) -> StreamPair
+    ) -> |pipes|::StreamPair
         blocks?
         reaches none {
         let nul_path: [u16; 4] = [78, 85, 76, 0];
@@ -1012,66 +959,15 @@ machine setup_stream(
         };
         let h: u64 = blocks? WindowsConsoleProcessIo::open_nul_device(@nul_path, access, FILE_SHARE_RW, sa_inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
         transition h != INVALID_HANDLE_VALUE && h != 0 {
-            true -> StreamPair {
+            true -> |pipes|::StreamPair {
                     ok: true,
                     child_handle: h,
                     parent_handle: 0,
                     close_child: true,
                     error_code: 0
                 },
-            false -> StreamPair {
-                    ok: false,
-                    child_handle: 0,
-                    parent_handle: 0,
-                    close_child: false,
-                    error_code: WindowsConsoleProcessIo::get_last_error()
-                }
-        }
-    }
-
-    machine open_pipe(
-        is_input: bool,
-        sa_inherit: @[u64; 3]
-    ) -> StreamPair
-        reaches none {
-        mutable rd: u64 = 0;
-        mutable wr: u64 = 0;
-        let rc: i32 = WindowsConsoleProcessIo::create_pipe(@mutable rd, @mutable wr, sa_inherit, 65536);
-        transition rc != 0 {
-            true -> {
-                let parent_h: u64 = match is_input {
-                    true -> wr,
-                    false -> rd
-                };
-                let child_h: u64 = match is_input {
-                    true -> rd,
-                    false -> wr
-                };
-                // Ensure the parent's end of the pipe is NOT inherited by the child.
-                let ih: i32 = WindowsConsoleProcessIo::set_handle_information(parent_h, HANDLE_FLAG_INHERIT, 0);
-                match ih != 0 {
-                    true -> StreamPair {
-                            ok: true,
-                            child_handle: child_h,
-                            parent_handle: parent_h,
-                            close_child: true,
-                            error_code: 0
-                        },
-                    false -> {
-                        let e: u32 = WindowsConsoleProcessIo::get_last_error();
-                        close_if_valid(rd);
-                        close_if_valid(wr);
-                        StreamPair {
-                            ok: false,
-                            child_handle: 0,
-                            parent_handle: 0,
-                            close_child: false,
-                            error_code: e
-                        }
-                    }
-                }
-            },
-            false -> StreamPair {
+            false ->
+                |pipes|::StreamPair {
                     ok: false,
                     child_handle: 0,
                     parent_handle: 0,
@@ -1083,7 +979,7 @@ machine setup_stream(
 }
 
 machine cleanup_stream_pair(
-    p: StreamPair,
+    p: |pipes|::StreamPair,
     close_parent: bool
 )
     reaches none {
@@ -1288,25 +1184,37 @@ machine neg_win_err_i32(
     }
 }
 
+machine write_bytes(
+    handle: u64,
+    bytes: @[u8]
+) -> i64
+    blocks?
+    reaches none {
+    let n: u64 = clamp_u64(bytes.length, 16384);
+    mutable buf: [u8; 16384];
+    copy_to_16k(bytes, @mutable buf, n);
+    mutable written: u32 = 0;
+    let ok: i32 = blocks? |pipes|::write(handle, @buf, n as u32, @mutable written);
+    transition ok != 0 {
+        true -> written as i64,
+        false -> {
+            let e: u32 = WindowsConsoleProcessIo::get_last_error();
+            0 - (e as i64)
+        }
+    }
+}
+
 public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost {
     machine create_pipe_raw(
-        reader: @mutable u64,
-        writer: @mutable u64
+        handles: @mutable [u64; 2]
     ) -> u32
+        blocks?
         reaches none {
-        // SECURITY_ATTRIBUTES with bInheritHandle = FALSE on both ends.
         let attributes: [u64; 3] = [24, 0, 0];
-        let status: i32 = WindowsConsoleProcessIo::create_pipe(reader, writer, @attributes, 0);
-        transition status != 0 {
-            true -> 0,
-            false -> {
-                let code: u32 = WindowsConsoleProcessIo::get_last_error();
-                match code == 0 {
-                    true -> 1,
-                    false -> code
-                }
-            }
-        }
+        let pair: |pipes|::StreamPair = blocks? |pipes|::pipe_pair(false, false, @attributes);
+        handles[0] = pair.parent_handle;
+        handles[1] = pair.child_handle;
+        pair.error_code
     }
 
     machine spawn_raw(
@@ -1340,7 +1248,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             blocks?
             reaches |authority|::ProgramLaunch {
             let sa_inherit: [u64; 3] = [24, 0, 1];
-            let s_in: StreamPair = blocks? setup_stream(stdin_mode, true, STD_INPUT_HANDLE, @sa_inherit);
+            let s_in: |pipes|::StreamPair = blocks? setup_stream(stdin_mode, true, STD_INPUT_HANDLE, @sa_inherit);
             transition s_in.ok {
                 true -> blocks? with_in(cmd, working_directory, environment, stdout_mode, stderr_mode, cpu_seconds, @sa_inherit, s_in),
                 false -> fail_spawn(s_in.error_code)
@@ -1355,11 +1263,11 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             stderr_mode: i32,
             cpu_seconds: u32,
             sa_inherit: @[u64; 3],
-            s_in: StreamPair
+            s_in: |pipes|::StreamPair
         ) -> |raw_cp|::WindowsSpawnRaw
             blocks?
             reaches |authority|::ProgramLaunch {
-            let s_out: StreamPair = blocks? setup_stream(stdout_mode, false, STD_OUTPUT_HANDLE, sa_inherit);
+            let s_out: |pipes|::StreamPair = blocks? setup_stream(stdout_mode, false, STD_OUTPUT_HANDLE, sa_inherit);
             transition s_out.ok {
                 true -> blocks? with_out(cmd, working_directory, environment, stderr_mode, cpu_seconds, sa_inherit, s_in, s_out),
                 false -> {
@@ -1376,12 +1284,12 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             stderr_mode: i32,
             cpu_seconds: u32,
             sa_inherit: @[u64; 3],
-            s_in: StreamPair,
-            s_out: StreamPair
+            s_in: |pipes|::StreamPair,
+            s_out: |pipes|::StreamPair
         ) -> |raw_cp|::WindowsSpawnRaw
             blocks?
             reaches |authority|::ProgramLaunch {
-            let s_err: StreamPair = blocks? setup_stream(stderr_mode, false, STD_ERROR_HANDLE, sa_inherit);
+            let s_err: |pipes|::StreamPair = blocks? setup_stream(stderr_mode, false, STD_ERROR_HANDLE, sa_inherit);
             transition s_err.ok {
                 true -> blocks? launch(cmd, working_directory, environment, cpu_seconds, s_in, s_out, s_err),
                 false -> {
@@ -1397,9 +1305,9 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             working_directory: @[u8],
             environment: @[@[u8]],
             cpu_seconds: u32,
-            s_in: StreamPair,
-            s_out: StreamPair,
-            s_err: StreamPair
+            s_in: |pipes|::StreamPair,
+            s_out: |pipes|::StreamPair,
+            s_err: |pipes|::StreamPair
         ) -> |raw_cp|::WindowsSpawnRaw
             blocks?
             reaches |authority|::ProgramLaunch {
@@ -1428,9 +1336,9 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             cmd: @mutable [u16; 32768],
             working_directory: @[u8],
             environment: @[@[u8]],
-            s_in: StreamPair,
-            s_out: StreamPair,
-            s_err: StreamPair,
+            s_in: |pipes|::StreamPair,
+            s_out: |pipes|::StreamPair,
+            s_err: |pipes|::StreamPair,
             job: u64
         ) -> |raw_cp|::WindowsSpawnRaw
             blocks?
@@ -1659,26 +1567,14 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
     ) -> i64
         blocks?
         reaches none {
-        let n: u64 = clamp_u64(bytes.length, 16384);
-        mutable buf: [u8; 16384];
-        copy_to_16k(bytes, @mutable buf, n);
-        mutable written: u32 = 0;
-        let ok: i32 = blocks? WindowsConsoleProcessIo::write_file(handle, @buf, n as u32, @mutable written, 0);
-        transition ok != 0 {
-            true -> written as i64,
-            false -> {
-                let e: u32 = WindowsConsoleProcessIo::get_last_error();
-                0 - (e as i64)
-            }
-        }
+        blocks? write_bytes(handle, bytes)
     }
 
     machine pipe_set_nonblocking_raw(
         handle: u64
     ) -> i32
         reaches none {
-        mutable mode: u32 = 1;
-        let ok: i32 = WindowsConsoleProcessIo::set_named_pipe_handle_state(handle, @mutable mode, 0, 0);
+        let ok: i32 = |pipes|::set_mode(handle, 1);
         transition ok != 0 {
             true -> 0,
             false -> neg_win_err_i32(WindowsConsoleProcessIo::get_last_error())
@@ -1691,40 +1587,13 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
     ) -> i64
         blocks?
         reaches none {
-        transition bytes.length == 0 {
-            true -> 0,
-            false -> blocks? write_adaptive(handle, bytes, 4096)
-        }
-
-        machine write_adaptive(
-            handle: u64,
-            bytes: @[u8],
-            cap: u64
-        ) -> i64
-            requires cap > 0 && cap <= 4096
-            terminates by cap
-            blocks?
-            reaches none {
-            let n: u64 = clamp_u64(bytes.length, cap);
-            mutable buf: [u8; 16384];
-            copy_to_16k(bytes, @mutable buf, n);
-            mutable written: u32 = 0;
-            let ok: i32 = blocks? WindowsConsoleProcessIo::write_file(handle, @buf, n as u32, @mutable written, 0);
-            transition ok != 0 {
-                false -> {
-                    let e: u32 = WindowsConsoleProcessIo::get_last_error();
-                    0 - (e as i64)
-                },
-                true ->
-                    match written > 0 {
-                        true -> written as i64,
-                        false ->
-                            match cap >= 4 {
-                                true -> blocks? write_adaptive(handle, bytes, cap / 4),
-                                false -> 0
-                            }
-                    }
-            }
+        let quota: i64 = blocks? |pipes|::write_quota(handle);
+        transition quota > 0 {
+            true -> {
+                let count: u64 = clamp_u64(bytes.length, quota as u64);
+                blocks? write_bytes(handle, @bytes[0..count])
+            },
+            false -> quota
         }
     }
 
@@ -1739,7 +1608,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         let n: u64 = clamp_u64(cap, 16384);
         mutable buf: [u8; 16384];
         mutable got: u32 = 0;
-        let ok: i32 = blocks? WindowsConsoleProcessIo::read_file(handle, @mutable buf, n as u32, @mutable got, 0);
+        let ok: i32 = blocks? |pipes|::read(handle, @mutable buf, n as u32, @mutable got);
         transition ok != 0 {
             true -> {
                 let safe_got: u64 = clamp_u64(clamp_u64(got as u64, cap), 16384);
@@ -1794,18 +1663,32 @@ public ConsolePipeProbeWindowsProvider satisfies |cp|::PipeProbe {
         child: @|cp|::ChildProcess,
         first: @|cp|::PipeReader,
         second: @|cp|::PipeReader,
-        writer: @|cp|::PipeWriter,
         timeout_ms: u32
     )
         blocks?
         reaches none {
-        // Synchronous CreatePipe handles cannot signal overlapped reads.
-        // Bound the delay before probing them again; process exit wakes early.
-        let interval: u32 = match timeout_ms < 2 {
-            true -> timeout_ms,
-            false -> 2
-        };
-        _ = blocks? WindowsConsoleProcessIo::wait_for_single_object(child.handle, interval);
+        _ = blocks? |pipes|::wait_for_pipes(child.handle, first.handle, second.handle, 0, 0, timeout_ms);
+    }
+
+    machine wait_or_write(
+        child: @|cp|::ChildProcess,
+        reader: @|cp|::PipeReader,
+        writer: @|cp|::PipeWriter,
+        byte: u8,
+        timeout_ms: u32
+    ) -> bool
+        blocks?
+        reaches |authority|::ProgramLaunch {
+        // PIPE_NOWAIT would complete a full-pipe write immediately with zero
+        // bytes. Allow exactly one pending transfer, then return to NOWAIT.
+        transition writer.handle != 0 && |pipes|::set_mode(writer.handle, 0) != 0 {
+            true -> {
+                let sent: bool = blocks? |pipes|::wait_for_pipes(child.handle, reader.handle, 0, writer.handle, byte, timeout_ms);
+                _ = |pipes|::set_mode(writer.handle, 1);
+                sent
+            },
+            false -> false
+        }
     }
 
     machine available(
