@@ -26,23 +26,7 @@ machine type_predicates(
             stack.len = 0;
             mutable local_ctx: |work|::LocalTypeContext;
             |work|::init_local_type_context(@mutable local_ctx);
-            mutable expr_index_ctx: |work|::LoweredExprIndexContext;
-            |work|::init_lowered_expr_index_context(@mutable expr_index_ctx);
-            type_predicate_facts(
-                source,
-                tables,
-                resolved,
-                parameters,
-                clauses,
-                facts,
-                machine_contract,
-                0,
-                0,
-                @mutable stack,
-                @mutable local_ctx,
-                @mutable expr_index_ctx,
-                typed
-            );
+            type_predicate_facts(source, tables, resolved, parameters, clauses, facts, machine_contract, 0, 0, @mutable stack, @mutable local_ctx, typed);
         },
         false -> {}
     }
@@ -60,7 +44,6 @@ machine type_predicate_facts(
     previous: u32,
     stack: @mutable |work|::ExprWorkStack,
     local_ctx: @mutable |work|::LocalTypeContext,
-    expr_index_ctx: @mutable |work|::LoweredExprIndexContext,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= facts.count
@@ -127,7 +110,6 @@ machine type_predicate_facts(
                         parameters,
                         stack,
                         local_ctx,
-                        expr_index_ctx,
                         @mutable pending[..],
                         typed,
                         |work|::EXPR_WORKLIST_FUEL
@@ -159,7 +141,6 @@ machine type_predicate_facts(
                         value.arena_index,
                         stack,
                         local_ctx,
-                        expr_index_ctx,
                         typed
                     )
                 }

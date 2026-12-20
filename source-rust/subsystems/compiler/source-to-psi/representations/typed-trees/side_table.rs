@@ -1346,7 +1346,6 @@ pub struct TypedMetrics {
     pub lowered_type_refs: u32,
     pub typed_expressions: u32,
     pub local_bindings_indexed: u32,
-    pub lowered_expressions_indexed: u32,
     pub domain_checks: u32,
     pub exhaustiveness_checks: u32,
     pub pattern_checks: u32,

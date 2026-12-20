@@ -1,4 +1,5 @@
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
+use expressions/finish_expression.omg as finish;
 use types/type_declarations.omg;
 use types/input_indices.omg;
 use type_syntax.omg as typer;
@@ -473,6 +474,7 @@ public machine test_fixed_array_literals_use_their_declared_extent()
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     |typer|::type_const_declaration("Flags", @tables, @resolved, wide, symbol, @mutable typed);
     require_ok(|tside|::is_ok(@typed) && typed.expr_types[1024] == typed.type_ref_types[1]);
+    require_ok(typed.metrics.typed_expressions == 1025);
     require_ok(typed.expr_types[0] == |tside|::TYPE_BOOL && typed.expr_types[1023] == |tside|::TYPE_BOOL);
     tables.expressions.handle_count = 1023;
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
@@ -1297,7 +1299,26 @@ public machine test_undeclared_type_names_and_type_ref_lowering_twins()
     require_ok(inferred[0].bound_type_handle == |tside|::TYPE_U64);
 }
 
-public machine test_local_types_lowered_index_and_typing_queries_twins()
+public machine test_expression_results_use_original_slots()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let last: u64 = |tside|::MAX_EXPR_TYPES - 1;
+    let literal: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Boolean { value: true };
+    let borrow: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Borrow {
+        expression: |exprs|::TableBorrowExpression { target: make_handle(0), access: |semantics|::REF_SHARED, .. }
+    };
+    let reference: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_BOOL, |tside|::REF_ACCESS_SHARED, 0);
+    |finish|::record_expression_result(@mutable typed, 0, literal, |tside|::TYPE_BOOL);
+    |finish|::record_expression_result(@mutable typed, last, borrow, reference);
+    |finish|::record_expression_result(@mutable typed, 1, |exprs|::ExpressionNode::Name { .. }, |tside|::TYPE_NONE);
+    require_ok(typed.expr_types[0] == |tside|::TYPE_BOOL && typed.expr_result_routes[0] == (|tq_res|::ROUTE_BUILTIN_BOOL as u8));
+    require_ok(typed.expr_types[last] == reference && typed.expr_result_routes[last] == (|tq_res|::ROUTE_WRAP_REFERENCE as u8));
+    require_ok(typed.expr_types[1] == |tside|::TYPE_NONE && typed.metrics.typed_expressions == 2);
+}
+
+public machine test_local_borrow_types_and_typing_queries_twins()
     satisfies TypeSyntaxTests::run
     crashes? Trap {
     let source: @[u8] = "step val";
@@ -1356,7 +1377,12 @@ public machine test_local_types_lowered_index_and_typing_queries_twins()
     |typer|::type_machine_body(source, @tables, @resolved, @parameters, @clauses, decl_machine, step_sym, @mutable typed);
     require_ok(|tside|::is_ok(@typed));
     require_ok(typed.metrics.local_bindings_indexed == 1u32);
-    require_ok(typed.metrics.lowered_expressions_indexed == 2u32);
+    require_ok(typed.metrics.typed_expressions == 2);
+    require_ok(typed.expr_types[0] == |tside|::TYPE_U64);
+    let borrowed: u32 = typed.expr_types[1];
+    require_ok(|tside|::type_kind(@typed.pool, borrowed) == |tside|::TY_KIND_REFERENCE);
+    require_ok(|tside|::type_data_a(@typed.pool, borrowed) == typed.expr_types[0]);
+    require_ok(|tside|::type_data_b(@typed.pool, borrowed) == |tside|::REF_ACCESS_SHARED);
     require_ok(typed.metrics.borrow_checks >= 1u32);
     require_ok(typed.expr_result_routes[1] == (|tq_res|::ROUTE_WRAP_REFERENCE as u8));
 

@@ -800,6 +800,20 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
         .coercion_for_expression(arg_expr)
         .expect("mutable ref passed to shared param should record reborrow coercion");
     assert_eq!(reborrow.kind, CoercionKind::MutableToSharedReference);
+    assert_eq!(
+        typed_program.type_reference_type(mut_point_ref),
+        Some(reborrow.source_type)
+    );
+    // The argument keeps its mutable type. The reborrow records the
+    // shared parameter destination separately at that same expression.
+    assert_eq!(
+        typed_program.expression_type(arg_expr),
+        Some(reborrow.source_type)
+    );
+    assert_eq!(
+        typed_program.type_reference_type(shared_point_ref),
+        Some(reborrow.target_type)
+    );
     let target_row = typed_program
         .typed
         .type_pool

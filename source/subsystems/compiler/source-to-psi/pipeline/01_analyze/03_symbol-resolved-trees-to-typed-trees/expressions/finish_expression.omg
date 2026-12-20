@@ -1,3 +1,6 @@
+// Finish a Stage 03 expression in its original syntax slot. Type, meaning
+// and result route share this slot through preparation.
+
 use expressions/build_selections.omg as products;
 use expressions/call_resolution.omg as calls;
 use types/domain_bindings_and_casts.omg as domains;
@@ -25,7 +28,6 @@ use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
 use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as inv_doms;
 use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
 use {stage03_local_types}/local_types.omg as local_ty;
-use {stage03_lowered_expression_index}/lowered_expression_index.omg as expr_idx;
 use {stage03_selections}/operator_calls.omg as sel_op;
 use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
 use {stage03_typing_queries}/result_types.omg as tq_res;
@@ -38,12 +40,21 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/float_spelling.omg as floats;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
-machine classify_expr_meaning_and_route(
-    node: |exprs|::ExpressionNode,
+machine record_expression_result(
     typed: @mutable |tside|::TypedSyntaxSideTable,
-    slot: u64
+    slot: u64,
+    node: |exprs|::ExpressionNode,
+    computed: u32
 )
     requires slot < |tside|::MAX_EXPR_TYPES {
+    typed.expr_types[slot] = computed;
+    match computed != |tside|::TYPE_NONE {
+        true -> {
+            typed.metrics.typed_expressions = |type_declarations|::increment_metric_u32(typed.metrics.typed_expressions);
+        },
+        false -> {}
+    };
+
     let local_node_kind: u32 = match node {
         |exprs|::ExpressionNode::Binary { .. } -> |local_ty|::EXPR_NODE_BINARY,
         |exprs|::ExpressionNode::Unary { .. } -> |local_ty|::EXPR_NODE_UNARY,
@@ -108,7 +119,6 @@ machine finish_expression_type(
     parameters: @[|machines|::StateParameterNode],
     work: |work|::ExprWorkItem,
     local_ctx: @|work|::LocalTypeContext,
-    expr_index_ctx: @mutable |work|::LoweredExprIndexContext,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let handle: |rel|::PageHandle = work.handle;
@@ -728,34 +738,7 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::SavedSubject { value } ->
                             |saved_subjects|::subject_type(@tables.expressions, resolved, value, handle.generation, tables.expressions.spans[slot].span, typed)
                     };
-                    typed.expr_types[slot] = computed;
-                    classify_expr_meaning_and_route(node, typed, slot);
-                    typed.metrics.typed_expressions = |type_declarations|::increment_metric_u32(typed.metrics.typed_expressions);
-                    match expr_index_ctx.state.entry_count < |work|::LOWERED_EXPR_INDEX_CAPACITY {
-                        true -> {
-                            let idx_handle: |expr_idx|::ExpressionHandle = |expr_idx|::ExpressionHandle {
-                                arena_index: handle.arena_index,
-                                generation: handle.generation
-                            };
-                            let insert_outcome: |expr_idx|::LoweredInsertOutcome = |expr_idx|::lowered_expression_index_insert(
-                                @mutable expr_index_ctx.entries[..],
-                                @mutable expr_index_ctx.source_buckets[..],
-                                @mutable expr_index_ctx.lowered_buckets[..],
-                                expr_index_ctx.state,
-                                idx_handle,
-                                false,
-                                idx_handle
-                            );
-                            expr_index_ctx.state = insert_outcome.state;
-                            match insert_outcome.inserted {
-                                true -> {
-                                    typed.metrics.lowered_expressions_indexed = |type_declarations|::increment_metric_u32(typed.metrics.lowered_expressions_indexed);
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
+                    record_expression_result(typed, slot, node, computed);
                 }
             }
         }
