@@ -154,11 +154,20 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
     }
     machine base(root: i32, offset: i32) {
         let llit: i32 = self.interval_literal(left);
-        return (self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict) == 1) ||
+        transition (self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict) == 1) ||
             ((llit >= 0) && (llit <= 2147483647 - strict) &&
              (self.prove_place_bound(source, state, before, root, offset, bound.right_field,
                  self.field_types[bound.right_field], llit + strict, -1, guard, truth) == 1)) ||
-            ((strict == 0) && (self.assigned_field_matches_scalar(state, before, left, root, offset) == 1));
+            ((strict == 0) && (self.assigned_field_matches_scalar(state, before, left, root, offset) == 1)) {
+            true -> 1
+            _ -> base_recent_rhs(self.find_recent_field_assign_rhs(state, before, root, offset, bound.right_field))
+        }
+    }
+    machine base_recent_rhs(rhs: i32) {
+        transition rhs >= 0 {
+            true -> self.prove_actual_scalar_order(source, state, before, left, rhs, guard, truth, strict)
+            _ -> 0
+        }
     }
 }
 

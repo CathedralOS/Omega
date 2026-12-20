@@ -1848,3 +1848,7 @@ pr231_gt_mutable_field_across_call_ok	exit	42
 pr231_gt_mutable_field_ge_bad	refuse	2	0	- 1
 pr231_gt_mutable_field_clobbered_lhs_bad	refuse	2	0	- 1
 pr231_gt_mutable_field_wrong_var_bad	refuse	2	0	- 1
+pr232_local_struct_finish_values_ok	exit	42
+pr232_local_struct_finish_values_missing_cap_bad	refuse	2	0	finish_values(@mutable lists, @stack.pending[..], base, handles)
+pr232_local_struct_finish_values_clobbered_bad	refuse	2	0	finish_values(@mutable lists, @stack.pending[..], base, @mutable table.handles[..])
+pr232_local_struct_finish_values_wrong_base_bad	refuse	2	0	finish_values(@mutable lists, @stack.pending[..], other, @mutable table.handles[..])

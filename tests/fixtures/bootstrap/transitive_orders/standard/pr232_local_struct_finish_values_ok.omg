@@ -1,0 +1,58 @@
+data Lists [copy] {
+    pending_count: u64;
+    page_used: u32;
+}
+
+data Table [copy] {
+    handle_count: u32;
+    handles: [u64; 16];
+}
+
+data Stack [copy] {
+    lists: Lists;
+    pending: [u64; 8];
+}
+
+machine finish_values(
+    lists: @mutable Lists,
+    pending: @[u64],
+    value_base: u64,
+    page: @mutable [u64]
+) -> u64
+    requires value_base <= lists.pending_count, lists.pending_count <= pending.length
+    requires (lists.page_used as u64) <= page.length
+    requires lists.pending_count - value_base <= page.length - (lists.page_used as u64)
+    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64) {
+    lists.pending_count - value_base
+}
+
+machine publish_values(table: @mutable Table, stack: @mutable Stack, base: u64) -> u64 {
+    let end: u64 = stack.lists.pending_count;
+    let used: u64 = table.handle_count as u64;
+    transition base <= end && end <= stack.pending.length && used <= table.handles.length &&
+        end - base <= table.handles.length - used && end - base <= 4294967295u64 - used {
+        false -> 0u64,
+        true -> {
+            mutable lists: Lists = Lists { pending_count: end, page_used: table.handle_count };
+            let r: u64 = finish_values(@mutable lists, @stack.pending[..], base, @mutable table.handles[..]);
+            stack.lists = lists;
+            table.handle_count = lists.page_used;
+            r
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable t: Table = Table {
+        handle_count: 2u32,
+        handles: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    mutable s: Stack = Stack {
+        lists: Lists { pending_count: 5u64, page_used: 0u32 },
+        pending: [1u64, 2u64, 3u64, 4u64, 5u64, 0u64, 0u64, 0u64]
+    };
+    match publish_values(@mutable t, @mutable s, 2u64) == 3u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
