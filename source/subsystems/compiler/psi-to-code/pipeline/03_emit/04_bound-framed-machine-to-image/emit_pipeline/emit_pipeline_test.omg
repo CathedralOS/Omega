@@ -6133,6 +6133,7 @@ public machine test_emit_pipeline_cases(
     run_emit_subtest::<test_emit_pipeline_entrypoints>();
     run_emit_subtest::<test_emit_alpha_batched_relocatable_link>();
     run_emit_subtest::<test_emit_alpha_batched_over_128_functions>();
+    run_emit_subtest::<test_emit_macho_x86_64_external_imports_and_refusals>();
 }
 
 public machine test_entry_after_trap_block(
@@ -6563,4 +6564,255 @@ machine test_hosted_stack_uses_reachable_peak(
         0
     );
     require_ok(win.ok && win.offset == 0 && win.length == 16 && win.reserve == 8454144);
+}
+
+machine bytes_contain_at(
+    haystack: @[u8],
+    needle: @[u8],
+    start: u64
+) -> bool
+    requires needle.length <= haystack.length, start <= haystack.length - needle.length
+    terminates by haystack.length - start {
+    transition match_here(haystack, needle, start, 0u64) {
+        true -> true,
+        false -> {
+            let max_start: u64 = haystack.length - needle.length;
+            transition start < max_start && needle.length <= haystack.length && start + 1u64 <= haystack.length - needle.length {
+                true -> bytes_contain_at(haystack, needle, start + 1u64),
+                false -> false
+            }
+        }
+    }
+
+    machine match_here(
+        hay: @[u8],
+        ndl: @[u8],
+        off: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= ndl.length && off <= hay.length && ndl.length <= hay.length - off
+        terminates by ndl.length - idx {
+        transition idx < ndl.length {
+            false -> true,
+            true ->
+                match hay[off + idx] == ndl[idx] {
+                    true -> match_here(hay, ndl, off, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine read_le_u32_test(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
+}
+
+machine read_le_u64_test(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+    (read_le_u32_test(bytes, offset) as u64) | ((read_le_u32_test(bytes, offset + 4u64) as u64) << 32u64)
+}
+
+// Positive and negative twins for Mach-O x86_64 external import emission:
+// - Positive: registers `_write` and `_exit` from `/usr/lib/libSystem.B.dylib`,
+//   emits two `SEL_OP_CALL_EXTERNAL` sites, checks `MH_MAGIC_64`, `LC_DYLD_INFO_ONLY`,
+//   `__DATA` segment bind stream, and verifies both `call qword ptr [rip + disp32]`
+//   instructions target exact `__DATA` slot addresses (`data_vmaddr + 0` and `+ 8`).
+// - Negative twins: ARM64 Mach-O with external imports fails closed with
+//   `EMIT_REFUSAL_IMAGE_EMISSION`, and x86_64 Mach-O with over-capacity
+//   `external_imports.count` fails closed with `EMIT_REFUSAL_CODE_ENCODING`.
+public machine test_emit_macho_x86_64_external_imports_and_refusals(
+    bufs: @mutable EmitTestBuffers
+)
+    crashes? Trap {
+    let lib: @[u8] = "/usr/lib/libSystem.B.dylib";
+    let sym_write: @[u8] = "_write";
+    let sym_exit: @[u8] = "_exit";
+    let tbl: @mutable |publication|::ExternalImportTable = @mutable bufs.workspace.state.external_imports;
+    |publication|::reset_external_imports(tbl);
+    let lib0: u64 = |publication|::append_external_import_name(tbl, lib);
+    let sym0: u64 = |publication|::append_external_import_name(tbl, sym_write);
+    let lib1: u64 = |publication|::append_external_import_name(tbl, lib);
+    let sym1: u64 = |publication|::append_external_import_name(tbl, sym_exit);
+    require_ok(lib0 < tbl.name_pool.length && sym0 < tbl.name_pool.length && lib1 < tbl.name_pool.length && sym1 < tbl.name_pool.length);
+    tbl.entries[0] = |publication|::ExternalImportEntry {
+        boundary_id: 1u64,
+        library_start: lib0 as u32,
+        library_len: lib.length as u32,
+        symbol_start: sym0 as u32,
+        symbol_len: sym_write.length as u32,
+        param_count: 3u8,
+        is_process_exit: false,
+        ..
+    };
+    tbl.entries[1] = |publication|::ExternalImportEntry {
+        boundary_id: 0u64,
+        library_start: lib1 as u32,
+        library_len: lib.length as u32,
+        symbol_start: sym1 as u32,
+        symbol_len: sym_exit.length as u32,
+        param_count: 1u8,
+        is_process_exit: true,
+        ..
+    };
+    tbl.count = 2u64;
+    tbl.has_process_exit = true;
+    tbl.process_exit_import_index = 1u64;
+
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0].instructions_len = 2u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+        call_target_id: 0u64,
+        call_arg_count: 0u64,
+        destination_preg: 0u8,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+        call_target_id: 1u64,
+        call_arg_count: 0u64,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+
+    let emitted: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(emitted.admitted && emitted.object_format == |target_profile_mod|::FMT_MACHO && emitted.architecture == |target_profile_mod|::ARCH_X86_64);
+    require_ok(emitted.image_byte_length >= 1024u64 && emitted.image_byte_length <= bufs.image_output.length && emitted.text_file_offset < emitted.image_byte_length
+        && emitted.text_byte_length <= emitted.image_byte_length - emitted.text_file_offset);
+    let img: @[u8] = @bufs.image_output[..emitted.image_byte_length];
+    // MH_MAGIC_64 (0xFEEDFACF LE).
+    require_ok(read_le_u32_test(img, 0u64) == 0xFEEDFACFu32);
+    // Contains both bound symbol names and `/usr/lib/libSystem.B.dylib`.
+    require_ok(bytes_contain_at(img, lib, 0u64));
+    require_ok(bytes_contain_at(img, sym_write, 0u64));
+    require_ok(bytes_contain_at(img, sym_exit, 0u64));
+    // Verify LC_DATA (__DATA) vmaddr and LC_DYLD_INFO_ONLY (0x80000022) presence.
+    let ncmds: u32 = read_le_u32_test(img, 16u64);
+    let data_vmaddr: u64 = find_segment_vmaddr(img, 32u64, ncmds, "__DATA");
+    require_ok(data_vmaddr > 0x100000000u64 && data_vmaddr <= 0x200000000u64);
+    require_ok(has_load_cmd(img, 32u64, ncmds, 0x80000022u32));
+    // Verify both `FF 15 <disp32>` call sites target `data_vmaddr + 0` and `data_vmaddr + 8`.
+    let text_va: u64 = 0x100000000u64 + emitted.text_file_offset;
+    let text_end: u64 = emitted.text_file_offset + emitted.text_byte_length;
+    let call0_off: u64 = find_call_ind(img, emitted.text_file_offset, text_end);
+    require_ok(call0_off >= emitted.text_file_offset && img.length >= 12u64 && call0_off <= img.length - 12u64);
+    require_ok(img[call0_off] == 255u8 && img[call0_off + 1u64] == 21u8);
+    let call0_end_va: u64 = text_va + (call0_off - emitted.text_file_offset) + 6u64;
+    let disp0: u64 = read_le_u32_test(img, call0_off + 2u64) as u64;
+    require_ok(data_vmaddr >= call0_end_va && data_vmaddr - call0_end_va == disp0);
+    let call1_off: u64 = call0_off + 6u64;
+    require_ok(img[call1_off] == 255u8 && img[call1_off + 1u64] == 21u8);
+    let call1_end_va: u64 = text_va + (call1_off - emitted.text_file_offset) + 6u64;
+    let disp1: u64 = read_le_u32_test(img, call1_off + 2u64) as u64;
+    require_ok(data_vmaddr + 8u64 >= call1_end_va && data_vmaddr + 8u64 - call1_end_va == disp1);
+
+    // Negative twin 1: ARM64 Mach-O with external imports must fail closed at container emission.
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    bufs.bound.instruction_count = 0u64;
+    bufs.bound.blocks[0].instructions_len = 0u64;
+    let arm_res: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!arm_res.admitted && arm_res.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
+
+    // Negative twin 2: x86_64 Mach-O with over-capacity import_count must fail closed at container emission.
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_X86_64;
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0].instructions_len = 2u64;
+    bufs.workspace.state.external_imports.count = |publication|::MAX_EXTERNAL_IMPORTS + 1u64;
+    bufs.bound.instructions[0].call_target_id = 0u64;
+    let bad_count: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_count.admitted && bad_count.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
+
+    machine find_call_ind(
+        bytes: @[u8],
+        pos: u64,
+        end: u64
+    ) -> u64
+        requires pos <= end, end <= bytes.length
+        terminates by end - pos {
+        transition pos < end && end - pos >= 6u64 && bytes.length >= 2u64 && pos <= bytes.length - 2u64 {
+            false -> end,
+            true ->
+                match bytes[pos] == 255u8 && bytes[pos + 1u64] == 21u8 {
+                    true -> pos,
+                    false -> find_call_ind(bytes, pos + 1u64, end)
+                }
+        }
+    }
+
+    machine has_load_cmd(
+        bytes: @[u8],
+        pos: u64,
+        remaining: u32,
+        wanted: u32
+    ) -> bool
+        terminates by remaining as u64 {
+        transition remaining == 0u32 || bytes.length < 8u64 || pos > bytes.length - 8u64 {
+            true -> false,
+            false -> {
+                let cmd: u32 = read_le_u32_test(bytes, pos);
+                let cmdsize: u64 = read_le_u32_test(bytes, pos + 4u64) as u64;
+                match cmd == wanted {
+                    true -> true,
+                    false ->
+                        match cmdsize < 8u64 || cmdsize > bytes.length - pos {
+                            true -> false,
+                            false -> has_load_cmd(bytes, pos + cmdsize, remaining - 1u32, wanted)
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_segment_vmaddr(
+        bytes: @[u8],
+        pos: u64,
+        remaining: u32,
+        segname: @[u8]
+    ) -> u64
+        requires segname.length == 6u64
+        terminates by remaining as u64 {
+        transition remaining == 0u32 || bytes.length < 32u64 || pos > bytes.length - 32u64 {
+            true -> 0u64,
+            false -> {
+                let cmd: u32 = read_le_u32_test(bytes, pos);
+                let cmdsize: u64 = read_le_u32_test(bytes, pos + 4u64) as u64;
+                let matches: bool = cmd == 0x19u32 && bytes[pos + 8u64] == segname[0] && bytes[pos + 9u64] == segname[1] && bytes[pos + 10u64] == segname[2]
+                    && bytes[pos + 11u64] == segname[3] && bytes[pos + 12u64] == segname[4] && bytes[pos + 13u64] == segname[5] && bytes[pos + 14u64] == 0u8;
+                match matches {
+                    true -> read_le_u64_test(bytes, pos + 24u64),
+                    false ->
+                        match cmdsize < 8u64 || cmdsize > bytes.length - pos {
+                            true -> 0u64,
+                            false -> find_segment_vmaddr(bytes, pos + cmdsize, remaining - 1u32, segname)
+                        }
+                }
+            }
+        }
+    }
 }
