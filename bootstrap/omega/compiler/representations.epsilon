@@ -67,6 +67,7 @@ data OmegaRequestOwner {
     first_edge: i32;
     edge_end: i32;
     incoming: i32;
+    product_reached: i32;
     ready: i32;
 }
 

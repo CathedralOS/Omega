@@ -58,7 +58,8 @@ machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8]
     machine block(index: i32, row: OmegaImplementationSyntax) {
         self.construction.member_blocks[implementations + index].end = 0;
         transition (row.static_parameter_count == 0) && (row.member_count > 0) &&
-            (self.is_subject_unit(self.parser.sources.unit_at(row.start)) == 1) {
+            ((self.is_subject_unit(self.parser.sources.unit_at(row.start)) == 1) ||
+             (self.selected_provider_slot(row.name.start, 0) >= 0)) {
             true -> owner_kind(index, row, self.local_ordinary_requirement(source, row))
             _ -> candidate(index + 1)
         }

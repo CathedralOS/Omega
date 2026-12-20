@@ -49,6 +49,7 @@ data GroundProductProvider {
 // Diagnostics and obligations that can outlive one Build. Intermediate
 // declaration lookups cannot publish them into the next pass.
 data GroundBuildCheckpoint {
+    providers: i32;
     external: OmegaRelativeSpan;
     formations: i32;
     status: OmegaScalarCompilationStatus;
@@ -752,6 +753,9 @@ machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], con
 // registrations. Every further pass has at least one new file to parse.
 machine OmegaScalarCompiler::resolve_build_scope(@mutable self, source: @[u8], config: i32,
     application: i32, target: i32) -> i32 {
+    // Replaying a Build may replace its own suffix, never a completed
+    // supplier's selections. The standalone and deployment scopes start fresh.
+    self.build.checkpoint.providers = self.provider_prefix();
     self.build.checkpoint.external = self.build.external_test_trait;
     self.build.checkpoint.formations = self.dependency_reach.formation_count;
     self.build.checkpoint.status = self.status;
@@ -785,6 +789,14 @@ machine OmegaScalarCompiler::resolve_build_scope(@mutable self, source: @[u8], c
     }
 }
 
+machine OmegaScalarCompiler::provider_prefix(@mutable self) -> i32 {
+    transition self.build.scope {
+        OmegaBuildScope::RequestOwner{package} -> self.build.selected_provider_count
+        OmegaBuildScope::Standalone{unit, name} -> 0
+        OmegaBuildScope::CheckedProduct{unit, name} -> 0
+    }
+}
+
 machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, source: @[u8], config: i32,
     application: i32, selected_target: i32, resume: i32) -> i32 {
     // This Build parses its own Product prefix. Neither the per-file syntax
@@ -805,7 +817,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.reset_build_optimizations();
     self.build.registration_count = 0;
     self.build.service_count = 0;
-    self.build.selected_provider_count = 0;
+    self.build.selected_provider_count = self.build.checkpoint.providers;
     self.build.console_installed = 0;
     self.build.exit_service_granted = 0;
     self.build.name.end = 0;
@@ -932,7 +944,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     }
     machine reset_choices(entry: i32, target: i32) {
         self.build.service_count = 0;
-        self.build.selected_provider_count = 0;
+        self.build.selected_provider_count = self.build.checkpoint.providers;
         transition target < omega_build_target_count() { true -> reset(entry, target) _ -> activate(entry) }
     }
     machine reset(entry: i32, target: i32) {
