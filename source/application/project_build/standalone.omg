@@ -34,6 +34,23 @@ public machine activate(
     bytes: @[u8],
     subject: |request|::BuildSubject,
     sources: @|request|::BuildSources,
+    order: @[u32]
+) -> Result
+    crashes? Trap
+    crashes? Abort
+    terminates? {
+    mutable application: |bound|::Workspace;
+    transition {
+        subject.package_count == 0 || subject.package_count > order.length || subject.package_count > sources.owners.length -> Result::Incomplete,
+        subject.member_count == 0 || subject.member_count > sources.members.length || order[subject.package_count - 1] != subject.root -> Result::Incomplete,
+        _ -> with_pages(bytes, subject, sources, @order[..subject.package_count], @mutable application)
+    }
+}
+
+machine with_pages(
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
     order: @[u32],
     application: @mutable |bound|::Workspace
 ) -> Result
@@ -42,25 +59,19 @@ public machine activate(
     terminates? {
     |bound|::begin(application);
     application.selected.count = 0;
-    transition {
-        subject.package_count == 0 || subject.package_count > order.length || subject.package_count > sources.owners.length -> Result::Incomplete,
-        subject.member_count == 0 || subject.member_count > sources.members.length || order[subject.package_count - 1] != subject.root -> Result::Incomplete,
-        _ -> {
-            // Alpha has no virtual-memory service. Reuse the same four
-            // tables across every Build, bounded by the ordinary page budget.
-            mutable additional: [|batch|::ParsedSource; |page_slabs|::DEFAULT_PAGE_CAPACITY];
-            mutable additional_bindings: [|resolver|::ResolvedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
-            mutable typed_pages: [|typing|::TypedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
-            mutable prepared_pages: [|preparation|::PreparedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
-            mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-                additional: @mutable additional[..],
-                additional_bindings: @mutable additional_bindings[..],
-                typed_pages: @mutable typed_pages[..],
-                prepared_pages: @mutable prepared_pages[..]
-            };
-            evaluate(bytes, subject, sources, @order[..subject.package_count], @mutable slabs, application)
-        }
-    }
+    // Alpha has no virtual-memory service. Reuse the same four
+    // tables across every Build, bounded by the ordinary page budget.
+    mutable additional: [|batch|::ParsedSource; |page_slabs|::DEFAULT_PAGE_CAPACITY];
+    mutable additional_bindings: [|resolver|::ResolvedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
+    mutable typed_pages: [|typing|::TypedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
+    mutable prepared_pages: [|preparation|::PreparedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
+    mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
+        additional: @mutable additional[..],
+        additional_bindings: @mutable additional_bindings[..],
+        typed_pages: @mutable typed_pages[..],
+        prepared_pages: @mutable prepared_pages[..]
+    };
+    evaluate(bytes, subject, sources, order, @mutable slabs, application)
 }
 
 machine evaluate(

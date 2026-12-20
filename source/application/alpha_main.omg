@@ -1,4 +1,3 @@
-use project_build/bound_product.omg as bound;
 use project_build/standalone.omg;
 use {alpha_entry}/alpha_entry.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -12,32 +11,37 @@ machine entry_start()
     terminates? {
     mutable request: [u8; |alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY];
     mutable response: [u8; |alpha_entry|::ALPHA_RESPONSE_CAPACITY];
-    mutable workspace: |alpha_entry|::AlphaCompileWorkspace;
     let read: |alpha_entry|::RequestReadOutcome = blocks? |alpha_entry|::read_request(@mutable request[..]);
     let outcome: |alpha_entry|::StandaloneDispatchOutcome = match read.ok && read.bytes_read <= request.length {
         false -> |alpha_entry|::StandaloneDispatchOutcome { .. },
-        true -> {
-            let step: |alpha_entry|::Dispatch = |alpha_entry|::dispatch(@request[..read.bytes_read], read.truncated, @mutable workspace, @mutable response[..]);
-            match step {
-                |alpha_entry|::Dispatch::Respond { outcome as ready } -> ready,
-                |alpha_entry|::Dispatch::Activate { subject } -> {
-                    mutable application: |bound|::Workspace;
-                    let selected: |standalone|::Result = |standalone|::activate(
-                        @request[..read.bytes_read],
-                        subject,
-                        @workspace.builds,
-                        @workspace.activation_order[..],
-                        @mutable application
-                    );
-                    match selected {
-                        |standalone|::Result::MissingEntry -> |alpha_entry|::missing_entry(@mutable response[..]),
-                        // The selected source still needs checking. Binding and grant
-                        // admission must succeed before any tape is exposed.
-                        _ -> |alpha_entry|::unsupported_request(@mutable response[..])
-                    }
-                }
-            }
-        }
+        true -> compile_request(@request[..read.bytes_read], read.truncated, @mutable response[..])
     };
     |alpha_entry|::respond(@mutable response[..], outcome);
+}
+
+// Keep the stream buffers in the caller. The request workspace and the
+// authored Product each need their own addressable frame.
+machine compile_request(
+    request: @[u8],
+    truncated: bool,
+    response: @mutable [u8]
+) -> |alpha_entry|::StandaloneDispatchOutcome
+    requires response.length >= |alpha_entry|::ALPHA_RESPONSE_CAPACITY
+    crashes? Trap
+    crashes? Abort
+    terminates? {
+    mutable workspace: |alpha_entry|::AlphaCompileWorkspace;
+    let step: |alpha_entry|::Dispatch = |alpha_entry|::dispatch(request, truncated, @mutable workspace, response);
+    match step {
+        |alpha_entry|::Dispatch::Respond { outcome as ready } -> ready,
+        |alpha_entry|::Dispatch::Activate { subject } -> {
+            let selected: |standalone|::Result = |standalone|::activate(request, subject, @workspace.builds, @workspace.activation_order[..]);
+            match selected {
+                |standalone|::Result::MissingEntry -> |alpha_entry|::missing_entry(response),
+                // The selected source still needs checking. Binding and grant
+                // admission must succeed before any tape is exposed.
+                _ -> |alpha_entry|::unsupported_request(response)
+            }
+        }
+    }
 }
