@@ -199,7 +199,11 @@ public machine record_refusal(
 public machine init_checked_verdict(
     verdict: @mutable CheckedProgramVerdict
 ) {
-    let was_initialized: bool = verdict.initialized;
+    // A caller can supply a populated verdict without going through this
+    // initializer. Inspect its header before discarding the previous result.
+    let reused: bool = verdict.initialized || verdict.admitted || verdict.refusal.kind != CHECK_REFUSAL_NONE || verdict.checked_machine_count != 0
+        || verdict.checked_block_count != 0 || verdict.checked_inst_count != 0 || verdict.discharged_obligations != 0 || verdict.unproved_obligations != 0
+        || verdict.calls.count != 0;
     verdict.initialized = true;
     verdict.admitted = false;
     verdict.checked_machine_count = 0u32;
@@ -216,7 +220,7 @@ public machine init_checked_verdict(
         related_id: 0u32,
         evidence: RefusalEvidence::Unknown
     };
-    match was_initialized {
+    match reused {
         false -> {},
         true -> {
             // Reused storage must lose every prior proof, including the tail
