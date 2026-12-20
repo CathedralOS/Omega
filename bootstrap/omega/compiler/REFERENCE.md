@@ -430,7 +430,7 @@ The hosted Build at `35660575f7a` reached constant 8,193 at
 (source arena byte 31,566,129). Its imported files contain 10,135
 constant declarations.
 
-Build lookup retains up to 262,144 type references across its demanded Product
+Build lookup retains up to 524,288 type references across its demanded Product
 files and the authored Build. Each file can contribute at most 16,384. Type
 rows keep their original spans and indices, including references between
 nodes in a nested type. A parameter or a case payload field always owns
