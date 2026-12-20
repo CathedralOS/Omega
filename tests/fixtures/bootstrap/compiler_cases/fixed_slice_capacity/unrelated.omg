@@ -1,0 +1,21 @@
+const CAPACITY: u64 = 16u64;
+
+data Block { bytes: [u8; 16]; }
+
+machine read(bytes: @[u8], base: u64) -> u8
+    requires base <= bytes.length && 8u64 <= bytes.length - base {
+    bytes[base]
+}
+
+machine check(block: @Block, base: u64) -> u8 {
+    match base <= CAPACITY && 8u64 <= CAPACITY - 8u64 {
+        true -> read(@block.bytes[..], base),
+        _ -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable block: Block;
+    block.bytes[8] = 42u8;
+    check(@block, 8u64)
+}
