@@ -2552,15 +2552,12 @@ fn field_substitution_skips_the_package_witness_before_a_public_parameter() {
     "#;
     let program = parse_resolve_and_type(source);
     assert!(program.is_ok(), "{:?}", program.refusals());
-    let mut accesses =
-        program
-            .ast
-            .expressions
-            .iter_expressions()
-            .filter_map(|(handle, expression)| {
-                matches!(expression, ExpressionNode::Member(_))
-                    .then(|| program.expression_type(handle))
-            });
+    let mut accesses = program
+        .ast
+        .expressions
+        .iter_expressions()
+        .filter(|(_, expression)| matches!(expression, ExpressionNode::Member(_)))
+        .map(|(handle, _)| program.expression_type(handle));
     assert_eq!(accesses.next(), Some(Some(TypeId::U32)));
     assert_eq!(accesses.next(), Some(Some(TypeId::U32)));
     assert_eq!(accesses.next(), None);
@@ -2656,10 +2653,8 @@ fn named_openings_keep_the_package_type_and_bind_the_witness_separately() {
     assert_ne!(parameter_type(plain), parameter_type(tagged));
     let mut witnesses = references
         .iter_type_references()
-        .filter_map(|(handle, node)| {
-            matches!(node, TypeReferenceNode::SomeOpening(_))
-                .then(|| program.type_reference_type(handle).unwrap())
-        });
+        .filter(|(_, node)| matches!(node, TypeReferenceNode::SomeOpening(_)))
+        .map(|(handle, _)| program.type_reference_type(handle).unwrap());
     assert_ne!(witnesses.next().unwrap(), witnesses.next().unwrap());
     assert_eq!(witnesses.next(), None);
 

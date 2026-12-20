@@ -600,12 +600,13 @@ mod tests {
         let parent = CapabilityDirectory::open_ambient_dir(&root_path, ambient_authority())
             .expect("open parent");
 
-        let sealed_stage_path = root_path.join("sealed-stage");
+        let stage_name = std::ffi::OsStr::new("sealed-stage");
+        let sealed_stage_path = root_path.join(stage_name);
         std::fs::create_dir_all(sealed_stage_path.join("nested")).expect("create sealed stage");
         std::fs::write(sealed_stage_path.join("nested/data.txt"), b"payload")
             .expect("write stage file");
         let sealed_dir = parent
-            .open_dir_nofollow("sealed-stage")
+            .open_dir_nofollow(stage_name)
             .expect("open sealed stage");
         let sealed_identity = sealed_dir.dir_metadata().expect("sealed stage identity");
         make_open_snapshot_read_only(
@@ -616,42 +617,41 @@ mod tests {
         .expect("seal stage read-only");
         drop(sealed_dir);
 
+        // Allocate both directories while the stage is live so its inode cannot be reused.
+        let replacement = root_path.join("replacement");
+        std::fs::create_dir(&replacement).expect("create foreign directory");
+        std::fs::write(replacement.join("keep.txt"), b"keep").expect("write foreign file");
+        let foreign_identity = parent
+            .symlink_metadata("replacement")
+            .expect("foreign identity");
+        assert!(!same_capability_file_identity(
+            &sealed_identity,
+            &foreign_identity
+        ));
+
         // Matching identity must clear read-only modes and remove the stage cleanly.
-        remove_unpublished(
-            None,
-            &parent,
-            std::ffi::OsStr::new("sealed-stage"),
-            Some(&sealed_identity),
-        );
+        remove_unpublished(None, &parent, stage_name, Some(&sealed_identity));
         assert!(!sealed_stage_path.exists());
 
-        // A foreign directory occupying the same name must never be removed when
-        // expected_identity does not match.
-        let foreign_path = root_path.join("published-slot");
-        std::fs::create_dir(&foreign_path).expect("create foreign directory");
-        std::fs::write(foreign_path.join("keep.txt"), b"keep").expect("write foreign file");
-        remove_unpublished(
-            None,
-            &parent,
-            std::ffi::OsStr::new("published-slot"),
-            Some(&sealed_identity),
-        );
+        // A different directory now occupies the original name.
+        std::fs::rename(&replacement, &sealed_stage_path).expect("replace the stage");
+        remove_unpublished(None, &parent, stage_name, Some(&sealed_identity));
         assert_eq!(
-            std::fs::read(foreign_path.join("keep.txt")).expect("foreign directory preserved"),
+            std::fs::read(sealed_stage_path.join("keep.txt")).expect("foreign directory preserved"),
             b"keep"
         );
 
         // A symlink at the stage name must never be followed or have its target deleted.
         let link_path = root_path.join("link-slot");
-        symlink(&foreign_path, &link_path).expect("create symlink");
+        symlink(&sealed_stage_path, &link_path).expect("create symlink");
         remove_unpublished(
             None,
             &parent,
             std::ffi::OsStr::new("link-slot"),
-            Some(&sealed_identity),
+            Some(&foreign_identity),
         );
         assert_eq!(
-            std::fs::read(foreign_path.join("keep.txt")).expect("symlink target preserved"),
+            std::fs::read(sealed_stage_path.join("keep.txt")).expect("symlink target preserved"),
             b"keep"
         );
 

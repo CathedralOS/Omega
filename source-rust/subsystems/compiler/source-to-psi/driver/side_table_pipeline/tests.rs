@@ -3440,9 +3440,8 @@ fn recast_float_bits_and_private_acyclic_termination_and_negative_twins() {
         "named_float_literal_bits/invalid_local must fail closed"
     );
 
-    // 2. Private acyclic `terminates?` helper called by a terminating machine (positive)
-    //    vs private cyclic `terminates?` helper called by a terminating machine (fail-closed negative twin):
-    let acyclic_source = "machine helper(value: u64) -> u64 terminates? {
+    // An explicit opt-out remains part of a private helper's contract even without a cycle.
+    let acyclic_source = "machine helper(value: u64) -> u64 {
     value
 }
 public machine main() -> u64 {
@@ -3450,8 +3449,19 @@ public machine main() -> u64 {
 }
 ";
     let acyclic_psi = publish_additive_portable(acyclic_source, false)
-        .expect("private acyclic terminates? helper called from terminating machine must publish");
+        .expect("the acyclic helper guarantees termination by default");
     assert_sealed_psi_artifact(&acyclic_psi);
+    let opted_out =
+        acyclic_source.replace("-> u64 {\n    value", "-> u64 terminates? {\n    value");
+    let Err(errors) = publish_additive_portable(&opted_out, false) else {
+        panic!("a terminating caller must reject the explicit opt-out");
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("guarantees termination but calls `helper`")),
+        "{errors:?}"
+    );
 
     let cyclic_source = "machine spin(value: u64) -> u64 terminates? {
     transition { _ -> spin(value) }

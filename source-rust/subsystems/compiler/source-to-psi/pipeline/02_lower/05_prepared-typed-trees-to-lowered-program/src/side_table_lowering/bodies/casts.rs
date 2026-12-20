@@ -500,6 +500,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .ok_or_else(|| self.index_error())?;
             let result = Some(ValueType::Record(carrier, qualification, regions));
             if entry.kind == language_core::cast_form::CastEntryKind::Remove
+                // A typed destination needs a requalified argument with its own domain set.
+                // Only a standalone view can reuse the original place directly.
+                && expected.is_none()
                 && self
                     .context
                     .whole_byte_predicate(self.machine_id, domain)?

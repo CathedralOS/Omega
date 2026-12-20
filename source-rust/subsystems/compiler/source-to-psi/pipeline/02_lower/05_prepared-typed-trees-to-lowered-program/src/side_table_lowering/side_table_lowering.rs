@@ -12190,16 +12190,10 @@ fn prepare_callback_plans(
                             .get(binder_cursor)
                             .copied()
                             .filter(|&b| selected.get(b as usize) == Some(&Some(callee)));
-                        let binder = if let Some(b) = matched {
+                        if let Some(binder) = matched {
                             binder_cursor += 1;
-                            b
-                        } else {
-                            selected
-                                .iter()
-                                .position(|&id| id == Some(callee))
-                                .expect("callee in selected") as u32
-                        };
-                        operation.static_reach_binding = Some(binder);
+                            operation.static_reach_binding = Some(binder);
+                        }
                     }
                 }
             }
@@ -12291,6 +12285,21 @@ fn attach_side_table_closed_reach_applications(
         let mut telescope = Vec::with_capacity(parameters.len());
         for (index, &selection) in parameters.iter().enumerate() {
             if let Some(selected_id) = selection {
+                let bound = context
+                    .syntax
+                    .items
+                    .type_parameters(
+                        context.effective_machine_type_parameters(Some(plan.source), machine_decl),
+                    )
+                    .get(index)
+                    .and_then(|parameter| {
+                        let syntax_trees::item::TypeParameterKind::Const { type_reference } =
+                            parameter.kind
+                        else {
+                            return None;
+                        };
+                        declarations::resolve_callback_bound_signature(context, type_reference)
+                    });
                 let meta = metas
                     .iter()
                     .find(|entry| entry.id == selected_id)
@@ -12307,8 +12316,12 @@ fn attach_side_table_closed_reach_applications(
                     requirement_parameter_kinds: Vec::new(),
                     requirement_arguments: Vec::new(),
                     upper_bound: None,
-                    upper_bound_may_suspend: true,
-                    upper_bound_may_block: true,
+                    // Applied and synthesized callback types may have no standalone
+                    // source signature. Retain both effects of the exact selection then.
+                    upper_bound_may_suspend: bound
+                        .map_or(meta.may_suspend, |signature| signature.suspends),
+                    upper_bound_may_block: bound
+                        .map_or(meta.may_block, |signature| signature.blocks),
                     upper_bound_crashes: [true, true],
                     upper_bound_terminates: false,
                     selected_may_suspend: meta.may_suspend,
@@ -12376,37 +12389,49 @@ fn attach_side_table_closed_reach_applications(
                 continue;
             };
             let mut bindings = Vec::new();
-            let callee_is_nested = context
+            let Some(target) = context
                 .machine_plans
                 .iter()
-                .find(|p| p.machine_id == callee)
-                .and_then(|p| p.spec_id)
+                .find(|candidate| candidate.machine_id == callee)
+                .and_then(|candidate| candidate.spec_id)
                 .and_then(|spec| context.prepared.specialization(spec))
-                .is_some_and(|entry| entry.is_nested);
+            else {
+                continue;
+            };
+            let Some(caller) = plan
+                .spec_id
+                .and_then(|spec| context.prepared.specialization(spec))
+            else {
+                continue;
+            };
+            let caller_slots = caller.type_args.as_usize_range();
+            let target_slots = target.type_args.as_usize_range();
             for &binder in &application.reach_dependency.parameters {
                 let Some(ClosedReachParameter::Machine(selection)) = application.parameter(binder)
                 else {
                     continue;
                 };
-                if callee_is_nested
-                    && parameters
-                        .get(binder as usize)
-                        .is_some_and(|selected| selected.is_some() && *selected == selection.callee)
-                {
-                    bindings.push((binder, binder));
-                    called_binders.push(binder);
+                // Equal selected machines do not imply that the caller forwarded its binder.
+                let Some(destination) = target_slots
+                    .end
+                    .checked_sub(application.telescope.len())
+                    .and_then(|first| first.checked_add(binder as usize))
+                else {
                     continue;
-                }
-                let mut matching = parameters
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, selected)| selected.is_some() && **selected == selection.callee);
-                if let Some((owner, _)) = matching.next()
-                    && matching.next().is_none()
-                {
-                    let owner = owner as u32;
-                    bindings.push((binder, owner));
-                    called_binders.push(owner);
+                };
+                let Some(first) = caller_slots.end.checked_sub(parameters.len()) else {
+                    continue;
+                };
+                for (owner, selected) in parameters.iter().enumerate() {
+                    if selected.is_some()
+                        && *selected == selection.callee
+                        && context
+                            .callback_dependencies
+                            .forwarded_slot(first + owner, destination)
+                    {
+                        bindings.push((binder, owner as u32));
+                        called_binders.push(owner as u32);
+                    }
                 }
             }
             if !bindings.is_empty() {

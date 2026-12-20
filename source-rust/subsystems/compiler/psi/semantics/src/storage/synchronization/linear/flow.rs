@@ -391,6 +391,15 @@ impl Analysis<'_> {
             program
                 .closed_descriptors(machine.id, call.callee, call.contract)
                 .or_else(|| {
+                    // Interrupt registrations introduce roots outside the entry call graph.
+                    if !self
+                        .module
+                        .interfaces
+                        .installed_interrupt_registrations
+                        .is_empty()
+                    {
+                        return None;
+                    }
                     let summary = reachable.as_ref()?;
                     let reached = program
                         .checked_operation(summary, machine.id, operation.id)
@@ -1081,7 +1090,8 @@ impl Analysis<'_> {
                 pending.extend(
                     machine
                         .operations()
-                        .filter_map(|operation| self.callback(machine, operation))
+                        .filter_map(|operation| self.callbacks(machine, operation))
+                        .flatten()
                         .map(|callee| (callee, false)),
                 );
                 for call in machine.boundary_invocations() {
