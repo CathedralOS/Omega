@@ -31,7 +31,7 @@ pub(crate) fn parse_integer_literal(
 
     let digits_with_suffix = digits_with_suffix.ok_or("invalid integer literal")?;
     let (digits, landed_type) = if kind.has_suffix {
-        let (digits, carrier) = strip_integer_suffix(digits_with_suffix)?;
+        let (digits, carrier) = strip_integer_suffix(digits_with_suffix, radix)?;
         (digits, Some(carrier))
     } else {
         (digits_with_suffix, None)
@@ -72,19 +72,27 @@ pub(crate) fn validate_float_literal(
     }
 }
 
-fn strip_integer_suffix(text: &str) -> Result<(&str, LandedIntegerType), &'static str> {
-    // A carrier suffix is the carrier's own spelling: its sign letter (`i` or
-    // `u`, neither of which is a digit in any radix) and the width if finite.
-    if let Some(suffix_start_offset) = text
-        .as_bytes()
-        .iter()
-        .rposition(|&byte| byte == b'i' || byte == b'u')
-        && let Some(carrier) = LandedIntegerType::from_name(&text[suffix_start_offset..])
-    {
-        return Ok((&text[..suffix_start_offset], carrier));
+fn strip_integer_suffix(
+    text: &str,
+    radix: IntegerRadix,
+) -> Result<(&str, LandedIntegerType), &'static str> {
+    // Stage 00 consumes the entire identifier after the digits. A later
+    // sign letter in that identifier cannot start a second suffix.
+    let suffix_start = text
+        .bytes()
+        .position(|byte| {
+            byte != b'_'
+                && !byte.is_ascii_digit()
+                && !(radix == IntegerRadix::Hexadecimal && byte.is_ascii_hexdigit())
+        })
+        .ok_or("unknown integer literal suffix")?;
+    let (digits, suffix) = text.split_at(suffix_start);
+    match LandedIntegerType::from_name(suffix) {
+        Some(carrier @ (LandedIntegerType::Fixed(_) | LandedIntegerType::Unbounded(_))) => {
+            Ok((digits, carrier))
+        }
+        Some(LandedIntegerType::Addr) | None => Err("unknown integer literal suffix"),
     }
-
-    Err("unknown integer literal suffix")
 }
 
 #[cfg(test)]
