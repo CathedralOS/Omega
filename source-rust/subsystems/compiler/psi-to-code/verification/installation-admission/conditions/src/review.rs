@@ -15,36 +15,38 @@ use target::TargetProfile;
 const SCHEMA: &[u8; 8] = b"OMGINST2";
 impl Record for InstallationEnvironmentAssumption {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        self.condition_tag().write(output)?;
-        let psi = self.psi();
-        psi.vocabulary_marker.get().write(output)?;
-        output.extend(psi.program_fingerprint.as_bytes())?;
-        u16::from(self.profile().identity_tag()).write(output)?;
-        self.entry().get().write(output)?;
-        self.installation().get().write(output)?;
-        match self {
-            Self::Bootstrap(row) => match row.interval {
-                BootstrapAssumptionInterval::EntryUntilInstallationPublished => {
-                    0u8.write(output)?
-                }
-            },
-            Self::InterruptDelivery(row) => {
-                match row.interval {
-                    InterruptDeliveryInterval::InstalledScopeLifetime => 0u8.write(output)?,
-                }
-                match row.delivery {
-                    X86InterruptDeliveryProfile::ArchitecturalExceptionsAndExternalIrqs => {
+        output.record(|output| {
+            self.condition_tag().write(output)?;
+            let psi = self.psi();
+            psi.vocabulary_marker.get().write(output)?;
+            output.extend(psi.program_fingerprint.as_bytes())?;
+            u16::from(self.profile().identity_tag()).write(output)?;
+            self.entry().get().write(output)?;
+            self.installation().get().write(output)?;
+            match self {
+                Self::Bootstrap(row) => match row.interval {
+                    BootstrapAssumptionInterval::EntryUntilInstallationPublished => {
                         0u8.write(output)?
+                    }
+                },
+                Self::InterruptDelivery(row) => {
+                    match row.interval {
+                        InterruptDeliveryInterval::InstalledScopeLifetime => 0u8.write(output)?,
+                    }
+                    match row.delivery {
+                        X86InterruptDeliveryProfile::ArchitecturalExceptionsAndExternalIrqs => {
+                            0u8.write(output)?
+                        }
                     }
                 }
             }
-        }
-        output.extend(self.environment_description_sha256())?;
-        for text in [self.source_provenance(), self.caller_provenance()] {
-            output.fixed_u64_sequence(text.len())?;
-            output.extend(text.as_bytes())?;
-        }
-        Ok(())
+            output.extend(self.environment_description_sha256())?;
+            for text in [self.source_provenance(), self.caller_provenance()] {
+                output.fixed_u64_sequence(text.len())?;
+                output.extend(text.as_bytes())?;
+            }
+            Ok(())
+        })
     }
 
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
@@ -81,7 +83,7 @@ impl Record for InstallationEnvironmentAssumption {
             let environment_description_sha256 = read_digest(input)?;
             let source_provenance = read_provenance(input)?;
             let caller_provenance = read_provenance(input)?;
-            Ok(match kind {
+            let row = match kind {
                 0 => Self::Bootstrap(BootstrapEnvironmentAssumption {
                     psi,
                     profile,
@@ -103,13 +105,23 @@ impl Record for InstallationEnvironmentAssumption {
                     source_provenance,
                     caller_provenance,
                 }),
-            })
+            };
+            row.validate_description()
+                .map_err(|reason| input.error(reason))?;
+            Ok(row)
         })
     }
 }
 
+const MAXIMUM_PROVENANCE_BYTES: usize = 4096;
+
 fn read_provenance<Context>(input: &mut RecordReader<'_, Context>) -> Result<String, RecordError> {
     let length = input.fixed_u64_sequence::<u8>()?;
+    if length == 0 || length > MAXIMUM_PROVENANCE_BYTES {
+        return Err(
+            input.error("installation assumption requires bounded source and caller provenance")
+        );
+    }
     let text =
         std::str::from_utf8(input.take(length)?).map_err(|_| input.error("invalid UTF-8"))?;
     Ok(text.to_owned())
