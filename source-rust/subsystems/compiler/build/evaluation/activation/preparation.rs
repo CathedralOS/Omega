@@ -12,13 +12,14 @@ pub struct PreparedBuildExecution {
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
     pub(crate) programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
     original_sources: Option<Arc<super::OriginalBuildSources>>,
-    execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     produced: Arc<source_compiler::publication::ProducedTerminalProgram>,
-    accepted: super::AcceptedBuildOwner,
+    accepted: Arc<source_compiler::publication::AcceptedTerminalSummary>,
     providers:
         Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
     account: build_model::accounting::EvaluationInvocationAccount, // 100,000-work invocation account; must match `ReturnedBuild.account` on completion.
-    machine: super::HostBuildMachine,
+    entry_name: String,
+    entry_span: source_text::SourceSpan,
+    filesystem_reachable: bool,
     filesystem_scope: package_compilation::BuildMachineFilesystemScope,
     host_issued: bool, // One-shot guard so a dropped or failed activation cannot restart.
     default_source: bool,
@@ -28,9 +29,8 @@ pub struct PreparedBuildExecution {
 }
 
 impl PreparedBuildExecution {
-    pub(crate) fn prepare_side_table(
+    pub(in crate::build_execution) fn prepare(
         invocation: source_compiler::SideTableBuildInvocation,
-        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
         filesystem_scope: package_compilation::BuildMachineFilesystemScope,
         providers: crate::build_execution::admission::provider_execution::BuildProviderInstallation,
         programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
@@ -42,13 +42,6 @@ impl PreparedBuildExecution {
         original_sources: Option<Arc<super::OriginalBuildSources>>,
         arguments: Arc<[String]>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        if let Err(reason) = &invocation.build_receiver_validation {
-            return Err(vec![
-                Diagnostic::error(reason.clone())
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
-                    .with_source_span(invocation.entry_span),
-            ]);
-        }
         let account = begin_invocation_account(&invocation.entry_name, evaluation_sponsor)?;
         let filesystem_reachable = invocation
             .produced
@@ -60,16 +53,13 @@ impl PreparedBuildExecution {
             network,
             programs,
             original_sources,
-            execution_purpose,
-            accepted: super::AcceptedBuildOwner::Summary(invocation.accepted),
+            accepted: invocation.accepted,
             produced: Arc::new(invocation.produced),
             providers: Arc::new(providers),
             account,
-            machine: super::HostBuildMachine::Summary {
-                name: invocation.entry_name,
-                entry_span: Some(invocation.entry_span),
-                filesystem_reachable,
-            },
+            entry_name: invocation.entry_name,
+            entry_span: invocation.entry_span,
+            filesystem_reachable,
             filesystem_scope,
             host_issued: false,
             default_source,
@@ -86,29 +76,23 @@ impl PreparedBuildExecution {
             return Err(self.refuse("Build invocation already issued its execution host"));
         }
         self.host_issued = true;
-        match (&self.accepted, &self.machine) {
-            (
-                super::AcceptedBuildOwner::Summary(summary),
-                super::HostBuildMachine::Summary { entry_span, .. },
-            ) => crate::build_execution::TerminalBuildHost::from_admitted_summary(
-                self.execution_purpose,
-                Arc::clone(&self.produced),
-                Arc::clone(summary),
-                Arc::clone(&self.providers),
-                &self.account,
-                self.machine.clone(),
-                *entry_span,
-                &self.filesystem_scope,
-                Arc::clone(&self.programs),
-                self.network,
-                self.execution_profile,
-                self.default_source,
-                self.default_sources.clone(),
-                self.original_sources.clone(),
-                self.arguments.clone(),
-                self.resolved_provider_backings.clone(),
-            ),
-        }
+        super::TerminalBuildHost::from_admitted_summary(
+            Arc::clone(&self.produced),
+            Arc::clone(&self.accepted),
+            Arc::clone(&self.providers),
+            &self.account,
+            &self.entry_name,
+            self.entry_span,
+            &self.filesystem_scope,
+            Arc::clone(&self.programs),
+            self.network,
+            self.execution_profile,
+            self.default_source,
+            self.default_sources.clone(),
+            self.original_sources.clone(),
+            self.arguments.clone(),
+            self.resolved_provider_backings.clone(),
+        )
         .map_err(|reason| self.refuse(&reason))
     }
 
@@ -199,7 +183,7 @@ impl PreparedBuildExecution {
                 .map_err(|reason| self.refuse(&reason))?,
         )?;
         let observation_summary =
-            observations.settle(self.machine.filesystem_reachable(), self.machine.name())?;
+            observations.settle(self.filesystem_reachable, &self.entry_name)?;
         if artifact_only && observation_summary.required_output_settlements().is_empty() {
             return Err(self.refuse("artifact-only Build requires at least one completed output"));
         }
@@ -228,43 +212,30 @@ impl PreparedBuildExecution {
             native_binding_evaluation,
             ..Default::default()
         };
-        let (selected_build_declaration, callable_identity) = match (&self.accepted, &self.machine)
-        {
-            (
-                super::AcceptedBuildOwner::Summary(summary),
-                super::HostBuildMachine::Summary {
-                    name, entry_span, ..
-                },
-            ) => {
-                let entry_span = entry_span
-                    .ok_or_else(|| self.refuse("side-table Build entry lost its source span"))?;
-                let source_file = summary
-                    .source_map()
-                    .and_then(|map| map.file_at(entry_span))
-                    .ok_or_else(|| self.refuse("side-table Build entry lost its source file"))?;
-                let selected_declaration =
-                    source_admission::RetainedDeclaration::from_retained_parts(
-                        source_file.clone(),
-                        entry_span.span,
-                        symbols::SymbolKind::Machine,
-                    )
-                    .map_err(|reason| self.refuse(reason))?;
-                let module = self.produced.view().module();
-                let callable_identity = module
-                    .entry
-                    .and_then(|entry| match entry {
-                        semantic_vocabulary::TargetMachineCallable::Machine(id) => {
-                            module.machine(id)
-                        }
-                        _ => None,
-                    })
-                    .and_then(|body| body.declaration.as_ref())
-                    .and_then(|decl| module.identities.text(decl.callable))
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| name.clone());
-                (selected_declaration, callable_identity)
-            }
-        };
+        let entry_span = self.entry_span;
+        let source_file = self
+            .accepted
+            .source_map()
+            .and_then(|map| map.file_at(entry_span))
+            .ok_or_else(|| self.refuse("side-table Build entry lost its source file"))?;
+        let selected_build_declaration =
+            source_admission::RetainedDeclaration::from_retained_parts(
+                source_file.clone(),
+                entry_span.span,
+                symbols::SymbolKind::Machine,
+            )
+            .map_err(|reason| self.refuse(reason))?;
+        let module = self.produced.view().module();
+        let callable_identity = module
+            .entry
+            .and_then(|entry| match entry {
+                semantic_vocabulary::TargetMachineCallable::Machine(id) => module.machine(id),
+                _ => None,
+            })
+            .and_then(|body| body.declaration.as_ref())
+            .and_then(|decl| module.identities.text(decl.callable))
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.entry_name.clone());
         validate_native_exports(declaration.as_ref(), &completed.native_exports)
             .map_err(|reason| self.refuse(&reason))?;
         Ok(ComputedBuildConfig {
@@ -292,7 +263,7 @@ impl PreparedBuildExecution {
     }
 
     fn refuse(&self, reason: &str) -> Vec<Diagnostic> {
-        failed(self.machine.name(), reason)
+        failed(&self.entry_name, reason)
     }
 }
 

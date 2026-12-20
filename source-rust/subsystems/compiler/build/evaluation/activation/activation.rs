@@ -284,93 +284,17 @@ impl ReturnedBuild {
     }
 }
 
-#[derive(Clone)]
-pub(crate) enum AcceptedBuildOwner {
-    Summary(Arc<source_compiler::publication::AcceptedTerminalSummary>),
-}
-
-impl AcceptedBuildOwner {
-    pub(crate) fn source_map(
-        &self,
-    ) -> Option<Arc<source_compiler::representations::source_inputs::SourceMap>> {
-        match self {
-            Self::Summary(summary) => summary.source_map().cloned(),
-        }
-    }
-
-    fn call_site_span(
-        &self,
-        machine: semantic_vocabulary::MachineId,
-        site: terminal_psi::CallSite,
-    ) -> Option<source_text::SourceSpan> {
-        let sources = match self {
-            Self::Summary(summary) => summary.closure().elaboration().sources.get(machine)?,
-        };
-        match site {
-            terminal_psi::CallSite::Operation(id) => sources.operations.get(id),
-            terminal_psi::CallSite::Edge(id) => sources.edges.get(id),
-        }?
-        .span()
-    }
-}
-
-#[derive(Clone)]
-pub(crate) enum HostBuildMachine {
-    Summary {
-        name: String,
-        entry_span: Option<source_text::SourceSpan>,
-        filesystem_reachable: bool,
-    },
-}
-
-impl HostBuildMachine {
-    pub(crate) fn name(&self) -> &str {
-        match self {
-            Self::Summary { name, .. } => name,
-        }
-    }
-
-    pub(crate) fn filesystem_reachable(&self) -> bool {
-        match self {
-            Self::Summary {
-                filesystem_reachable,
-                ..
-            } => *filesystem_reachable,
-        }
-    }
-
-    pub(crate) fn receiver_for<'module>(
-        &self,
-        module: &'module terminal_psi::TerminalModule,
-    ) -> Result<&'module terminal_psi::StructuralParameterDeclaration, String> {
-        match self {
-            Self::Summary { .. } => summary_receiver_for(module),
-        }
-    }
-
-    fn extract_settings(
-        &self,
-        accepted: &AcceptedBuildOwner,
-        instance: &TerminalInstance<'_, '_>,
-    ) -> Result<
-        (
-            package_compilation::normalized_build_settings::EvaluatedBuildSettings,
-            package_compilation::optimization_requests::OptimizationReportRequest,
-        ),
-        String,
-    > {
-        let parameter = self.receiver_for(instance.program().module())?;
-        let initial = match self {
-            Self::Summary { .. } => None,
-        };
-        let AcceptedBuildOwner::Summary(summary) = accepted;
-        crate::build_settings::extract(
-            instance,
-            &summary.closure().elaboration().build_record_names,
-            parameter,
-            initial,
-        )
-    }
+fn call_site_span(
+    summary: &source_compiler::publication::AcceptedTerminalSummary,
+    machine: semantic_vocabulary::MachineId,
+    site: terminal_psi::CallSite,
+) -> Option<source_text::SourceSpan> {
+    let sources = summary.closure().elaboration().sources.get(machine)?;
+    match site {
+        terminal_psi::CallSite::Operation(id) => sources.operations.get(id),
+        terminal_psi::CallSite::Edge(id) => sources.edges.get(id),
+    }?
+    .span()
 }
 
 fn summary_receiver_for(
@@ -403,9 +327,8 @@ fn summary_receiver_for(
 pub struct TerminalBuildHost {
     arguments: Arc<[String]>,
     original_sources: Option<Arc<OriginalBuildSources>>,
-    execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     produced: Arc<ProducedTerminalProgram>,
-    accepted: AcceptedBuildOwner,
+    accepted: Arc<source_compiler::publication::AcceptedTerminalSummary>,
     providers:
         Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
     account: EvaluationInvocationAccount,
@@ -417,119 +340,20 @@ pub struct TerminalBuildHost {
     execution_profile: Option<target::TargetProfile>,
     default_source: bool,
     default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
-    machine: HostBuildMachine,
-    entry_source_span: Option<source_text::SourceSpan>,
-    source_map: Option<Arc<source_compiler::representations::source_inputs::SourceMap>>,
+    entry_source_span: source_text::SourceSpan,
     resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
 }
 
 impl TerminalBuildHost {
-    /// Construct a Build execution host directly from a source-free
-    /// [`source_compiler::publication::AcceptedTerminalSummary`] and its
-    /// [`ProducedTerminalProgram`] without touching legacy `TypedTrees`.
-    pub fn from_accepted_summary(
-        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
-        produced: Arc<ProducedTerminalProgram>,
-        accepted: Arc<source_compiler::publication::AcceptedTerminalSummary>,
-        entry_name: String,
-        entry_source_span: Option<source_text::SourceSpan>,
-        account: &EvaluationInvocationAccount,
-        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
-        diagnostic_output_bytes: Option<u64>,
-        execution_profile: Option<target::TargetProfile>,
-        default_source: bool,
-        arguments: Arc<[String]>,
-    ) -> Result<Arc<Self>, String> {
-        let providers = Arc::new(
-            crate::build_execution::admission::provider_execution::BuildProviderInstallation::for_summary(
-                &produced,
-                diagnostic_output_bytes,
-                filesystem_scope,
-                &package_compilation::build_execution::BuildNetworkInvocation::Offline,
-                std::path::Path::new("."),
-            )
-            .map_err(|errors| {
-                errors
-                    .into_iter()
-                    .map(|error| error.message)
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            })?,
-        );
-        Self::init_with_owner(
-            execution_purpose,
-            produced,
-            AcceptedBuildOwner::Summary(accepted),
-            providers,
-            account,
-            HostBuildMachine::Summary {
-                name: entry_name,
-                entry_span: entry_source_span,
-                filesystem_reachable: false,
-            },
-            entry_source_span,
-            filesystem_scope,
-            Arc::new(crate::build_execution::host::programs::ProgramInstallation::default()),
-            package_compilation::build_execution::BuildNetworkInvocation::Offline,
-            execution_profile,
-            default_source,
-            None,
-            None,
-            arguments,
-            Vec::new(),
-        )
-    }
-
-    pub(crate) fn from_admitted_summary(
-        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
+    fn from_admitted_summary(
         produced: Arc<ProducedTerminalProgram>,
         accepted: Arc<source_compiler::publication::AcceptedTerminalSummary>,
         providers: Arc<
             crate::build_execution::admission::provider_execution::BuildProviderInstallation,
         >,
         account: &EvaluationInvocationAccount,
-        machine: HostBuildMachine,
-        entry_source_span: Option<source_text::SourceSpan>,
-        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
-        programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
-        network: package_compilation::build_execution::BuildNetworkInvocation,
-        execution_profile: Option<target::TargetProfile>,
-        default_source: bool,
-        default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
-        original_sources: Option<Arc<OriginalBuildSources>>,
-        arguments: Arc<[String]>,
-        resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
-    ) -> Result<Arc<Self>, String> {
-        Self::init_with_owner(
-            execution_purpose,
-            produced,
-            AcceptedBuildOwner::Summary(accepted),
-            providers,
-            account,
-            machine,
-            entry_source_span,
-            filesystem_scope,
-            programs,
-            network,
-            execution_profile,
-            default_source,
-            default_sources,
-            original_sources,
-            arguments,
-            resolved_provider_backings,
-        )
-    }
-
-    fn init_with_owner(
-        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
-        produced: Arc<ProducedTerminalProgram>,
-        accepted: AcceptedBuildOwner,
-        providers: Arc<
-            crate::build_execution::admission::provider_execution::BuildProviderInstallation,
-        >,
-        account: &EvaluationInvocationAccount,
-        machine: HostBuildMachine,
-        entry_source_span: Option<source_text::SourceSpan>,
+        entry_name: &str,
+        entry_source_span: source_text::SourceSpan,
         filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
         programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
         network: package_compilation::build_execution::BuildNetworkInvocation,
@@ -541,7 +365,7 @@ impl TerminalBuildHost {
         resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
     ) -> Result<Arc<Self>, String> {
         let artifact = produced.view();
-        let parameter = machine.receiver_for(artifact.module())?;
+        let parameter = summary_receiver_for(artifact.module())?;
         let entry = providers.program.entry().map_err(describe)?;
         // The evaluator is the build entry's caller, so it owes the entry's
         // `requires` clauses before it runs anything. It hands the entry a
@@ -579,7 +403,7 @@ impl TerminalBuildHost {
                 &providers.imports,
                 account,
                 filesystem_scope,
-                machine.name(),
+                entry_name,
                 programs.uses_files(),
             )?;
         let requests = TerminalBuildRequestHost::new(
@@ -611,11 +435,9 @@ impl TerminalBuildHost {
             Some(account),
             requests.reflected_services(),
         )?;
-        let source_map = accepted.source_map();
         Ok(Arc::new(Self {
             arguments,
             original_sources,
-            execution_purpose,
             produced,
             accepted,
             providers,
@@ -628,17 +450,9 @@ impl TerminalBuildHost {
             execution_profile,
             default_source,
             default_sources,
-            machine,
             entry_source_span,
-            source_map,
             resolved_provider_backings,
         }))
-    }
-
-    /// Returns `true` when this host was constructed from a source-free
-    /// [`source_compiler::publication::AcceptedTerminalSummary`] without legacy `TypedTrees`.
-    pub fn uses_side_table_summary(&self) -> bool {
-        matches!(self.accepted, AcceptedBuildOwner::Summary(_))
     }
 
     pub fn start(
@@ -654,23 +468,23 @@ impl TerminalBuildHost {
         let refuse = |reason: String| {
             let mut error = diagnostics::Diagnostic::error(reason)
                 .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid);
-            error.source_span = self.entry_source_span;
+            error.source_span = Some(self.entry_source_span);
             vec![error]
         };
         if self.started.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return Err(refuse("Build host has already started its activation".into()).into());
         }
-        let ready_providers = match &self.accepted {
-            AcceptedBuildOwner::Summary(_) => provider_installation::check_backings_for_summary(
-                &self.produced,
-                &self.resolved_provider_backings,
-                provide,
-            )?,
-        };
+        let ready_providers = provider_installation::check_backings_for_summary(
+            &self.produced,
+            &self.resolved_provider_backings,
+            provide,
+        )?;
         let instance = self.instantiate().map_err(refuse)?;
         let work = build_model::work::sponsored_meter(self.account.clone(), Some(0))
             .map_err(|error| refuse(describe(error)))?;
-        artifacts::compile_timings::counters::record_build_execution(self.execution_purpose);
+        artifacts::compile_timings::counters::record_build_execution(
+            artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
+        );
         Ok(TerminalBuildActivation {
             preparations: Default::default(),
             instance,
@@ -847,7 +661,6 @@ impl TerminalBuildActivation {
     ) -> Result<package_compilation::build_declarations::BuildDeclaration, String> {
         let current = project::destination(
             &self.instance,
-            &self.host.machine,
             terminal_interpreter::TerminalObservationRoot::ArgumentAtHostCall(0),
             &self.requests,
             &self.host.requests,
@@ -1050,7 +863,7 @@ impl TerminalBuildActivation {
         self.instance
             .caller_sites()
             .next()
-            .and_then(|(machine, site)| self.host.accepted.call_site_span(machine, site))
+            .and_then(|(machine, site)| call_site_span(&self.host.accepted, machine, site))
     }
 
     fn guest_diagnostic(
@@ -1167,14 +980,14 @@ impl TerminalBuildActivation {
             let mut diagnostic = diagnostics::Diagnostic::error(message)
                 .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid);
             let accepted = &self.host.accepted;
-            if let Some(files) = self.host.source_map.as_ref() {
+            if let Some(files) = accepted.source_map() {
                 // Build services run in toolchain helpers. Walk the actual callers
                 // so repeated uses of one helper still point at the call that ran.
                 use terminal_psi::CallSite;
                 diagnostic.source_span = std::iter::once((machine, CallSite::Operation(operation)))
                     .chain(self.instance.caller_sites())
                     .find_map(|(machine, site)| {
-                        let span = accepted.call_site_span(machine, site)?;
+                        let span = call_site_span(accepted, machine, site)?;
                         let file = files.file_at(span)?;
                         (!file.origin.is_toolchain()).then_some(span)
                     });
@@ -1194,27 +1007,27 @@ impl TerminalBuildActivation {
         if !matches!(self.state, ActivationState::Returned) {
             return Err("Build completion requires its normal interpreter return".into());
         }
-        let (settings, optimization_report) = self
-            .host
-            .machine
-            .extract_settings(&self.host.accepted, &self.instance)?;
+        let (settings, optimization_report) = crate::build_settings::extract(
+            &self.instance,
+            &self
+                .host
+                .accepted
+                .closure()
+                .elaboration()
+                .build_record_names,
+            summary_receiver_for(self.instance.program().module())?,
+            None,
+        )?;
         let destination = project::destination(
             &self.instance,
-            &self.host.machine,
             terminal_interpreter::TerminalObservationRoot::ReturnedArgument(0),
             &self.requests,
             &self.host.requests,
         )?;
-        let successor_directory = project::successor_directory(
-            &self.instance,
-            &self.host.machine,
-            &self.host.filesystem,
-        )?;
-        let successor_directories = project::successor_directories(
-            &self.instance,
-            &self.host.machine,
-            &self.host.filesystem,
-        )?;
+        let successor_directory =
+            project::successor_directory(&self.instance, &self.host.filesystem)?;
+        let successor_directories =
+            project::successor_directories(&self.instance, &self.host.filesystem)?;
         if !successor_directories.is_empty()
             && !matches!(destination, Some(project::Destination::Successor(_)))
         {
