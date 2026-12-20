@@ -276,6 +276,46 @@ fn long_domain_chains_preserve_source_order() {
 }
 
 #[test]
+fn scoped_type_keeps_boolean_values_on_their_respective_owners() {
+    let syntax = crate::tests::parse_source("data Packet { value: Owner<true>::Item<false>; }");
+    let Item::Data(packet) = syntax.root_items().next().unwrap() else {
+        panic!("expected packet declaration");
+    };
+    let [DataMember::Field(field)] = syntax.items.data_members(packet.members) else {
+        panic!("expected packet field");
+    };
+    let TypeReferenceNode::StaticSelection(owner) =
+        syntax.type_references.type_reference(field.type_reference)
+    else {
+        panic!("expected a scoped type selection");
+    };
+    let outer = owner.application.as_ref().expect("owner application");
+    let member = syntax
+        .expressions
+        .static_member(outer.member)
+        .expect("selected member");
+    let inner = member.application.as_ref().expect("member application");
+    assert_eq!(owner.path[0].as_str(&syntax), "Owner");
+    assert_eq!(member.path[0].as_str(&syntax), "Item");
+    assert!(!inner.member.is_valid());
+    for (application, expected) in [(outer, true), (inner, false)] {
+        let [argument] = application.arguments.as_ref() else {
+            panic!("expected one argument per application");
+        };
+        let TypeReferenceNode::ConstExpression(expression) = syntax
+            .type_references
+            .type_reference(argument.type_reference)
+        else {
+            panic!("expected a constant expression for {expected}");
+        };
+        assert!(matches!(
+            syntax.expressions.expression(*expression),
+            ExpressionNode::Boolean(value) if *value == expected
+        ));
+    }
+}
+
+#[test]
 fn nested_type_arguments_keep_their_own_closing_handles() {
     let syntax = crate::tests::parse_source(
         "data Packet { value: Envelope<'request, Header, Slice<Buffer<'storage>>, Footer>; }",
