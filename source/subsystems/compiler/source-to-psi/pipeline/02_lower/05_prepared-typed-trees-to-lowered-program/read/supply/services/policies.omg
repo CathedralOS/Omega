@@ -1,6 +1,6 @@
-// Stage 05 service policy known-axis lattice, operational ceiling relaxation,
-// and fast-path sorted set union (ported from source-rust/.../
-// 05_prepared-typed-trees-to-lowered-program/src/read/supply/services/policies.rs).
+// Stage 05 service policies. The binder worklist in envelopes.omg supplies
+// the suspension and blocking dependencies for each specialized signature.
+use envelopes.omg as env;
 
 public data KnownAxes [copy] {
     reach: bool;
@@ -69,9 +69,15 @@ public machine axes_is_complete(
     a.reach && a.invokes && a.suspends && a.blocks
 }
 
-// Mirror Program::declared_operational_ceilings relaxation rule:
-// a binder-relaxed `Some(true)` ceiling becomes open (`None`), while
-// `Some(false)` or unrelaxed ceilings remain unchanged.
+// A declared axis stays fixed unless a used callback can contribute to it.
+public machine callback_operational_ceilings(
+    suspends: bool,
+    blocks: bool,
+    dependencies: |env|::BinderAxisMasks
+) -> OperationalCeilingOut {
+    declared_operational_ceilings(true, suspends, true, blocks, dependencies.suspend_mask != 0u64, dependencies.block_mask != 0u64)
+}
+
 public machine declared_operational_ceilings(
     has_suspension: bool,
     suspension: bool,
@@ -80,27 +86,13 @@ public machine declared_operational_ceilings(
     relax_suspension: bool,
     relax_blocking: bool
 ) -> OperationalCeilingOut {
-    let out_has_susp: bool = match relax_suspension && has_suspension && suspension {
-        true -> false,
-        false -> has_suspension
-    };
-    let out_susp: bool = match out_has_susp {
-        true -> suspension,
-        false -> false
-    };
-    let out_has_blk: bool = match relax_blocking && has_blocking && blocking {
-        true -> false,
-        false -> has_blocking
-    };
-    let out_blk: bool = match out_has_blk {
-        true -> blocking,
-        false -> false
-    };
+    let fixed_suspension: bool = has_suspension && !(suspension && relax_suspension);
+    let fixed_blocking: bool = has_blocking && !(blocking && relax_blocking);
     OperationalCeilingOut {
-        has_suspension: out_has_susp,
-        suspension: out_susp,
-        has_blocking: out_has_blk,
-        blocking: out_blk
+        has_suspension: fixed_suspension,
+        suspension: fixed_suspension && suspension,
+        has_blocking: fixed_blocking,
+        blocking: fixed_blocking && blocking
     }
 }
 

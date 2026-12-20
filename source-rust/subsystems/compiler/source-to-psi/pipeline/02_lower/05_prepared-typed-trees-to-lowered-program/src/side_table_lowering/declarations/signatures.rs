@@ -829,34 +829,16 @@ pub(super) fn lower_machine_signature_with_args(
 
     check_static_callback_reach_bounds(context, machine_id, machine_decl, &spec_type_args);
 
-    let callback_machines: Vec<&Machine> = spec_type_args
+    let mut has_callback_machines = false;
+    let mut all_callbacks_terminate = true;
+    let mut any_callback_crashes = false;
+    for callback in spec_type_args
         .iter()
-        .copied()
-        .filter(|&raw_arg| (raw_arg & 0x4000_0000) != 0)
-        .filter_map(|tag| super::super::contracts::static_callback(context, tag))
-        .collect();
-
-    let is_nested_spec = spec_id
-        .and_then(|spec| context.prepared.specs.get(spec.zero_based_index()))
-        .is_some_and(|entry| entry.is_nested);
-
-    let termination = if machine_decl.terminates_guarantee
-        || !machine_decl.ranking_subjects.is_empty()
-        || (!is_nested_spec
-            && machine_decl.nested_machines.is_empty()
-            && !callback_machines.is_empty()
-            && callback_machines.iter().all(|m| m.terminates_guarantee))
+        .filter_map(|&argument| super::super::contracts::static_callback(context, argument))
     {
-        Termination::Promised
-    } else {
-        Termination::Silent
-    };
-
-    // A callback can be nonblocking while its enclosing machine still blocks.
-    // Preserve the declared ceiling for the whole body.
-    let has_callback_machines = !callback_machines.is_empty();
-    let any_callback_crashes = callback_machines.iter().any(|callback| {
-        context
+        has_callback_machines = true;
+        all_callbacks_terminate &= callback.terminates_guarantee;
+        any_callback_crashes |= context
             .syntax
             .items
             .capability_contracts(callback.contracts)
@@ -866,37 +848,31 @@ pub(super) fn lower_machine_signature_with_args(
                     contract.kind,
                     syntax_trees::item::CapabilityContractKind::Crashes { .. }
                 )
-            })
-    });
+            });
+    }
 
-    // Omission means Never for every machine, including private helpers.
-    // A missing refinement clause inherits its base contract separately.
-    // When a generic machine accepts static callback binders, declares
-    // `suspends?`/`blocks?`, and actually invokes or forwards calls in its
-    // body (not an idle/unused-binder machine), leave that axis inferred
-    // (`None`) so each specialization publishes the exact operational contract
-    // of its body and chosen callbacks rather than pinning the template's
-    // upper bound.
-    let body_has_calls = !callback_machines.is_empty()
-        && spec_id.is_some_and(|spec| {
-            let has_closed_calls = context
-                .prepared
-                .closed_calls
-                .iter()
-                .any(|call| call.caller_spec == spec);
-            has_closed_calls || !machine_decl.nested_machines.is_empty()
-        });
+    let is_nested_spec = spec_id
+        .and_then(|spec| context.prepared.specialization(spec))
+        .is_some_and(|entry| entry.is_nested);
+    let termination = if machine_decl.terminates_guarantee
+        || !machine_decl.ranking_subjects.is_empty()
+        || (!is_nested_spec
+            && machine_decl.nested_machines.is_empty()
+            && has_callback_machines
+            && all_callbacks_terminate)
+    {
+        Termination::Promised
+    } else {
+        Termination::Silent
+    };
+
+    let dependencies = context
+        .callback_dependencies
+        .for_specialization(context.prepared, spec_id);
     let operational = OperationalCeilings {
-        suspension: if body_has_calls && machine_decl.suspends {
-            None
-        } else {
-            Some(machine_decl.suspends)
-        },
-        blocking: if body_has_calls && machine_decl.blocks {
-            None
-        } else {
-            Some(machine_decl.blocks)
-        },
+        suspension: (!dependencies.suspends || !machine_decl.suspends)
+            .then_some(machine_decl.suspends),
+        blocking: (!dependencies.blocks || !machine_decl.blocks).then_some(machine_decl.blocks),
         must_suspend: machine_decl.suspend_modality == language_core::OperationalModality::Must,
         must_block: machine_decl.block_modality == language_core::OperationalModality::Must,
         must_crash: false,

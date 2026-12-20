@@ -419,6 +419,9 @@ public machine test_binder_depends_and_service_envelopes_csr_worklists()
     mutable in_wl: [bool; 3] = [false, false, false];
     mutable wl: [u32; 3] = [0u32, 0u32, 0u32];
 
+    let idle: |pol|::OperationalCeilingOut = |pol|::callback_operational_ceilings(true, true, depends[0u64]);
+    expect_true(idle.has_suspension && idle.suspension && idle.has_blocking && idle.blocking);
+
     let b_left: u64 = |env|::propagate_binder_depends_worklist(
         3u64,
         @b_offsets[..],
@@ -431,6 +434,19 @@ public machine test_binder_depends_and_service_envelopes_csr_worklists()
     expect_true(b_left == 0u64);
     expect_true(depends[1u64].suspend_mask == 4u64 && depends[1u64].trap_mask == 4u64);
     expect_true(depends[0u64].suspend_mask == 2u64 && depends[0u64].trap_mask == 0u64);
+    let forwarded: |pol|::OperationalCeilingOut = |pol|::callback_operational_ceilings(true, true, depends[0u64]);
+    expect_true(!forwarded.has_suspension && forwarded.has_blocking && forwarded.blocking);
+    let blocking: |pol|::OperationalCeilingOut = |pol|::callback_operational_ceilings(
+        true,
+        true,
+        |env|::BinderAxisMasks {
+            suspend_mask: 0u64,
+            block_mask: 1u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        }
+    );
+    expect_true(blocking.has_suspension && blocking.suspension && !blocking.has_blocking);
 
     // Service envelopes + KnownAxes worklist:
     //   2 (abstract req): suspends unknown (known_mask=2), service_reach=4, ops=2 (blocks)

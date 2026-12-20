@@ -47,6 +47,7 @@ use crate::{Unserved, refuse};
 
 mod boundary_methods;
 mod boundary_specializations;
+mod callback_dependencies;
 mod data_and_indexing;
 #[cfg(test)]
 #[path = "declarations/tests.rs"]
@@ -70,6 +71,7 @@ pub(crate) use self::signatures::{
 
 use self::boundary_methods::*;
 use self::boundary_specializations::*;
+pub(super) use self::callback_dependencies::CallbackDependencies;
 use self::data_and_indexing::*;
 use self::providers_and_policies::*;
 use self::reachability::*;
@@ -128,6 +130,8 @@ pub(crate) fn lower_declarations_and_signatures(
             }
         }
     }
+
+    context.callback_dependencies = CallbackDependencies::collect(context);
 
     // Pass 1b: Pre-register compiler-builtin shorthand atomic cell types (`AtomicBool`,
     // `AtomicI8`..`AtomicI64`, `AtomicU8`..`AtomicU128`) from all typed references so
