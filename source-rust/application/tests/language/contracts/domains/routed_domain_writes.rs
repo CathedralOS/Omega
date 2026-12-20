@@ -855,6 +855,7 @@ fn selected_provider_with_host_reach_checks_the_actual_record_through_a_helper()
     let source = r#"use {omega}/language/core/memory/unsafe.omg;
 DECLARATIONS
 public data Status [copy] { case Updated; case Failed; }
+public data Response { success: bool; name: [u8; 32]; }
 public data Counter { value: u32; }
 public boundary trait Change {
     machine update(counter: @mutable Counter) -> RESULT
@@ -894,6 +895,13 @@ public machine main()
             "Status",
             "Status::Updated",
             "changed in Status::Updated",
+        ),
+        (
+            "affine-response",
+            "blocks?",
+            "Response",
+            "Response { success: true, .. }",
+            "changed.success",
         ),
     ] {
         let program = source
