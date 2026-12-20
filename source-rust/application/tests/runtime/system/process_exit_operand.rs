@@ -5,12 +5,10 @@
 #[path = "../../support/project.rs"]
 mod project;
 
-/// Stage `main` with a Build that depends on the bundled `system` and binds
-/// `main` on every hosted target, run it both ways, and return the exit
-/// status and everything printed.
-fn run(name: &str, main: &str) -> [(Option<i32>, String); 2] {
+/// Depend on the bundled system and bind the entry on every hosted target.
+fn system_build(name: &str) -> String {
     let application = name.replace('-', "_");
-    let build = format!(
+    format!(
         "use main.omg as app;
 use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/process/process_exit.omg;
@@ -27,8 +25,11 @@ machine build(builder: @mutable BuildPlan) {{
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }}
 "
-    );
-    run_build(name, &build, main)
+    )
+}
+
+fn run(name: &str, main: &str) -> [(Option<i32>, String); 2] {
+    run_build(name, &system_build(name), main)
 }
 
 /// Stage `build` and `main` as one package, run it both ways, and return the
@@ -67,6 +68,35 @@ fn the_exit_ends_the_process_with_the_operand_written() {
 
     let other = QUIT.replace("exit_process(code)", "exit_process(other)");
     exits_with(5, run("exit-other-operand", &other));
+}
+
+#[test]
+fn an_unused_exit_does_not_prevent_a_standalone_entry_from_returning() {
+    let returning = r#"use {omega}/language/core/process/process_exit.omg as process;
+
+public machine quit() reaches |process|::ProcessExit {
+    |process|::ProcessExit::exit_process(9);
+}
+
+public machine main() {}
+"#;
+    exits_with(0, run("exit-unused", returning));
+
+    let build = system_build("exit-saved");
+    let saved = project::stage(
+        "exit-saved",
+        &[("build.omg", &build), ("main.omg", returning)],
+    );
+    let emit = project::observe(saved.path(), &["--emit-psi", "unused.psi", "build.omg"]);
+    assert!(emit.status.success(), "{emit:?}");
+    let replay = project::observe(saved.path(), &["run", "unused.psi"]);
+    assert!(replay.status.success(), "{replay:?}");
+
+    let exiting = returning.replace(
+        "main() {}",
+        "main() reaches |process|::ProcessExit { quit(); }",
+    );
+    exits_with(9, run("exit-called", &exiting));
 }
 
 /// Nothing after a grouped exit statement runs: `quit` would return 7, and

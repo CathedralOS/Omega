@@ -66,6 +66,7 @@ pub use runtime_consent::{
 };
 
 use diagnostics::Diagnostic;
+use native_compiler::ExecutionEngine;
 use psi_authorization::{
     AuthorizedTerminalArtifact, HostProducerTrust, authorize_terminal_artifact,
 };
@@ -686,7 +687,13 @@ pub fn compile_with_timings(
                 |_| "runtime admission stops before target lowering",
             )?;
             let admitted = program
-                .prepare(options.advisories, options.declaration_usage, timings)
+                .prepare_cohort(
+                    ExecutionEngine::Psi,
+                    &[],
+                    options.advisories,
+                    options.declaration_usage,
+                    timings,
+                )
                 .map_err(Vec::from)?
                 .admit_runtime(entry_memory, &mut Vec::new())?;
             Ok(CompileOutput {
@@ -774,7 +781,7 @@ pub fn compile_runtime_cohort(
         ).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)]);
     }
     let prepared = program
-        .prepare_cohort(cohort_entries, None, None, timings)
+        .prepare_cohort(ExecutionEngine::Psi, cohort_entries, None, None, timings)
         .map_err(Vec::from)?;
     let admitted = prepared.admit_runtime(&[], &mut Vec::new())?;
     Ok(product_publication::CompletedProduct::from_runtime(
@@ -800,7 +807,7 @@ pub fn compile_native_cohort(
     use artifacts::compile_timings::source as stages;
     let prepared = timings
         .record_scope(stages::PREPARE_TARGET, |timings| {
-            program.prepare_cohort(cohort_entries, None, None, timings)
+            program.prepare_cohort(ExecutionEngine::Native, cohort_entries, None, None, timings)
         })
         .map_err(Vec::from)?;
     let (terminal, runtime) = timings.record_scope(stages::EMIT_TARGET, |timings| {
@@ -866,11 +873,18 @@ impl Program<'_> {
         declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<native_compiler::NativeProgram, native_compiler::TargetPreparationError> {
-        self.prepare_cohort(&[], advisories, declaration_usage, timings)
+        self.prepare_cohort(
+            ExecutionEngine::Native,
+            &[],
+            advisories,
+            declaration_usage,
+            timings,
+        )
     }
 
     fn prepare_cohort(
         self,
+        engine: ExecutionEngine,
         cohort_entries: &[semantic_vocabulary::MachineId],
         advisories: Option<&mut Vec<Diagnostic>>,
         declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
@@ -882,6 +896,7 @@ impl Program<'_> {
                 return native_compiler::prepare_saved_program_with_timings(
                     program,
                     target,
+                    engine,
                     extra_roots,
                     timings,
                 )
@@ -930,6 +945,7 @@ impl Program<'_> {
             native_bindings,
             |package, profile| suppliers.publish(package, profile),
             target,
+            engine,
             extra_roots,
             timings,
             |policy| {

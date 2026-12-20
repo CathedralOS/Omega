@@ -5,6 +5,7 @@
 
 use artifacts::compile_timings::{CompileTimings, StageMeta};
 use diagnostics::Diagnostic;
+use provider_admission::ExecutionEngine;
 use provider_realization::NativeApplicationSettings;
 use std::sync::Arc;
 
@@ -285,6 +286,7 @@ pub fn review_side_table_providers(
     let (issued, _) = side_table_demand(
         &authorization,
         target.profile,
+        ExecutionEngine::Native,
         &[],
         target.package_permissions,
         target.semantic_bindings,
@@ -331,6 +333,7 @@ pub fn prepare_side_table_source_cohort_program_with_timings(
         target::TargetProfile,
     ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
     target: SourceNativeTarget<'_>,
+    engine: ExecutionEngine,
     cohort_extra_roots: &[semantic_vocabulary::MachineId],
     timings: &mut CompileTimings,
     receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
@@ -341,6 +344,7 @@ pub fn prepare_side_table_source_cohort_program_with_timings(
             side_table_demand(
                 &authorization,
                 target.profile,
+                engine,
                 cohort_extra_roots,
                 target.package_permissions,
                 target.semantic_bindings,
@@ -413,6 +417,7 @@ pub fn prepare_side_table_source_cohort_program_with_timings(
 fn side_table_demand(
     authorization: &psi_authorization::AuthorizedTerminalArtifact,
     profile: target::TargetProfile,
+    engine: ExecutionEngine,
     cohort_extra_roots: &[semantic_vocabulary::MachineId],
     permissions: Option<declaration_scope::ProductDeclarationScope>,
     bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
@@ -453,7 +458,11 @@ fn side_table_demand(
     }
     roots.extend_from_slice(cohort_extra_roots);
     let mut requested_boundaries =
-        target_bound_program::NativeScopeSource::cohort_exit_boundaries(module, cohort_extra_roots);
+        if engine == ExecutionEngine::Psi || !cohort_extra_roots.is_empty() {
+            target_bound_program::NativeScopeSource::provider_exit_boundaries(module)
+        } else {
+            Vec::new()
+        };
     if let Ok(contract) = module.program_entry_contract(target_name)
         && let Ok(schema) =
             module.service_schema(contract.schema_declaration, contract.schema_application)
@@ -608,16 +617,29 @@ pub fn prepare_saved_program(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     target: SavedProgramTarget<'_>,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_saved_program_with_timings(authorization, target, &[], &mut Default::default())
+    prepare_saved_program_with_timings(
+        authorization,
+        target,
+        ExecutionEngine::Native,
+        &[],
+        &mut Default::default(),
+    )
 }
 
 pub fn prepare_saved_program_with_timings(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     target: SavedProgramTarget<'_>,
+    engine: ExecutionEngine,
     cohort_extra_roots: &[semantic_vocabulary::MachineId],
     timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_admitted_saved_program(authorization.into(), target, cohort_extra_roots, timings)
+    prepare_admitted_saved_program(
+        authorization.into(),
+        target,
+        engine,
+        cohort_extra_roots,
+        timings,
+    )
 }
 
 /// Prepare saved Psi the host admitted only for contained interpretation.
@@ -627,12 +649,19 @@ pub fn prepare_contained_saved_program(
     contained: psi_authorization::ContainedTerminalArtifact,
     target: SavedProgramTarget<'_>,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_admitted_saved_program(contained.into(), target, &[], &mut Default::default())
+    prepare_admitted_saved_program(
+        contained.into(),
+        target,
+        ExecutionEngine::Psi,
+        &[],
+        &mut Default::default(),
+    )
 }
 
 fn prepare_admitted_saved_program(
     authorization: psi_authorization::AdmittedTerminalArtifact,
     target: SavedProgramTarget<'_>,
+    engine: ExecutionEngine,
     cohort_extra_roots: &[semantic_vocabulary::MachineId],
     timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
@@ -650,11 +679,19 @@ fn prepare_admitted_saved_program(
             target.installation,
         )?
     } else {
+        let mut requested = target.requested_boundaries;
+        if engine == ExecutionEngine::Psi {
+            requested.extend(
+                target_bound_program::NativeScopeSource::provider_exit_boundaries(
+                    authorization.artifact().semantic_module(),
+                ),
+            );
+        }
         provider_demand::IssuedProviderDemand::from_saved_program(
             authorization.shared_artifact(),
             target.profile,
             cohort_extra_roots,
-            target.requested_boundaries,
+            requested,
             target.installation,
         )?
     };
