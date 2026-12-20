@@ -1,5 +1,5 @@
 use interval_partition.omg as ip;
-use quotient_opacity_and_reps.omg as qor;
+use quotient_representations.omg as qor;
 use content_intervals_and_quotients_entrypoints.omg as entrypoints;
 
 public trait ContentIntervalsAndQuotientsTests {
@@ -45,57 +45,6 @@ public machine test_interval_partition_conservation()
     outs[0u64] = |ip|::HalfOpenInterval { start: 8u64, end: 2u64 };
     assert_true(|ip|::classify_interval(outs[0u64]) == 0u64);
     assert_true(!|ip|::interval_partition_conserved(@ins[..], 1u64, @outs[..], 1u64));
-}
-
-public machine test_quotient_opacity_and_storage_walk()
-    satisfies ContentIntervalsAndQuotientsTests::run
-    crashes? Trap {
-    assert_true(|qor|::quotient_transport_producer_allowed(0u64));
-    assert_true(|qor|::quotient_transport_producer_allowed(4u64));
-    assert_true(!|qor|::quotient_transport_producer_allowed(5u64));
-    assert_true(|qor|::quotient_transport_observer_allowed(5u64));
-    assert_true(!|qor|::quotient_transport_observer_allowed(2u64));
-    assert_true(!|qor|::quotient_transport_observer_allowed(10u64));
-
-    // Graph (1-based IDs):
-    // 1: Plain scalar leaf
-    // 2: Quotient leaf (has_quotient_carrier = true)
-    // 3: Record(child0=1, child1=2) -> reaches quotient 2!
-    // 4: Record(child0=1, child1=4) -> cyclic plain record (no quotient!)
-    mutable nodes: [|qor|::QuotientTypeNode; 4];
-    nodes[0u64] = |qor|::QuotientTypeNode {
-        exists: true,
-        has_quotient_carrier: false,
-        shape_kind: 0u64,
-        child0: 0u64,
-        child1: 0u64
-    };
-    nodes[1u64] = |qor|::QuotientTypeNode {
-        exists: true,
-        has_quotient_carrier: true,
-        shape_kind: 0u64,
-        child0: 0u64,
-        child1: 0u64
-    };
-    nodes[2u64] = |qor|::QuotientTypeNode {
-        exists: true,
-        has_quotient_carrier: false,
-        shape_kind: 2u64,
-        child0: 1u64,
-        child1: 2u64
-    };
-    nodes[3u64] = |qor|::QuotientTypeNode {
-        exists: true,
-        has_quotient_carrier: false,
-        shape_kind: 2u64,
-        child0: 1u64,
-        child1: 4u64
-    };
-
-    assert_true(!|qor|::contains_quotient_storage(@nodes[..], 4u64, 1u64));
-    assert_true(|qor|::contains_quotient_storage(@nodes[..], 4u64, 2u64));
-    assert_true(|qor|::contains_quotient_storage(@nodes[..], 4u64, 3u64));
-    assert_true(!|qor|::contains_quotient_storage(@nodes[..], 4u64, 4u64));
 }
 
 public machine test_quotient_representations_and_carriers()
@@ -180,9 +129,6 @@ public machine test_wired_all_content_intervals_and_quotients_entrypoints()
 
     let tbl: |ip|::BoundsOrderTable = |entrypoints|::content_intervals_bounds_order_table_new();
     assert_true(tbl.entry_count == 0u64);
-
-    assert_true(!|entrypoints|::content_quotients_transport_producer_allowed(999u64));
-    assert_true(!|entrypoints|::content_quotients_transport_observer_allowed(999u64));
 }
 
 machine fill_partition_32(
@@ -224,62 +170,7 @@ machine fill_bounds_orders_slice_loop(
     }
 }
 
-machine init_quotient_chain_80(
-    nodes: @mutable [|qor|::QuotientTypeNodeSpan],
-    children: @mutable [u64],
-    idx: u64
-)
-    requires nodes.length == 80u64
-    requires children.length == 82u64
-    requires idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
-        true -> {},
-        false -> {
-            match idx == 0u64 {
-                true -> {
-                    // Node 1 (index 0) has fan-out 3 (1-based IDs 2, 3, 4)
-                    children[0u64] = 2u64;
-                    children[1u64] = 3u64;
-                    children[2u64] = 4u64;
-                    nodes[0u64] = |qor|::QuotientTypeNodeSpan {
-                        exists: true,
-                        has_quotient_carrier: false,
-                        shape_kind: 2u64,
-                        child_start: 0u64,
-                        child_len: 3u64
-                    };
-                },
-                false ->
-                    match idx == 79u64 {
-                        true -> {
-                            nodes[79u64] = |qor|::QuotientTypeNodeSpan {
-                                exists: true,
-                                has_quotient_carrier: true,
-                                shape_kind: 0u64,
-                                child_start: 0u64,
-                                child_len: 0u64
-                            };
-                        },
-                        false -> {
-                            // Node (idx + 1) points to (idx + 2)
-                            children[idx + 2u64] = idx + 2u64;
-                            nodes[idx] = |qor|::QuotientTypeNodeSpan {
-                                exists: true,
-                                has_quotient_carrier: false,
-                                shape_kind: 2u64,
-                                child_start: idx + 2u64,
-                                child_len: 1u64
-                            };
-                        }
-                    }
-            };
-            init_quotient_chain_80(nodes, children, idx + 1u64)
-        }
-    }
-}
-
-public machine test_intervals_bounds_and_quotient_unbounded()
+public machine test_intervals_and_bounds_unbounded()
     satisfies ContentIntervalsAndQuotientsTests::run
     crashes? Trap {
     // 1. 32-interval partition conservation (past legacy 16-interval cap)
@@ -348,28 +239,4 @@ public machine test_intervals_bounds_and_quotient_unbounded()
         600u64
     ));
     assert_true(!small_hdr.promoted && small_hdr.entry_count == 16u64);
-
-    // 3. 80-node CSR quotient reachability (past legacy 16-node / 8-stack cap)
-    mutable qnodes: [|qor|::QuotientTypeNodeSpan; 80];
-    mutable qchildren: [u64; 82];
-    init_quotient_chain_80(@mutable qnodes[..], @mutable qchildren[..], 0u64);
-    mutable worklist: [u64; 80];
-    mutable seen: [u8; 80];
-    assert_true(|entrypoints|::content_quotients_contains_storage_csr(@qnodes[..], @qchildren[..], 1u64, @mutable worklist[..], @mutable seen[..]));
-
-    // Plain cyclic 80-node graph without quotient carrier returns false
-    qnodes[79u64] = |qor|::QuotientTypeNodeSpan {
-        exists: true,
-        has_quotient_carrier: false,
-        shape_kind: 2u64,
-        child_start: 81u64,
-        child_len: 1u64
-    };
-    qchildren[81u64] = 1u64;
-    assert_true(!|entrypoints|::content_quotients_contains_storage_csr(@qnodes[..], @qchildren[..], 1u64, @mutable worklist[..], @mutable seen[..]));
-
-    // Negative twins: undersized scratch or out-of-range child ID fail closed (true)
-    assert_true(|entrypoints|::content_quotients_contains_storage_csr(@qnodes[..], @qchildren[..], 1u64, @mutable worklist[0u64..40u64], @mutable seen[..]));
-    qchildren[81u64] = 81u64;
-    assert_true(|entrypoints|::content_quotients_contains_storage_csr(@qnodes[..], @qchildren[..], 1u64, @mutable worklist[..], @mutable seen[..]));
 }

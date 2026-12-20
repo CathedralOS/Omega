@@ -5,7 +5,7 @@ use {membership_promises}/membership_promises.omg;
 use {membership_state}/membership_state.omg;
 use {membership_validation}/membership_validation.omg;
 use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as content_intervals;
-use {psi_semantics_content_intervals_and_quotients}/quotient_opacity_and_reps.omg as quotient_reps;
+use {psi_semantics_content_intervals_and_quotients}/quotient_representations.omg as quotient_reps;
 use {content_quotient_opacity}/content_quotient_opacity.omg as quotient_opacity;
 use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
 use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as content_shape;
@@ -45,7 +45,6 @@ public data ContentQuotientsForwardingScalarConfig [copy] {
     opacity_segment_kind: u8;
     opacity_view_target_id: u64;
     opacity_window_tip_id: u64;
-    opacity_fuel: u64;
     opacity_op_spec: |quotient_opacity|::OpOpacityCheckSpec;
     opacity_case_has_tip: bool;
     opacity_case_tip_is_opaque: bool;
@@ -266,8 +265,7 @@ public machine verify_membership_cluster(
 }
 
 // Stages 5–7: Content interval partition conservation (`interval_partition_conserved_slice`),
-// quotient representations/opacity (with caller-owned visited/stack slices and
-// fuel), and content forwarding/shape checks over caller-owned slices.
+// quotient representations and opacity with one work slot per node, and content forwarding/shape checks over caller-owned slices.
 public machine verify_content_quotients_and_forwarding(
     config: @ContentQuotientsForwardingScalarConfig,
     interval_inputs: @[|content_intervals|::HalfOpenInterval],
@@ -284,7 +282,7 @@ public machine verify_content_quotients_and_forwarding(
     shape_derived_memberships: @[|content_shape|::PathMembership],
     shape_declared_memberships: @[|content_shape|::PathMembership]
 ) -> |refusals|::Verification {
-    transition opacity_nodes.length == 0u64 || opacity_visited_scratch.length < opacity_nodes.length || opacity_stack_scratch.length == 0u64 {
+    transition opacity_nodes.length == 0u64 || opacity_visited_scratch.length < opacity_nodes.length || opacity_stack_scratch.length < opacity_nodes.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 2u64),
         false -> {
             let disjoint_ok: bool = |content_intervals|::intervals_pairwise_disjoint(interval_outputs, interval_outputs.length);
@@ -315,8 +313,7 @@ public machine verify_content_quotients_and_forwarding(
                                                 config.opacity_segment_kind,
                                                 config.opacity_view_target_id,
                                                 @mutable opacity_visited_scratch[..opacity_nodes.length],
-                                                opacity_stack_scratch,
-                                                config.opacity_fuel
+                                                opacity_stack_scratch
                                             );
                                             transition !seg_allowed {
                                                 true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK, config.opacity_source_id),
