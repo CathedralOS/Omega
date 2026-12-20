@@ -5400,6 +5400,74 @@ public machine test_inductive_fields_and_proof_only_boundaries()
     require_ok(|lpir|::is_ok(@program) && program.machine_count == 0u32);
 }
 
+public machine test_boolean_predicate_requires_a_live_parameter_name()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let predicate: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "is_disabled"),
+        false,
+        0,
+        0,
+        11
+    );
+    let parameter: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        predicate,
+        |rside|::intern_name(@mutable resolved.names, "enabled"),
+        false,
+        0,
+        12,
+        19
+    );
+    require_ok(predicate != 0 && parameter != 0);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    mutable program: |lpir|::LoweredProgram;
+    mutable tables: |trees|::SyntaxTreeTables;
+    tables.text.sources[0].generation = 1;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handle_count = 1;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0) };
+    tables.statements.count = 1;
+    let declaration: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Unary {
+        expression: |exprs|::TableUnaryExpression {
+            operator: |exprs|::UnaryOperator::LogicalNot,
+            operand: make_handle(1)
+        }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    typed.expr_types[0] = |tside|::TYPE_BOOL;
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    resolved.expr_syms[1] = parameter;
+
+    // The operand still resolves in storage after the page rolls back.
+    tables.expressions.count = 1;
+    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
+    require_ok(program.predicate_summary_count == 0);
+
+    tables.expressions.count = 2;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { members: make_span(0, 2), .. };
+    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
+    require_ok(program.predicate_summary_count == 0);
+
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    typed.expr_types[1] = |tside|::TYPE_U8;
+    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
+    require_ok(program.predicate_summary_count == 0);
+
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
+    require_ok(program.predicate_summary_count == 1 && program.predicate_summaries[0].kind == |lpir|::PRED_KIND_BOOL_PARAM);
+    require_ok(!program.predicate_summaries[0].expected_bool);
+}
+
 public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
