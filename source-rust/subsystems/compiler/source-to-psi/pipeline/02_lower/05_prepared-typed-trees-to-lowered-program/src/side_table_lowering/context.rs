@@ -769,6 +769,7 @@ pub(crate) struct SideTableContext<'a> {
     pub resolved: &'a ResolvedSideTable,
     pub typed: &'a TypedSideTable,
     pub prepared: &'a PreparedSideTable,
+    pub(super) callback_dependencies: super::declarations::CallbackDependencies,
     pub(super) defaults: &'a [TraitDefault],
 
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to lowered `StructuralTypeId`.
@@ -956,6 +957,7 @@ impl<'a> SideTableContext<'a> {
             layout_storage_records: Vec::new(),
             qualified_record_bases: Vec::new(),
             explicit_entry_spec: None,
+            callback_dependencies: Default::default(),
             structural_laws: Vec::new(),
             machine_contract_texts: Vec::new(),
             callback_bound_violations: Vec::new(),

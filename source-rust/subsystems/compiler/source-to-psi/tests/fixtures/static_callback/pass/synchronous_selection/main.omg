@@ -1,0 +1,19 @@
+data Transform = machine(value: u32) -> u32 reaches none suspends?;
+
+machine apply<const Selected: Transform>(
+    value: u32
+) -> u32
+    suspends? {
+    suspends? Selected(value)
+}
+
+machine step(
+    value: u32
+) -> u32
+    reaches none {
+    value
+}
+
+machine main() {
+    _ = apply::<step>(42);
+}
