@@ -48,11 +48,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
 
-const RECORD_MAGIC: &[u8; 8] = b"OMGREV01";
+const RECORD_MAGIC: &[u8; 8] = b"OMGREV02";
 const KEY_DOMAIN: &[u8] = b"omega-bundled-package-review-store-v1";
 const INPUTS_DOMAIN: &[u8] = b"omega-bundled-review-compilation-inputs-v1";
 const EVALUATED_DOMAIN: &[u8] = b"omega-bundled-review-evaluated-build-v1";
-const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-review-store-payload-v1";
+const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-review-store-payload-v2";
 const MAXIMUM_METADATA_BYTES: usize = 64 * 1024 * 1024;
 const MAXIMUM_POLICY_BYTES: usize = 64 * 1024 * 1024;
 const MAXIMUM_ENTRY_BYTES: usize =
@@ -335,8 +335,10 @@ pub(crate) fn evaluated_build_product_digest(
     Ok(hasher.finish())
 }
 
-fn payload_digest(payload: &[u8]) -> [u8; 32] {
+fn payload_digest(magic: &[u8], key: &[u8; 32], payload: &[u8]) -> [u8; 32] {
     let mut hasher = DomainSha256::new(PAYLOAD_DOMAIN);
+    hasher.update_bytes(magic);
+    hasher.update_bytes(key);
     hasher.update_bytes(payload);
     hasher.finish()
 }
@@ -592,6 +594,9 @@ pub(crate) fn encode_verified_entry(
             )
         })?;
     let meta = payload_writer.finish();
+    if meta.len() > MAXIMUM_METADATA_BYTES {
+        return Err("bundled review metadata exceeds maximum entry size".to_owned());
+    }
     let meta_len = u64::try_from(meta.len())
         .map_err(|_| "bundled review metadata length overflows u64".to_owned())?;
     let policy_len = u64::try_from(policy_canonical_bytes.len())
@@ -606,7 +611,7 @@ pub(crate) fn encode_verified_entry(
     out.extend_from_slice(&meta);
     out.extend_from_slice(&policy_len.to_le_bytes());
     out.extend_from_slice(&policy_canonical_bytes);
-    let digest = payload_digest(&out[payload_start..]);
+    let digest = payload_digest(RECORD_MAGIC, &key, &out[payload_start..]);
     out[RECORD_MAGIC.len() + 32..payload_start].copy_from_slice(&digest);
     Ok(out)
 }
@@ -616,7 +621,11 @@ pub(crate) fn decode_verified_entry(
     bytes: &[u8],
 ) -> Result<BundledReviewRecord, String> {
     let header_len = RECORD_MAGIC.len() + 32 + 32;
-    if bytes.len() < header_len + 16 || &bytes[..RECORD_MAGIC.len()] != RECORD_MAGIC {
+    if !(header_len + 16..=MAXIMUM_ENTRY_BYTES).contains(&bytes.len()) {
+        return Err("bundled review store entry has invalid length".to_owned());
+    }
+    let magic = &bytes[..RECORD_MAGIC.len()];
+    if magic != RECORD_MAGIC {
         return Err("bundled review store entry has invalid header".to_owned());
     }
     let stored_key = &bytes[RECORD_MAGIC.len()..RECORD_MAGIC.len() + 32];
@@ -627,7 +636,7 @@ pub(crate) fn decode_verified_entry(
     }
     let expected_digest = &bytes[RECORD_MAGIC.len() + 32..header_len];
     let payload = &bytes[header_len..];
-    if payload_digest(payload) != expected_digest {
+    if payload_digest(magic, &expected_key, payload) != expected_digest {
         return Err("bundled review store entry failed payload digest verification".to_owned());
     }
     let meta_len = u64::from_le_bytes(payload[..8].try_into().expect("8-byte length prefix"));
@@ -711,6 +720,9 @@ pub(crate) fn decode_verified_entry(
     reader
         .finish()
         .map_err(|error| format!("bundled review store entry has trailing bytes: {error}"))?;
+    if package_name.is_empty() {
+        return Err("bundled review store entry has empty package name".to_owned());
+    }
 
     if crate::digest_encoder::content_identity(policy_canonical_bytes) != stored_policy_commitment {
         return Err("bundled review store entry policy bytes do not match commitment".to_owned());
@@ -720,6 +732,12 @@ pub(crate) fn decode_verified_entry(
         PackagePolicyRecoveryLimits::default(),
     )
     .map_err(|error| format!("bundled review store policy failed canonical recovery: {error:?}"))?;
+    if policy.package != build_handoff.package() || policy.target != build_handoff.target() {
+        return Err(
+            "bundled review store entry policy disagrees with build handoff package or target"
+                .to_owned(),
+        );
+    }
     // `recover_canonical` already verifies canonical structure and exact byte-for-byte
     // round-trip equality with `policy_canonical_bytes`, whose SHA-256 commitment matched
     // `stored_policy_commitment` above; derive rows directly without re-encoding 60+ MiB.
@@ -1395,4 +1413,178 @@ fn read_service_schema<Context>(
             calling_applications,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use package_compilation::PackageDependencyClosure;
+    use package_compilation::build_declarations::BuildDeclarationKind;
+    use review_evidence::encoding::PACKAGE_POLICY_BASELINE_VERSION;
+    use review_evidence::record::{
+        PackagePolicyBoundaryApplications, PackagePolicyCallables, PackagePolicyPublicApi,
+        PackagePolicyRepresentation, PackagePolicySelectedProviders,
+        PackagePolicyTerminalPermissions, PackageReviewRepresentationArchitecture,
+        PackageReviewRepresentationObjectFormat, PackageReviewRepresentationTarget,
+        PackageReviewRepresentationTargetProfile,
+    };
+
+    fn minimal_policy(package: PackageKeyIdentity, target: TargetProfile) -> PackagePolicyBaseline {
+        PackagePolicyBaseline {
+            schema_version: PACKAGE_POLICY_BASELINE_VERSION,
+            package,
+            target,
+            public_api: PackagePolicyPublicApi {
+                traits: Vec::new(),
+                conformances: Vec::new(),
+                propositions: Vec::new(),
+                consts: Vec::new(),
+                data: Vec::new(),
+                type_aliases: Vec::new(),
+                mathematical_definitions: Vec::new(),
+                domains: Vec::new(),
+                operators: Vec::new(),
+            },
+            callables: PackagePolicyCallables {
+                package,
+                target,
+                callables: Vec::new(),
+            },
+            selected_providers: PackagePolicySelectedProviders {
+                package,
+                target,
+                plans: Vec::new(),
+                families: Vec::new(),
+            },
+            terminal_permissions: PackagePolicyTerminalPermissions {
+                package,
+                target,
+                services: Vec::new(),
+            },
+            representation: PackagePolicyRepresentation {
+                package,
+                target: PackageReviewRepresentationTarget {
+                    profile: PackageReviewRepresentationTargetProfile::LinuxX64,
+                    architecture: PackageReviewRepresentationArchitecture::X86_64,
+                    object_format: PackageReviewRepresentationObjectFormat::Elf,
+                    pointer_size: 8,
+                    pointer_alignment: 8,
+                },
+                declarations: Vec::new(),
+                producer_availability: Vec::new(),
+                selected_availability: Vec::new(),
+                demands: Vec::new(),
+            },
+            native_bindings: Vec::new(),
+            external_supplies: Vec::new(),
+            dangerous_capabilities: Vec::new(),
+            slack_uses: Vec::new(),
+            semantic_dependencies: Vec::new(),
+            boundary_applications: PackagePolicyBoundaryApplications {
+                demands: Vec::new(),
+                realizations: Vec::new(),
+            },
+            service_audits: Vec::new(),
+            restricted_build_requests: Vec::new(),
+            component_assumptions: Vec::new(),
+        }
+    }
+
+    fn minimal_record(
+        package_name: &str,
+        handoff_package: PackageKeyIdentity,
+        policy_package: PackageKeyIdentity,
+        target: TargetProfile,
+    ) -> BundledReviewRecord {
+        let policy = minimal_policy(policy_package, target);
+        let policy_canonical_bytes = policy.canonical_bytes().unwrap();
+        let policy_commitment = crate::digest_encoder::content_identity(&policy_canonical_bytes);
+        let (policy_rows, _) = policy
+            .canonical_rows_with_limits(review_evidence::record::PackagePolicyRowLimits::default())
+            .unwrap();
+        let commitment = PackageSourceConsumptionCommitment::from_retained_digest([0x33; 32]);
+        let dependency_closure = PackageDependencyClosure::from_canonical_parts(
+            handoff_package,
+            BuildDeclarationKind::Package,
+            vec![handoff_package],
+            Vec::new(),
+        )
+        .unwrap();
+        let build_handoff = PackageBuildHandoff::from_checked(
+            handoff_package,
+            DependencyPurpose::Product,
+            target,
+            None,
+            dependency_closure,
+            commitment,
+            Vec::new(),
+        );
+        BundledReviewRecord {
+            package_identity: handoff_package,
+            package_name: package_name.to_owned(),
+            resolution_digest: [0x11; 32],
+            source_consumption_commitment: commitment,
+            handoff_source_consumption_commitment: commitment,
+            selected_build_machine_identity: "build".to_owned(),
+            unsafe_authority: ReviewedUnsafeAuthority {
+                enabled: Vec::new(),
+                uses: Vec::new(),
+                dependencies: Vec::new(),
+            },
+            native_execution: ReviewedNativeExecution {
+                operations: Vec::new(),
+            },
+            build_observation_summary: None,
+            semantic_bindings: Vec::new(),
+            semantic_binding_candidates: Vec::new(),
+            build_handoff,
+            policy,
+            policy_rows,
+            policy_bytes: policy_canonical_bytes.len(),
+            policy_commitment,
+            facts: Arc::new(OccurrenceFacts {
+                consumed_units: Vec::new(),
+                handoff_consumed_units: None,
+                component_description: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn verified_review_entry_commits_magic_key_and_self_consistency() {
+        let package = PackageKeyIdentity::from_digest([0x22; 32]).unwrap();
+        let key = [0x44; 32];
+        let mut other_key = key;
+        other_key[0] ^= 1;
+
+        let record = minimal_record("sample", package, package, TargetProfile::LinuxX64);
+        let mut encoded = encode_verified_entry(key, &record).unwrap();
+        let decoded = decode_verified_entry(key, &encoded).unwrap();
+        assert_eq!(decoded, record);
+
+        // Relabeling stored_key in place for another key must fail digest verification.
+        encoded[RECORD_MAGIC.len()] ^= 1;
+        assert!(decode_verified_entry(other_key, &encoded).is_err());
+        encoded[RECORD_MAGIC.len()] ^= 1;
+
+        // Legacy magic header must be rejected.
+        encoded[..RECORD_MAGIC.len()].copy_from_slice(b"OMGREV01");
+        assert!(decode_verified_entry(key, &encoded).is_err());
+        encoded[..RECORD_MAGIC.len()].copy_from_slice(RECORD_MAGIC);
+
+        // Corrupted payload must fail digest verification.
+        *encoded.last_mut().unwrap() ^= 1;
+        assert!(decode_verified_entry(key, &encoded).is_err());
+
+        // Empty package name must fail decode.
+        let empty_name = minimal_record("", package, package, TargetProfile::LinuxX64);
+        let empty_name_bytes = encode_verified_entry(key, &empty_name).unwrap();
+        assert!(decode_verified_entry(key, &empty_name_bytes).is_err());
+
+        // Policy/handoff package mismatch must fail decode.
+        let other_package = PackageKeyIdentity::from_digest([0x55; 32]).unwrap();
+        let mismatched = minimal_record("sample", package, other_package, TargetProfile::LinuxX64);
+        let mismatched_bytes = encode_verified_entry(key, &mismatched).unwrap();
+        assert!(decode_verified_entry(key, &mismatched_bytes).is_err());
+    }
 }

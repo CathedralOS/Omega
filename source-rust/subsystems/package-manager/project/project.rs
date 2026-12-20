@@ -1504,6 +1504,42 @@ mod bundled_review_tests {
         *target = if *target == linux { arm } else { linux };
         let wrong_target = bundled_store::encode_verified_entry(key, &mismatched, tree).unwrap();
         assert!(bundled_store::decode_verified_entry(key, &wrong_target, tree).is_err());
+
+        // Duplicate handoff keys, empty transitive child names, and duplicate child keys must fail.
+        let mut duplicate_handoff = decoded.clone();
+        let first_handoff = duplicate_handoff.stored_handoffs[0].clone();
+        duplicate_handoff.stored_handoffs.push(first_handoff);
+        let duplicate_handoff_bytes =
+            bundled_store::encode_verified_entry(key, &duplicate_handoff, tree).unwrap();
+        assert!(bundled_store::decode_verified_entry(key, &duplicate_handoff_bytes, tree).is_err());
+
+        let mut empty_child_name = decoded.clone();
+        empty_child_name
+            .transitive_children
+            .push(bundled_store::StoredBundledChild {
+                package_name: String::new(),
+                purpose: DependencyPurpose::Product,
+                store_key: [0x61; 32],
+            });
+        let empty_child_name_bytes =
+            bundled_store::encode_verified_entry(key, &empty_child_name, tree).unwrap();
+        assert!(bundled_store::decode_verified_entry(key, &empty_child_name_bytes, tree).is_err());
+
+        let mut duplicate_child_key = decoded.clone();
+        let child_entry = bundled_store::StoredBundledChild {
+            package_name: "foundation".to_owned(),
+            purpose: DependencyPurpose::Product,
+            store_key: [0x62; 32],
+        };
+        duplicate_child_key
+            .transitive_children
+            .push(child_entry.clone());
+        duplicate_child_key.transitive_children.push(child_entry);
+        let duplicate_child_key_bytes =
+            bundled_store::encode_verified_entry(key, &duplicate_child_key, tree).unwrap();
+        assert!(
+            bundled_store::decode_verified_entry(key, &duplicate_child_key_bytes, tree).is_err()
+        );
         let stored = decoded;
         let restored = project_build::SettledDependency::from_restored_bundled(
             stored.evaluated.clone(),

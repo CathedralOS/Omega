@@ -298,11 +298,20 @@ pub(super) fn restore_bundled_into_host(
         return Ok(None);
     }
     let (toolchain_identity, toolchain_root) = host.toolchain_identity()?;
+    // Stage every transitive grandchild before mutating `host.settled` so any
+    // validation mismatch falls back cleanly without leaving partial state.
+    let mut pending_grandchildren: Vec<SettledSource> = Vec::new();
     for grandchild in &record.transitive_children {
+        if grandchild.store_key == key {
+            return Ok(None);
+        }
         if host
             .settled
             .iter()
             .any(|settled| settled.bundled_store_key == Some(grandchild.store_key))
+            || pending_grandchildren
+                .iter()
+                .any(|settled| settled.bundled_store_key == Some(grandchild.store_key))
         {
             continue;
         }
@@ -357,7 +366,7 @@ pub(super) fn restore_bundled_into_host(
             gc_record.evaluated.clone(),
             gc_record.inputs.clone(),
         );
-        host.remember_settled(SettledSource {
+        pending_grandchildren.push(SettledSource {
             registrations: vec![SettledRegistration {
                 network: None,
                 granted_programs: Default::default(),
@@ -372,7 +381,7 @@ pub(super) fn restore_bundled_into_host(
             stored_handoffs: gc_record.stored_handoffs.clone(),
             bundled_store_key: Some(grandchild.store_key),
             transitive_bundled_children: gc_record.transitive_children.clone(),
-        })?;
+        });
     }
     let Ok(declared) = child.declare_restored_bundled_build(
         &record.declaration,
@@ -383,6 +392,9 @@ pub(super) fn restore_bundled_into_host(
     };
     if declared.identity() != record.inputs.root() {
         return Ok(None);
+    }
+    for pending in pending_grandchildren {
+        host.remember_settled(pending)?;
     }
     let settled = project_build::SettledDependency::from_restored_bundled(
         record.evaluated.clone(),
@@ -597,15 +609,43 @@ impl Record for BundledStoreRecord {
                     Ok(((purpose, target, digest), handoff))
                 })
             })?;
+            if stored_handoffs.len() > 1 {
+                let mut seen_handoff_keys: Vec<_> = stored_handoffs
+                    .iter()
+                    .map(|((purpose, target, digest), _)| (*purpose, target.target_name(), *digest))
+                    .collect();
+                seen_handoff_keys.sort_unstable();
+                if seen_handoff_keys.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(input.error("bundled store record has duplicate handoff key"));
+                }
+            }
             let transitive_children = read_vec_with(input, |input| {
                 input.record(|input| {
+                    let package_name = String::read(input)?;
+                    if package_name.is_empty() {
+                        return Err(
+                            input.error("bundled store transitive child has empty package name")
+                        );
+                    }
                     Ok(StoredBundledChild {
-                        package_name: String::read(input)?,
+                        package_name,
                         purpose: DependencyPurpose::read(input)?,
                         store_key: <[u8; 32]>::read(input)?,
                     })
                 })
             })?;
+            if transitive_children.len() > 1 {
+                let mut seen_child_keys: Vec<[u8; 32]> = transitive_children
+                    .iter()
+                    .map(|child| child.store_key)
+                    .collect();
+                seen_child_keys.sort_unstable();
+                if seen_child_keys.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(
+                        input.error("bundled store record has duplicate transitive child key")
+                    );
+                }
+            }
             Ok(BundledStoreRecord {
                 declaration,
                 build_entries,
