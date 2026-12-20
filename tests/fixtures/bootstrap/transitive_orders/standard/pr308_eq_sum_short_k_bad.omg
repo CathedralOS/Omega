@@ -1,0 +1,17 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+
+machine write_four(buf: @mutable [u8], offset: u64, value: u8)
+    requires offset <= MAX_U64 - 4u64 && offset + 4u64 <= buf.length {
+    buf[offset] = value;
+}
+
+machine write_via_end(buf: @mutable [u8], field: u64, end: u64, value: u8)
+    requires field <= MAX_U64 - 4u64 && field + 3u64 == end && end <= buf.length {
+    write_four(buf, field, value);
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    write_via_end(@mutable buf[..], 2u64, 5u64, 1u8);
+    42u8
+}

@@ -1,0 +1,60 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+const LIMIT: i64 = 268435456i64;
+
+data Measurement [copy] {
+    placed: i64;
+    text: i64;
+}
+
+data Model [copy] {
+    ordinary: Measurement;
+    single0: Measurement;
+}
+
+machine read_model(m: Model) -> i64
+    requires m.ordinary.placed >= -LIMIT && m.ordinary.placed <= LIMIT
+        && m.single0.placed >= -LIMIT && m.single0.placed <= LIMIT
+        && m.ordinary.text != 0i64 {
+    m.ordinary.placed + m.single0.placed
+}
+
+machine forward_model(m: Model) -> i64
+    requires m.ordinary.placed >= -LIMIT && m.ordinary.placed <= LIMIT
+        && m.single0.placed >= -LIMIT && m.single0.placed <= LIMIT
+        && m.ordinary.text != 0i64 {
+    read_model(m)
+}
+
+machine check_model(m: Model) -> i64 {
+    transition (m.ordinary.placed >= -LIMIT) && (m.ordinary.placed <= LIMIT)
+        && (m.single0.placed >= -LIMIT) && (m.single0.placed <= LIMIT)
+        && (m.ordinary.text != 0i64) {
+        true -> forward_model(m),
+        _ -> 0i64
+    }
+}
+
+machine write_four(buf: @mutable [u8], offset: u64, value: u8)
+    requires offset <= MAX_U64 - 4u64 && offset + 4u64 <= buf.length {
+    buf[offset] = value;
+    buf[offset + 3u64] = value;
+}
+
+machine write_via_end(buf: @mutable [u8], field: u64, end: u64, value: u8)
+    requires field <= MAX_U64 - 4u64 && field + 4u64 == end && end <= buf.length {
+    write_four(buf, field, value);
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    write_via_end(@mutable buf[..], 2u64, 6u64, 21u8);
+    let m: Model = Model {
+        ordinary: Measurement { placed: 10i64, text: 1i64 },
+        single0: Measurement { placed: 11i64, text: 0i64 }
+    };
+    let v: i64 = check_model(m);
+    transition (v == 21i64) && (buf[2] == 21u8) && (buf[5] == 21u8) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

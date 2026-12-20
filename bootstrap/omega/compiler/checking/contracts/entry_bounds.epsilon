@@ -1802,11 +1802,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::NoNul -> proved_order(index, self.prove_no_nul(source, state_index, self.byte_view_origin(argument), guard, truth))
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
             OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> literal_set_call(index, bound, argument, lit_first, lit_count)
-            OmegaEntryBoundKind::SignedRange{has_min, has_max} -> proved_order(index, (self.prove_signed_range(source,
-                state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth) == 1) ||
-                (self.difference_range(state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth) == 1))
-            OmegaEntryBoundKind::SignedNotEqual -> proved_order(index, self.signed_not_equal_literal(
-                state_index, before, argument, bound.minimum, guard, truth))
+            OmegaEntryBoundKind::SignedRange{has_min, has_max} -> signed_range_call(index, bound, argument, has_min, has_max)
+            OmegaEntryBoundKind::SignedNotEqual -> signed_ne_call(index, bound, argument)
             OmegaEntryBoundKind::UnsignedNotEqual -> proved_order(index, self.unsigned_not_equal_literal(
                 state_index, before, argument, bound.maximum, bound.ceiling_high, guard, truth))
             OmegaEntryBoundKind::WideSignedBound{is_upper} -> wide_signed_call(index, bound, argument, is_upper)
@@ -1847,7 +1844,67 @@ machine OmegaScalarCompiler::prove_call_bounds(
                 argument, lit_first, lit_count, guard, truth))
         }
     }
+    machine signed_range_call(index: i32, bound: OmegaEntryBound, argument: i32, has_min: i32, has_max: i32) {
+        transition bound.field >= 0 {
+            true -> signed_range_field_call(index, bound, argument, has_min, has_max)
+            _ -> proved_order(index, (self.prove_signed_range(source,
+                state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth) == 1) ||
+                (self.difference_range(state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth) == 1))
+        }
+    }
+    machine signed_range_field_call(index: i32, bound: OmegaEntryBound, argument: i32, has_min: i32, has_max: i32) {
+        let root: i32 = self.record_arg_base_root(state_index, argument);
+        let base_off: i32 = self.record_arg_base_offset(state_index, argument);
+        transition (root >= 0) && (base_off >= 0) {
+            true -> signed_range_field_check(index, bound, root, base_off + bound.offset, has_min, has_max)
+            _ -> unsupported()
+        }
+    }
+    machine signed_range_field_check(index: i32, bound: OmegaEntryBound, root: i32, offset: i32, has_min: i32, has_max: i32) {
+        transition (has_min == 1) && (has_max == 1) {
+            true -> proved_order(index,
+                (self.prove_signed_place_range(source, state_index, before, root, offset, bound.field,
+                    self.field_types[bound.field], 1, bound.minimum, 0, 0, guard, truth) == 1) &&
+                (self.prove_signed_place_range(source, state_index, before, root, offset, bound.field,
+                    self.field_types[bound.field], 0, 0, 1, bound.maximum, guard, truth) == 1))
+            _ -> proved_order(index, self.prove_signed_place_range(source, state_index, before, root, offset,
+                bound.field, self.field_types[bound.field], has_min, bound.minimum, has_max, bound.maximum, guard, truth))
+        }
+    }
+    machine signed_ne_call(index: i32, bound: OmegaEntryBound, argument: i32) {
+        transition bound.field >= 0 {
+            true -> signed_ne_field_call(index, bound, argument)
+            _ -> proved_order(index, self.signed_not_equal_literal(
+                state_index, before, argument, bound.minimum, guard, truth))
+        }
+    }
+    machine signed_ne_field_call(index: i32, bound: OmegaEntryBound, argument: i32) {
+        let root: i32 = self.record_arg_base_root(state_index, argument);
+        let base_off: i32 = self.record_arg_base_offset(state_index, argument);
+        transition (root >= 0) && (base_off >= 0) {
+            true -> proved_order(index, self.place_excludes_literal(state_index, before,
+                root, base_off + bound.offset, bound.field,
+                self.field_types[bound.field], bound.minimum, guard, truth))
+            _ -> unsupported()
+        }
+    }
     machine wide_signed_call(index: i32, bound: OmegaEntryBound, argument: i32, is_upper: i32) {
+        transition bound.field >= 0 {
+            true -> wide_signed_field_call(index, bound, argument, is_upper)
+            _ -> wide_signed_scalar_call(index, bound, argument, is_upper)
+        }
+    }
+    machine wide_signed_field_call(index: i32, bound: OmegaEntryBound, argument: i32, is_upper: i32) {
+        let root: i32 = self.record_arg_base_root(state_index, argument);
+        let base_off: i32 = self.record_arg_base_offset(state_index, argument);
+        transition (root >= 0) && (base_off >= 0) {
+            true -> proved_order(index, self.prove_signed_i64_place_bound(state_index, before,
+                root, base_off + bound.offset, bound.field,
+                self.field_types[bound.field], is_upper, bound.maximum, bound.ceiling_high, guard, truth))
+            _ -> unsupported()
+        }
+    }
+    machine wide_signed_scalar_call(index: i32, bound: OmegaEntryBound, argument: i32, is_upper: i32) {
         transition is_upper {
             0 -> proved_order(index, self.prove_signed_i64_window(source, state_index, before, argument,
                 bound.maximum, bound.ceiling_high, -1, 2147483647, guard, truth, 8))
@@ -10970,7 +11027,7 @@ machine OmegaScalarCompiler::prove_call_slice_term(
         transition self.prove_call_slice_slack_order(source, state_index, before,
             lt, rt, slice, relation, width, first_argument, count, target, guard, truth) {
             1 -> 1
-            _ -> 0
+            _ -> check_eq_via_end(lt, rt)
         }
     }
     machine check_add_pair(lt: i32, rt: i32) {
@@ -10995,6 +11052,13 @@ machine OmegaScalarCompiler::prove_call_slice_term(
         transition self.prove_field_sum_under_limit(source, state_index, before, lt, rt,
             first_argument, count, target, 1, slice, 0, 0, guard, truth) {
             1 -> 1
+            _ -> check_eq_via_end(lt, rt)
+        }
+    }
+    machine check_eq_via_end(lt: i32, rt: i32) {
+        transition self.prove_sum_const_via_entry_eq(source, state_index, before, lt, rt, slice,
+            first_argument, count, target, guard, truth) {
+            1 -> 1
             _ -> check_diff_cancel(lt, rt, 1)
         }
     }
@@ -11002,7 +11066,7 @@ machine OmegaScalarCompiler::prove_call_slice_term(
         transition self.equation_terms[rt] {
             OmegaEquationTerm::Parameter{rslot} -> check_match_sum(larg, self.equation_argument(rslot, first_argument, count, target))
             OmegaEquationTerm::Constant{value} -> check_param_const_slack(lt, rt)
-            _ -> check_diff_cancel(lt, rt, 1)
+            _ -> check_eq_via_end(lt, rt)
         }
     }
     machine check_match_sum(a_arg: i32, b_arg: i32) {
@@ -13959,5 +14023,198 @@ machine OmegaScalarCompiler::check_signed_order_cond(
             0 -> (truth == 1) && (need_mode == 0)
             _ -> (truth == 0) && (need_mode != 2)
         }
+    }
+}
+
+machine OmegaScalarCompiler::record_arg_base_root(@mutable self, state_index: i32, argument: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(argument);
+    transition origin >= 0 {
+        true -> kind(origin)
+        _ -> -1
+    }
+    machine kind(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> self.place_roots[expr]
+            OmegaCheckedValueKind::ForwardedReference -> ref_root(self.value_payloads[expr])
+            OmegaCheckedValueKind::Borrow -> borrow_root(self.value_payloads[expr])
+            _ -> -1
+        }
+    }
+    machine ref_root(slot: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (slot >= first) && (slot < first + self.state_parameter_count(state_index)) &&
+            (((self.parameter_types[slot] >= 400000) && (self.parameter_types[slot] < 404096)) ||
+             ((self.parameter_types[slot] >= 500000) && (self.parameter_types[slot] < 504096))) &&
+            (omega_slice_element(self.parameter_types[slot]) == 0) {
+            true -> slot
+            _ -> -1
+        }
+    }
+    machine borrow_root(place: i32) {
+        transition (place >= 0) && (self.immutable_borrowed_record_place(state_index, place) == 1) {
+            true -> self.place_roots[place]
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::record_arg_base_offset(@mutable self, state_index: i32, argument: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(argument);
+    transition origin >= 0 {
+        true -> kind(origin)
+        _ -> -1
+    }
+    machine kind(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> self.place_offsets[expr]
+            OmegaCheckedValueKind::ForwardedReference -> ref_off(self.value_payloads[expr])
+            OmegaCheckedValueKind::Borrow -> borrow_off(self.value_payloads[expr])
+            _ -> -1
+        }
+    }
+    machine ref_off(slot: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (slot >= first) && (slot < first + self.state_parameter_count(state_index)) &&
+            (((self.parameter_types[slot] >= 400000) && (self.parameter_types[slot] < 404096)) ||
+             ((self.parameter_types[slot] >= 500000) && (self.parameter_types[slot] < 504096))) &&
+            (omega_slice_element(self.parameter_types[slot]) == 0) {
+            true -> 0
+            _ -> -1
+        }
+    }
+    machine borrow_off(place: i32) {
+        transition (place >= 0) && (self.immutable_borrowed_record_place(state_index, place) == 1) {
+            true -> self.place_offsets[place]
+            _ -> -1
+        }
+    }
+}
+
+// Prove `param + k <= slice.length` when the caller has preserved entry facts
+// `param + k == end` (or `k + param == end`) and `end <= slice.length`.
+machine OmegaScalarCompiler::prove_sum_const_via_entry_eq(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    lt: i32, rt: i32, slice: i32, first_argument: i32, count: i32, target: i32,
+    guard: i32, truth: i32
+) -> i32 {
+    transition (lt >= 0) && (rt >= 0) {
+        true -> try_left(self.equation_terms[lt], self.equation_terms[rt])
+        _ -> 0
+    }
+    machine try_left(lnode: OmegaEquationTerm, rnode: OmegaEquationTerm) {
+        transition lnode {
+            OmegaEquationTerm::Parameter{slot} -> match_const(slot, rnode, 0)
+            _ -> try_right(lnode, rnode)
+        }
+    }
+    machine try_right(lnode: OmegaEquationTerm, rnode: OmegaEquationTerm) {
+        transition rnode {
+            OmegaEquationTerm::Parameter{slot} -> match_const(slot, lnode, 1)
+            _ -> 0
+        }
+    }
+    machine match_const(slot: i32, cnode: OmegaEquationTerm, swapped: i32) {
+        transition cnode {
+            OmegaEquationTerm::Constant{value} -> check_arg(slot, value, swapped)
+            _ -> fallback_swap(swapped)
+        }
+    }
+    machine fallback_swap(swapped: i32) {
+        transition swapped {
+            0 -> try_right(self.equation_terms[lt], self.equation_terms[rt])
+            _ -> 0
+        }
+    }
+    machine check_arg(slot: i32, k: i32, swapped: i32) {
+        let arg: i32 = self.equation_argument(slot, first_argument, count, target);
+        let sroot: i32 = self.slice_descriptor_slot(slice);
+        transition (k >= 0) && (arg >= 0) && (sroot >= 0) &&
+            (self.preserve_entry_place(state_index, before, sroot, 8) == 1) {
+            true -> check_arg_place(arg, k, sroot)
+            _ -> 0
+        }
+    }
+    machine check_arg_place(arg: i32, k: i32, sroot: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::Place -> arg_ok(arg, k, sroot)
+            _ -> 0
+        }
+    }
+    machine arg_ok(arg: i32, k: i32, sroot: i32) {
+        let aroot: i32 = self.place_roots[arg];
+        let aoff: i32 = self.place_offsets[arg];
+        transition (aroot >= 0) && (aoff == 0) && (self.place_fields[arg] < 0) &&
+            (self.preserve_entry_place(state_index, before, aroot, 0) == 1) {
+            true -> scan_eq(aroot, k, sroot, 0)
+            _ -> 0
+        }
+    }
+    machine scan_eq(aroot: i32, k: i32, sroot: i32, idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> eq_row(aroot, k, sroot, idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> 0
+        }
+    }
+    machine eq_row(aroot: i32, k: i32, sroot: i32, idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::Equation{term} -> eq_term(aroot, k, sroot, idx, row, self.equation_terms[term])
+            _ -> scan_eq(aroot, k, sroot, idx + 1)
+        }
+    }
+    machine eq_term(aroot: i32, k: i32, sroot: i32, idx: i32, row: OmegaEntryBound, node: OmegaEquationTerm) {
+        transition (row.root >= 0) && (row.offset == 0) &&
+            (self.preserve_entry_place(state_index, before, row.root, 0) == 1) {
+            true -> eq_add(aroot, k, sroot, idx, row.root, node)
+            _ -> scan_eq(aroot, k, sroot, idx + 1)
+        }
+    }
+    machine eq_add(aroot: i32, k: i32, sroot: i32, idx: i32, eroot: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> eq_match(aroot, k, sroot, idx, eroot,
+                self.equation_terms[left], self.equation_terms[right])
+            _ -> scan_eq(aroot, k, sroot, idx + 1)
+        }
+    }
+    machine eq_match(aroot: i32, k: i32, sroot: i32, idx: i32, eroot: i32, lnode: OmegaEquationTerm, rnode: OmegaEquationTerm) {
+        transition ((self.eq_term_is_param(lnode, aroot) == 1) && (self.eq_term_is_const(rnode, k) == 1)) ||
+            ((self.eq_term_is_param(rnode, aroot) == 1) && (self.eq_term_is_const(lnode, k) == 1)) {
+            true -> check_end_le_slice(aroot, k, sroot, idx, eroot, 0)
+            _ -> scan_eq(aroot, k, sroot, idx + 1)
+        }
+    }
+    machine check_end_le_slice(aroot: i32, k: i32, sroot: i32, eq_idx: i32, eroot: i32, idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> end_row(aroot, k, sroot, eq_idx, eroot, idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> scan_eq(aroot, k, sroot, eq_idx + 1)
+        }
+    }
+    machine end_row(aroot: i32, k: i32, sroot: i32, eq_idx: i32, eroot: i32, idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::InclusiveOrder -> end_match(aroot, k, sroot, eq_idx, eroot, idx, row)
+            OmegaEntryBoundKind::StrictOrder -> end_match(aroot, k, sroot, eq_idx, eroot, idx, row)
+            OmegaEntryBoundKind::EqualOrder -> end_match(aroot, k, sroot, eq_idx, eroot, idx, row)
+            _ -> check_end_le_slice(aroot, k, sroot, eq_idx, eroot, idx + 1)
+        }
+    }
+    machine end_match(aroot: i32, k: i32, sroot: i32, eq_idx: i32, eroot: i32, idx: i32, row: OmegaEntryBound) {
+        transition (row.root == eroot) && (row.offset == 0) && (row.field < 0) &&
+            (row.right == sroot) && (row.right_offset == 8) && (row.right_field < 0) {
+            true -> 1
+            _ -> check_end_le_slice(aroot, k, sroot, eq_idx, eroot, idx + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::eq_term_is_param(@mutable self, node: OmegaEquationTerm, want: i32) -> i32 {
+    transition node {
+        OmegaEquationTerm::Parameter{slot} -> slot == want
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::eq_term_is_const(@mutable self, node: OmegaEquationTerm, want: i32) -> i32 {
+    transition node {
+        OmegaEquationTerm::Constant{value} -> value == want
+        _ -> 0
     }
 }
