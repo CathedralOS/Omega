@@ -129,14 +129,18 @@ public machine translate_windows_guest_handle(
                         true -> {
                             let slot: WindowsHandleSlot = slots[slot_index];
                             match slot.state == HANDLE_SLOT_OPEN {
-                                true -> WindowsHandleTranslateResult {
-                                        status: HANDLE_TRANSLATE_OK,
-                                        native_handle: slot.native_handle
+                                true ->
+                                    match slot.native_handle == 0i64 || slot.native_handle == -1i64 {
+                                        true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNCERTAIN, native_handle: -1i64 },
+                                        false -> WindowsHandleTranslateResult {
+                                                status: HANDLE_TRANSLATE_OK,
+                                                native_handle: slot.native_handle
+                                            }
                                     },
                                 false ->
-                                    match slot.state == HANDLE_SLOT_UNCERTAIN {
-                                        true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNCERTAIN, native_handle: -1i64 },
-                                        false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 }
+                                    match slot.state == HANDLE_SLOT_EMPTY {
+                                        true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 },
+                                        false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNCERTAIN, native_handle: -1i64 }
                                     }
                             }
                         }
@@ -239,16 +243,20 @@ public machine close_windows_handle_succeeded(
             let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
             match slot_index < table_state.active_length {
                 false -> table_state,
-                true -> {
-                    slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_EMPTY, native_handle: 0i64 };
-                    match slot_index < table_state.first_free_slot {
-                        true -> WindowsHandleTableState {
-                                active_length: table_state.active_length,
-                                first_free_slot: slot_index
-                            },
-                        false -> table_state
+                true ->
+                    match slots[slot_index].state == HANDLE_SLOT_OPEN {
+                        false -> table_state,
+                        true -> {
+                            slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_EMPTY, native_handle: 0i64 };
+                            match slot_index < table_state.first_free_slot {
+                                true -> WindowsHandleTableState {
+                                        active_length: table_state.active_length,
+                                        first_free_slot: slot_index
+                                    },
+                                false -> table_state
+                            }
+                        }
                     }
-                }
             }
         }
     }
@@ -962,6 +970,51 @@ machine extract_sorted_utf16_loop(
     }
 }
 
+machine is_sorted_utf16_entries_loop(
+    sorted_entries: @[SortedUtf16Entry],
+    entry_count: u64,
+    entry_index: u64
+) -> bool
+    requires entry_count <= sorted_entries.length
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index {
+    match entry_index < entry_count {
+        false -> true,
+        true ->
+            match entry_index > 0u64 && sorted_entries[entry_index].element_index < sorted_entries[entry_index - 1u64].element_index {
+                true -> false,
+                false -> is_sorted_utf16_entries_loop(sorted_entries, entry_count, entry_index + 1u64)
+            }
+    }
+}
+
+machine can_extract_sorted_utf16_loop(
+    sorted_entries: @[SortedUtf16Entry],
+    entry_count: u64,
+    cursor_index: u64,
+    expected_element_index: u64,
+    unit_count: u64
+) -> bool
+    requires entry_count <= sorted_entries.length
+    requires cursor_index <= entry_count
+    requires expected_element_index <= unit_count
+    terminates by unit_count - expected_element_index {
+    match expected_element_index < unit_count {
+        false -> true,
+        true -> {
+            let matched_index: u64 = advance_sorted_utf16_cursor(sorted_entries, entry_count, cursor_index, expected_element_index);
+            match matched_index < entry_count {
+                false -> false,
+                true ->
+                    match sorted_entries[matched_index].element_index == expected_element_index {
+                        false -> false,
+                        true -> can_extract_sorted_utf16_loop(sorted_entries, entry_count, matched_index + 1u64, expected_element_index + 1u64, unit_count)
+                    }
+            }
+        }
+    }
+}
+
 public machine extract_sorted_utf16_path_units(
     sorted_entries: @[SortedUtf16Entry],
     entry_count: u64,
@@ -970,5 +1023,8 @@ public machine extract_sorted_utf16_path_units(
 ) -> bool
     requires entry_count <= sorted_entries.length
     requires unit_count <= output_units.length {
-    extract_sorted_utf16_loop(sorted_entries, entry_count, 0u64, 0u64, unit_count, output_units)
+    match is_sorted_utf16_entries_loop(sorted_entries, entry_count, 0u64) && can_extract_sorted_utf16_loop(sorted_entries, entry_count, 0u64, 0u64, unit_count) {
+        false -> false,
+        true -> extract_sorted_utf16_loop(sorted_entries, entry_count, 0u64, 0u64, unit_count, output_units)
+    }
 }

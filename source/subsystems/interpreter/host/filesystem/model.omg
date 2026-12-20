@@ -452,10 +452,18 @@ public machine lookup_guest_descriptor(
                                 state: DESCRIPTOR_SLOT_EMPTY,
                                 native_descriptor: -1i64
                             },
-                        false -> GuestDescriptorLookupResult {
-                                found: true,
-                                state: slot.state,
-                                native_descriptor: slot.native_descriptor
+                        false ->
+                            match slot.state == DESCRIPTOR_SLOT_OPEN && slot.native_descriptor >= 0i64 && slot.native_descriptor <= 2147483647i64 {
+                                true -> GuestDescriptorLookupResult {
+                                        found: true,
+                                        state: DESCRIPTOR_SLOT_OPEN,
+                                        native_descriptor: slot.native_descriptor
+                                    },
+                                false -> GuestDescriptorLookupResult {
+                                        found: true,
+                                        state: DESCRIPTOR_SLOT_UNCERTAIN,
+                                        native_descriptor: -1i64
+                                    }
                             }
                     }
                 }
@@ -537,7 +545,14 @@ public machine acquire_guest_descriptor(
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length {
-    acquire_guest_descriptor_scan(slots, table_state, native_descriptor, table_state.first_free_slot)
+    match native_descriptor < 0i64 || native_descriptor > 2147483647i64 {
+        true -> GuestDescriptorAcquireResult {
+                succeeded: false,
+                guest_descriptor: -1i64,
+                table_state: table_state
+            },
+        false -> acquire_guest_descriptor_scan(slots, table_state, native_descriptor, table_state.first_free_slot)
+    }
 }
 
 // Mirrors `GuestDescriptorTable::close_succeeded`.
@@ -556,16 +571,20 @@ public machine close_guest_descriptor_succeeded(
             let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
             match slot_index < table_state.active_length {
                 false -> table_state,
-                true -> {
-                    slots[slot_index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_EMPTY, native_descriptor: -1i64 };
-                    match slot_index < table_state.first_free_slot {
-                        true -> GuestDescriptorTableState {
-                                active_length: table_state.active_length,
-                                first_free_slot: slot_index
-                            },
-                        false -> table_state
+                true ->
+                    match slots[slot_index].state == DESCRIPTOR_SLOT_OPEN {
+                        false -> table_state,
+                        true -> {
+                            slots[slot_index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_EMPTY, native_descriptor: -1i64 };
+                            match slot_index < table_state.first_free_slot {
+                                true -> GuestDescriptorTableState {
+                                        active_length: table_state.active_length,
+                                        first_free_slot: slot_index
+                                    },
+                                false -> table_state
+                            }
+                        }
                     }
-                }
             }
         }
     }
