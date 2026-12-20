@@ -60,6 +60,8 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
         transition self.byte_observations[self.state_owners[state_index]] {
             OmegaByteObservation::LoadU32Le -> word_extent(4, site)
             OmegaByteObservation::LoadU64Le -> word_extent(8, site)
+            OmegaByteObservation::StoreU32Le -> word_extent(4, site)
+            OmegaByteObservation::StoreU64Le -> word_extent(8, site)
             _ -> ordinary(offset, expression, site)
         }
     }

@@ -1357,14 +1357,18 @@ use zero-initialized storage and the same checked selectors and element stride
 as a record field. Shared and mutable array parameters retain the declaring
 identity of a record element across package boundaries.
 
-The toolchain's `collections/byte_observation.omg` supplies six bodyless
-machines over a shared byte slice. `valid_utf8`, `no_nul`, `ascii_only` and
-`non_empty` inspect the selected range. For `load_u32_le` and `load_u64_le`,
-each call must prove that the offset plus four or eight bytes fits the
-actual view, using mathematical addition. Alpha reads just those bytes in
-little-endian order, including at unaligned offsets. Resolution verifies the toolchain
-package role, logical file path and complete source contents before selecting
-an implementation. An authored machine with a body and the same name follows
+The toolchain's `collections/byte_observation.omg` supplies eight bodyless
+machines over byte slices. `valid_utf8`, `no_nul`, `ascii_only` and
+`non_empty` inspect the selected range. The two loads (`load_u32_le` and
+`load_u64_le`) and two stores (`store_u32_le` and `store_u64_le`) require
+proof that the offset plus four or eight bytes fits the actual view, using
+mathematical addition. Alpha accesses just those bytes in little-endian
+order, including at unaligned offsets. Stores require a mutable view.
+The checker conservatively treats the whole borrowed range as written.
+
+Resolution verifies the toolchain package role, logical file path and
+complete source contents before selecting an implementation. An authored
+machine with a body and the same name follows
 ordinary resolution. [Byte observation cases](../../../tests/bootstrap/independent/cases/byte_observations/main.omg)
 
 A machine can require `|bytes|::no_nul(path)` on a shared byte parameter.
