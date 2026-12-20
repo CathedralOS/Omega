@@ -1870,3 +1870,7 @@ pr236_short_circuit_mut_local_readonly_call_ok	exit	42
 pr236_short_circuit_mut_local_mut_call_bad	refuse	2	0	..row.end
 pr236_short_circuit_mut_local_missing_order_bad	refuse	2	0	..row.end
 pr236_short_circuit_mut_local_or_bad	refuse	2	0	..row.end
+pr237_local_field_snapshot_insert_subjects_ok	exit	42
+pr237_local_field_snapshot_clobbered_bad	refuse	2	0	insert_subjects(@mutable table.subjects[..], table.subject_count, subjects)
+pr237_local_field_snapshot_wrong_field_bad	refuse	2	0	insert_subjects(@mutable table.subjects[..], table.subject_count, subjects)
+pr237_local_field_snapshot_missing_cap_bad	refuse	2	0	insert_subjects(caps, table.subject_count, subjects)

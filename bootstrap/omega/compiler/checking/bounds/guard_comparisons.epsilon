@@ -2637,11 +2637,87 @@ machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right:
     }
 }
 
+// Match an immutable local snapshot (e.g. `let used: u64 = table.subject_count as u64`)
+// against a direct read of the same field when the field is unchanged from the snapshot
+// declaration through both evaluation points.
+machine OmegaScalarCompiler::same_local_field_snapshot(@mutable self, snap: i32, field_expr: i32) -> i32 {
+    transition (snap >= 0) && (snap < 65536) && (field_expr >= 0) && (field_expr < 65536) &&
+        (self.value_states[snap] >= 0) && (self.value_states[snap] == self.value_states[field_expr]) &&
+        (self.value_befores[snap] >= 0) && (self.value_befores[field_expr] >= 0) {
+        true -> snap_kind()
+        _ -> 0
+    }
+    machine snap_kind() {
+        transition self.value_kinds[snap] {
+            OmegaCheckedValueKind::Place -> field_kind()
+            _ -> 0
+        }
+    }
+    machine field_kind() {
+        transition self.value_kinds[field_expr] {
+            OmegaCheckedValueKind::Place -> snap_place()
+            _ -> 0
+        }
+    }
+    machine snap_place() {
+        transition (self.place_roots[snap] >= 65536) && (self.place_roots[snap] < 81920) &&
+            (self.place_offsets[snap] == 0) && (self.place_fields[snap] < 0) &&
+            (self.place_indirect[snap] == 0) && (self.index_plans[snap].schema == 0) &&
+            (self.place_fields[field_expr] >= 0) && (self.place_offsets[field_expr] >= 0) &&
+            (self.index_plans[field_expr].schema == 0) {
+            true -> check_decl(self.place_roots[snap] - 65536,
+                self.parser.local_data_statements[self.place_roots[snap] - 65536])
+            _ -> 0
+        }
+    }
+    machine check_decl(lslot: i32, decl: OmegaLocalDataStatementSyntax) {
+        let lbefore: i32 = self.local_befores[lslot];
+        transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) &&
+            (decl.initial_value >= 0) && (decl.initial_value < 65536) &&
+            (lbefore >= 0) && (self.value_befores[snap] >= lbefore) &&
+            (self.value_befores[field_expr] >= lbefore) {
+            true -> check_init_bounds(lbefore, self.unwrap_unsigned_widening(decl.initial_value))
+            _ -> 0
+        }
+    }
+    machine check_init_bounds(lbefore: i32, init: i32) {
+        transition (init >= 0) && (init < 65536) {
+            true -> check_init_kind(lbefore, init)
+            _ -> 0
+        }
+    }
+    machine check_init_kind(lbefore: i32, init: i32) {
+        transition self.value_kinds[init] {
+            OmegaCheckedValueKind::Place -> check_init(lbefore, init)
+            _ -> 0
+        }
+    }
+    machine check_init(lbefore: i32, init: i32) {
+        transition (omega_unsigned_width(self.place_types[init]) > 0) &&
+            (self.place_roots[init] == self.place_roots[field_expr]) &&
+            (self.place_offsets[init] == self.place_offsets[field_expr]) &&
+            (self.place_fields[init] == self.place_fields[field_expr]) &&
+            (self.place_indirect[init] == self.place_indirect[field_expr]) &&
+            (self.place_types[init] == self.place_types[field_expr]) &&
+            (self.index_plans[init].schema == 0) {
+            true -> check_unchanged(self.value_states[field_expr], lbefore,
+                self.place_roots[init], self.place_offsets[init])
+            _ -> 0
+        }
+    }
+    machine check_unchanged(state: i32, lbefore: i32, froot: i32, foff: i32) {
+        return (self.place_unchanged_between(state, lbefore, self.value_befores[snap], froot, foff, 8) == 1) &&
+            (self.place_unchanged_between(state, lbefore, self.value_befores[field_expr], froot, foff, 8) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right: i32) -> i32 {
     let a: i32 = self.unwrap_unsigned_widening(left);
     let b: i32 = self.unwrap_unsigned_widening(right);
-    transition self.same_unsigned_atom(a, b) {
-        1 -> 1
+    transition (self.same_unsigned_atom(a, b) == 1) ||
+        (self.same_local_field_snapshot(a, b) == 1) ||
+        (self.same_local_field_snapshot(b, a) == 1) {
+        true -> 1
         _ -> unwrap_binary(a, b, self.immutable_value_source(a), self.immutable_value_source(b))
     }
     machine unwrap_binary(orig_a: i32, orig_b: i32, ua: i32, ub: i32) {
