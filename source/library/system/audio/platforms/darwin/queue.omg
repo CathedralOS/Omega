@@ -1,0 +1,213 @@
+use audio/audio.omg as sound;
+
+public boundary trait Completion {
+    machine create(
+    ) -> u64
+        reaches none;
+
+    machine enter(
+        group: u64
+    )
+        reaches none;
+
+    machine leave(
+        group: u64
+    )
+        reaches none;
+
+    machine wait(
+        group: u64,
+        timeout: u64
+    ) -> i64
+        blocks?
+        reaches none;
+
+    machine release(
+        group: u64
+    )
+        reaches none;
+}
+
+public boundary trait OutputCallback {
+    machine ready(
+        context: u64,
+        queue: u64,
+        buffer: u64
+    )
+        reaches none;
+}
+
+public OutputCompletion satisfies OutputCallback {
+    machine ready(
+        context: u64,
+        queue: u64,
+        buffer: u64
+    )
+        reaches none {
+        Completion::leave(context);
+    }
+}
+
+public boundary trait InputCallback {
+    machine ready(
+        context: u64,
+        queue: u64,
+        buffer: u64,
+        timestamp: u64,
+        packets: u32,
+        descriptions: u64
+    )
+        reaches none;
+}
+
+public InputCompletion satisfies InputCallback {
+    machine ready(
+        context: u64,
+        queue: u64,
+        buffer: u64,
+        timestamp: u64,
+        packets: u32,
+        descriptions: u64
+    )
+        reaches none {
+        Completion::leave(context);
+    }
+}
+
+public data Description {
+    rate: f64;
+    encoding: u32;
+    flags: u32;
+    packet_bytes: u32;
+    packet_frames: u32;
+    frame_bytes: u32;
+    channels: u32;
+    bits: u32;
+    reserved: u32;
+}
+
+public boundary trait QueueOutput {
+    machine create<const Entry: OutputCallback::ready>(
+        description: @Description,
+        native callback callback_entry from Entry,
+        context: u64,
+        run_loop: u64,
+        mode: u64,
+        flags: u32,
+        queue: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine allocate(
+        queue: u64,
+        bytes: u32,
+        buffer: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine enqueue(
+        queue: u64,
+        buffer: u64,
+        packets: u32,
+        descriptions: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine start(
+        queue: u64,
+        time: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine free(
+        queue: u64,
+        buffer: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine dispose(
+        queue: u64,
+        immediately: u8
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine stop(
+        queue: u64,
+        immediately: u8
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine property(
+        queue: u64,
+        key: u32,
+        value: @mutable u32,
+        bytes: @mutable u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine pause(
+        duration: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+}
+
+public boundary trait QueueInput {
+    machine create<const Entry: InputCallback::ready>(
+        description: @Description,
+        native callback callback_entry from Entry,
+        context: u64,
+        run_loop: u64,
+        mode: u64,
+        flags: u32,
+        queue: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine allocate(
+        queue: u64,
+        bytes: u32,
+        buffer: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine enqueue(
+        queue: u64,
+        buffer: u64,
+        packets: u32,
+        descriptions: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine start(
+        queue: u64,
+        time: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine free(
+        queue: u64,
+        buffer: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine dispose(
+        queue: u64,
+        immediately: u8
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+}

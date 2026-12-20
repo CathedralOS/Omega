@@ -256,7 +256,16 @@ fn is_host_audio_symbol(target: &str, locator: &ForeignLocatorCandidate) -> bool
             (install_name == b"/usr/lib/libSystem.B.dylib"
                 && matches!(
                     symbol.as_slice(),
-                    b"_dlsym" | b"_memmove" | b"_bcopy" | b"_usleep"
+                    b"_dlsym"
+                        | b"_memmove"
+                        | b"_bcopy"
+                        | b"_usleep"
+                        | b"_memcpy"
+                        | b"_dispatch_group_create"
+                        | b"_dispatch_group_enter"
+                        | b"_dispatch_group_leave"
+                        | b"_dispatch_group_wait"
+                        | b"_dispatch_release"
                 ))
                 || (install_name
                     == b"/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox"
@@ -267,6 +276,8 @@ fn is_host_audio_symbol(target: &str, locator: &ForeignLocatorCandidate) -> bool
                             | b"_AudioQueueEnqueueBuffer"
                             | b"_AudioQueueStart"
                             | b"_AudioQueueStop"
+                            | b"_AudioQueueFreeBuffer"
+                            | b"_AudioQueueGetProperty"
                             | b"_AudioQueueDispose"
                     ))
         }
@@ -274,8 +285,22 @@ fn is_host_audio_symbol(target: &str, locator: &ForeignLocatorCandidate) -> bool
             "windows_x86_64" | "windows_arm64",
             ForeignLocatorCandidate::PeByName { library, export },
         ) => {
-            library == b"winmm.dll"
-                && matches!(export.as_slice(), b"PlaySoundW" | b"waveOutGetNumDevs")
+            (library == b"winmm.dll"
+                && matches!(
+                    export.as_slice(),
+                    b"waveOutGetNumDevs"
+                        | b"waveOutOpen"
+                        | b"waveOutPrepareHeader"
+                        | b"waveOutWrite"
+                        | b"waveOutUnprepareHeader"
+                        | b"waveOutReset"
+                        | b"waveOutClose"
+                ))
+                || (library == b"kernel32.dll"
+                    && matches!(
+                        export.as_slice(),
+                        b"CreateEventW" | b"ResetEvent" | b"WaitForSingleObject" | b"CloseHandle"
+                    ))
         }
         _ => false,
     }
@@ -294,4 +319,32 @@ fn is_host_filesystem_library(target: &str, locator: &ForeignLocatorCandidate) -
         }
         _ => false,
     }
+}
+
+#[test]
+fn playback_grants_do_not_authorize_capture() {
+    let winmm = |export: &[u8]| ForeignLocatorCandidate::PeByName {
+        library: b"winmm.dll".to_vec(),
+        export: export.to_vec(),
+    };
+    let queue = |symbol: &[u8]| ForeignLocatorCandidate::MachODylibSymbol {
+        install_name: b"/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox".to_vec(),
+        symbol: symbol.to_vec(),
+    };
+    assert!(is_host_audio_symbol(
+        "windows_x86_64",
+        &winmm(b"waveOutOpen")
+    ));
+    assert!(!is_host_audio_symbol(
+        "windows_x86_64",
+        &winmm(b"waveInOpen")
+    ));
+    assert!(is_host_audio_symbol(
+        "macos_arm64",
+        &queue(b"_AudioQueueNewOutput")
+    ));
+    assert!(!is_host_audio_symbol(
+        "macos_arm64",
+        &queue(b"_AudioQueueNewInput")
+    ));
 }

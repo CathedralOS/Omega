@@ -1,3 +1,5 @@
+use pcm.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/audio/audio.omg as output;
 
 // Play one complete canonical PCM WAVE image. Zero means completed.
@@ -10,13 +12,115 @@ public boundary trait AudioPlayback {
         reaches |output|::AudioOutput;
 }
 
-NativePlayback satisfies AudioPlayback {
+Playback satisfies AudioPlayback {
     machine play(
         image: @[u8]
     ) -> i32
         blocks?
         terminates?
         reaches |output|::AudioOutput {
-        blocks? |output|::NativeWave::play(image)
+        transition image.length > 44 && image.length <= 2147483647 && valid_wave(image) {
+            true -> {
+                let format: |pcm|::Format = |pcm|::Format {
+                    rate: |bytes|::load_u32_le(image, 24),
+                    channels: image[22] as u32,
+                    latency_us: 100000
+                };
+                let alignment: u64 = image[32] as u64;
+                transition alignment > 0 && alignment <= 4 {
+                    true -> blocks? play_valid(image, format, alignment),
+                    false -> -1
+                }
+            },
+            false -> -1
+        }
+    }
+}
+
+machine play_valid(
+    image: @[u8],
+    format: |pcm|::Format,
+    alignment: u64
+) -> i32
+    requires image.length > 44 && image.length <= 2147483647 && alignment > 0 && alignment <= 4
+    blocks?
+    terminates?
+    reaches |output|::AudioOutput {
+    transition blocks? |pcm|::NativeOutput::open(|pcm|::Device::Default, format, image[34] == 8) {
+        |pcm|::Opened::Error { status } -> status,
+        |pcm|::Opened::Ok { handle, completion } -> {
+            let status: i32 = blocks? write_frames(handle, completion, format.channels, image, 44, alignment);
+            let closed: i32 = blocks? |pcm|::NativeOutput::close(handle, completion, format.channels);
+            match status == 0 {
+                true -> closed,
+                false -> status
+            }
+        }
+    }
+}
+
+machine write_frames(
+    handle: u64,
+    completion: u64,
+    channels: u32,
+    image: @[u8],
+    offset: u64,
+    alignment: u64
+) -> i32
+    requires offset <= image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
+    blocks?
+    terminates?
+    reaches |output|::AudioOutput {
+    transition offset < image.length {
+        true -> {
+            let frames: u64 = (image.length - offset) / alignment;
+            let written: i64 = blocks? |pcm|::NativeOutput::write(handle, completion, alignment as u32, address_of(@image[offset]) as u64, frames);
+            transition written > 0 && written <= 2147483647 {
+                true -> {
+                    let count: u64 = (written as u64) * alignment;
+                    transition count > 0 && count <= image.length - offset {
+                        true -> blocks? write_frames(handle, completion, channels, image, offset + count, alignment),
+                        false -> -1
+                    }
+                },
+                false -> -1
+            }
+        },
+        false -> blocks? |pcm|::NativeOutput::drain(handle, completion, channels)
+    }
+}
+
+// Canonical PCM WAVE: one 16-byte fmt chunk and one nonempty data chunk.
+public machine valid_wave(
+    image: @[u8]
+) -> bool {
+    transition image.length > 44 && image.length <= 2147483647 {
+        true -> header(image),
+        false -> false
+    }
+
+    machine header(
+        image: @[u8]
+    ) -> bool
+        requires image.length > 44 && image.length <= 2147483647 {
+        let riff: u32 = |bytes|::load_u32_le(image, 0);
+        let wave: u32 = |bytes|::load_u32_le(image, 8);
+        let format: u32 = |bytes|::load_u32_le(image, 12);
+        let data: u32 = |bytes|::load_u32_le(image, 36);
+        let rate: u64 = |bytes|::load_u32_le(image, 24) as u64;
+        let alignment: u64 = image[32] as u64;
+        let bits: u64 = image[34] as u64;
+        let channels: u64 = image[22] as u64;
+        let payload: u64 = image.length - 44;
+        transition alignment > 0 {
+            true ->
+                riff == 1179011410 && wave == 1163280727 && format == 544501094 && data == 1635017060 && (|bytes|::load_u32_le(image, 4) as u64) == image.length - 8
+                    && |bytes|::load_u32_le(image, 16) == 16 && image[20] == 1 && image[21] == 0 && image[23] == 0 && (channels == 1 || channels == 2)
+                    && image[35] == 0 && (bits == 8 || bits == 16) && image[33] == 0 && alignment * 8 == channels * bits && rate > 0 && (|bytes|::load_u32_le(
+                    image,
+                    28
+                ) as u64) == rate * alignment && (|bytes|::load_u32_le(image, 40) as u64) == payload && payload % alignment == 0 && payload % 2 == 0,
+            false -> false
+        }
     }
 }
