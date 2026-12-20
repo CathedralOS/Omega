@@ -1852,7 +1852,6 @@ machine OmegaScalarCompiler::evaluate_request_build(
         let ok: i32 = self.check_build_scope(request, config, pkg == graph.root_package, target, OmegaBuildScope::RequestOwner(package));
         self.parser.sources.unit_count = config;
         transition (ok == 1) && (self.build.external_test_trait.end == 0) &&
-            (self.build.group_provider_count == 0) &&
             ((pkg == graph.root_package) || (self.build.selected_provider_count == 0)) &&
             (self.build.slot_definition.end == 0) &&
             (self.build.console_installed == 0) {
@@ -1860,9 +1859,9 @@ machine OmegaScalarCompiler::evaluate_request_build(
             _ -> 0
         }
     }
-    // Ordinary publication does not run tests. The shared Build join has
-    // checked each local Unit requirement and optional adapter. Extra
-    // test authority still requires separate admission.
+    // The shared Build checker validates each group handle, input and
+    // provider selection. Ordinary publication checks local requirements
+    // and discards those group rows without activating a test product.
     machine groups(index: i32) {
         transition index < self.build.test_group_count {
             true -> group(index, self.build.test_groups[index])
@@ -1870,12 +1869,14 @@ machine OmegaScalarCompiler::evaluate_request_build(
         }
     }
     machine group(index: i32, row: GroundTestGroupRequest) {
-        transition (row.requirement_signature >= 0) && (row.private_filesystem == 0) {
+        transition row.requirement_signature >= 0 {
             true -> groups(index + 1)
             _ -> 0
         }
     }
     machine product() {
+        self.build.group_provider_count = 0;
+        self.build.test_group_count = 0;
         transition pkg == graph.root_package { 1 -> select() _ -> 1 }
     }
     machine select() {
