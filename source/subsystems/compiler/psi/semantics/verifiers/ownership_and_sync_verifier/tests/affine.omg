@@ -1,6 +1,5 @@
 // Test rows and scratch for the affine checks.
 use {plain_affine}/permissions.omg as affine_permissions;
-use {plain_affine_fences_permissions}/plain_affine_fences_permissions.omg as fence_permissions;
 use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as transferred_moves;
 use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as affine_walk;
 use {partial_affine}/partial_affine.omg as partial_core;
@@ -20,8 +19,6 @@ public data Fixture {
 
     perm_types: [|affine_permissions|::TypePermDesc; 2];
     perm_children: [u64; 1];
-    perm_nodes: [|fence_permissions|::TypePermNodeRow; 2];
-    perm_fields: [|fence_permissions|::TypePermFieldRow; 1];
 
     dom_matrix: [bool; 16];
     op_events: [|transferred_moves|::OpEventRow; 1];
@@ -60,12 +57,6 @@ public machine reset(
     affine.permissions.fence_envelope_suspends = false;
     affine.permissions.fence_published_may_suspend = false;
     affine.permissions.allow_nonzero_fence = false;
-    affine.permissions.boundary_contract = |fence_permissions|::BoundaryContractRow {
-        has_checked_and_envelope: true,
-        has_invocations_or_sync_entries: false,
-        has_service_reach: false,
-        may_suspend: false
-    };
 
     // 2. Valid parent/child type permission hierarchy (affine parent holds affine child).
     affine.perm_types[0u64] = |affine_permissions|::TypePermDesc {
@@ -101,43 +92,6 @@ public machine reset(
         child_len: 1u64
     };
     affine.perm_children[0u64] = 1u64;
-
-    affine.perm_nodes[0u64] = |fence_permissions|::TypePermNodeRow {
-        shape_kind: |fence_permissions|::SHAPE_PLAIN_SCALAR,
-        multiplicity: |fence_permissions|::MULT_AFFINE,
-        is_copyable: false,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_nominal_cleanup: true,
-        nominal_cleanup_valid: true,
-        is_type_parameter: false,
-        fixed_array_literal_len: false,
-        child_slot: 0u64,
-        field_start: 0u64,
-        field_len: 0u64
-    };
-    affine.perm_nodes[1u64] = |fence_permissions|::TypePermNodeRow {
-        shape_kind: |fence_permissions|::SHAPE_RECORD_SUM_MIXED,
-        multiplicity: |fence_permissions|::MULT_AFFINE,
-        is_copyable: false,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_nominal_cleanup: false,
-        nominal_cleanup_valid: true,
-        is_type_parameter: false,
-        fixed_array_literal_len: false,
-        child_slot: 0u64,
-        field_start: 0u64,
-        field_len: 1u64
-    };
-    affine.perm_fields[0u64] = |fence_permissions|::TypePermFieldRow {
-        is_erased: false,
-        is_callable_scalar: false,
-        has_structural_child: true,
-        child_slot: 0u64
-    };
 
     // 3. Single affine move (no double-move), live borrowed address before last use.
     affine.access.dom_block_count = 2u64;
@@ -334,9 +288,7 @@ public machine permissions(
     |refusals|::pillar_refusal_code(|verifier|::verifier_verify_affine_fences_and_permissions_slices(
         @input.permissions,
         @input.perm_types[..],
-        @input.perm_children[..],
-        @input.perm_nodes[..],
-        @input.perm_fields[..]
+        @input.perm_children[..]
     ))
 }
 

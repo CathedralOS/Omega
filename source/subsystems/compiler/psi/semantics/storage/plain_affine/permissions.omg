@@ -27,7 +27,7 @@ public const DISP_FALSE: u32 = 1u32;
 public const DISP_NOMINAL: u32 = 4;
 public const DISP_TRUE: u32 = 2u32;
 
-public const MAX_TYPES: u64 = 64u64;
+public const PERM_ERR_INVALID_TAG: u32 = 4u32;
 
 public data TypePermDesc [copy] {
     id: u64;
@@ -51,9 +51,13 @@ public machine declared_multiplicity(
     decl_mult: u32,
     access: u32
 ) -> u32 {
-    match access != ACCESS_OWNED {
-        true -> MULT_UNRESTRICTED,
-        _ -> decl_mult
+    match decl_mult > MULT_LINEAR || access > ACCESS_MUTABLE_BORROW {
+        true -> MULT_LINEAR,
+        false ->
+            match access == ACCESS_OWNED {
+                true -> decl_mult,
+                false -> MULT_UNRESTRICTED
+            }
     }
 }
 
@@ -69,9 +73,13 @@ public machine requires_carried_affine_multiplicity(
     is_block_param && access == ACCESS_OWNED && multiplicity == MULT_AFFINE && is_copyable && shape == SHAPE_SHARED_REF
 }
 
-/// Unbounded 1:1 port of `permissions::validate_type_permissions` removing both
-/// the 64-type (`MAX_TYPES`) and 256-child slice caps.
-public machine validate_type_permissions_unbounded(
+machine valid_type_tags(
+    row: TypePermDesc
+) -> bool {
+    row.shape <= SHAPE_SHARED_REF && row.multiplicity <= MULT_LINEAR
+}
+
+public machine validate_type_permissions(
     types: @[TypePermDesc],
     num_types: u64,
     children: @[u64]
@@ -146,25 +154,29 @@ public machine validate_type_permissions_unbounded(
                 match d.id >= 1u64 && d.id - 1u64 == slot {
                     false -> PERM_ERR_ID_ORDER,
                     _ ->
-                        match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
-                            false -> PERM_ERR_OUT_OF_CATALOG,
-                            true -> {
-                                let c_res: u32 = check_children(types, num_types, children, d, 0u64);
-                                match c_res != PERM_OK {
-                                    true -> c_res,
-                                    _ ->
-                                        match d.shape == SHAPE_FIXED_ARRAY {
-                                            true -> {
-                                                let a_res: u32 = check_child_id(types, num_types, d, d.array_element);
-                                                match a_res != PERM_OK {
-                                                    true -> a_res,
+                        match valid_type_tags(d) {
+                            false -> PERM_ERR_INVALID_TAG,
+                            true ->
+                                match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
+                                    false -> PERM_ERR_OUT_OF_CATALOG,
+                                    true -> {
+                                        let c_res: u32 = check_children(types, num_types, children, d, 0u64);
+                                        match c_res != PERM_OK {
+                                            true -> c_res,
+                                            _ ->
+                                                match d.shape == SHAPE_FIXED_ARRAY {
+                                                    true -> {
+                                                        let a_res: u32 = check_child_id(types, num_types, d, d.array_element);
+                                                        match a_res != PERM_OK {
+                                                            true -> a_res,
+                                                            _ -> check_types(types, num_types, children, slot + 1u64)
+                                                        }
+                                                    },
                                                     _ -> check_types(types, num_types, children, slot + 1u64)
                                                 }
-                                            },
-                                            _ -> check_types(types, num_types, children, slot + 1u64)
                                         }
+                                    }
                                 }
-                            }
                         }
                 }
             },
@@ -173,21 +185,9 @@ public machine validate_type_permissions_unbounded(
     }
 }
 
-/// 1:1 port of `permissions::validate_type_permissions`.
-public machine validate_type_permissions(
-    types: @[TypePermDesc],
-    num_types: u64,
-    children: @[u64]
-) -> u32
-    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 {
-    validate_type_permissions_unbounded(types, num_types, children)
-}
-
-/// Unbounded 1:1 port of `permissions::prepare_disposition` over caller-provided
-/// `rows_scratch: @mutable [u32]`, removing both the 64-type (`MAX_TYPES`) and
-/// 256-child slice caps. Exits early once a bottom-up round settles no new node,
-/// and fails closed to `DISP_UNSET` if `rows_scratch` or `types` is undersized.
-public machine prepare_disposition_with_scratch(
+/// Settle child dispositions into the caller's rows. A nominal cleanup
+/// survives transit through a record so edge cleanup can retire it in order.
+public machine prepare_disposition(
     types: @[TypePermDesc],
     num_types: u64,
     children: @[u64],
@@ -305,55 +305,59 @@ public machine prepare_disposition_with_scratch(
     ) -> u32
         requires num_types <= types.length && num_types <= rows.length && raw < num_types {
         let d: TypePermDesc = types[raw];
-        match d.is_copyable && d.has_nominal_cleanup {
-            true -> DISP_FALSE,
-            _ ->
-                match d.has_nominal_cleanup {
-                    true ->
-                        match d.nominal_cleanup_valid {
-                            true -> DISP_NOMINAL,
-                            _ -> 3u32
-                        },
+        match valid_type_tags(d) && d.id >= 1u64 && d.id - 1u64 == raw {
+            false -> 3u32,
+            true ->
+                match d.is_copyable && d.has_nominal_cleanup {
+                    true -> DISP_FALSE,
                     _ ->
-                        match !d.owns_linear_claim && d.shape == SHAPE_FIXED_ARRAY && d.has_literal_array_len {
+                        match d.has_nominal_cleanup {
                             true ->
-                                match d.array_element >= 1u64 && d.array_element - 1u64 < num_types {
-                                    false -> 3u32,
-                                    _ -> rows[d.array_element - 1u64]
+                                match d.nominal_cleanup_valid {
+                                    true -> DISP_NOMINAL,
+                                    _ -> 3u32
                                 },
                             _ ->
-                                match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
-                                    true -> DISP_FALSE,
+                                match !d.owns_linear_claim && d.shape == SHAPE_FIXED_ARRAY && d.has_literal_array_len {
+                                    true ->
+                                        match d.array_element >= 1u64 && d.array_element - 1u64 < num_types {
+                                            false -> 3u32,
+                                            _ -> rows[d.array_element - 1u64]
+                                        },
                                     _ ->
-                                        match d.shape == SHAPE_TYPE_PARAM {
-                                            true -> DISP_TRUE,
+                                        match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
+                                            true -> DISP_FALSE,
                                             _ ->
-                                                match d.no_code_affine_cleanup && d.descriptor_cleanup {
+                                                match d.shape == SHAPE_TYPE_PARAM {
                                                     true -> DISP_TRUE,
                                                     _ ->
-                                                        match d.shape == SHAPE_RECORD_SUM_MIXED {
-                                                            true ->
-                                                                match d.has_erased_field {
-                                                                    true -> DISP_FALSE,
-                                                                    _ ->
-                                                                        match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
-                                                                            false -> 3u32,
-                                                                            true ->
-                                                                                scan_children(
-                                                                                    types,
-                                                                                    num_types,
-                                                                                    children,
-                                                                                    d,
-                                                                                    rows,
-                                                                                    0u64,
-                                                                                    true,
-                                                                                    false,
-                                                                                    false,
-                                                                                    false
-                                                                                )
-                                                                        }
-                                                                },
-                                                            _ -> DISP_FALSE
+                                                        match d.no_code_affine_cleanup && d.descriptor_cleanup {
+                                                            true -> DISP_TRUE,
+                                                            _ ->
+                                                                match d.shape == SHAPE_RECORD_SUM_MIXED {
+                                                                    true ->
+                                                                        match d.has_erased_field {
+                                                                            true -> DISP_FALSE,
+                                                                            _ ->
+                                                                                match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
+                                                                                    false -> 3u32,
+                                                                                    true ->
+                                                                                        scan_children(
+                                                                                            types,
+                                                                                            num_types,
+                                                                                            children,
+                                                                                            d,
+                                                                                            rows,
+                                                                                            0u64,
+                                                                                            true,
+                                                                                            false,
+                                                                                            false,
+                                                                                            false
+                                                                                        )
+                                                                                }
+                                                                        },
+                                                                    _ -> DISP_FALSE
+                                                                }
                                                         }
                                                 }
                                         }
@@ -415,17 +419,4 @@ public machine prepare_disposition_with_scratch(
             }
         }
     }
-}
-
-/// 1:1 port of `permissions::prepare_disposition` for a single type `ty_id`
-/// given a structural type catalog.
-public machine prepare_disposition(
-    types: @[TypePermDesc],
-    num_types: u64,
-    children: @[u64],
-    ty_id: u64
-) -> u32
-    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 {
-    mutable rows: [u32; 64];
-    prepare_disposition_with_scratch(types, num_types, children, ty_id, @mutable rows[..])
 }

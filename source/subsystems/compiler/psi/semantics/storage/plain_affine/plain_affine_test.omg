@@ -1,7 +1,12 @@
+use {psi_semantics_affine_schedule_and_prepared_owner}/prepared_owner_invocation.omg as pa_sched;
+use {psi_semantics_plain_affine_claims_and_indices}/index_relations_and_transfers.omg as pa_idx;
+use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as pa_lt;
+use {psi_semantics_plain_affine_regions_and_access}/access_and_erased.omg as pa_reg;
+use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as pa_walk;
 use permissions.omg as pm;
 use liveness.omg as lv;
 use fences.omg as fn_;
-use plain_affine_entrypoints.omg as pae;
+use edge_cleanup.omg as cleanup;
 
 public trait PlainAffineTests {
     machine run()
@@ -113,30 +118,27 @@ public machine test_permissions_and_disposition()
     require_true(|pm|::validate_type_permissions(@ok_types[..], 3u64, @children[..]) == |pm|::PERM_OK);
     require_true(|pm|::validate_type_permissions(@bad_types[..], 4u64, @children[..]) == |pm|::PERM_ERR_ERASES_OBLIGATION);
 
-    require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 1u64) == |pm|::DISP_TRUE);
-    require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 2u64) == |pm|::DISP_FALSE);
-    require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 3u64) == |pm|::DISP_TRUE);
-
     mutable rows: [u32; 3];
-    require_true(|pm|::prepare_disposition_with_scratch(@ok_types[..], 3, @children[..], 3, @mutable rows[..]) == |pm|::DISP_TRUE);
-    let homes: [|pae|::CleanupHome; 4] = [
-        |pae|::CleanupHome { place: 4, structural_type: 1, named: true, .. },
-        |pae|::CleanupHome { place: 2, structural_type: 3, named: true, .. },
-        |pae|::CleanupHome {
+    require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 3u64, @mutable rows[..]) == |pm|::DISP_TRUE);
+    require_true(rows[0u64] == |pm|::DISP_NOMINAL && rows[1u64] == |pm|::DISP_FALSE && rows[2u64] == |pm|::DISP_NOMINAL);
+    let homes: [|cleanup|::CleanupHome; 4] = [
+        |cleanup|::CleanupHome { place: 4, structural_type: 1, named: true, .. },
+        |cleanup|::CleanupHome { place: 2, structural_type: 3, named: true, .. },
+        |cleanup|::CleanupHome {
             place: 8,
             structural_type: 3,
             named: true,
             explicitly_retired: true,
             ..
         },
-        |pae|::CleanupHome { place: 9, structural_type: 1, .. }
+        |cleanup|::CleanupHome { place: 9, structural_type: 1, .. }
     ];
     mutable places: [u64; 4];
-    let next: |pae|::EdgeCleanup = |pae|::plan_edge_cleanup(@homes[..], 4, @rows[..], @mutable places[..]);
+    let next: |cleanup|::EdgeCleanup = |cleanup|::plan_edge_cleanup(@homes[..], 4, @rows[..], @mutable places[..]);
     require_true(next.valid && next.count == 1 && places[0] == 9);
-    let exit: |pae|::EdgeCleanup = |pae|::plan_edge_cleanup(@homes[..], 0, @rows[..], @mutable places[..]);
+    let exit: |cleanup|::EdgeCleanup = |cleanup|::plan_edge_cleanup(@homes[..], 0, @rows[..], @mutable places[..]);
     require_true(exit.valid && exit.count == 3 && places[0] == 9 && places[1] == 2 && places[2] == 4);
-    let short: |pae|::EdgeCleanup = |pae|::plan_edge_cleanup(@homes[..], 0, @rows[..], @mutable places[..1]);
+    let short: |cleanup|::EdgeCleanup = |cleanup|::plan_edge_cleanup(@homes[..], 0, @rows[..], @mutable places[..1]);
     require_true(!short.valid);
 }
 
@@ -151,13 +153,10 @@ public machine test_backward_liveness_and_borrowed_address()
         |lv|::bit_u64(0u64) | |lv|::bit_u64(2u64)
     ];
     let defs_m: [u64; 3] = [|lv|::bit_u64(0u64), |lv|::bit_u64(2u64), 0u64];
-    let succs_m: [u64; 3] = [
-        |lv|::bit_u64(1u64),
-        |lv|::bit_u64(1u64) | |lv|::bit_u64(2u64),
-        0u64
-    ];
+    let offsets: [u64; 4] = [0u64, 1u64, 3u64, 3u64];
+    let targets: [u64; 3] = [1u64, 1u64, 2u64];
     mutable live: [u64; 3] = [0u64, 0u64, 0u64];
-    |lv|::compute_live_entries(3u64, @uses_m[..], @defs_m[..], @succs_m[..], @mutable live[..]);
+    require_true(|lv|::compute_live_entries_csr(3u64, @uses_m[..], @defs_m[..], @offsets[..], @targets[..], @mutable live[..]));
     // Block 2 entry: {p0, p2}; Block 1 entry: {p0, p1} (p2 killed by block 1 def); Block 0 entry: {p1} (p0 killed by block 0 def).
     require_true(live[2u64] == (|lv|::bit_u64(0u64) | |lv|::bit_u64(2u64)));
     require_true(live[1u64] == (|lv|::bit_u64(0u64) | |lv|::bit_u64(1u64)));
@@ -219,19 +218,47 @@ public machine test_call_fences_and_propagation()
     let c_types: [|fn_|::CallableTypeDesc; 6] = [c1, c2, c3, c4, c5, c6];
     let c_children: [u64; 6] = [1u64, 3u64, 2u64, 6u64, 5u64, 1u64];
 
-    require_true(!|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 1u64));
-    require_true(|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 2u64));
-    require_true(!|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 3u64));
-    require_true(|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 4u64));
-    require_true(!|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 5u64));
-    // Missing type ID conservatively returns true.
-    require_true(|fn_|::may_hold_callable(@c_types[..], 6u64, @c_children[..], 9u64));
+    mutable stack: [u64; 6];
+    mutable visited: [bool; 6];
+    let roots: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 9u64];
+    require_true(!|fn_|::any_structural_formal_may_hold_callable(@c_types[..], @c_children[..], @roots[0u64..1u64], @mutable stack[..], @mutable visited[..]));
+    require_true(|fn_|::any_structural_formal_may_hold_callable(@c_types[..], @c_children[..], @roots[1u64..2u64], @mutable stack[..], @mutable visited[..]));
+    require_true(!|fn_|::any_structural_formal_may_hold_callable(@c_types[..], @c_children[..], @roots[2u64..3u64], @mutable stack[..], @mutable visited[..]));
+    require_true(|fn_|::any_structural_formal_may_hold_callable(@c_types[..], @c_children[..], @roots[3u64..4u64], @mutable stack[..], @mutable visited[..]));
+    require_true(!|fn_|::any_structural_formal_may_hold_callable(@c_types[..], @c_children[..], @roots[4u64..5u64], @mutable stack[..], @mutable visited[..]));
+    require_true(|fn_|::any_structural_formal_may_hold_callable(@c_types[..], @c_children[..], @roots[5u64..6u64], @mutable stack[..], @mutable visited[..]));
 
     // bodyless_fence with structural param containing callable vs plain.
     let plain_params: [u64; 2] = [3u64, 5u64];
     let cb_params: [u64; 2] = [3u64, 4u64];
-    require_true(|fn_|::bodyless_fence(false, false, false, @c_types[..], 6u64, @c_children[..], @plain_params[..], false, false, false, false) == |fn_|::FENCE_NONE);
-    require_true(|fn_|::bodyless_fence(false, false, false, @c_types[..], 6u64, @c_children[..], @cb_params[..], false, false, false, false) == |fn_|::FENCE_CALLBACK);
+    require_true(|fn_|::bodyless_fence(
+        false,
+        false,
+        false,
+        @c_types[..],
+        @c_children[..],
+        @plain_params[..],
+        false,
+        false,
+        false,
+        false,
+        @mutable stack[..],
+        @mutable visited[..]
+    ) == |fn_|::FENCE_NONE);
+    require_true(|fn_|::bodyless_fence(
+        false,
+        false,
+        false,
+        @c_types[..],
+        @c_children[..],
+        @cb_params[..],
+        false,
+        false,
+        false,
+        false,
+        @mutable stack[..],
+        @mutable visited[..]
+    ) == |fn_|::FENCE_CALLBACK);
 
     // Reverse call-graph propagation across 5 machines:
     // Forward edges: 0 -> 1, 1 -> 2, 2 -> 3, 2 -> 1 (cycle), 4 isolated.
@@ -249,10 +276,11 @@ public machine test_call_fences_and_propagation()
         |fn_|::FENCE_SERVICE_REACH,
         |fn_|::FENCE_SUSPENSION
     ];
+    mutable pending: [u64; 5];
     let rev_offsets: [u64; 6] = [0u64, 0u64, 2u64, 3u64, 4u64, 4u64];
     let rev_callers: [u64; 4] = [0u64, 2u64, 1u64, 2u64];
     mutable out_f: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
-    require_true(|fn_|::propagate_machine_fences(5u64, @local_f[..], @rev_offsets[..], @rev_callers[..], @mutable out_f[..]));
+    require_true(|fn_|::propagate_machine_fences(@local_f[..], @rev_offsets[..], @rev_callers[..], @mutable out_f[..], @mutable pending[..]));
     require_true(out_f[0u64] == |fn_|::FENCE_SERVICE_REACH);
     require_true(out_f[1u64] == |fn_|::FENCE_SERVICE_REACH);
     require_true(out_f[2u64] == |fn_|::FENCE_SERVICE_REACH);
@@ -261,58 +289,54 @@ public machine test_call_fences_and_propagation()
 
     // Malformed child span in may_hold_callable must conservatively return true.
     let bad_child_types: [|fn_|::CallableTypeDesc; 1] = [|fn_|::CallableTypeDesc { kind: |fn_|::CTYPE_CHILDREN, child_start: 5u64, child_len: 2u64 }];
-    require_true(|fn_|::may_hold_callable(@bad_child_types[..], 1u64, @c_children[..], 1u64));
+    require_true(|fn_|::any_structural_formal_may_hold_callable(@bad_child_types[..], @c_children[..], @roots[..1], @mutable stack[..], @mutable visited[..]));
 
     // OOB caller or malformed rev_offsets in propagate_machine_fences must fail closed with FENCE_UNKNOWN_ACCESS.
     let bad_callers: [u64; 4] = [0u64, 99u64, 1u64, 2u64];
-    require_true(!|fn_|::propagate_machine_fences(5u64, @local_f[..], @rev_offsets[..], @bad_callers[..], @mutable out_f[..]));
+    require_true(!|fn_|::propagate_machine_fences(@local_f[..], @rev_offsets[..], @bad_callers[..], @mutable out_f[..], @mutable pending[..]));
     require_true(out_f[0u64] == |fn_|::FENCE_UNKNOWN_ACCESS && out_f[4u64] == |fn_|::FENCE_UNKNOWN_ACCESS);
 
     let bad_offsets: [u64; 6] = [0u64, 0u64, 2u64, 9u64, 4u64, 4u64];
-    require_true(!|fn_|::propagate_machine_fences(5u64, @local_f[..], @bad_offsets[..], @rev_callers[..], @mutable out_f[..]));
+    require_true(!|fn_|::propagate_machine_fences(@local_f[..], @bad_offsets[..], @rev_callers[..], @mutable out_f[..], @mutable pending[..]));
     require_true(out_f[0u64] == |fn_|::FENCE_UNKNOWN_ACCESS && out_f[3u64] == |fn_|::FENCE_UNKNOWN_ACCESS);
 }
 
-public machine test_wired_plain_affine_subpackages()
+public machine test_affine_access_and_transfer_queries()
     satisfies PlainAffineTests::run
     crashes? Trap {
-    // 1. affine-schedule-and-prepared-owner
-    require_true(|pae|::pa_classify_activation_transfer(0u64) == 1u64);
-    require_true(|pae|::pa_classify_activation_transfer(8u64) == 0u64);
+    // affine-schedule-and-prepared-owner
+    require_true(|pa_sched|::classify_activation_transfer(0u64) == 1u64);
+    require_true(|pa_sched|::classify_activation_transfer(8u64) == 0u64);
 
-    // 2. claims-and-indices
-    require_true(|pae|::pa_atom_preferred_rep(true, 10u64, false, 1u64));
-    require_true(!|pae|::pa_atom_preferred_rep(false, 1u64, true, 10u64));
+    // claims-and-indices
+    require_true(|pa_idx|::atom_preferred_rep(|pa_idx|::Atom { is_literal: true, val: 10u64 }, |pa_idx|::Atom { is_literal: false, val: 1u64 }));
+    require_true(!|pa_idx|::atom_preferred_rep(|pa_idx|::Atom { is_literal: false, val: 1u64 }, |pa_idx|::Atom { is_literal: true, val: 10u64 }));
 
-    // 3. fences-permissions
-    require_true(|pae|::pa_judge_boundary_requirement(true, false, true, false) == 2u64);
-    require_true(|pae|::pa_judge_boundary_requirement(false, false, false, false) == 3u64);
-
-    // 4. liveness-transferred
+    // liveness-transferred
     let dom: [bool; 4] = [true, true, false, true];
-    require_true(|pae|::pa_position_before(@dom[..], 2u64, 0u64, 5u64, 1u64, 0u64));
-    require_true(!|pae|::pa_position_before(@dom[..], 2u64, 1u64, 0u64, 0u64, 5u64));
+    require_true(|pa_lt|::position_before(@dom[..], 2u64, 0u64, 5u64, 1u64, 0u64));
+    require_true(!|pa_lt|::position_before(@dom[..], 2u64, 1u64, 0u64, 0u64, 5u64));
 
-    // 5. regions-and-access
-    require_true(|pae|::pa_classify_unavailable_at(true, true, false, true) == 0u64);
-    require_true(|pae|::pa_classify_unavailable_at(true, true, true, false) == 1u64);
-    require_true(|pae|::pa_classify_unavailable_at(true, false, false, true) == 2u64);
+    // regions-and-access
+    require_true(|pa_reg|::classify_unavailable_at(true, true, false, true) == 0u64);
+    require_true(|pa_reg|::classify_unavailable_at(true, true, true, false) == 1u64);
+    require_true(|pa_reg|::classify_unavailable_at(true, false, false, true) == 2u64);
 
-    // 6. walk-and-frontiers
-    require_true(|pae|::pa_structural_access_covers(1u64, 0u64));
-    require_true(!|pae|::pa_structural_access_covers(0u64, 1u64));
+    // walk-and-frontiers
+    require_true(|pa_walk|::structural_access_covers(1u64, 0u64));
+    require_true(!|pa_walk|::structural_access_covers(0u64, 1u64));
 
-    // 7. direct modules `fences`, `liveness`, `permissions`
-    require_true(|pae|::pa_requirement_fence(false, false, false, false, false, false, false, false) == |fn_|::FENCE_UNKNOWN_ACCESS);
-    require_true(|pae|::pa_requirement_fence(true, true, false, false, false, false, false, false) == |fn_|::FENCE_CALLBACK);
-    require_true(|pae|::pa_requirement_fence(true, false, false, false, false, false, false, false) == |fn_|::FENCE_NONE);
-    require_true(|pae|::pa_borrowed_address_is_live(10u32, true, 7u32, 5u32) == 2u32);
-    require_true(|pae|::pa_borrowed_address_is_live(10u32, true, 5u32, 7u32) == 1u32);
-    require_true(|pae|::pa_borrowed_address_is_live(10u32, true, 5u32, 11u32) == 0u32);
-    require_true(|pae|::pa_declared_multiplicity(|pm|::MULT_AFFINE, |pm|::ACCESS_OWNED) == |pm|::MULT_AFFINE);
-    require_true(|pae|::pa_declared_multiplicity(|pm|::MULT_AFFINE, |pm|::ACCESS_SHARED_BORROW) == |pm|::MULT_UNRESTRICTED);
-    require_true(|pae|::pa_requires_carried_affine_multiplicity(true, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
-    require_true(!|pae|::pa_requires_carried_affine_multiplicity(false, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
+    // direct modules `fences`, `liveness`, `permissions`
+    require_true(|fn_|::requirement_fence(false, false, false, false, false, false, false, false) == |fn_|::FENCE_UNKNOWN_ACCESS);
+    require_true(|fn_|::requirement_fence(true, true, false, false, false, false, false, false) == |fn_|::FENCE_CALLBACK);
+    require_true(|fn_|::requirement_fence(true, false, false, false, false, false, false, false) == |fn_|::FENCE_NONE);
+    require_true(|lv|::borrowed_address_is_live(10u32, true, 7u32, 5u32) == 2u32);
+    require_true(|lv|::borrowed_address_is_live(10u32, true, 5u32, 7u32) == 1u32);
+    require_true(|lv|::borrowed_address_is_live(10u32, true, 5u32, 11u32) == 0u32);
+    require_true(|pm|::declared_multiplicity(|pm|::MULT_AFFINE, |pm|::ACCESS_OWNED) == |pm|::MULT_AFFINE);
+    require_true(|pm|::declared_multiplicity(|pm|::MULT_AFFINE, |pm|::ACCESS_SHARED_BORROW) == |pm|::MULT_UNRESTRICTED);
+    require_true(|pm|::requires_carried_affine_multiplicity(true, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
+    require_true(!|pm|::requires_carried_affine_multiplicity(false, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
 }
 
 machine write_four_children(
@@ -320,7 +344,7 @@ machine write_four_children(
     base_offset: u64,
     value: u64
 ) {
-    transition base_offset <= 4096u64 && base_offset + 3u64 < children.length {
+    transition base_offset <= 4800u64 && base_offset + 3u64 < children.length {
         false -> {},
         true -> {
             children[base_offset] = value;
@@ -338,7 +362,7 @@ machine init_callable_chain(
     node_index: u64,
     leaf_kind: u32
 )
-    requires node_count > 0u64 && node_count <= 1024u64 && node_count <= types.length && node_count * 4u64 <= children.length && node_index <= node_count
+    requires node_count > 0u64 && node_count <= 1200u64 && node_count <= types.length && node_count * 4u64 <= children.length && node_index <= node_count
     terminates by node_count - node_index {
     transition node_index < node_count {
         false -> {},
@@ -373,7 +397,7 @@ machine init_reverse_chain_graph(
     machine_index: u64
 )
     requires machine_count > 1u64
-        && machine_count <= 1024u64
+        && machine_count <= 1200u64
         && machine_count <= local_fences.length
         && machine_count + 1u64 <= rev_offsets.length
         && machine_count <= rev_callers.length
@@ -431,16 +455,21 @@ public machine test_unbounded_fences_over_64_nodes()
     mutable stack_scratch: [u64; 80];
     mutable visited_scratch: [bool; 80];
 
+    let root_param: [u64; 1] = [1u64];
     // Plain leaf at node 80 -> root 1 must return false.
     init_callable_chain(@mutable types[..], @mutable children[..], 80u64, 0u64, |fn_|::CTYPE_PLAIN_LEAF);
-    require_true(!|pae|::pa_may_hold_callable_with_scratch(@types[..], 80u64, @children[..], 1u64, @mutable stack_scratch[..], @mutable visited_scratch[..]));
-    let root_param: [u64; 1] = [1u64];
-    require_true(|pae|::pa_bodyless_fence_with_scratch(
+    require_true(!|fn_|::any_structural_formal_may_hold_callable(
+        @types[..],
+        @children[..],
+        @root_param[..],
+        @mutable stack_scratch[..],
+        @mutable visited_scratch[..]
+    ));
+    require_true(|fn_|::bodyless_fence(
         false,
         false,
         false,
         @types[..],
-        80u64,
         @children[..],
         @root_param[..],
         false,
@@ -453,13 +482,18 @@ public machine test_unbounded_fences_over_64_nodes()
 
     // Flip node 80 to CTYPE_OPAQUE_OR_CALLABLE -> root 1 must detect callable and bodyless_fence returns FENCE_CALLBACK.
     init_callable_chain(@mutable types[..], @mutable children[..], 80u64, 0u64, |fn_|::CTYPE_OPAQUE_OR_CALLABLE);
-    require_true(|pae|::pa_may_hold_callable_with_scratch(@types[..], 80u64, @children[..], 1u64, @mutable stack_scratch[..], @mutable visited_scratch[..]));
-    require_true(|pae|::pa_bodyless_fence_with_scratch(
+    require_true(|fn_|::any_structural_formal_may_hold_callable(
+        @types[..],
+        @children[..],
+        @root_param[..],
+        @mutable stack_scratch[..],
+        @mutable visited_scratch[..]
+    ));
+    require_true(|fn_|::bodyless_fence(
         false,
         false,
         false,
         @types[..],
-        80u64,
         @children[..],
         @root_param[..],
         false,
@@ -472,19 +506,17 @@ public machine test_unbounded_fences_over_64_nodes()
 
     // Negative twins for undersized scratch slices -> conservatively returns true (fail closed).
     init_callable_chain(@mutable types[..], @mutable children[..], 80u64, 0u64, |fn_|::CTYPE_PLAIN_LEAF);
-    require_true(|pae|::pa_may_hold_callable_with_scratch(
+    require_true(|fn_|::any_structural_formal_may_hold_callable(
         @types[..],
-        80u64,
         @children[..],
-        1u64,
+        @root_param[..],
         @mutable stack_scratch[0u64..64u64],
         @mutable visited_scratch[..]
     ));
-    require_true(|pae|::pa_may_hold_callable_with_scratch(
+    require_true(|fn_|::any_structural_formal_may_hold_callable(
         @types[..],
-        80u64,
         @children[..],
-        1u64,
+        @root_param[..],
         @mutable stack_scratch[..],
         @mutable visited_scratch[0u64..64u64]
     ));
@@ -496,19 +528,11 @@ public machine test_unbounded_fences_over_64_nodes()
     mutable out_fences: [u32; 80];
     mutable pending_scratch: [u64; 80];
     init_reverse_chain_graph(@mutable local_fences[..], @mutable rev_offsets[..], @mutable rev_callers[..], 80u64, 0u64);
-    require_true(|pae|::pa_propagate_machine_fences_with_scratch(
-        80u64,
-        @local_fences[..],
-        @rev_offsets[..],
-        @rev_callers[..],
-        @mutable out_fences[..],
-        @mutable pending_scratch[..]
-    ));
+    require_true(|fn_|::propagate_machine_fences(@local_fences[..], @rev_offsets[..], @rev_callers[..], @mutable out_fences[..], @mutable pending_scratch[..]));
     require_true(verify_all_fenced(@out_fences[..], 80u64, |fn_|::FENCE_SERVICE_REACH, 0u64));
 
     // Negative twin: undersized pending_scratch (< 80) fails closed and fills out_fences with FENCE_UNKNOWN_ACCESS.
-    require_true(!|pae|::pa_propagate_machine_fences_with_scratch(
-        80u64,
+    require_true(!|fn_|::propagate_machine_fences(
         @local_fences[..],
         @rev_offsets[..],
         @rev_callers[..],
@@ -631,29 +655,15 @@ public machine test_liveness_and_permissions_unbounded_above_64()
     mutable succ_targets: [u64; 80];
     mutable live_out: [u64; 80];
     init_liveness_chain(@mutable uses_masks[..], @mutable def_masks[..], @mutable succ_offsets[..], @mutable succ_targets[..], 80u64, 0u64);
-    require_true(|pae|::pa_compute_live_entries_csr(
-        80u64,
-        @uses_masks[..],
-        @def_masks[..],
-        @succ_offsets[..],
-        @succ_targets[0u64..79u64],
-        @mutable live_out[..]
-    ));
+    require_true(|lv|::compute_live_entries_csr(80u64, @uses_masks[..], @def_masks[..], @succ_offsets[..], @succ_targets[0u64..79u64], @mutable live_out[..]));
     require_true(live_out[0u64] == 4u64 && live_out[40u64] == 4u64 && live_out[41u64] == 5u64 && live_out[79u64] == 5u64);
 
     // Negative twin: out-of-range successor target fails closed.
     succ_targets[10u64] = 80u64;
-    require_true(!|pae|::pa_compute_live_entries_csr(
-        80u64,
-        @uses_masks[..],
-        @def_masks[..],
-        @succ_offsets[..],
-        @succ_targets[0u64..79u64],
-        @mutable live_out[..]
-    ));
+    require_true(!|lv|::compute_live_entries_csr(80u64, @uses_masks[..], @def_masks[..], @succ_offsets[..], @succ_targets[0u64..79u64], @mutable live_out[..]));
     // Negative twin: undersized succ_offsets fails closed.
     succ_targets[10u64] = 11u64;
-    require_true(!|pae|::pa_compute_live_entries_csr(
+    require_true(!|lv|::compute_live_entries_csr(
         80u64,
         @uses_masks[..],
         @def_masks[..],
@@ -667,13 +677,98 @@ public machine test_liveness_and_permissions_unbounded_above_64()
     mutable children: [u64; 320];
     mutable rows_scratch: [u32; 80];
     init_wide_perm_catalog(@mutable types[..], @mutable children[..], 80u64, 0u64);
-    require_true(|pae|::pa_validate_type_permissions_unbounded(@types[..], 80u64, @children[0u64..316u64]) == |pm|::PERM_OK);
-    require_true(|pae|::pa_prepare_disposition_with_scratch(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[..]) == |pm|::DISP_TRUE);
+    require_true(|pm|::validate_type_permissions(@types[..], 80u64, @children[0u64..316u64]) == |pm|::PERM_OK);
+    require_true(|pm|::prepare_disposition(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[..]) == |pm|::DISP_TRUE);
 
     // Negative twin: undersized rows_scratch (< 80) fails closed to DISP_UNSET.
-    require_true(|pae|::pa_prepare_disposition_with_scratch(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[0u64..64u64]) == |pm|::DISP_UNSET);
+    require_true(|pm|::prepare_disposition(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[0u64..64u64]) == |pm|::DISP_UNSET);
 
     // Negative twin: copyable parent at slot 78 containing non-copyable leaf 79 fails closed.
     types[78u64].is_copyable = true;
-    require_true(|pae|::pa_validate_type_permissions_unbounded(@types[..], 80u64, @children[0u64..316u64]) == |pm|::PERM_ERR_ERASES_OBLIGATION);
+    require_true(|pm|::validate_type_permissions(@types[..], 80u64, @children[0u64..316u64]) == |pm|::PERM_ERR_ERASES_OBLIGATION);
+}
+
+public machine test_shared_formals_and_callers_use_one_worklist()
+    satisfies PlainAffineTests::run
+    crashes? Trap {
+    mutable types: [|fn_|::CallableTypeDesc; 1200];
+    mutable children: [u64; 4800];
+    mutable stack: [u64; 1200];
+    mutable visited: [bool; 1200];
+    let roots: [u64; 5] = [2u64, 1u64, 2u64, 1u64, 600u64];
+    init_callable_chain(@mutable types[..], @mutable children[..], 1200u64, 0u64, |fn_|::CTYPE_PLAIN_LEAF);
+    require_true(!|fn_|::any_structural_formal_may_hold_callable(@types[..], @children[..], @roots[..], @mutable stack[..], @mutable visited[..]));
+    types[1199u64].kind = |fn_|::CTYPE_OPAQUE_OR_CALLABLE;
+    require_true(|fn_|::any_structural_formal_may_hold_callable(@types[..], @children[..], @roots[..], @mutable stack[..], @mutable visited[..]));
+    types[1199u64].kind = 99u32;
+    require_true(|fn_|::any_structural_formal_may_hold_callable(@types[..], @children[..], @roots[..], @mutable stack[..], @mutable visited[..]));
+
+    mutable local: [u32; 1200];
+    mutable output: [u32; 1200];
+    mutable offsets: [u64; 1201];
+    mutable callers: [u64; 1200];
+    init_reverse_chain_graph(@mutable local[..], @mutable offsets[..], @mutable callers[..], 1200u64, 0u64);
+    require_true(|fn_|::propagate_machine_fences(@local[..], @offsets[..], @callers[..], @mutable output[..], @mutable stack[..]));
+    require_true(verify_all_fenced(@output[..], 1200u64, |fn_|::FENCE_SERVICE_REACH, 0u64));
+    require_true(!|fn_|::propagate_machine_fences(@local[..], @offsets[..], @callers[..], @mutable output[..], @mutable stack[..1199]));
+    require_true(verify_all_fenced(@output[..], 1200u64, |fn_|::FENCE_UNKNOWN_ACCESS, 0u64));
+}
+
+public machine test_affine_obligations_reject_invalid_tags()
+    satisfies PlainAffineTests::run
+    crashes? Trap {
+    require_true(|pm|::declared_multiplicity(|pm|::MULT_UNRESTRICTED, 99u32) == |pm|::MULT_LINEAR);
+    require_true(|pm|::declared_multiplicity(99u32, |pm|::ACCESS_OWNED) == |pm|::MULT_LINEAR);
+    mutable types: [|pm|::TypePermDesc; 2];
+    mutable children: [u64; 1] = [1u64];
+    mutable rows: [u32; 2];
+    types[0u64] = |pm|::TypePermDesc {
+        id: 1u64,
+        shape: |pm|::SHAPE_OTHER,
+        multiplicity: |pm|::MULT_AFFINE,
+        has_nominal_cleanup: true,
+        nominal_cleanup_valid: true,
+        descriptor_cleanup: true,
+        ..
+    };
+    types[1u64] = |pm|::TypePermDesc {
+        id: 2u64,
+        shape: |pm|::SHAPE_RECORD_SUM_MIXED,
+        multiplicity: |pm|::MULT_AFFINE,
+        descriptor_cleanup: true,
+        child_len: 1u64,
+        has_erased_field: true,
+        ..
+    };
+    require_true(|pm|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |pm|::DISP_FALSE);
+    types[1u64].shape = 99u32;
+    require_true(|pm|::validate_type_permissions(@types[..], 2u64, @children[..]) == |pm|::PERM_ERR_INVALID_TAG);
+    require_true(|pm|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |pm|::DISP_UNSET);
+    types[1u64].shape = |pm|::SHAPE_OTHER;
+    types[1u64].multiplicity = 99u32;
+    require_true(|pm|::validate_type_permissions(@types[..], 2u64, @children[..]) == |pm|::PERM_ERR_INVALID_TAG);
+    require_true(|pm|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |pm|::DISP_UNSET);
+}
+
+public machine test_local_fence_precedence_and_disconnected_cycle()
+    satisfies PlainAffineTests::run
+    crashes? Trap {
+    let local: [u32; 6] = [
+        0u32,
+        0u32,
+        |fn_|::FENCE_SERVICE_REACH,
+        |fn_|::FENCE_CALLBACK,
+        0u32,
+        0u32
+    ];
+    let offsets: [u64; 7] = [0u64, 0u64, 1u64, 3u64, 3u64, 4u64, 5u64];
+    mutable callers: [u64; 5] = [0u64, 1u64, 3u64, 5u64, 4u64];
+    mutable out: [u32; 6];
+    mutable pending: [u64; 6];
+    require_true(|fn_|::propagate_machine_fences(@local[..], @offsets[..], @callers[..], @mutable out[..], @mutable pending[..]));
+    require_true(out[0u64] == |fn_|::FENCE_SERVICE_REACH && out[1u64] == |fn_|::FENCE_SERVICE_REACH && out[2u64] == |fn_|::FENCE_SERVICE_REACH);
+    require_true(out[3u64] == |fn_|::FENCE_CALLBACK && out[4u64] == |fn_|::FENCE_NONE && out[5u64] == |fn_|::FENCE_NONE);
+    callers[4u64] = 6u64;
+    require_true(!|fn_|::propagate_machine_fences(@local[..], @offsets[..], @callers[..], @mutable out[..], @mutable pending[..]));
+    require_true(verify_all_fenced(@out[..], 6u64, |fn_|::FENCE_UNKNOWN_ACCESS, 0u64));
 }
