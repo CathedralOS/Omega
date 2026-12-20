@@ -1138,8 +1138,9 @@ public machine index_domain_declaration(
                 false -> SYMBOL_NONE,
                 true -> {
                     let slot: u64 = resolved.domain_count;
-                    match slot < MAX_SYMBOLS && span.start < span.end && span.end <= source.length {
-                        true -> {
+                    match {
+                        slot >= resolved.domains.length -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
+                        span.start < span.end && span.end <= source.length -> {
                             let leaf: u32 = intern_name(@mutable resolved.names, @source[span.start..span.end]);
                             let owner: |declarations|::ImportedMember = match declaration.carrier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
                                 true -> |declarations|::domain_carrier(source, tables, declaration.target_type, resolved),
@@ -1165,7 +1166,7 @@ public machine index_domain_declaration(
                                 _ -> {}
                             };
                         },
-                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE)
+                        _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE)
                     };
                     index_generic_parameters(source, tables, declaration.generics, sym, resolved);
                     index_predicate_subject(resolved, sym, span);

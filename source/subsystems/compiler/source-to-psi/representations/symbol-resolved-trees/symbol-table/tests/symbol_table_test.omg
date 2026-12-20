@@ -192,6 +192,9 @@ public machine test_name_slots_and_bytes_exhaust_independently(
     // source name in the original 1,536-name, 20 KiB budget.
     names.count = 126 + 1535;
     names.byte_len = 2336 + 20476;
+    names.indexed_count = names.count;
+    names.indexed_byte_len = names.byte_len;
+    names.epoch = 1;
     let source_id: u32 = |side|::intern_name(@mutable names, "tail");
     require_true(source_id == 126 + 1536 && names.byte_len == 2336 + 20480);
     require_true(|side|::name_equals(@names, source_id, "tail"));
@@ -212,6 +215,9 @@ public machine test_name_slots_and_bytes_exhaust_independently(
     names = |side|::NamePool { .. };
     names.count = 1792;
     names.byte_len = 31743;
+    names.indexed_count = names.count;
+    names.indexed_byte_len = names.byte_len;
+    names.epoch = 1;
     let domain_name: @[u8] = "EfiBootServicesFirmwareTable";
     let firmware: u32 = |side|::intern_name(@mutable names, domain_name);
     require_true(firmware == 1793 && |side|::name_equals(@names, firmware, domain_name));
@@ -227,6 +233,9 @@ public machine test_name_slots_and_bytes_exhaust_independently(
 
     names = |side|::NamePool { .. };
     names.count = (|side|::MAX_NAMES - 1) as u32;
+    names.indexed_count = names.count;
+    names.indexed_byte_len = names.byte_len;
+    names.epoch = 1;
     let last: u32 = |side|::intern_name(@mutable names, "tail");
     require_true(last as u64 == |side|::MAX_NAMES);
     require_true(|side|::intern_name(@mutable names, "x") == 0);

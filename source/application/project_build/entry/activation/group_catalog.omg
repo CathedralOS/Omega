@@ -29,9 +29,11 @@ public machine prepare(
     let names: u64 = registrations.names.byte_len as u64;
     let bytes: u64 = registrations.tags.used;
     transition {
-        operands.length > 196607 || count > registrations.rows.length || count > output.groups.length -> false,
-        names > registrations.names.bytes.length || (registrations.names.count as u64) > |symbols|::MAX_NAMES -> false,
-        tags > registrations.tags.rows.length || tags > output.tags.length || bytes > registrations.tags.bytes.length -> false,
+        operands.length > 196607 || operands.length > output.text.length || count > registrations.rows.length || count > output.groups.length -> false,
+        names > registrations.names.bytes.length || names > output.text.length - operands.length || (registrations.names.count as u64) > |symbols|::MAX_NAMES ->
+            false,
+        tags > registrations.tags.rows.length || tags > output.tags.length || bytes > registrations.tags.bytes.length || bytes > output.text.length - (operands.length + names) ->
+            false,
         _ -> {
             let base: u64 = operands.length + names;
             mutable sizes: [u64; 512];

@@ -186,6 +186,8 @@ public machine test_last_resolved_symbol_has_a_typed_row()
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     let slot: u64 = |symbols|::MAX_SYMBOLS - 1;
     resolved.symbol_count = slot as u32;
+    resolved.indexed_symbol_count = resolved.symbol_count;
+    resolved.symbol_epoch = 1;
     resolved.refusal = |symbols|::ResolveRefusal { .. };
     let last: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_VARIANT, |symbols|::ROOT_SYMBOL, 1, true, 1, 3, 4);
     require_true(last as u64 == |symbols|::MAX_SYMBOLS && |symbols|::is_ok(@resolved));

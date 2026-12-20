@@ -13,11 +13,11 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
 
-// All selected files share one type pool. The 25-page installed Build
-// already needs 1,216 type rows and 1,394 arguments while checking signatures.
-// Machine parameter ranges and nested generic arguments share the latter.
-public const MAX_TYPES: u64 = 2048u64;
-public const MAX_TYPE_ARGS: u64 = 2048u64;
+// All selected files share one type pool. Keep type IDs within u16 (1..=65535)
+// while scaling to full compiler self-hosting closures.
+public const MAX_TYPES: u64 = 65535u64;
+public const MAX_TYPE_ARGS: u64 = 131072u64;
+public const MAX_BUILD_SELECTIONS: u64 = 4096u64;
 // Stage 03 indexes these rows by the one-based symbol IDs issued by Stage 02.
 public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
 public const MAX_TYPE_REF_TYPES: u64 = |types|::TYPE_NODE_CAPACITY;
@@ -135,8 +135,8 @@ public data FixedArrayLength [copy] {
     case Expression(module: u32, type_reference: |rel|::PageHandle);
 }
 
-const TYPE_HASH_BUCKETS: u64 = 4096u64;
-const TYPE_HASH_MASK: u64 = 4095u64;
+const TYPE_HASH_BUCKETS: u64 = 131072u64;
+const TYPE_HASH_MASK: u64 = 131071u64;
 
 public data TypePool {
     // Array rows store the element type in data_a and the one-based
@@ -413,7 +413,7 @@ public data TypedSyntaxSideTable {
     waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
     callable_contracts: [CallableContract; MAX_TYPED_SYMBOLS];
     selection_names: |symbols|::NamePool;
-    selections: [BuildSelection; MAX_TYPES];
+    selections: [BuildSelection; MAX_BUILD_SELECTIONS];
     selection_count: u64;
     selection_ids: [u32; MAX_EXPR_TYPES];
     projection: ProjectionSymbols;
@@ -484,6 +484,7 @@ public data TypedSyntaxSideTable {
     expr_meaning_kinds: [u8; MAX_EXPR_TYPES];
     expr_result_routes: [u8; MAX_EXPR_TYPES];
     metrics: TypedMetrics;
+    initialized: bool;
 }
 
 public machine domain_arity_matches(
@@ -2207,49 +2208,60 @@ public machine init_typed_side_table(
     };
     // Each page uses zero for absent IDs, unset flags and empty predicates.
     // Domain indices and fact operands are written only for the current spans.
-    typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
-    typed.binding_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
-    typed.index_values = zero_value::<[IndexValue; MAX_TYPED_SYMBOLS]>();
+    // A fresh ZII table is already zero-initialized; skip redundant full-table
+    // clears on first init while keeping reuse 100% fail-closed.
+    match typed.initialized {
+        true -> {
+            typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.binding_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.index_values = zero_value::<[IndexValue; MAX_TYPED_SYMBOLS]>();
+            typed.scalar_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.provider_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.direct_provider_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.byte_field_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
+            typed.callable_contracts = zero_value::<[CallableContract; MAX_TYPED_SYMBOLS]>();
+            typed.boundary_types.methods = zero_value::<[DeclaredBoundary; MAX_TYPED_SYMBOLS]>();
+            typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.boundary_crashes = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
+            typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();
+            typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
+            typed.cleanup_selections = zero_value::<[CleanupSelection; MAX_TYPED_SYMBOLS]>();
+            typed.ranking_expression_custody = zero_value::<[RankingExpressionCustody; MAX_TYPED_SYMBOLS]>();
+            typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
+            typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
+            typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+            typed.static_fields = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+            typed.type_ref_types = zero_value::<[u32; MAX_TYPE_REF_TYPES]>();
+            typed.expr_types = zero_value::<[u32; MAX_EXPR_TYPES]>();
+            typed.member_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();
+            typed.selection_ids = zero_value::<[u32; MAX_EXPR_TYPES]>();
+            typed.call_targets = zero_value::<[u32; MAX_EXPR_TYPES]>();
+            typed.inferred_calls = zero_value::<[u32; MAX_EXPR_TYPES]>();
+            typed.default_trait_applications = zero_value::<[u32; MAX_EXPR_TYPES]>();
+            typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
+            typed.expr_meaning_kinds = zero_value::<[u8; MAX_EXPR_TYPES]>();
+            typed.expr_result_routes = zero_value::<[u8; MAX_EXPR_TYPES]>();
+        },
+        false -> {
+            typed.initialized = true;
+        }
+    };
     typed.selection_count = 0;
     typed.selection_names.count = 0;
     typed.selection_names.byte_len = 0;
-    typed.scalar_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
-    typed.provider_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
-    typed.direct_provider_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
-    typed.byte_field_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.selection_names.indexed_count = 0;
+    typed.selection_names.indexed_byte_len = 0;
     typed.boundary_count = 0;
     bump_boundary_epoch(typed);
     typed.boundary_indexed_count = 0u64;
-    typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
-    typed.callable_contracts = zero_value::<[CallableContract; MAX_TYPED_SYMBOLS]>();
     typed.boundary_types.count = 0;
     typed.boundary_types.used = 0;
-    typed.boundary_types.methods = zero_value::<[DeclaredBoundary; MAX_TYPED_SYMBOLS]>();
-    typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
-    typed.boundary_crashes = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
-    typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();
     typed.field_application_count = 0;
     bump_field_application_epoch(typed);
     typed.field_application_indexed_count = 0u64;
-    typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
-    typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
-    typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
-    typed.cleanup_selections = zero_value::<[CleanupSelection; MAX_TYPED_SYMBOLS]>();
-    typed.ranking_expression_custody = zero_value::<[RankingExpressionCustody; MAX_TYPED_SYMBOLS]>();
-    typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
-    typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
-    typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
-    typed.static_fields = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
-    typed.type_ref_types = zero_value::<[u32; MAX_TYPE_REF_TYPES]>();
-    typed.expr_types = zero_value::<[u32; MAX_EXPR_TYPES]>();
-    typed.member_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();
-    typed.selection_ids = zero_value::<[u32; MAX_EXPR_TYPES]>();
-    typed.call_targets = zero_value::<[u32; MAX_EXPR_TYPES]>();
-    typed.inferred_calls = zero_value::<[u32; MAX_EXPR_TYPES]>();
-    typed.default_trait_applications = zero_value::<[u32; MAX_EXPR_TYPES]>();
-    typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
-    typed.expr_meaning_kinds = zero_value::<[u8; MAX_EXPR_TYPES]>();
-    typed.expr_result_routes = zero_value::<[u8; MAX_EXPR_TYPES]>();
     typed.metrics = zero_typed_metrics();
 
     // Seed canonical builtin types in exact 1..18 order matching TYPE_* constants.

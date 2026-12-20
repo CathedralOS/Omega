@@ -28,6 +28,7 @@ use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Page [copy] {
     source_id: u64;
@@ -82,7 +83,9 @@ public machine capture(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     queue: @mutable Queue
 ) -> bool
-    crashes? Trap {
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
     clear(queue);
     let count: u64 = execution.dependencies.native.formation_count;
     let first: |bundle|::Source = library.batch.sources[0];
@@ -103,21 +106,29 @@ public machine capture(
                                 !visit(execution, build, inputs, input_slabs, scratch, queue, 0, count) -> false,
                                 _ -> {
                                     let limit: u64 = queue.count;
-                                    check_pages(
-                                        slot,
-                                        variant,
-                                        @execution.product_text[..length],
-                                        library,
-                                        execution,
-                                        build,
-                                        inputs,
-                                        input_slabs,
-                                        scratch,
-                                        scratch_slabs,
-                                        queue,
-                                        0,
-                                        limit
-                                    )
+                                    match |page_slabs|::allocate_stage03() {
+                                        |page_slabs|::Stage03Allocation::Failed -> false,
+                                        |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
+                                            mutable storage: |run|::Run<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace> in |run|::Run::Live<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace> = move owned;
+                                            let checked_all: bool = check_pages_with_product(
+                                                slot,
+                                                variant,
+                                                @execution.product_text[..length],
+                                                library,
+                                                execution,
+                                                build,
+                                                inputs,
+                                                input_slabs,
+                                                scratch,
+                                                scratch_slabs,
+                                                |run|::Run::as_mut_slice::<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace>(@mutable storage),
+                                                queue,
+                                                limit
+                                            );
+                                            |page_slabs|::release_stage03(move storage);
+                                            checked_all
+                                        }
+                                    }
                                 }
                             },
                         _ -> false
@@ -325,6 +336,7 @@ machine pin(
     execution: @|activation|::InterpreterWorkspace,
     scratch: @mutable |query|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue
 ) -> bool
     crashes? Trap {
@@ -363,11 +375,12 @@ machine pin(
                             queue.pages[next].author = issuer;
                             queue.pages[next].target = target;
                             transition joined {
-                                |pages|::Pages::Joined { member as product, used as extent,.. } -> {
+                                |pages|::Pages::Joined { member as product_file, used as extent,.. } -> {
                                     let total: u64 = execution.dependencies.native.formation_count;
                                     transition {
-                                        !|query|::check_entry(library, 0, product, extent, "", scratch, scratch_slabs) -> false,
-                                        !verify_group(library.batch.sources[0].package_key, next, execution, scratch, scratch_slabs, queue, 0, total) -> false,
+                                        !|query|::check_entry(library, 0, product_file, extent, "", scratch, scratch_slabs, product) -> false,
+                                        !verify_group(library.batch.sources[0].package_key, next, execution, scratch, scratch_slabs, product, queue, 0, total) ->
+                                            false,
                                         _ -> absorb(scratch)
                                     }
                                 },
@@ -380,6 +393,28 @@ machine pin(
                 _ -> false
             }
         }
+    }
+}
+
+machine check_pages_with_product(
+    slot: u64,
+    variant: u8,
+    name: @[u8],
+    library: @|bundle|::Workspace,
+    execution: @|activation|::InterpreterWorkspace,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|page_slabs|::PageSlabs,
+    scratch: @mutable |query|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    slots: @mutable [|frontend|::Stage03Workspace],
+    queue: @mutable Queue,
+    limit: u64
+) -> bool
+    crashes? Trap {
+    transition slots.length > 0 {
+        false -> false,
+        true -> check_pages(slot, variant, name, library, execution, build, inputs, input_slabs, scratch, scratch_slabs, @mutable slots[0], queue, 0, limit)
     }
 }
 
@@ -397,6 +432,7 @@ machine check_pages(
     input_slabs: @|page_slabs|::PageSlabs,
     scratch: @mutable |query|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     index: u64,
     limit: u64
@@ -430,7 +466,7 @@ machine check_pages(
                         |imports|::Selection::Local { ordinal } -> {
                             transition {
                                 ordinal != page.ordinal -> false,
-                                !pin(slot, variant, name, library, inputs.files[id], @inputs.pool[..used], index, execution, scratch, scratch_slabs, queue) ->
+                                !pin(slot, variant, name, library, inputs.files[id], @inputs.pool[..used], index, execution, scratch, scratch_slabs, product, queue) ->
                                     false,
                                 _ ->
                                     check_pages(
@@ -444,6 +480,7 @@ machine check_pages(
                                         input_slabs,
                                         scratch,
                                         scratch_slabs,
+                                        product,
                                         queue,
                                         index + 1,
                                         limit
@@ -464,6 +501,7 @@ machine verify_group(
     execution: @|activation|::InterpreterWorkspace,
     scratch: @mutable |query|::Workspace,
     scratch_slabs: @|page_slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     cursor: u64,
     count: u64
@@ -474,7 +512,7 @@ machine verify_group(
     transition {
         cursor == count -> true,
         cursor >= queue.by_formation.length || cursor >= queue.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
-        queue.by_formation[cursor] != index -> verify_group(package, index, execution, scratch, scratch_slabs, queue, cursor + 1, count),
+        queue.by_formation[cursor] != index -> verify_group(package, index, execution, scratch, scratch_slabs, product, queue, cursor + 1, count),
         queue.checked >= count -> false,
         _ -> {
             let anchor: |declarations|::Anchor = |declarations|::resolve(
@@ -483,6 +521,7 @@ machine verify_group(
                 @execution.dependencies.native.names,
                 scratch,
                 scratch_slabs,
+                product,
                 @mutable queue.contracts
             );
             transition {
@@ -496,7 +535,7 @@ machine verify_group(
                     };
                     queue.anchors[cursor] = anchor;
                     queue.checked = queue.checked + 1;
-                    verify_group(package, index, execution, scratch, scratch_slabs, queue, cursor + 1, count)
+                    verify_group(package, index, execution, scratch, scratch_slabs, product, queue, cursor + 1, count)
                 }
             }
         }

@@ -11,6 +11,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -34,11 +35,12 @@ public machine resolve(
     names: @|symbols|::NamePool,
     scratch: @mutable |query|::Workspace,
     scratch_slabs: @|page_slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage
 ) -> Anchor
     crashes? Trap {
     let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@scratch_slabs.typed_pages);
-    resolve_with_typed_pages(package, row, names, scratch, typed_pages, work)
+    resolve_with_typed_pages(package, row, names, scratch, typed_pages, product, work)
 }
 
 machine resolve_with_typed_pages(
@@ -47,6 +49,7 @@ machine resolve_with_typed_pages(
     names: @|symbols|::NamePool,
     scratch: @mutable |query|::Workspace,
     typed_pages: @[|typing|::TypedPage],
+    product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage
 ) -> Anchor
     crashes? Trap {
@@ -74,10 +77,10 @@ machine resolve_with_typed_pages(
                 !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || binding.module_scope != |symbols|::ROOT_SYMBOL || page.module_scope != binding.module_scope ->
                     missing,
                 page.source_id != binding.source_id || generation == 0 || page.generation != generation -> missing,
-                scratch.product.parsed.roots.tables.text.count != 1 || scratch.product.parsed.roots.tables.text.sources[0].generation != generation -> missing,
-                (scratch.product.parsed.roots.tables.text.sources[0].text_len as u64) != length -> missing,
-                !|symbols|::is_ok(@scratch.product.resolved) || !|types|::is_ok(@scratch.product.typed) -> missing,
-                !scratch.product.resolved.has_file_selection || scratch.product.resolved.module_in_build_scope[0] -> missing,
+                product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != generation -> missing,
+                (product.parsed.roots.tables.text.sources[0].text_len as u64) != length -> missing,
+                !|symbols|::is_ok(@product.resolved) || !|types|::is_ok(@product.typed) -> missing,
+                !product.resolved.has_file_selection || product.resolved.module_in_build_scope[0] -> missing,
                 _ -> {
                     let local: @[u8] = requirement(row.declaration, names, @scratch.selected, @scratch.inputs.pool[..captured], file, scratch.captured.files[1]);
                     let split: u64 = delimiter(local, 58, 0);
@@ -86,8 +89,8 @@ machine resolve_with_typed_pages(
                     transition {
                         split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
                         _ -> {
-                            |typing|::load_binding(binding, @mutable scratch.product.resolved);
-                            |typing|::load_page(page, @mutable scratch.product.typed);
+                            |typing|::load_binding(binding, @mutable product.resolved);
+                            |typing|::load_page(page, @mutable product.typed);
                             locate(
                                 @local[..split],
                                 @local[suffix..],
@@ -95,9 +98,9 @@ machine resolve_with_typed_pages(
                                 @file,
                                 @scratch.inputs.pool[..used],
                                 binding,
-                                @scratch.product.parsed.roots,
-                                @scratch.product.resolved,
-                                @scratch.product.typed,
+                                @product.parsed.roots,
+                                @product.resolved,
+                                @product.typed,
                                 @mutable scratch.encoded[..],
                                 work
                             )
