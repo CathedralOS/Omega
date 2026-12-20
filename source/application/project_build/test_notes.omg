@@ -32,17 +32,30 @@ machine group_name(
     }
 }
 
-public machine write(
-    registrations: @|returned|::Executed,
-    unmatched: @[bool],
+public machine write_disabled(
+    target: @[u8],
     prefix: @[u8]
 )
     reaches |process|::StandardError {
-    visit(registrations, unmatched, prefix, 0)
+    |err|::ErrorConsole::write(prefix);
+    |err|::ErrorConsole::write("registered tests disabled by Build (target `");
+    |err|::ErrorConsole::write(target);
+    |err|::ErrorConsole::write_line("`)");
+}
+
+public machine write(
+    groups: @|returned|::Executed,
+    unmatched: @[bool],
+    target: @[u8],
+    prefix: @[u8]
+)
+    reaches |process|::StandardError {
+    visit(groups, unmatched, target, prefix, 0)
 
     machine visit(
         groups: @|returned|::Executed,
         unmatched: @[bool],
+        target: @[u8],
         prefix: @[u8],
         index: u64
     )
@@ -52,22 +65,39 @@ public machine write(
         transition {
             index >= unmatched.length || index >= groups.count || index >= groups.rows.length -> {},
             _ -> {
-                match unmatched[index] {
-                    true -> {
-                        let name: |selection|::Text = group_name(groups, index);
-                        match name.start < name.end && name.end <= groups.names.bytes.length {
-                            true -> {
-                                |err|::ErrorConsole::write(prefix);
-                                |err|::ErrorConsole::write("test group `");
-                                |err|::ErrorConsole::write(@groups.names.bytes[name.start..name.end]);
-                                |err|::ErrorConsole::write_line("` matched 0 tests");
-                            },
-                            false -> {}
-                        };
-                    },
+                let disabled: bool = groups.rows[index].disabled;
+                match disabled || unmatched[index] {
+                    true -> write_group(groups, index, target, prefix, disabled),
                     false -> {}
                 };
-                visit(groups, unmatched, prefix, index + 1)
+                visit(groups, unmatched, target, prefix, index + 1)
+            }
+        }
+    }
+}
+
+machine write_group(
+    groups: @|returned|::Executed,
+    index: u64,
+    target: @[u8],
+    prefix: @[u8],
+    disabled: bool
+)
+    reaches |process|::StandardError {
+    let name: |selection|::Text = group_name(groups, index);
+    transition name.start < name.end && name.end <= groups.names.bytes.length {
+        false -> {},
+        true -> {
+            |err|::ErrorConsole::write(prefix);
+            |err|::ErrorConsole::write("test group `");
+            |err|::ErrorConsole::write(@groups.names.bytes[name.start..name.end]);
+            match disabled {
+                true -> {
+                    |err|::ErrorConsole::write("` (target `");
+                    |err|::ErrorConsole::write(target);
+                    |err|::ErrorConsole::write_line("`): disabled");
+                },
+                false -> |err|::ErrorConsole::write_line("` matched 0 tests")
             }
         }
     }

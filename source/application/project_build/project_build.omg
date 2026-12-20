@@ -2144,9 +2144,9 @@ machine build_input_error(
     }
 }
 
-// Only an executed Build can register groups. A standalone application
-// still publishes its native image when the comparison roster is empty.
-machine report_build_notes(
+// Build and run publish the same notes in plan and result order. The
+// comparison header also covers a Build that disables its entire suite.
+public machine report_test_notes(
     outcome: TestGroupOutcome,
     groups: @|registrations|::Executed,
     target: u8,
@@ -2156,6 +2156,7 @@ machine report_build_notes(
     reaches |process|::StandardError {
     let empty: bool = match outcome {
         TestGroupOutcome::Empty -> true,
+        TestGroupOutcome::Disabled -> true,
         TestGroupOutcome::Completed { totals,.. } -> totals.executed == 0,
         TestGroupOutcome::Failed -> false
     };
@@ -2167,8 +2168,10 @@ machine report_build_notes(
         false -> {}
     };
     match outcome {
-        TestGroupOutcome::Completed { totals,.. } -> |test_notes|::write(groups, @totals.unmatched[..], prefix),
-        _ -> {}
+        TestGroupOutcome::Disabled -> |test_notes|::write_disabled(|targets|::profile_target_name(target), prefix),
+        TestGroupOutcome::Completed { totals,.. } -> |test_notes|::write(groups, @totals.unmatched[..], |targets|::profile_target_name(target), prefix),
+        TestGroupOutcome::Empty -> {},
+        TestGroupOutcome::Failed -> {}
     };
 }
 
@@ -4826,6 +4829,7 @@ machine select_closed_product(
 
 public data TestGroupOutcome [copy] {
     case Empty;
+    case Disabled;
     case Completed(admitted_groups: u64, totals: |counts|::Totals);
     case Failed;
 }
@@ -4976,7 +4980,8 @@ machine prepare_test_run(
                     transition {
                         selection in |filters|::Outcome::Failed -> TestStart::Complete { result: TestGroupOutcome::Failed },
                         group_count == 0 -> TestStart::Complete { result: TestGroupOutcome::Empty },
-                        tests_disabled || selection in |filters|::Outcome::Empty ->
+                        tests_disabled -> TestStart::Complete { result: TestGroupOutcome::Disabled },
+                        selection in |filters|::Outcome::Empty ->
                             TestStart::Complete {
                                 result: TestGroupOutcome::Completed {
                                     admitted_groups: group_count,
@@ -5481,10 +5486,10 @@ public machine plan_target(
                     transition test_outcome {
                         TestGroupOutcome::Failed -> false,
                         _ -> {
-                            report_build_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "test plan: ");
+                            report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "test plan: ");
                             transition project.execution.dependencies.host.roots.committed == 0 {
                                 true -> {
-                                    report_build_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "");
+                                    report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "");
                                     true
                                 },
                                 false -> {
@@ -5530,7 +5535,7 @@ public machine plan_target(
                                             );
                                             match published {
                                                 true ->
-                                                    report_build_notes(
+                                                    report_test_notes(
                                                         test_outcome,
                                                         @project.execution.dependencies.groups,
                                                         directory.target,

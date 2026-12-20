@@ -1,4 +1,3 @@
-use project_build/test_notes.omg;
 use project_build/test_selection.omg as filters;
 use arguments/invocation.omg;
 use commands/run/observation.omg;
@@ -939,12 +938,11 @@ machine run_build_with_slabs(
                         @mutable slabs.query,
                         @mutable scratch.bound
                     );
-                    transition test_outcome {
-                        |project|::TestGroupOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
-                        |project|::TestGroupOutcome::Empty -> blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index),
-                        |project|::TestGroupOutcome::Completed { totals,.. } -> {
-                            |test_notes|::write(@scratch.execution.runtime.dependencies.groups, @totals.unmatched[..], "test plan: ");
-                            |test_notes|::write(@scratch.execution.runtime.dependencies.groups, @totals.unmatched[..], "");
+                    transition test_outcome in |project|::TestGroupOutcome::Failed {
+                        true -> |run_policy|::compile_failure_exit_status(true, false),
+                        false -> {
+                            |project|::report_test_notes(test_outcome, @scratch.execution.runtime.dependencies.groups, target, false, "test plan: ");
+                            |project|::report_test_notes(test_outcome, @scratch.execution.runtime.dependencies.groups, target, false, "");
                             blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
                         }
                     }
