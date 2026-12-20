@@ -685,6 +685,20 @@ machine check_owner_graph(
     let stranded: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..disconnected], false, workspace, response);
     require_ok(stranded.encoded && stranded.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
 
+    // Also hide the first local manifest. The graph still fails first,
+    // at the root coordinate rather than the earlier Build tag.
+    let rows: |standalone|::RequestStructureResult = |standalone|::check_ocreq_structure(@buffer[..disconnected]);
+    require_ok(rows.complete && rows.packages_start <= rows.packages_end && rows.packages_end <= buffer.length);
+    let first: |standalone|::PackageHeader = |standalone|::read_package_header(@buffer[..], rows.packages_start, rows.packages_end);
+    require_ok(first.complete && first.snapshots_start <= rows.packages_end);
+    let manifest: |standalone|::SnapshotRow = |standalone|::read_snapshot_row(@buffer[..], first.snapshots_start, rows.packages_end);
+    require_ok(manifest.complete && manifest.path_start < buffer.length);
+    buffer[manifest.path_start] = 120u8;
+    let both: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..disconnected], false, workspace, response);
+    require_ok(both.encoded && both.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
+    require_ok((response[16u64] as u64) + (response[17u64] as u64) * 256u64 == rows.edges_end);
+    require_ok(response[18u64] == 0u8 && response[19u64] == 0u8);
+
     let incoming: u64 = build_owner_graph(buffer, 3u32, 0u32, 2u32);
     let back: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..incoming], false, workspace, response);
     require_ok(back.encoded && back.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);

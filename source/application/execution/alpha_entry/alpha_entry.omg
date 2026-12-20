@@ -275,7 +275,6 @@ machine collect_all_packages(
     limit: u64,
     catalog_files: @mutable [|multi_file|::MultiFileEntry],
     build_files: @mutable [|multi_file|::MultiFileEntry],
-    owners: @mutable [OwnerDependencies],
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
     requires package_index <= package_count
@@ -295,12 +294,10 @@ machine collect_all_packages(
             };
             transition {
                 !header.complete -> snapshot_failure(current, EXTRACT_MALFORMED, header.malformed_offset),
-                package_index as u64 >= owners.length -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
                 header.owner_kind == |standalone|::OWNER_ANONYMOUS && (!is_root || package_index + 1u32 != package_count) ->
                     snapshot_failure(current, EXTRACT_REJECT_SUBJECT, current.cursor),
                 header.role != expected_role -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, header.role_offset),
                 _ -> {
-                    owners[package_index as u64] = OwnerDependencies { incoming: 0u64, outgoing: 0u64, start: 0u64, end: 0u64 };
                     mutable initial: SnapshotCollectResult = current;
                     initial.cursor = header.snapshots_start;
                     initial.has_manifest = false;
@@ -328,7 +325,6 @@ machine collect_all_packages(
                                 limit,
                                 catalog_files,
                                 build_files,
-                                owners,
                                 collected
                             )
                     }
@@ -396,6 +392,22 @@ data OwnerDependencies [copy] {
     outgoing: u64;
     start: u64;
     end: u64;
+}
+
+machine clear_dependencies(
+    owners: @mutable [OwnerDependencies],
+    index: u64
+)
+    requires index <= owners.length
+    reaches none
+    terminates by owners.length - index {
+    transition index < owners.length {
+        true -> {
+            owners[index] = OwnerDependencies { incoming: 0u64, outgoing: 0u64, start: 0u64, end: 0u64 };
+            clear_dependencies(owners, index + 1u64)
+        },
+        false -> {}
+    }
 }
 
 // Start at the selected root. A shared supplier becomes ready exactly once,
@@ -583,62 +595,62 @@ machine extract_ocreq_subject(
         && result.edge_count <= product_edges.length
         && result.build_edge_count <= build_edges.length
     reaches none {
-    let envelope: |standalone|::RequestEnvelope = |standalone|::frame_ocreq(request_bytes);
-    let subject_start: u64 = envelope.subject_start;
-    let subject_limit: u64 = envelope.subject_end;
     let count: u64 = structure.package_count as u64;
     let root: u64 = structure.root_package as u64;
     mutable owners: [OwnerDependencies; ALPHA_MAX_OWNERS];
     transition {
-        !(envelope.complete && subject_limit <= request_bytes.length && subject_limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && subject_limit >= 8u64 && subject_start <= subject_limit - 4u64) ->
-            extraction_failure(EXTRACT_MALFORMED, envelope.error_offset),
+        !structure.complete || structure.packages_start > structure.packages_end || structure.packages_end > structure.edges_start || structure.edges_start > structure.edges_end || structure.edges_end > request_bytes.length ->
+            extraction_failure(EXTRACT_MALFORMED, structure.malformed_offset),
         count > ALPHA_MAX_OWNERS || count > activation_order.length -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
-        count == 0u64 || root >= count -> extraction_failure(EXTRACT_REJECT_SUBJECT, subject_limit - 8u64),
+        count == 0u64 || root >= count -> extraction_failure(EXTRACT_REJECT_SUBJECT, structure.edges_end),
         _ -> {
-            let snapshots: SnapshotCollectResult = collect_all_packages(
+            // The structural decoder has already walked both tables. Validate
+            // the graph before materializing any snapshot or charging file slots.
+            clear_dependencies(@mutable owners[..count], 0u64);
+            let edges: EdgeCollectResult = collect_dependency_edges(
                 request_bytes,
-                0u32,
-                structure.package_count,
-                structure.root_package,
-                structure.root_role,
-                subject_limit,
-                catalog_files,
-                build_files,
                 @mutable owners[..count],
-                SnapshotCollectResult {
+                structure.edges_start,
+                structure.edges_end,
+                structure.edge_count as u64,
+                product_edges,
+                build_edges,
+                PreviousDependency::First,
+                EdgeCollectResult {
                     status: EXTRACT_OK,
-                    cursor: subject_start + 4u64,
-                    file_count: 0u64,
-                    build_count: 0u64,
-                    has_manifest: false,
-                    root_file_count: 0u64,
-                    first_root_file: 0u64,
-                    has_root_main: false,
-                    root_main_file: 0u64,
+                    edge_count: 0u64,
+                    build_edge_count: 0u64,
                     error_offset: 0u64
                 }
             );
+            activation_order[count - 1u64] = structure.root_package;
             transition {
-                snapshots.status != EXTRACT_OK -> extraction_failure(snapshots.status, snapshots.error_offset),
-                subject_limit < 4u64 || snapshots.cursor > subject_limit - 4u64 -> extraction_failure(EXTRACT_MALFORMED, snapshots.cursor),
+                edges.status != EXTRACT_OK -> extraction_failure(edges.status, edges.error_offset),
+                owners[root].incoming != 0u64 || !order_dependencies(request_bytes, @mutable owners[..count], @mutable activation_order[..count], 0u64, 1u64) ->
+                    extraction_failure(EXTRACT_REJECT_SUBJECT, structure.edges_end),
                 _ -> {
-                    let edges: EdgeCollectResult = collect_dependency_edges(
+                    let snapshots: SnapshotCollectResult = collect_all_packages(
                         request_bytes,
-                        @mutable owners[..count],
-                        snapshots.cursor + 4u64,
-                        subject_limit,
-                        structure.edge_count as u64,
-                        product_edges,
-                        build_edges,
-                        PreviousDependency::First,
-                        EdgeCollectResult {
+                        0u32,
+                        structure.package_count,
+                        structure.root_package,
+                        structure.root_role,
+                        structure.packages_end,
+                        catalog_files,
+                        build_files,
+                        SnapshotCollectResult {
                             status: EXTRACT_OK,
-                            edge_count: 0u64,
-                            build_edge_count: 0u64,
+                            cursor: structure.packages_start,
+                            file_count: 0u64,
+                            build_count: 0u64,
+                            has_manifest: false,
+                            root_file_count: 0u64,
+                            first_root_file: 0u64,
+                            has_root_main: false,
+                            root_main_file: 0u64,
                             error_offset: 0u64
                         }
                     );
-                    activation_order[count - 1u64] = structure.root_package;
                     // An authored owner requires activation, including when
                     // the root itself uses the default Build. No candidate
                     // Product file can stand in for a checked binding.
@@ -650,11 +662,10 @@ machine extract_ocreq_subject(
                         _ -> snapshots.file_count
                     };
                     transition {
-                        edges.status != EXTRACT_OK -> extraction_failure(edges.status, edges.error_offset),
-                        owners[root].incoming != 0u64 || !order_dependencies(request_bytes, @mutable owners[..count], @mutable activation_order[..count], 0u64, 1u64) ->
-                            extraction_failure(EXTRACT_REJECT_SUBJECT, subject_limit - 8u64),
+                        snapshots.status != EXTRACT_OK -> extraction_failure(snapshots.status, snapshots.error_offset),
+                        snapshots.cursor != structure.packages_end -> extraction_failure(EXTRACT_MALFORMED, snapshots.cursor),
                         !needs_activation && snapshots.root_file_count == 0u64 -> extraction_failure(EXTRACT_EMPTY_SUBJECT, 0u64),
-                        !needs_activation && candidate >= snapshots.file_count -> extraction_failure(EXTRACT_REJECT_SUBJECT, subject_start),
+                        !needs_activation && candidate >= snapshots.file_count -> extraction_failure(EXTRACT_REJECT_SUBJECT, |standalone|::OCREQ_HEADER_BYTES),
                         _ ->
                             SubjectExtraction {
                                 status: match needs_activation {
@@ -881,7 +892,7 @@ public machine handle_standalone_request_with_workspace(
                                 |standalone|::HALT_REJECT,
                                 |standalone|::SPACE_REQUEST,
                                 1u32,
-                                0u64,
+                                structure.edges_end,
                                 0u32,
                                 0u32,
                                 0u64,
