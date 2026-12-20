@@ -126,6 +126,23 @@ pub(crate) fn emit_invocation(
         &constraint,
         environment,
     )?;
+    // The invocation can carry preceding elided operations. Its private
+    // argument moves, descriptor guard and control save cannot: they must
+    // identify only this site, regardless of which one emits first.
+    let call_provenance = builder.settle_provenance(SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: invocation_site.operation().into_iter().collect(),
+            edges: completion_edges(invocation_site),
+            values: call
+                .scalar_arguments
+                .iter()
+                .map(|argument| argument.source.source_value())
+                .chain(result.map(|result| result.value))
+                .collect(),
+            work: work.to_vec(),
+            ..Default::default()
+        },
+    ));
     if let Some(operation) = operation {
         descriptor_input::emit(call, operation.operation, builder)?;
     }
@@ -362,20 +379,7 @@ pub(crate) fn emit_invocation(
         },
         key,
         &operands,
-        SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
-                operations: invocation_site.operation().into_iter().collect(),
-                edges: completion_edges(invocation_site),
-                values: call
-                    .scalar_arguments
-                    .iter()
-                    .map(|argument| argument.source.source_value())
-                    .chain(result.map(|result| result.value))
-                    .collect(),
-                work: work.to_vec(),
-                ..Default::default()
-            },
-        ),
+        call_provenance,
     )?;
     if let Some(saved_controls) = saved_controls {
         builder.emit(
