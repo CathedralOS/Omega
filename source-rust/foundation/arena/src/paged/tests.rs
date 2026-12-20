@@ -873,3 +873,67 @@ fn eq_shared_nth_and_cross_page_append_skip_redundant_work() {
     assert_eq!(exhausted.len(), 0);
     assert_eq!(exhausted.next_back(), None);
 }
+
+#[test]
+#[should_panic(expected = "append rewind requires an unretired arena")]
+fn rewind_appended_refuses_a_retired_page_even_when_live_count_matches_frontier() {
+    let mut set = PagedArenaSet::<u32>::new();
+    let first = set.append(10);
+    let frontier = set.frontier();
+    let _second = set.append(20);
+    assert!(set.free(first));
+    assert_eq!(set.len(), 1);
+    // Live row count matches `frontier`, but physical storage has a retired slot
+    // and a live row past `frontier`; rewinding must fail instead of succeeding silently.
+    set.rewind_appended(frontier);
+}
+
+#[test]
+fn rewind_appended_on_unmaterialized_page_keeps_lazy_page_and_rewinds_fresh_rows() {
+    let mut set = PagedArenaSet::<u32>::new();
+    let base = set.append(1);
+    set.begin_page(4);
+    let empty_frontier = set.frontier();
+    set.rewind_appended(empty_frontier);
+    assert!(set.additional_pages.is_empty());
+    let kept = set.append(2);
+    let after_kept = set.frontier();
+    let dropped = set.append(3);
+    set.rewind_appended(after_kept);
+    assert_eq!(*set.get(base), 1);
+    assert_eq!(*set.get(kept), 2);
+    assert!(!set.is_valid(dropped));
+    assert_eq!(set.len(), 2);
+}
+
+#[test]
+fn parallel_text_interning_publishes_length_before_returning_slots() {
+    let interner = Arc::new(OwnedTextInterner::default());
+    let keys: Arc<Vec<String>> =
+        Arc::new((0..1_200).map(|index| format!("symbol_{index}")).collect());
+    let barrier = Arc::new(std::sync::Barrier::new(4));
+    let mut handles = Vec::new();
+    for worker in 0..4usize {
+        let interner = Arc::clone(&interner);
+        let keys = Arc::clone(&keys);
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            for round in 0..keys.len() {
+                let key = &keys[(round + worker * 7) % keys.len()];
+                let slot = interner.intern(key);
+                assert!(
+                    slot < interner.len(),
+                    "intern returned unpublished slot {slot} >= len {}",
+                    interner.len()
+                );
+                assert_eq!(interner.text(slot), Some(key.as_str()));
+                assert_eq!(interner.slot(key), Some(slot));
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    assert_eq!(interner.len(), keys.len());
+}

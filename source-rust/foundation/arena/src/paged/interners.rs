@@ -145,7 +145,11 @@ impl OwnedTextInterner {
             return None;
         }
         if slot >= self.prefix_len {
-            return self.local.text(slot - self.prefix_len);
+            let local_slot = slot - self.prefix_len;
+            if local_slot >= self.local.len() {
+                return None;
+            }
+            return self.local.text(local_slot);
         }
         let position = first_prefix_for_slot(&self.prefixes, slot);
         let prefix = self.prefixes.get(position)?;
@@ -222,7 +226,9 @@ impl TextInternerStorage {
     // completely before advancing `generation` with Release ordering so
     // concurrent readers never observe a half-built table.
     pub(super) fn intern_with_tag(&self, text: &str, tag: u32, capacity: usize) -> usize {
-        if let Probe::Found(text_slot) = self.current_index().probe(tag, text, self) {
+        if let Probe::Found(text_slot) = self.current_index().probe(tag, text, self)
+            && text_slot < self.minted_count.load(Ordering::Acquire)
+        {
             return text_slot;
         }
         let mut minted = self
@@ -294,7 +300,7 @@ impl TextInternerStorage {
             if let Some(index) = self.indexes[generation].get()
                 && let Probe::Found(slot) = index.probe(tag, text, self)
             {
-                return Some(slot);
+                return (slot < self.minted_count.load(Ordering::Acquire)).then_some(slot);
             }
             if self.generation.load(Ordering::Acquire) == generation {
                 return None;
