@@ -125,3 +125,14 @@ public machine test_untargeted_providers_preserve_fallback_and_chosen_default_or
     let short: |layout|::LayoutList = |layout|::collect_profile_provider_declarations(1, @providers[..], @defaults[..], @mutable selected[0..2]);
     require_true(short.status in |layout|::LayoutStatus::InsufficientStorage && short.count == 0);
 }
+
+public machine test_entryless_layout_scope_settlement_gate()
+    satisfies CompilerDriverLayoutScopesAndUnitTableTests::run
+    crashes? Trap {
+    // Mirrors `#24464` `compile_product/execution.rs`.
+    require_true(|layout|::should_settle_entryless_layout_scope(false, false, true, true));
+    require_true(!|layout|::should_settle_entryless_layout_scope(true, false, true, true));
+    require_true(!|layout|::should_settle_entryless_layout_scope(false, true, true, true));
+    require_true(!|layout|::should_settle_entryless_layout_scope(false, false, false, true));
+    require_true(!|layout|::should_settle_entryless_layout_scope(false, false, true, false));
+}

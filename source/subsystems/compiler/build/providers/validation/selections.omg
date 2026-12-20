@@ -105,8 +105,7 @@ public machine validate_provider_plan_rows(
     methods: @[SchemaMethodSummary],
     rows: @[PlanRowSummary]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match plan_id == 0u64 || slot_id == 0u64 {
         true -> PLAN_ERR_EMPTY_IDENTITY,
         false -> {
@@ -158,8 +157,7 @@ public machine validate_provider_plan_rows(
         method_index: u64
     ) -> u8
         requires method_index <= methods_slice.length
-        terminates by methods_slice.length - method_index
-    {
+        terminates by methods_slice.length - method_index {
         transition method_index < methods_slice.length {
             false -> 0u8,
             true -> {
@@ -192,8 +190,7 @@ public machine validate_provider_plan_rows(
         row_index: u64
     ) -> u8
         requires row_index >= 1u64 && row_index <= rows_slice.length
-        terminates by rows_slice.length - row_index
-    {
+        terminates by rows_slice.length - row_index {
         transition row_index < rows_slice.length {
             false -> 0u8,
             true -> {
@@ -216,8 +213,7 @@ public machine validate_provider_plan_rows(
         i: u64
     ) -> u8
         requires i <= ms.length
-        terminates by ms.length - i
-    {
+        terminates by ms.length - i {
         transition i < ms.length {
             false -> PLAN_OK,
             true ->
@@ -238,8 +234,7 @@ public machine validate_provider_plan_rows(
         j: u64
     ) -> bool
         requires j <= ms.length
-        terminates by ms.length - j
-    {
+        terminates by ms.length - j {
         transition j < ms.length {
             false -> false,
             true ->
@@ -255,8 +250,7 @@ public machine validate_provider_plan_rows(
         i: u64
     ) -> u8
         requires i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             false -> PLAN_OK,
             true ->
@@ -273,8 +267,7 @@ public machine validate_provider_plan_rows(
         j: u64
     ) -> bool
         requires j <= rs.length
-        terminates by rs.length - j
-    {
+        terminates by rs.length - j {
         transition j < rs.length {
             false -> false,
             true ->
@@ -291,8 +284,7 @@ public machine validate_provider_plan_rows(
         j: u64
     ) -> bool
         requires j <= ms.length
-        terminates by ms.length - j
-    {
+        terminates by ms.length - j {
         transition j < ms.length {
             false -> false,
             true ->
@@ -309,8 +301,7 @@ public machine validate_provider_plan_rows(
         lower_bound: u64,
         span: u64
     ) -> bool
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> false,
             false -> {
@@ -353,8 +344,7 @@ public machine validate_provider_plan_rows(
         i: u64
     ) -> u8
         requires i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             false -> PLAN_OK,
             true -> {
@@ -425,8 +415,7 @@ public machine validate_provider_plan_rows(
         i: u64
     ) -> u8
         requires i <= ms.length
-        terminates by ms.length - i
-    {
+        terminates by ms.length - i {
         transition i < ms.length {
             false -> PLAN_OK,
             true ->
@@ -443,8 +432,7 @@ public machine validate_provider_plan_rows(
         j: u64
     ) -> bool
         requires j <= rs.length
-        terminates by rs.length - j
-    {
+        terminates by rs.length - j {
         transition j < rs.length {
             false -> false,
             true ->
@@ -462,8 +450,7 @@ public machine validate_provider_plan_rows(
 public machine validate_selected_provider_plans(
     plans: @[SelectedPlanSummary]
 ) -> u8
-    reaches none
-{
+    reaches none {
     check_outer(plans, 0u64)
 
     machine check_outer(
@@ -471,8 +458,7 @@ public machine validate_selected_provider_plans(
         i: u64
     ) -> u8
         requires i <= ps.length
-        terminates by ps.length - i
-    {
+        terminates by ps.length - i {
         transition i < ps.length {
             false -> SEL_OK,
             true ->
@@ -495,8 +481,7 @@ public machine validate_selected_provider_plans(
         j: u64
     ) -> u8
         requires i < ps.length && j <= ps.length
-        terminates by ps.length - j
-    {
+        terminates by ps.length - j {
         transition j < ps.length {
             false -> SEL_OK,
             true -> {
@@ -525,8 +510,7 @@ public machine is_sorted_subset_u64(
     needle: @[u64],
     haystack: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match needle.length > haystack.length {
         true -> false,
         false -> walk_subset(needle, 0u64, haystack, 0u64)
@@ -539,8 +523,7 @@ public machine is_sorted_subset_u64(
     ) -> u64
         requires haystack_index <= haystack_slice.length
         ensures result >= haystack_index && result <= haystack_slice.length
-        terminates by haystack_slice.length - haystack_index
-    {
+        terminates by haystack_slice.length - haystack_index {
         transition haystack_index < haystack_slice.length {
             false -> haystack_index,
             true ->
@@ -558,8 +541,7 @@ public machine is_sorted_subset_u64(
         haystack_index: u64
     ) -> bool
         requires needle_index <= needle_slice.length && haystack_index <= haystack_slice.length
-        terminates by needle_slice.length - needle_index
-    {
+        terminates by needle_slice.length - needle_index {
         transition needle_index < needle_slice.length {
             false -> true,
             true -> {
@@ -582,8 +564,7 @@ public machine validate_installation_reach_resolutions(
     resolutions: @[ReachResolutionRow],
     service_pool: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let ord_st: u8 = match resolutions.length <= 1u64 {
         true -> SEL_OK,
         false -> check_order(resolutions, 1u64)
@@ -598,8 +579,7 @@ public machine validate_installation_reach_resolutions(
         i: u64
     ) -> u8
         requires i >= 1u64 && i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             false -> SEL_OK,
             true -> {
@@ -620,8 +600,7 @@ public machine validate_installation_reach_resolutions(
         i: u64
     ) -> bool
         requires i <= ps.length
-        terminates by ps.length - i
-    {
+        terminates by ps.length - i {
         transition i < ps.length {
             false -> false,
             true ->
@@ -639,8 +618,7 @@ public machine validate_installation_reach_resolutions(
         i: u64
     ) -> u8
         requires i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             false -> SEL_OK,
             true -> {
@@ -672,8 +650,7 @@ public machine lookup_specialized_requirement(
     rows: @[SpecializedRequirementRow],
     requirement_id: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition rows.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -718,8 +695,7 @@ public machine lookup_specialized_requirement(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> arr.length,
             false -> {
@@ -760,8 +736,7 @@ public machine lookup_external_requirement(
     rows: @[ExternalRequirementRow],
     requirement_id: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition rows.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -806,8 +781,7 @@ public machine lookup_external_requirement(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> arr.length,
             false -> {
@@ -850,8 +824,7 @@ public machine validate_external_requirement_applications(
     specializations: @[SpecializedRequirementRow],
     externals: @[ExternalRequirementRow]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let ord_st: u8 = match externals.length <= 1u64 {
         true -> SEL_OK,
         false -> check_order(externals, 1u64)
@@ -866,8 +839,7 @@ public machine validate_external_requirement_applications(
         i: u64
     ) -> u8
         requires i >= 1u64 && i <= es.length
-        terminates by es.length - i
-    {
+        terminates by es.length - i {
         transition i < es.length {
             false -> SEL_OK,
             true ->
@@ -884,8 +856,7 @@ public machine validate_external_requirement_applications(
         i: u64
     ) -> bool
         requires i <= ps.length
-        terminates by ps.length - i
-    {
+        terminates by ps.length - i {
         transition i < ps.length {
             false -> false,
             true ->
@@ -903,8 +874,7 @@ public machine validate_external_requirement_applications(
         i: u64
     ) -> u8
         requires i <= es.length
-        terminates by es.length - i
-    {
+        terminates by es.length - i {
         transition i < es.length {
             false -> SEL_OK,
             true -> {
@@ -933,8 +903,7 @@ public machine resolve_selected_requirement(
     externals: @[ExternalRequirementRow],
     requirement_id: u64
 ) -> TargetRequirementResult
-    reaches none
-{
+    reaches none {
     let spec_idx: u64 = lookup_specialized_requirement(specializations, requirement_id);
     match spec_idx < specializations.length {
         true ->
@@ -973,8 +942,7 @@ public machine resolve_installation_requirement(
     requirement_id: u64,
     plan_fingerprint: u64
 ) -> ReachLookupResult
-    reaches none
-{
+    reaches none {
     let target: TargetRequirementResult = resolve_selected_requirement(specializations, externals, requirement_id);
     let selected_requirement_id: u64 = target.selected_requirement_id;
     let range_start: u64 = lower_bound_req_fast(resolutions, selected_requirement_id);
@@ -1022,8 +990,7 @@ public machine resolve_installation_requirement(
         row_index: u64
     ) -> ReachLookupResult
         requires range_start < rows.length && range_start <= row_index && row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length && rows[row_index].requirement_id == target_requirement_id {
             true ->
                 match rows[row_index].plan_fingerprint == target_plan_fingerprint {
@@ -1044,8 +1011,7 @@ public machine resolve_installation_requirement(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> lo,
             false -> {
@@ -1103,8 +1069,7 @@ public data RootServiceReachResult [copy] {
 public machine earliest_duplicate_key_index(
     keys: @[u64]
 ) -> u64
-    reaches none
-{
+    reaches none {
     match keys.length <= 1u64 {
         true -> keys.length,
         false -> scan_ascending(keys, 1u64)
@@ -1118,8 +1083,7 @@ public machine earliest_duplicate_key_index(
         key_index: u64
     ) -> u64
         requires key_index >= 1u64 && key_index <= key_slice.length
-        terminates by key_slice.length - key_index
-    {
+        terminates by key_slice.length - key_index {
         transition key_index < key_slice.length {
             false -> key_slice.length,
             true -> {
@@ -1142,8 +1106,7 @@ public machine earliest_duplicate_key_index(
         i: u64
     ) -> u64
         requires i <= ks.length
-        terminates by ks.length - i
-    {
+        terminates by ks.length - i {
         transition i < ks.length {
             false -> ks.length,
             true ->
@@ -1161,8 +1124,7 @@ public machine earliest_duplicate_key_index(
         limit: u64
     ) -> bool
         requires j <= limit && limit <= ks.length
-        terminates by limit - j
-    {
+        terminates by limit - j {
         transition j < limit {
             false -> false,
             true ->
@@ -1181,8 +1143,7 @@ public machine lookup_service_by_id(
     services: @[ServiceCatalogEntry],
     service_id: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match services.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1203,8 +1164,7 @@ public machine lookup_service_by_id(
         rows: @[ServiceCatalogEntry],
         target: u64
     ) -> u64
-        requires rows.length > 0u64
-    {
+        requires rows.length > 0u64 {
         let first: u64 = rows[0u64].service_id;
         transition target < first {
             true -> rows.length,
@@ -1245,8 +1205,7 @@ public machine lookup_service_by_id(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> rows.length,
             false -> {
@@ -1296,8 +1255,7 @@ public machine resolve_root_service_reach(
     externals: @[ExternalRequirementRow],
     out: @mutable [u64]
 ) -> RootServiceReachResult
-    reaches none
-{
+    reaches none {
     match dependencies.length == 0u64 {
         true -> copy_concrete(concrete, out, 0u64),
         false -> {
@@ -1346,8 +1304,7 @@ public machine resolve_root_service_reach(
         i: u64
     ) -> RootServiceReachResult
         requires i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             false -> RootServiceReachResult { status: ROOT_REACH_OK, count: i },
             true -> {
@@ -1368,8 +1325,7 @@ public machine resolve_root_service_reach(
         service_index: u64
     ) -> u8
         requires service_index <= rows.length
-        terminates by rows.length - service_index
-    {
+        terminates by rows.length - service_index {
         transition service_index < rows.length {
             false -> 0u8,
             true -> {
@@ -1401,8 +1357,7 @@ public machine resolve_root_service_reach(
         i: u64
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> false,
             true ->
@@ -1419,8 +1374,7 @@ public machine resolve_root_service_reach(
         j: u64
     ) -> bool
         requires j <= rows.length
-        terminates by rows.length - j
-    {
+        terminates by rows.length - j {
         transition j < rows.length {
             false -> false,
             true ->
@@ -1439,8 +1393,7 @@ public machine resolve_root_service_reach(
         found_count: u64
     ) -> u64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false ->
                 match found_count == 1u64 {
@@ -1465,8 +1418,7 @@ public machine resolve_root_service_reach(
         i: u64
     ) -> u64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> rows.length,
             true ->
@@ -1518,8 +1470,7 @@ public machine resolve_root_service_reach(
         r_end: u64
     ) -> u8
         requires idx <= u_end && u_end <= dep_ids.length && r_start <= r_end && r_end <= res_pool.length
-        terminates by u_end - idx
-    {
+        terminates by u_end - idx {
         transition idx < u_end {
             false -> ROOT_REACH_OK,
             true -> {
@@ -1546,8 +1497,7 @@ public machine resolve_root_service_reach(
         r_end: u64
     ) -> bool
         requires u_start <= u_end && u_end <= dep_ids.length && r_idx <= r_end && r_end <= res_pool.length
-        terminates by r_end - r_idx
-    {
+        terminates by r_end - r_idx {
         transition r_idx < r_end {
             false -> true,
             true ->
@@ -1566,8 +1516,7 @@ public machine resolve_root_service_reach(
         u_end: u64
     ) -> bool
         requires idx <= u_end && u_end <= dep_ids.length
-        terminates by u_end - idx
-    {
+        terminates by u_end - idx {
         transition idx < u_end {
             false -> false,
             true -> {
@@ -1587,8 +1536,7 @@ public machine resolve_root_service_reach(
         end: u64
     ) -> bool
         requires idx <= end && end <= pool.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> false,
             true ->
@@ -1608,8 +1556,7 @@ public machine resolve_root_service_reach(
         count: u64
     ) -> RootServiceReachResult
         requires idx <= end && end <= res_pool.length && count <= dst.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> RootServiceReachResult { status: ROOT_REACH_OK, count: count },
             true -> {
@@ -1636,8 +1583,7 @@ public machine resolve_root_service_reach(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= count && count <= arr.length
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             false -> true,
             true ->
@@ -1653,8 +1599,7 @@ public machine resolve_root_service_reach(
         count: u64
     )
         reaches none
-        requires count <= arr.length
-    {
+        requires count <= arr.length {
         transition count > 1u64 {
             true -> {
                 let last_parent: u64 = (count - 2u64) / 2u64;
@@ -1672,8 +1617,7 @@ public machine resolve_root_service_reach(
     )
         reaches none
         requires heap_size <= arr.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_u64_heap_down(arr, heap_size, parent_index);
         transition parent_index == 0u64 {
             true -> {},
@@ -1687,8 +1631,7 @@ public machine resolve_root_service_reach(
     )
         reaches none
         requires remaining_size <= arr.length
-        terminates by remaining_size
-    {
+        terminates by remaining_size {
         transition remaining_size <= 1u64 {
             true -> {},
             false -> {
@@ -1709,8 +1652,7 @@ public machine resolve_root_service_reach(
     )
         reaches none
         requires heap_size <= arr.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -1747,8 +1689,7 @@ public machine resolve_root_service_reach(
         write: u64
     ) -> u64
         requires write >= 1u64 && write <= read && read <= count && count <= arr.length
-        terminates by count - read
-    {
+        terminates by count - read {
         transition read < count {
             false -> write,
             true -> {
@@ -1768,8 +1709,7 @@ public machine resolve_root_service_reach(
         dst: @mutable [u64],
         count: u64
     ) -> RootServiceReachResult
-        requires count <= dst.length
-    {
+        requires count <= dst.length {
         transition count > 1u64 {
             true -> {
                 transition is_sorted_u64(@dst[..], count, 1u64) {
@@ -1801,8 +1741,7 @@ public machine resolve_root_service_reach(
         i: u64
     ) -> RootServiceReachResult
         requires i <= deps.length && count <= dst.length
-        terminates by deps.length - i
-    {
+        terminates by deps.length - i {
         transition i < deps.length {
             false -> finalize_resolved(dst, count),
             true -> {
@@ -1845,4 +1784,21 @@ public machine resolve_root_service_reach(
             }
         }
     }
+}
+
+// Mirrors `#24467` `providers.rs::selection_matches_schema`: accepts exact or
+// short path match, or matches canonical unapplied `trait-application(...)` key
+// strictly when the trait item is unique, selected, and has a matching key.
+public machine selection_matches_schema_with_trait_key(
+    selection_path_matches_exact: bool,
+    selection_short_matches: bool,
+    schema_is_trait_application: bool,
+    has_unique_trait_item: bool,
+    trait_file_selected: bool,
+    has_canonical_trait_key: bool,
+    canonical_trait_key_matches: bool
+) -> bool
+    reaches none {
+    selection_path_matches_exact || selection_short_matches || (schema_is_trait_application && has_unique_trait_item && trait_file_selected && has_canonical_trait_key
+        && canonical_trait_key_matches)
 }

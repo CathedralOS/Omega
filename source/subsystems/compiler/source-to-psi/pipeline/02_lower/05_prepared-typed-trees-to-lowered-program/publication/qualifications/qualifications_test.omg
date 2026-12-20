@@ -1204,3 +1204,151 @@ public machine test_rewrite_boundary_requirement_identity_and_native_keys()
     assert_true(!|r|::should_rewrite_ordinary_native_callable(false, false, true));
     assert_true(!|r|::should_rewrite_ordinary_native_callable(true, true, false));
 }
+
+public machine test_service_qualification_alignment_and_callable_alias_merge()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap {
+    // 1. `#24467`: qualify_service_receiver_applications rewrites cleanly and detects collisions.
+    mutable receivers_ok: [|r|::ServiceQualificationReceiverRow; 2] = [
+        |r|::ServiceQualificationReceiverRow {
+            application_id: 10u64,
+            trait_name_id: 10u64,
+            trait_package_id: 1u64,
+            arguments_digest: 7u64,
+            lifetimes_digest: 8u64,
+            requirements_digest: 9u64
+        },
+        |r|::ServiceQualificationReceiverRow {
+            application_id: 20u64,
+            trait_name_id: 20u64,
+            trait_package_id: 2u64,
+            arguments_digest: 7u64,
+            lifetimes_digest: 8u64,
+            requirements_digest: 9u64
+        }
+    ];
+    assert_true(|r|::qualify_service_receiver_applications(@mutable receivers_ok[..], 2u64, 10u64, 99u64) == |r|::SERVICE_QUALIFY_OK);
+    assert_eq_u64(receivers_ok[0u64].application_id, 99u64);
+    assert_eq_u64(receivers_ok[0u64].trait_name_id, 99u64);
+    assert_eq_u64(receivers_ok[1u64].application_id, 20u64);
+
+    mutable receivers_collide: [|r|::ServiceQualificationReceiverRow; 2] = [
+        |r|::ServiceQualificationReceiverRow {
+            application_id: 10u64,
+            trait_name_id: 10u64,
+            trait_package_id: 1u64,
+            arguments_digest: 7u64,
+            lifetimes_digest: 8u64,
+            requirements_digest: 9u64
+        },
+        |r|::ServiceQualificationReceiverRow {
+            application_id: 99u64,
+            trait_name_id: 99u64,
+            trait_package_id: 1u64,
+            arguments_digest: 7u64,
+            lifetimes_digest: 8u64,
+            requirements_digest: 9u64
+        }
+    ];
+    assert_true(|r|::qualify_service_receiver_applications(@mutable receivers_collide[..], 2u64, 10u64, 99u64) == |r|::SERVICE_QUALIFY_COLLISION);
+
+    // 2. `#24467`: align_renamed_service_identities updates schemas, selections, exports, contracts, and conformances.
+    mutable schemas: [|r|::ServiceQualificationSchemaRow; 2] = [
+        |r|::ServiceQualificationSchemaRow {
+            declaration_id: 500u64,
+            application_id: 10u64,
+            root_application_id: 99u64,
+            trait_name_id: 10u64
+        },
+        |r|::ServiceQualificationSchemaRow {
+            declaration_id: 501u64,
+            application_id: 10u64,
+            root_application_id: 20u64,
+            trait_name_id: 10u64
+        }
+    ];
+    mutable selections: [|r|::ServiceQualificationBindingRow; 2] = [
+        |r|::ServiceQualificationBindingRow { schema_declaration_id: 500u64, schema_application_id: 10u64 },
+        |r|::ServiceQualificationBindingRow { schema_declaration_id: 501u64, schema_application_id: 10u64 }
+    ];
+    mutable exports: [|r|::ServiceQualificationBindingRow; 1] = [|r|::ServiceQualificationBindingRow { schema_declaration_id: 500u64, schema_application_id: 10u64 }];
+    mutable entry_contracts: [|r|::ServiceQualificationBindingRow; 1] = [|r|::ServiceQualificationBindingRow { schema_declaration_id: 500u64, schema_application_id: 10u64 }];
+    mutable questions: [|r|::ServiceQualificationQuestionRow; 2] = [
+        |r|::ServiceQualificationQuestionRow {
+            application_id: 10u64,
+            provider_owning_service_id: 42u64,
+            provider_owner_declaration_id: 999u64
+        },
+        |r|::ServiceQualificationQuestionRow {
+            application_id: 10u64,
+            provider_owning_service_id: 77u64,
+            provider_owner_declaration_id: 888u64
+        }
+    ];
+    mutable renamed_declarations: [u64; 2];
+    let renamed_count: u64 = |r|::align_renamed_service_identities(
+        @mutable schemas[..],
+        2u64,
+        @mutable selections[..],
+        2u64,
+        @mutable exports[..],
+        1u64,
+        @mutable entry_contracts[..],
+        1u64,
+        @mutable questions[..],
+        2u64,
+        42u64,
+        10u64,
+        99u64,
+        @mutable renamed_declarations[..]
+    );
+    assert_eq_u64(renamed_count, 1u64);
+    assert_eq_u64(schemas[0u64].application_id, 99u64);
+    assert_eq_u64(schemas[1u64].application_id, 10u64);
+    assert_eq_u64(schemas[1u64].trait_name_id, 99u64);
+    assert_eq_u64(selections[0u64].schema_application_id, 99u64);
+    assert_eq_u64(selections[1u64].schema_application_id, 10u64);
+    assert_eq_u64(exports[0u64].schema_application_id, 99u64);
+    assert_eq_u64(entry_contracts[0u64].schema_application_id, 99u64);
+    assert_eq_u64(questions[0u64].application_id, 99u64);
+    assert_eq_u64(questions[1u64].application_id, 10u64);
+
+    let left_methods: [|r|::ServiceMethodSignatureRow; 1] = [|r|::ServiceMethodSignatureRow { short_name_id: 3u64, parameter_count: 2u64, has_result: true }];
+    let right_same: [|r|::ServiceMethodSignatureRow; 1] = [|r|::ServiceMethodSignatureRow { short_name_id: 3u64, parameter_count: 2u64, has_result: true }];
+    let right_diff: [|r|::ServiceMethodSignatureRow; 1] = [|r|::ServiceMethodSignatureRow { short_name_id: 3u64, parameter_count: 1u64, has_result: true }];
+    assert_true(|r|::service_schemas_qualified_same_trait(true, @left_methods[..], @right_same[..]));
+    assert_true(!|r|::service_schemas_qualified_same_trait(false, @left_methods[..], @right_same[..]));
+    assert_true(!|r|::service_schemas_qualified_same_trait(true, @left_methods[..], @right_diff[..]));
+
+    // 3. `#24464`: explicit callable alias lowering and witness-preserving ceiling merge.
+    assert_true(|r|::should_lower_explicit_callable_signature(true, true, false));
+    assert_true(!|r|::should_lower_explicit_callable_signature(true, true, true));
+    assert_true(!|r|::should_lower_explicit_callable_signature(false, true, false));
+    let expr_contract: |r|::CallableAliasContractSummary = |r|::CallableAliasContractSummary {
+        identity_id: 11u64,
+        operational_id: 1u64,
+        reaches_id: 2u64,
+        invokes_id: 3u64,
+        crashes_id: 4u64,
+        termination_id: 5u64,
+        requires_origins_id: 12u64,
+        envelope_invocations_id: 6u64
+    };
+    let expected_contract: |r|::CallableAliasContractSummary = |r|::CallableAliasContractSummary {
+        identity_id: 21u64,
+        operational_id: 10u64,
+        reaches_id: 20u64,
+        invokes_id: 30u64,
+        crashes_id: 40u64,
+        termination_id: 50u64,
+        requires_origins_id: 22u64,
+        envelope_invocations_id: 60u64
+    };
+    let merged: |r|::CallableAliasContractSummary = |r|::merge_colliding_callable_alias_contract(true, expr_contract, expected_contract);
+    assert_eq_u64(merged.identity_id, 11u64);
+    assert_eq_u64(merged.requires_origins_id, 12u64);
+    assert_eq_u64(merged.reaches_id, 20u64);
+    assert_eq_u64(merged.envelope_invocations_id, 60u64);
+    let unchanged: |r|::CallableAliasContractSummary = |r|::merge_colliding_callable_alias_contract(false, expr_contract, expected_contract);
+    assert_eq_u64(unchanged.reaches_id, 2u64);
+}
