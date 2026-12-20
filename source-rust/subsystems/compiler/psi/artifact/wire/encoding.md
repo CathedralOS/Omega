@@ -3652,8 +3652,7 @@ id.
 ## Canonical artifact
 
 The transport envelope starts with `PSIART\0\0` and a `u16` format marker.
-Marker 3 carries an artifact without publication metadata. Marker 4 carries
-a published artifact. Both use the following field order.
+Only marker 4 is valid. Readers reject any other marker before reading lengths.
 
 <!-- artifact-framing -->
 | # | Framing field | Bytes |
@@ -3661,8 +3660,8 @@ a published artifact. Both use the following field order.
 | 1 | semantic section length | `u64` byte length of the semantic module section |
 | 2 | optimization section length | `u64` byte length of the optimization execution section |
 | 3 | debug presence | `u8`: 0 absent; 1 + `u64` debug section byte length |
-| 4 | publication section length | Marker 4 only, `u64` byte length of the publication section |
-| 5 | section bytes | Semantic, optimization, debug (when present), then publication (marker 4) |
+| 4 | publication section length | `u64` byte length, zero when publication is absent |
+| 5 | section bytes | Semantic, optimization, debug (when present), then publication (when present) |
 
 The publication section starts with a `u64` byte length followed by that many
 bytes of record-storage encoded `PublishedEntryMetadata`. Within that record,
@@ -3847,8 +3846,7 @@ outside this codec.
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
 | semantic module | `PSITERM\0` | 325 | yes |
-| canonical artifact | `PSIART\0\0` | 3 | no |
-| published artifact | `PSIART\0\0` | 4 | no |
+| canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 1 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |
 | interface summary | `PSISUM\0\0` | 1 | yes |
@@ -4027,14 +4025,14 @@ schemas, changed associations, and trailing bytes.
 
 ## Modular interface summary (Section 6)
 
-A modular `.psi` container (`PSIMOD\0\0`, `u16` format marker `1`) frames an
-optional Section 6 interface summary ahead of the canonical `PSITERM\0` semantic
-module payload behind a one-byte compatibility presence flag:
+A modular `.psi` container (`PSIMOD\0\0`, `u16` format marker `1`) requires a
+Section 6 interface summary before the canonical `PSITERM\0` semantic module.
+Readers reject a missing summary or any presence tag other than `1`. Raw
+`PSITERM\0` bytes go directly to the semantic decoder.
 
 <!-- interface-summary-presence-tags -->
 | Tag | Interface summary presence | Fields after the tag |
 | --- | --- | --- |
-| 0 | Absent | `u64` semantic module byte length + `PSITERM\0` bytes |
 | 1 | Present | `u64` Section 6 byte length + `PSISUM\0\0` bytes + `u64` semantic module byte length + `PSITERM\0` bytes |
 
 Dependent packages load only the `PSISUM\0\0` slice in O(summary size) without

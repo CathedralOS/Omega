@@ -2153,7 +2153,7 @@ fn source_integer_identity_proofs_agree_without_arithmetic_assumptions() {
 }
 
 #[test]
-fn legacy_abstract_source_integer_resumes_without_an_identity_proof() {
+fn abstract_source_integer_cannot_resume_as_an_inductive_model() {
     let mut arena = TermArena::new();
     let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
     let mut declarations = vec![
@@ -2182,7 +2182,7 @@ fn legacy_abstract_source_integer_resumes_without_an_identity_proof() {
     };
     arena = legacy.arena;
     declarations = legacy.declarations;
-    SourceIntegerTheory::resume(&mut arena, &mut declarations, positions).unwrap();
+    assert!(SourceIntegerTheory::resume(&mut arena, &mut declarations, positions).is_err());
     assert!(SourceIntegerTheory::set_proof(&mut arena, &declarations, carrier).is_none());
 }
 

@@ -139,11 +139,10 @@ impl ProducedTerminalProgram {
         // Reuse already-encoded `PSITERM\0` bytes on portable artifacts so we
         // don't re-serialize the whole module just to prepend the summary.
         let modular_bytes = match self.program.portable() {
-            Ok(artifact) => terminal_codec::pack_modular_psi_bytes(
-                Some(&summary_bytes),
-                artifact.semantic_bytes(),
-            ),
-            Err(_) => terminal_codec::encode_modular_psi(self.view().module(), Some(&summary))?,
+            Ok(artifact) => {
+                terminal_codec::pack_modular_psi_bytes(&summary_bytes, artifact.semantic_bytes())
+            }
+            Err(_) => terminal_codec::encode_modular_psi(self.view().module(), &summary)?,
         };
         Ok((modular_bytes, summary))
     }
@@ -167,12 +166,10 @@ impl ProducedTerminalProgram {
         // don't re-serialize the whole module just to prepend the summary.
         let modular_bytes = match self.program.portable() {
             Ok(artifact) => terminal_codec::pack_modular_psi_bytes(
-                Some(&bundle.section6_bytes),
+                &bundle.section6_bytes,
                 artifact.semantic_bytes(),
             ),
-            Err(_) => {
-                terminal_codec::encode_modular_psi(self.view().module(), Some(&bundle.summary))?
-            }
+            Err(_) => terminal_codec::encode_modular_psi(self.view().module(), &bundle.summary)?,
         };
         Ok((modular_bytes, bundle))
     }
@@ -245,7 +242,7 @@ pub fn emit_modular_psi_from_checked_program(
 {
     let module = &program.elaboration().module;
     let summary = terminal_codec::derive_interface_summary(module)?;
-    let bytes = terminal_codec::encode_modular_psi(module, Some(&summary))?;
+    let bytes = terminal_codec::encode_modular_psi(module, &summary)?;
     Ok((bytes, summary))
 }
 
