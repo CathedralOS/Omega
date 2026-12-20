@@ -92,6 +92,8 @@ impl ValueRange {
     /// Any bound that grew strictly beyond `previous` is widened to the
     /// corresponding `carrier` endpoint, guaranteeing termination in at most
     /// two steps per value while preserving stable bounds (e.g., `min = 0`).
+    /// Falls back to `carrier` if `previous` lies outside `carrier` such that
+    /// widening would invert `min <= max`.
     pub const fn widen(previous: Self, next: Self, carrier: Self) -> Self {
         let min = if next.min < previous.min {
             carrier.min
@@ -103,7 +105,10 @@ impl ValueRange {
         } else {
             previous.max
         };
-        Self { min, max }
+        match Self::new(min, max) {
+            Some(widened) => widened,
+            None => carrier,
+        }
     }
 
     /// Exact (Stage-03 overflow-checked) integer addition within `carrier`.
@@ -253,22 +258,29 @@ impl ValueRange {
     }
 
     /// Bitwise AND transfer function within `carrier`.
-    /// A constant mask can rule out every set bit. Otherwise retain the
-    /// upper bound supplied by each non-negative operand.
+    /// A non-negative operand can only bound the result when it already fits
+    /// within `[0, carrier.max]`; otherwise an out-of-carrier value (such as
+    /// `128` for `i8` or `u64::MAX` for `i64`) has its sign bit set and must
+    /// not be truncated to `[0, carrier.max]`.
     pub const fn bitwise_and(self, other: Self, carrier: Self) -> Self {
-        let bound = if self.min >= 0 && other.min >= 0 {
+        if carrier.min > 0 || carrier.max < 0 {
+            return carrier;
+        }
+        let self_in_nonneg = self.min >= 0 && self.max <= carrier.max;
+        let other_in_nonneg = other.min >= 0 && other.max <= carrier.max;
+        let bound = if self_in_nonneg && other_in_nonneg {
             let zero = (other.min == other.max && self.masked_bits_are_zero(other.max))
                 || (self.min == self.max && other.masked_bits_are_zero(self.max));
             Some(Self {
                 min: 0,
                 max: if zero { 0 } else { min2(self.max, other.max) },
             })
-        } else if other.min >= 0 {
+        } else if other_in_nonneg {
             Some(Self {
                 min: 0,
                 max: other.max,
             })
-        } else if self.min >= 0 {
+        } else if self_in_nonneg {
             Some(Self {
                 min: 0,
                 max: self.max,
@@ -277,38 +289,48 @@ impl ValueRange {
             None
         };
         match bound {
-            Some(r) => match r.intersect(carrier) {
-                Some(tight) => tight,
-                None => carrier,
-            },
+            Some(r) => r,
             None => carrier,
         }
     }
 
-    /// Bitwise OR transfer function for non-negative intervals within `carrier`.
+    /// Bitwise OR transfer function for non-negative in-carrier intervals within `carrier`.
     pub const fn bitwise_or(self, other: Self, carrier: Self) -> Self {
-        if self.min >= 0 && other.min >= 0 {
+        if self.min >= 0
+            && other.min >= 0
+            && self.max <= carrier.max
+            && other.max <= carrier.max
+            && self.max <= u64::MAX as i128
+            && other.max <= u64::MAX as i128
+        {
             let lo = max2(self.min, other.min);
-            let hi = min2(next_pow2_minus_1_nonneg(self.max | other.max), carrier.max);
-            if lo <= hi {
+            let hi = next_pow2_minus_1_nonneg(self.max | other.max);
+            if lo >= carrier.min && hi <= carrier.max && lo <= hi {
                 return Self { min: lo, max: hi };
             }
         }
         carrier
     }
 
-    /// Bitwise XOR transfer function for non-negative intervals within `carrier`.
+    /// Bitwise XOR transfer function for non-negative in-carrier intervals within `carrier`.
     pub const fn bitwise_xor(self, other: Self, carrier: Self) -> Self {
-        if self.min >= 0 && other.min >= 0 {
-            let hi = min2(next_pow2_minus_1_nonneg(self.max | other.max), carrier.max);
-            if 0 <= hi {
+        if self.min >= 0
+            && other.min >= 0
+            && self.max <= carrier.max
+            && other.max <= carrier.max
+            && self.max <= u64::MAX as i128
+            && other.max <= u64::MAX as i128
+        {
+            let hi = next_pow2_minus_1_nonneg(self.max | other.max);
+            if carrier.min <= 0 && hi <= carrier.max {
                 return Self { min: 0, max: hi };
             }
         }
         carrier
     }
 
-    /// Right-shift transfer function for a shift count strictly within `0..carrier_bits`.
+    /// Right-shift transfer function for an in-carrier value and a shift count
+    /// strictly within `0..carrier_bits`.
     pub const fn shift_right(self, shift: Self, carrier_bits: u8, signed: bool) -> Option<Self> {
         if carrier_bits == 0 || carrier_bits > 64 {
             return None;
@@ -316,7 +338,18 @@ impl ValueRange {
         if shift.min < 0 || shift.max >= carrier_bits as i128 {
             return None;
         }
-        if !signed && self.min < 0 {
+        let (carrier_min, carrier_max) = if signed {
+            let half = 1i128 << (carrier_bits - 1);
+            (-half, half - 1)
+        } else {
+            let max = if carrier_bits == 64 {
+                u64::MAX as i128
+            } else {
+                (1i128 << carrier_bits) - 1
+            };
+            (0, max)
+        };
+        if self.min < carrier_min || self.max > carrier_max {
             return None;
         }
         let k_min = shift.min as u32;
@@ -337,7 +370,13 @@ impl ValueRange {
     /// Left-shift transfer function for a non-negative value and shift count
     /// within `0..carrier_bits`, widening to `carrier` if any bit could overflow.
     pub const fn shift_left_checked(self, shift: Self, carrier: Self, carrier_bits: u8) -> Self {
-        if self.min >= 0 && shift.min >= 0 && shift.max < carrier_bits as i128 && carrier.max >= 0 {
+        if carrier_bits >= 1
+            && carrier_bits <= 64
+            && self.min >= 0
+            && shift.min >= 0
+            && shift.max < carrier_bits as i128
+            && carrier.max >= 0
+        {
             let k_min = shift.min as u32;
             let k_max = shift.max as u32;
             if self.max <= (carrier.max >> k_max) {
@@ -1900,5 +1939,75 @@ mod tests {
         assert_eq!(x_le255, ValueRange::new(0, 255));
         let (x_gt255, _) = x_ge0.unwrap().refine_less_or_equal(c255, false);
         assert_eq!(x_gt255, ValueRange::new(256, i64::MAX as i128));
+    }
+
+    #[test]
+    fn bitwise_and_shift_transfers_reject_out_of_carrier_operands() {
+        let i8_carrier = ValueRange::new(-128, 127).unwrap();
+        let i64_carrier = ValueRange::from_scalar_type(ScalarType::Integer(i64_ty())).unwrap();
+        let u64_carrier = ValueRange::from_scalar_type(ScalarType::Integer(u64_ty())).unwrap();
+        let high_u8 = ValueRange::new(128, 255).unwrap();
+        let zero = ValueRange::new(0, 0).unwrap();
+        let neg_one = ValueRange::new(-1, -1).unwrap();
+        let shift1 = ValueRange::new(1, 1).unwrap();
+
+        // Out-of-carrier positive operands carry a set sign bit in signed carriers:
+        // bitwise AND/OR/XOR must widen to `carrier`, never clamp to `[0, carrier.max]`.
+        assert_eq!(high_u8.bitwise_and(high_u8, i8_carrier), i8_carrier);
+        assert_eq!(u64_carrier.bitwise_and(neg_one, i64_carrier), i64_carrier);
+        assert_eq!(high_u8.bitwise_or(zero, i8_carrier), i8_carrier);
+        assert_eq!(u64_carrier.bitwise_or(zero, i64_carrier), i64_carrier);
+        assert_eq!(high_u8.bitwise_xor(zero, i8_carrier), i8_carrier);
+        assert_eq!(u64_carrier.bitwise_xor(zero, i64_carrier), i64_carrier);
+        // An in-carrier zero mask still produces exact `[0, 0]`.
+        assert_eq!(high_u8.bitwise_and(zero, i8_carrier), zero);
+
+        // Positive check: in-carrier non-negative operands still produce tight bounds.
+        let small = ValueRange::new(4, 10).unwrap();
+        let other = ValueRange::new(1, 5).unwrap();
+        assert_eq!(
+            small.bitwise_or(other, i8_carrier),
+            ValueRange::new(4, 15).unwrap()
+        );
+        assert_eq!(
+            small.bitwise_xor(other, i8_carrier),
+            ValueRange::new(0, 15).unwrap()
+        );
+
+        // `shift_right` must fail closed when `self` lies outside the `carrier_bits` carrier.
+        assert_eq!(high_u8.shift_right(shift1, 8, true), None);
+        assert_eq!(u64_carrier.shift_right(shift1, 64, true), None);
+        assert_eq!(
+            ValueRange::new(256, 256)
+                .unwrap()
+                .shift_right(shift1, 8, false),
+            None
+        );
+        // Valid in-carrier `i8` arithmetic right shift still succeeds.
+        assert_eq!(
+            ValueRange::new(-128, -2)
+                .unwrap()
+                .shift_right(shift1, 8, true),
+            ValueRange::new(-64, -1)
+        );
+
+        // `shift_left_checked` must reject invalid `carrier_bits > 64` without panicking.
+        assert_eq!(
+            ValueRange::new(0, 1).unwrap().shift_left_checked(
+                ValueRange::new(128, 128).unwrap(),
+                u64_carrier,
+                200,
+            ),
+            u64_carrier
+        );
+
+        // `widen` must preserve `min <= max` even when `previous` lies outside `carrier`.
+        let widened = ValueRange::widen(
+            ValueRange::new(300, 300).unwrap(),
+            ValueRange::new(300, 301).unwrap(),
+            ValueRange::new(0, 255).unwrap(),
+        );
+        assert!(widened.min <= widened.max);
+        assert_eq!(widened, ValueRange::new(0, 255).unwrap());
     }
 }
