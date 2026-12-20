@@ -214,7 +214,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
             &packed_keys,
             vec128_class,
             gpr64_class,
-            PromotionMode::Explicit(ranges, contracts.map(|c| c.publication())),
+            PromotionMode::Explicit(ranges, contracts),
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
@@ -1909,7 +1909,7 @@ enum PromotionMode<'a> {
     Baseline(Option<&'a target_vocabulary::NativePublicationFacts>),
     Explicit(
         Option<crate::aegraph::EntryRanges<'a>>,
-        Option<&'a target_vocabulary::NativePublicationFacts>,
+        Option<&'a selected_instructions::SelectedProgramContracts>,
     ),
 }
 
@@ -1922,9 +1922,14 @@ fn promote_function(
     gpr64_class: RegisterClassId,
     mode: PromotionMode<'_>,
 ) -> Result<(), StructuralRewriteError> {
-    let (proved_value_ranges, fold_rotates, publication) = match mode {
-        PromotionMode::Baseline(facts) => (None, false, facts),
-        PromotionMode::Explicit(ranges, facts) => (ranges, true, facts),
+    let (proved_value_ranges, fold_rotates, publication, contracts) = match mode {
+        PromotionMode::Baseline(facts) => (None, false, facts, None),
+        PromotionMode::Explicit(ranges, contracts) => (
+            ranges,
+            true,
+            contracts.map(|contracts| contracts.publication()),
+            contracts,
+        ),
     };
     if function.blocks.is_empty() {
         return Ok(());
@@ -3104,7 +3109,13 @@ fn promote_function(
 
     // Hoist loop-invariant constants, bit-transfers, and immutable vector/scalar loads
     // out of call-free natural loops.
-    if licm::hoist_loop_invariants(
+    let policies =
+        crate::selected_rewrites::loop_optimization::LoopFeatureAvailability::target_policies(
+            environment,
+            contracts,
+        );
+    if licm::hoist_with_policies(
+        policies,
         function,
         environment,
         vec128_class,

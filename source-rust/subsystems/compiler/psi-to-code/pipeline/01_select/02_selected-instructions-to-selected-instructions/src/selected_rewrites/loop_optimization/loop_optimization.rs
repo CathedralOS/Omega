@@ -11,11 +11,13 @@
 // steady-state loop fronted by an overflow-free remaining-count guard with the
 // original 128-bit loop preserved as the exact odd-count cleanup tail.
 
+use calling_conventions::CallingPolicy;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instruction_analyses::access_footprint::analyze_loop_access_footprints;
 use selected_instruction_analyses::feature_availability::{
     FeatureAvailability, analyze_feature_availability,
 };
+use selected_instruction_analyses::loop_optimization::legality::LoopVectorBank;
 use selected_instruction_analyses::loop_optimization::{
     FeatureRequirementStatus, LoopDemand, LoopDependenceVerdict, LoopIndependenceSummary,
     LoopIterationKind, LoopLegalityTarget, LoopMemoryTopology, LoopOptimizationDecision,
@@ -150,6 +152,12 @@ pub(crate) fn optimize_program_loops(
                 structural.as_ref(),
                 environment,
                 policies,
+                contracts
+                    .and_then(|contracts| contracts.function_abi(function.machine))
+                    .map_or_else(
+                        || CallingPolicy::native_for_target(environment.target()),
+                        |abi| abi.call_plan.policy,
+                    ),
                 allow_runtime_versioning,
             );
             total_widened += report.widened_loops;
@@ -171,7 +179,14 @@ pub(crate) fn optimize_function_loops_with_policies(
     environment: &ValidatedTargetRegisterEnvironment,
     policies: TargetCpuFeaturePolicies,
 ) -> FunctionLoopOptimizationReport {
-    optimize_function_loops_with_versioning(function, structural, environment, policies, false)
+    optimize_function_loops_with_versioning(
+        function,
+        structural,
+        environment,
+        policies,
+        CallingPolicy::native_for_target(environment.target()),
+        false,
+    )
 }
 
 /// Analyze and widen qualifying counted 128-bit loops in a single function,
@@ -183,6 +198,7 @@ pub(crate) fn optimize_function_loops_with_versioning(
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     environment: &ValidatedTargetRegisterEnvironment,
     policies: TargetCpuFeaturePolicies,
+    policy: CallingPolicy,
     allow_runtime_versioning: bool,
 ) -> FunctionLoopOptimizationReport {
     let discovered = discover_counted_128_loops(function);
@@ -206,6 +222,7 @@ pub(crate) fn optimize_function_loops_with_versioning(
             profile,
             feature,
             &availability,
+            policy,
             allow_runtime_versioning,
         );
         let emitted = match emit_action {
@@ -266,6 +283,25 @@ enum EmitAction {
     },
 }
 
+fn loop_legality_target(
+    environment: &ValidatedTargetRegisterEnvironment,
+    policy: CallingPolicy,
+    features: X86FeatureSet,
+    plan: &WideningPlan,
+) -> LoopLegalityTarget {
+    LoopLegalityTarget::from_register_environment(
+        environment.target(),
+        environment.physical(),
+        environment.reservations(),
+        true,
+        policy,
+        LoopVectorBank::for_short_forms(
+            features,
+            plan.body_specs.iter().map(|(_, spec)| spec.kind_256),
+        ),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_loop_candidate_with_versioning(
     function: &SelectedFunction,
@@ -276,8 +312,10 @@ fn evaluate_loop_candidate_with_versioning(
     profile: &'static SimdProfile,
     feature: LoopFeatureAvailability,
     availability: &FeatureAvailability,
+    policy: CallingPolicy,
     allow_runtime_versioning: bool,
 ) -> (LoopOptimizationDecision, EmitAction) {
+    let features = availability.x86_features_at_block(candidate.header_block);
     if !allow_runtime_versioning || feature.allows_avx2() {
         let (decision, selected) = evaluate_loop_candidate(
             function,
@@ -287,6 +325,8 @@ fn evaluate_loop_candidate_with_versioning(
             keys,
             profile,
             feature,
+            policy,
+            features,
         );
         let action = match selected {
             Some((shape, plan)) => EmitAction::DirectWide { shape, plan },
@@ -305,6 +345,8 @@ fn evaluate_loop_candidate_with_versioning(
         keys,
         profile,
         LoopFeatureAvailability::GuaranteedAvx2,
+        policy,
+        features,
     );
     let Some((shape, plan)) = maybe_selected else {
         return (decision, EmitAction::None);
@@ -339,12 +381,7 @@ fn evaluate_loop_candidate_with_versioning(
             .unwrap_or(1)
             .saturating_mul(6),
     };
-    let legality_target = LoopLegalityTarget::from_register_environment(
-        environment.target(),
-        environment.physical(),
-        environment.reservations(),
-        true,
-    );
+    let legality_target = loop_legality_target(environment, policy, features, &plan);
     let constraints = LoopRegisterConstraints {
         live_through_gprs: plan.live_gprs,
         live_through_vectors: 0,
@@ -431,6 +468,8 @@ pub(crate) fn optimize_function_loops(
             &keys,
             profile,
             feature,
+            CallingPolicy::native_for_target(environment.target()),
+            X86FeatureSet::EMPTY,
         );
         if let Some((shape, plan)) = maybe_plan
             && let Some(emitted_body_block) =
@@ -490,6 +529,8 @@ fn evaluate_loop_candidate(
     keys: &selected_instructions::SelectedConstraintKeys,
     profile: &'static SimdProfile,
     feature: LoopFeatureAvailability,
+    policy: CallingPolicy,
+    features: X86FeatureSet,
 ) -> (LoopOptimizationDecision, Option<(LoopShape, WideningPlan)>) {
     let iterations = match candidate.bound {
         LoopBound::Runtime(_) => LoopIterationKind::Runtime,
@@ -648,12 +689,7 @@ fn evaluate_loop_candidate(
             .unwrap_or(1)
             .saturating_mul(6),
     };
-    let legality_target = LoopLegalityTarget::from_register_environment(
-        environment.target(),
-        environment.physical(),
-        environment.reservations(),
-        true,
-    );
+    let legality_target = loop_legality_target(environment, policy, features, &plan);
     let constraints = LoopRegisterConstraints {
         live_through_gprs: plan.live_gprs,
         live_through_vectors: 0,

@@ -92,38 +92,49 @@ impl<'a> EvexVl<'a> {
         } else {
             return Vec::new();
         };
-        let length = function
-            .virtual_registers
-            .iter()
-            .map(|register| register.id.0 as usize + 1)
-            .max()
-            .unwrap_or(0);
-        let mut eligible = vec![None; length];
-        for block in &function.blocks {
-            let features = facts
+        eligible_registers(function, |block| {
+            facts
                 .as_ref()
-                .map_or(features, |facts| facts.x86_features_at_block(block.id));
-            for instruction in block.instructions.iter().chain(std::iter::once(
-                selected_instructions::terminator_instruction(&block.terminator),
-            )) {
-                let allowed = supports(features, instruction.kind);
-                for operand in &instruction.operands {
-                    let Some(slot) = eligible.get_mut(operand.virtual_register.0 as usize) else {
-                        return Vec::new();
-                    };
-                    let admitted = allowed && operand.fixed_view.is_none();
-                    *slot = Some(admitted && *slot != Some(false));
-                }
-            }
-        }
-        eligible
-            .into_iter()
-            .map(|value| value == Some(true))
-            .collect()
+                .map_or(features, |facts| facts.x86_features_at_block(block))
+        })
     }
 }
 
-fn supports(features: X86FeatureSet, kind: Kind) -> bool {
+/// High short views require an encodable form at every occurrence, including
+/// uses outside the loop whose pressure is being estimated.
+pub fn eligible_registers(
+    function: &selected_instructions::SelectedFunction,
+    features_at: impl Fn(selected_instructions::SelectedBlockId) -> X86FeatureSet,
+) -> Vec<bool> {
+    let length = function
+        .virtual_registers
+        .iter()
+        .map(|register| register.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut eligible = vec![None; length];
+    for block in &function.blocks {
+        let features = features_at(block.id);
+        for instruction in block.instructions.iter().chain(std::iter::once(
+            selected_instructions::terminator_instruction(&block.terminator),
+        )) {
+            let allowed = supports(features, instruction.kind);
+            for operand in &instruction.operands {
+                let Some(slot) = eligible.get_mut(operand.virtual_register.0 as usize) else {
+                    return Vec::new();
+                };
+                let admitted = allowed && operand.fixed_view.is_none();
+                *slot = Some(admitted && *slot != Some(false));
+            }
+        }
+    }
+    eligible
+        .into_iter()
+        .map(|value| value == Some(true))
+        .collect()
+}
+
+pub(crate) fn supports(features: X86FeatureSet, kind: Kind) -> bool {
     features.contains(Avx512f)
         && features.contains(Avx512vl)
         && kind
