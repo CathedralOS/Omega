@@ -19,18 +19,20 @@ use selected_instruction_analyses::feature_availability::{
 use selected_instruction_analyses::loop_optimization::{
     FeatureRequirementStatus, LoopDemand, LoopDependenceVerdict, LoopIndependenceSummary,
     LoopIterationKind, LoopLegalityTarget, LoopMemoryTopology, LoopOptimizationDecision,
-    LoopRegisterConstraints, LoopShape, PairedLoopWorkload, classify_stage03_disjointness,
-    select_best_paired_shape,
+    LoopRegisterConstraints, LoopShape, PairedLoopWorkload, VersioningCostBreakdown,
+    VersioningDispatchPlan, classify_stage03_disjointness, evaluate_paired_shape,
+    plan_loop_versioning, select_best_paired_shape,
 };
 use selected_instruction_analyses::simd_cost::SimdProfile;
 use selected_instructions::{SelectedBlockId, SelectedFunction, SelectedProgramContracts};
 use target::{
-    Architecture, CpuFeature, CpuFeaturePolicy, TargetCpuFeaturePolicies, X86FeatureSet,
-    X86TargetFeature,
+    Architecture, CpuFeature, CpuFeaturePolicy, ObjectFormat, TargetCpuFeaturePolicies,
+    X86FeatureSet, X86TargetFeature,
 };
 
 pub(crate) mod cleanup;
 pub(crate) mod counted_loop;
+pub(crate) mod versioning;
 pub(crate) mod widening;
 
 #[cfg(test)]
@@ -124,6 +126,10 @@ pub(crate) fn optimize_program_loops(
     if environment.target().architecture != Architecture::X86_64 {
         return 0;
     }
+    let allow_runtime_versioning = matches!(
+        environment.target().object_format,
+        ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff
+    );
     let policies = LoopFeatureAvailability::target_policies(environment, contracts);
     let mut total_widened = 0usize;
     for function in functions {
@@ -136,11 +142,12 @@ pub(crate) fn optimize_program_loops(
             continue;
         }
         let structural = function.contracts.structural.clone();
-        let report = optimize_function_loops_with_policies(
+        let report = optimize_function_loops_with_versioning(
             function,
             structural.as_ref(),
             environment,
             policies,
+            allow_runtime_versioning,
         );
         total_widened += report.widened_loops;
     }
@@ -148,12 +155,28 @@ pub(crate) fn optimize_program_loops(
 }
 
 /// Analyze and widen qualifying counted 128-bit loops in a single function
-/// using full `FeatureAvailability` must-analysis over `policies`.
+/// using full `FeatureAvailability` must-analysis over `policies` (without
+/// emitting new runtime feature probes for unguarded loops).
+#[cfg(test)]
 pub(crate) fn optimize_function_loops_with_policies(
     function: &mut SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     environment: &ValidatedTargetRegisterEnvironment,
     policies: TargetCpuFeaturePolicies,
+) -> FunctionLoopOptimizationReport {
+    optimize_function_loops_with_versioning(function, structural, environment, policies, false)
+}
+
+/// Analyze and widen qualifying counted 128-bit loops in a single function,
+/// optionally emitting runtime `SelectedLoopVersioning` probes (`CpuFeatureProbe(Avx2)`
+/// and break-even trip-count guards) for unguarded profitable loops when `policies`
+/// allows `Runtime` AVX2.
+pub(crate) fn optimize_function_loops_with_versioning(
+    function: &mut SelectedFunction,
+    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    policies: TargetCpuFeaturePolicies,
+    allow_runtime_versioning: bool,
 ) -> FunctionLoopOptimizationReport {
     let discovered = discover_counted_128_loops(function);
     let mut report = FunctionLoopOptimizationReport::default();
@@ -167,7 +190,7 @@ pub(crate) fn optimize_function_loops_with_policies(
 
     for candidate in discovered {
         let feature = LoopFeatureAvailability::from_analysis(&availability, candidate.header_block);
-        let (decision, maybe_plan) = evaluate_loop_candidate(
+        let (decision, emit_action) = evaluate_loop_candidate_with_versioning(
             function,
             &candidate,
             structural,
@@ -175,16 +198,33 @@ pub(crate) fn optimize_function_loops_with_policies(
             &keys,
             profile,
             feature,
+            &availability,
+            allow_runtime_versioning,
         );
-        if let Some(plan) = maybe_plan
-            && cleanup::emit_widened_contiguous32_loop(
+        let emitted = match emit_action {
+            EmitAction::None => false,
+            EmitAction::DirectWide(plan) => cleanup::emit_widened_contiguous32_loop(
                 function,
                 &candidate,
                 &plan,
                 environment,
                 &keys,
-            )
-        {
+            ),
+            EmitAction::RuntimeVersioned {
+                plan,
+                feature: probe_feature,
+                minimum_groups,
+            } => versioning::emit_runtime_versioned_loop(
+                function,
+                &candidate,
+                &plan,
+                environment,
+                &keys,
+                probe_feature,
+                minimum_groups,
+            ),
+        };
+        if emitted {
             report.widened_loops += 1;
         }
         report.decisions.push(decision);
@@ -196,6 +236,152 @@ pub(crate) fn optimize_function_loops_with_policies(
     }
 
     report
+}
+
+enum EmitAction {
+    None,
+    DirectWide(WideningPlan),
+    RuntimeVersioned {
+        plan: WideningPlan,
+        feature: CpuFeature,
+        minimum_groups: u64,
+    },
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_loop_candidate_with_versioning(
+    function: &SelectedFunction,
+    candidate: &CountedVectorLoop,
+    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &selected_instructions::SelectedConstraintKeys,
+    profile: &'static SimdProfile,
+    feature: LoopFeatureAvailability,
+    availability: &FeatureAvailability,
+    allow_runtime_versioning: bool,
+) -> (LoopOptimizationDecision, EmitAction) {
+    if !allow_runtime_versioning || feature.allows_avx2() {
+        let (decision, plan) = evaluate_loop_candidate(
+            function,
+            candidate,
+            structural,
+            environment,
+            keys,
+            profile,
+            feature,
+        );
+        let action = match plan {
+            Some(plan) => EmitAction::DirectWide(plan),
+            None => EmitAction::None,
+        };
+        return (decision, action);
+    }
+
+    // Unguarded loop with `allow_runtime_versioning == true`:
+    // 1. Evaluate feasibility & profitability as if AVX2 were available on the versioned path.
+    let (decision, maybe_plan) = evaluate_loop_candidate(
+        function,
+        candidate,
+        structural,
+        environment,
+        keys,
+        profile,
+        LoopFeatureAvailability::GuaranteedAvx2,
+    );
+    let Some(plan) = maybe_plan else {
+        return (decision, EmitAction::None);
+    };
+
+    // 2. Price narrow (2 logical 128b iters) vs wide (1 paired 256b group) for break-even.
+    let demand = LoopDemand {
+        x86: true,
+        wide: false,
+        profile,
+        loads: plan.load_count,
+        half_loads: 0,
+        quarter_loads: 0,
+        shared_extensions: 0,
+        reused_addresses: 0,
+        arithmetic: plan.arithmetic_count,
+        arithmetic_q4: plan.arithmetic_q4,
+        reduction: None,
+        invariant_vectors: 0,
+        peak_vectors: plan.peak_vectors,
+        live_gprs: plan.live_gprs,
+        register_cutoff: matches!(candidate.bound, LoopBound::Runtime(_)),
+    };
+    let workload = PairedLoopWorkload {
+        demand,
+        independent16_loads: plan.independent16_loads,
+        independent16_stores: plan.independent16_stores,
+        shared16_broadcasts: 0,
+        in_lane_shuffles: plan.in_lane_shuffles,
+        cross_lane_permutes: 0,
+        encoded_bytes_per_iteration: u32::try_from(plan.body_specs.len())
+            .unwrap_or(1)
+            .saturating_mul(6),
+    };
+    let legality_target = LoopLegalityTarget::from_register_environment(
+        environment.target(),
+        environment.physical(),
+        environment.reservations(),
+        true,
+    );
+    let constraints = LoopRegisterConstraints {
+        live_through_gprs: plan.live_gprs,
+        live_through_vectors: 0,
+        body_peak_gprs: 1,
+        body_peak_vectors: plan.peak_vectors,
+        ..LoopRegisterConstraints::default()
+    };
+    let narrow_eval = evaluate_paired_shape(
+        &workload,
+        &legality_target,
+        profile,
+        &constraints,
+        LoopShape::vector_group(1, 1, 1, false),
+    );
+    let wide_eval = evaluate_paired_shape(
+        &workload,
+        &legality_target,
+        profile,
+        &constraints,
+        LoopShape::vector_group(2, 1, 1, false),
+    );
+    let narrow_cycles_per_group_q4 = narrow_eval.total_cycles_q4.saturating_mul(2);
+    let wide_cycles_per_group_q4 = wide_eval.total_cycles_q4;
+    let known_trip_groups = match candidate.bound {
+        LoopBound::Runtime(_) => None,
+        LoopBound::Constant(limit) => Some((limit / candidate.step) / 2),
+    };
+
+    let avx2 = CpuFeature::X86_64(X86TargetFeature::Avx2);
+    match plan_loop_versioning(
+        availability,
+        candidate.header_block,
+        avx2,
+        narrow_cycles_per_group_q4,
+        wide_cycles_per_group_q4,
+        wide_eval.tier2.is_feasible(),
+        known_trip_groups,
+        VersioningCostBreakdown::X86_AVX2_DEFAULT,
+    ) {
+        VersioningDispatchPlan::StaticGuaranteed
+        | VersioningDispatchPlan::ReusedDominatingGuard => (decision, EmitAction::DirectWide(plan)),
+        VersioningDispatchPlan::RuntimeVersioned {
+            feature: probe_feature,
+            minimum_groups,
+            ..
+        } => (
+            decision,
+            EmitAction::RuntimeVersioned {
+                plan,
+                feature: probe_feature,
+                minimum_groups,
+            },
+        ),
+        VersioningDispatchPlan::Refused(_) => (decision, EmitAction::None),
+    }
 }
 
 /// Analyze and widen qualifying counted 128-bit loops in a single function

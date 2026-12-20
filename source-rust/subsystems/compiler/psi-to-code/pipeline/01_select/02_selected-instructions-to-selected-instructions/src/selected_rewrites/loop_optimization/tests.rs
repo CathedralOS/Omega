@@ -21,6 +21,7 @@ use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameter
 
 use super::{
     LoopFeatureAvailability, optimize_function_loops, optimize_function_loops_with_policies,
+    optimize_function_loops_with_versioning,
 };
 
 fn u64_type() -> ScalarType {
@@ -1177,6 +1178,35 @@ fn runtime_cpu_supports_avx2_guard_enables_widening_and_disabled_policy_refuses(
     verify_selected_function_invariants_with_scratch(&guarded_fn, &mut scratch)
         .expect("runtime-guarded widened function must satisfy selected-function invariants");
 
+    // 1b. With automatic runtime versioning enabled, the dominating probe must be
+    //     reused with zero duplicate probes emitted.
+    let mut guarded_versioned_fn = base_function.clone();
+    let guarded_versioned_report = optimize_function_loops_with_versioning(
+        &mut guarded_versioned_fn,
+        Some(&contract),
+        &environment,
+        runtime_policies,
+        true,
+    );
+    assert_eq!(guarded_versioned_report.widened_loops, 1);
+    let probe_count = guarded_versioned_fn
+        .instructions()
+        .filter(|row| {
+            matches!(
+                row.kind,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::CpuFeatureProbe(_)
+                }
+            )
+        })
+        .count();
+    assert_eq!(
+        probe_count, 1,
+        "dominating CpuFeatureProbe(Avx2) must be reused with zero extra probes"
+    );
+    verify_selected_function_invariants_with_scratch(&guarded_versioned_fn, &mut scratch)
+        .expect("dominating-guard widened function must satisfy selected-function invariants");
+
     // 2. Disabled Avx2 policy: must refuse fail-closed even inside the probed branch!
     let disabled_policies = target::target_cpu_feature_policies(
         target::TargetProfile::LinuxX64,
@@ -1197,4 +1227,145 @@ fn runtime_cpu_supports_avx2_guard_enables_widening_and_disabled_policy_refuses(
     );
     assert_eq!(disabled_report.widened_loops, 0);
     assert_eq!(disabled_fn, base_function);
+}
+
+#[test]
+fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disabled_loops() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let contract = disjoint_contract();
+    let avx2 = target::CpuFeature::X86_64(target::X86TargetFeature::Avx2);
+    let runtime_policies = target::target_cpu_feature_policies(
+        target::TargetProfile::LinuxX64,
+        target::X86FeatureSet::EMPTY,
+        &[],
+    )
+    .unwrap()
+    .unwrap();
+
+    let count_probes = |function: &SelectedFunction| {
+        function
+            .instructions()
+            .filter(|row| {
+                matches!(
+                    row.kind,
+                    SelectedInstructionKind::RegisterAccess {
+                        operation: selected_instructions::RegisterOperation::CpuFeatureProbe(
+                            feature
+                        )
+                    } if feature == avx2
+                )
+            })
+            .count()
+    };
+
+    // 1. Unguarded runtime-bound profitable loop under Runtime AVX2 policy:
+    //    emits CpuFeatureProbe(Avx2) + break-even guard + widened AVX2 body + shared baseline fallback.
+    let mut versioned_fn = build_128b_loop_function(
+        &environment,
+        None,
+        4,
+        4,
+        SelectedInstructionKind::PackedAddF32x4Reg,
+        keys.packed_add_f32x4_reg.unwrap(),
+    );
+    let versioned_report = optimize_function_loops_with_versioning(
+        &mut versioned_fn,
+        Some(&contract),
+        &environment,
+        runtime_policies,
+        true,
+    );
+    assert_eq!(versioned_report.widened_loops, 1);
+    assert_eq!(count_probes(&versioned_fn), 1);
+    assert!(
+        versioned_fn
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::PackedAddF32x8Reg)
+    );
+    // Original 128-bit loop remains intact as non-AVX2 fallback & cleanup tail.
+    assert!(
+        versioned_fn
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::PackedAddF32x4Reg)
+    );
+    let mut scratch = SelectedInvariantScratch::default();
+    verify_selected_function_invariants_with_scratch(&versioned_fn, &mut scratch)
+        .expect("runtime-versioned function must satisfy all selected-function invariants");
+
+    // 2. Short constant-bound loop below break-even (8 floats = 2 iters = 1 wide group < minimum_groups):
+    //    stays unversioned with 0 probes emitted!
+    let mut short_fn = build_128b_loop_function(
+        &environment,
+        Some(8),
+        4,
+        4,
+        SelectedInstructionKind::PackedAddF32x4Reg,
+        keys.packed_add_f32x4_reg.unwrap(),
+    );
+    let short_original = short_fn.clone();
+    let short_report = optimize_function_loops_with_versioning(
+        &mut short_fn,
+        Some(&contract),
+        &environment,
+        runtime_policies,
+        true,
+    );
+    assert_eq!(short_report.widened_loops, 0);
+    assert_eq!(count_probes(&short_fn), 0);
+    assert_eq!(short_fn, short_original);
+
+    // 3. Disabled AVX2 policy: stays unversioned even for runtime-bound loops!
+    let disabled_policies = target::target_cpu_feature_policies(
+        target::TargetProfile::LinuxX64,
+        target::X86FeatureSet::EMPTY,
+        &[(avx2, target::CpuFeaturePolicy::Disabled)],
+    )
+    .unwrap()
+    .unwrap();
+    let mut disabled_fn = build_128b_loop_function(
+        &environment,
+        None,
+        4,
+        4,
+        SelectedInstructionKind::PackedAddF32x4Reg,
+        keys.packed_add_f32x4_reg.unwrap(),
+    );
+    let disabled_original = disabled_fn.clone();
+    let disabled_report = optimize_function_loops_with_versioning(
+        &mut disabled_fn,
+        Some(&contract),
+        &environment,
+        disabled_policies,
+        true,
+    );
+    assert_eq!(disabled_report.widened_loops, 0);
+    assert_eq!(count_probes(&disabled_fn), 0);
+    assert_eq!(disabled_fn, disabled_original);
+
+    // 4. Guaranteed AVX2 policy: widens directly with 0 probes emitted!
+    let guaranteed_policies = target::target_cpu_feature_policies(
+        target::TargetProfile::LinuxX64,
+        target::X86FeatureSet::EMPTY,
+        &[(avx2, target::CpuFeaturePolicy::Guaranteed)],
+    )
+    .unwrap()
+    .unwrap();
+    let mut guaranteed_fn = build_128b_loop_function(
+        &environment,
+        None,
+        4,
+        4,
+        SelectedInstructionKind::PackedAddF32x4Reg,
+        keys.packed_add_f32x4_reg.unwrap(),
+    );
+    let guaranteed_report = optimize_function_loops_with_versioning(
+        &mut guaranteed_fn,
+        Some(&contract),
+        &environment,
+        guaranteed_policies,
+        true,
+    );
+    assert_eq!(guaranteed_report.widened_loops, 1);
+    assert_eq!(count_probes(&guaranteed_fn), 0);
 }
