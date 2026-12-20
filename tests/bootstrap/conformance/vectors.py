@@ -1076,6 +1076,40 @@ def ocreq_multifile_cases():
             changed, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
             yield "refuse-local-build-member-drift", changed, None
 
+    # Ordinary Alpha publication validates a supplier's group declaration
+    # without adding a test entry to the Product.
+    group = b"_ = builder.tests.group::<|checks|::Checks::run>();"
+    for label, declaration, registration, expected in (
+        ("local-build-dep-group", b"run() crashes? Trap", group, 42),
+        ("refuse-local-build-dep-group-missing", b"other()", group, None),
+        ("refuse-local-build-dep-group-duplicate", b"run()", group * 2, None),
+        ("refuse-local-build-dep-group-parameter", b"run(value:u8)", group, None),
+        ("refuse-local-build-dep-group-return", b"run()->u8", group, None),
+        ("refuse-local-build-dep-group-authority", b"run()",
+         group.replace(b"_ =", b"let tests: TestGroup =") + b"tests.inputs.private_filesystem = true;", None),
+    ):
+        build = (b"use checks.omg; machine build(builder: @mutable BuildPlan) {"
+                 b'builder.product = BuildProduct::Package { name: "pkg" };' + registration + b"}")
+        checks = b"public trait Checks { machine " + declaration + b"; }"
+        request, _ = ocreq_multi_package_request(
+            [
+                {
+                    "name": b"pkg", "lineage_payload": ws_lineage(b"pkg"), "build": 1, "role": 1,
+                    "snapshots": [
+                        (2, b"build.omg", (0, build)),
+                        (2, b"checks.omg", (0, checks)),
+                        (2, b"mod.omg", (0, b"public machine ok() -> u8 { 42 }")),
+                    ],
+                },
+                {
+                    "owner": 2, "build": 2, "role": 2,
+                    "snapshots": [(2, b"main.omg", (0, b"use {pkg}/mod.omg; machine main()->u8 { |mod|::ok() }"))],
+                },
+            ],
+            edges=[(1, 1, b"pkg", 0)], root_package=1, root_role=2,
+        )
+        yield label, request, expected
+
     # Refusal: executable .omg in dependency package.
     req_exec, _ = ocreq_multi_package_request(
         [

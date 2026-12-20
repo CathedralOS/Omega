@@ -1640,6 +1640,8 @@ machine OmegaScalarCompiler::load_ocreq_edges(
 machine OmegaScalarCompiler::finish_ocreq_sources(
     @mutable self, request: @[u8], subject_start: i32, root_package: i32
 ) -> i32 {
+    self.parser.sources.request_root = root_package;
+    self.build.external_test_trait.end = 0;
     transition ((self.entry_unit >= 0) || (self.parser.sources.request_builds[root_package].path.end > 0)) &&
         (self.parser.sources.valid(request) == 1) {
         true -> 1
@@ -1743,10 +1745,27 @@ machine OmegaScalarCompiler::evaluate_request_build(
         let ok: i32 = self.check_build_scope(request, config, is_application, target, OmegaBuildScope::RequestOwner(package));
         self.parser.sources.unit_count = config;
         transition (ok == 1) && (self.build.service_count == 0) &&
-            (self.dependency_reach.formation_count == 0) && (self.build.test_group_count == 0) &&
+            (self.dependency_reach.formation_count == 0) && (self.build.external_test_trait.end == 0) &&
+            (self.build.group_provider_count == 0) &&
             (self.build.selected_other_count == 0) && (self.build.slot_definition.end == 0) &&
             (self.build.console_installed == 0) {
-            true -> product()
+            true -> groups(0)
+            _ -> 0
+        }
+    }
+    // Ordinary publication does not run tests. The shared Build join has
+    // checked the supplier's local Unit requirement. Do not admit adapters,
+    // extra test authority or application groups through this path.
+    machine groups(index: i32) {
+        transition index < self.build.test_group_count {
+            true -> group(index, self.build.test_groups[index])
+            _ -> product()
+        }
+    }
+    machine group(index: i32, row: GroundTestGroupRequest) {
+        transition (is_application == 0) && (row.requirement_signature >= 0) &&
+            (row.adapter_machine < 0) && (row.private_filesystem == 0) {
+            true -> groups(index + 1)
             _ -> 0
         }
     }
