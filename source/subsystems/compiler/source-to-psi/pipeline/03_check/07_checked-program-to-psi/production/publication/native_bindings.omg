@@ -1,0 +1,64 @@
+use publish_canonical_psiart.omg as publisher;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+
+machine collect_published_native_bindings(
+    program: @|lowered_ir|::LoweredProgram,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    applications: @[u32],
+    output_rows: @mutable [|publisher|::PublishedNativeBinding],
+    output_count: @mutable u64,
+    app_index: u64
+) -> bool
+    requires app_index <= applications.length
+    terminates by applications.length - app_index {
+    transition {
+        app_index == applications.length -> true,
+        program.native_binding_count > program.native_bindings.length -> false,
+        _ -> {
+            let app_id: u64 = applications[app_index] as u64;
+            let slot: u64 = app_id -| 1u64;
+            transition {
+                app_id == 0u64 || app_id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
+                _ -> {
+                    let member: u32 = typed.boundary_applications[slot].symbol;
+                    let recorded: bool = append_native_for_member(
+                        @program.native_bindings[..program.native_binding_count],
+                        member,
+                        app_index + 1u64,
+                        output_rows,
+                        output_count,
+                        0u64
+                    );
+                    transition recorded {
+                        true -> collect_published_native_bindings(program, typed, applications, output_rows, output_count, app_index + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_native_for_member(
+        rows: @[|lowered_ir|::NativeBinding],
+        member: u32,
+        boundary_id: u64,
+        output_rows: @mutable [|publisher|::PublishedNativeBinding],
+        output_count: @mutable u64,
+        row_index: u64
+    ) -> bool
+        requires row_index <= rows.length
+        terminates by rows.length - row_index {
+        transition {
+            row_index == rows.length -> true,
+            rows[row_index].requirement_member != member -> append_native_for_member(rows, member, boundary_id, output_rows, output_count, row_index + 1u64),
+            $output_count >= output_rows.length -> false,
+            _ -> {
+                let slot: u64 = $output_count;
+                output_rows[slot] = |publisher|::PublishedNativeBinding { boundary_id: boundary_id, binding: rows[row_index] };
+                $output_count = slot + 1u64;
+                true
+            }
+        }
+    }
+}

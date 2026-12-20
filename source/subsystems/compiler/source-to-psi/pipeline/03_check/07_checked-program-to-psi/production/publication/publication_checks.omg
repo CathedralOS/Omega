@@ -1,0 +1,195 @@
+use publish_canonical_psiart.omg as publisher;
+use production/boundary_calls.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {stage07_build_bindings}/bindings.omg as stage07_bindings;
+use {stage07_build_custody}/custody.omg as stage07_custody;
+use {stage07_production_and_build}/production_verification.omg as stage07_production;
+use {stage07_source}/selections.omg as stage07_source_selections;
+use {stage07_publication_provider_supply}/validation.omg as stage07_provider_supply;
+
+machine default_package_key(
+) -> [u8; 32] {
+    [
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8
+    ]
+}
+
+machine zero_digest32(
+) -> [u8; 32] {
+    mutable zeros: [u8; 32];
+    zeros
+}
+
+machine package_key_is_nonzero(
+    package_key: @[u8; 32]
+) -> bool {
+    scan(package_key, 0u64)
+
+    machine scan(
+        bytes: @[u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index {
+        transition byte_index < 32u64 {
+            false -> false,
+            true -> {
+                transition bytes[byte_index] != 0u8 {
+                    true -> true,
+                    false -> scan(bytes, byte_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine empty_closed_module_meta(
+) -> |closed_module|::ClosedTerminalModuleMeta {
+    let empty_identity: |closed_module|::TerminalPsiIdentity = |closed_module|::TerminalPsiIdentity {
+        vocabulary_marker: 0u16,
+        program_fingerprint: zero_digest32()
+    };
+    let empty_scope: |closed_module|::InvocationCodeScope = |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
+    |closed_module|::closed_local(empty_identity, empty_scope, 0u64, 0u64)
+}
+
+machine validate_publication_custody(
+    custody: @|publisher|::CanonicalPublicationCustody
+) -> bool {
+    transition !package_key_is_nonzero(@custody.package_key) {
+        true -> false,
+        false -> {
+            let owner_identity: |stage07_bindings|::CustodyIdentity = |stage07_bindings|::CustodyIdentity {
+                lo: custody.owner_custody_lo,
+                hi: custody.owner_custody_hi
+            };
+            let artifact_identity: |stage07_bindings|::CustodyIdentity = |stage07_bindings|::CustodyIdentity {
+                lo: custody.artifact_custody_lo,
+                hi: custody.artifact_custody_hi
+            };
+            let binding_custody_ok: bool = |stage07_bindings|::custody_matches(owner_identity, artifact_identity);
+
+            let program_meta: |stage07_custody|::ProducedProgramMeta = |stage07_custody|::ProducedProgramMeta {
+                has_portable_artifact: custody.is_portable_artifact,
+                artifact_view_id: custody.artifact_view_id,
+                has_source_selections: custody.has_source_selections,
+                selections_owner_view_id: custody.selections_owner_view_id,
+                selections_question_count: 0u64,
+                has_evidence_seals: false,
+                provenance_count: 0u64,
+                calling_location_count: 0u64,
+                exported_data_count: 0u64,
+                source_record_count: 0u64
+            };
+            let portable_seal: |stage07_custody|::PortablePublicationResult = |stage07_custody|::into_portable_publication(program_meta);
+            let consent_status: u64 = |stage07_custody|::check_invocation_source_consent(
+                custody.requires_anonymous_source,
+                |stage07_custody|::TerminalProductionCustody { has_invocation_consent: custody.has_invocation_consent }
+            );
+
+            let production_custody: |stage07_production|::ProducedProgramCustody = |stage07_production|::ProducedProgramCustody {
+                artifact_custody_identity: custody.artifact_custody_lo,
+                has_source_selections: custody.has_source_selections,
+                selections_custody_identity: custody.owner_custody_lo,
+                has_evidence_seals: false
+            };
+            let production_status: u32 = |stage07_production|::verify_portable_publication_custody(production_custody);
+
+            let selection_metadata: |stage07_source_selections|::SelectionMetadata = |stage07_source_selections|::SelectionMetadata {
+                custody_lo: custody.owner_custody_lo,
+                custody_hi: custody.owner_custody_hi,
+                has_captured_entry: false,
+                captured_entry: 0u64
+            };
+            let selection_custody_ok: bool = |stage07_source_selections|::custody_matches(
+                selection_metadata,
+                custody.artifact_custody_lo,
+                custody.artifact_custody_hi
+            );
+            let target_ok: bool = |stage07_provider_supply|::selection_applies_to_target(custody.selection_target_id, custody.requested_target_id);
+
+            binding_custody_ok && portable_seal.status == |stage07_custody|::CUSTODY_OK && consent_status == |stage07_custody|::CUSTODY_OK && production_status == |stage07_production|::PRODUCTION_OK
+                && selection_custody_ok && target_ok
+        }
+    }
+}
+
+machine all_boundaries_discharged(
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace
+) -> bool {
+    let count: u64 = workspace.input.boundary_machine_count;
+    let bodies: u64 = workspace.input.candidate_count;
+    let native: u64 = workspace.published_native_binding_count;
+    count <= workspace.input.boundary_machines.length && bodies <= workspace.input.candidates.length && native <= workspace.published_native_bindings.length
+        && bodies +| native == count && workspace.input.machine_count <= workspace.input.machines.length && walk(workspace, count, 0, 0, 0)
+
+    machine walk(
+        workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+        count: u64,
+        index: u64,
+        body: u64,
+        native: u64
+    ) -> bool
+        requires index <= count
+        terminates by count - index {
+        transition {
+            index == count -> body == workspace.input.candidate_count && native == workspace.published_native_binding_count,
+            body < workspace.input.candidate_count && body < workspace.input.candidates.length && workspace.input.candidates[body].boundary == index + 1 -> {
+                let machine_id: u64 = workspace.input.candidates[body].candidate;
+                transition machine_id != 0 && machine_id <= workspace.input.machine_count {
+                    true -> walk(workspace, count, index + 1, body + 1, native),
+                    false -> false
+                }
+            },
+            native < workspace.published_native_binding_count && native < workspace.published_native_bindings.length && workspace.published_native_bindings[native].boundary_id == index + 1 ->
+                walk(workspace, count, index + 1, body, native + 1),
+            _ -> false
+        }
+    }
+}
+
+machine allows_requirements(
+    purpose: |publisher|::CallablePurpose,
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace
+) -> bool {
+    let catalog: @|boundary_calls|::Catalog = @workspace.boundaries;
+    transition {
+        purpose in |publisher|::CallablePurpose::Inspection || purpose in |publisher|::CallablePurpose::Module -> true,
+        purpose in |publisher|::CallablePurpose::Application && !catalog.collect_requests -> all_boundaries_discharged(workspace),
+        !catalog.collect_requests || catalog.requests.refused -> false,
+        catalog.pending_roots.count != 0 || catalog.pending_providers.count != 0 || catalog.pending_groups.count != 0 || catalog.pending_native.count != 0 ->
+            false,
+        _ -> catalog.requests.groups.count != 0 || catalog.requests.count != 0 || catalog.requests.roots.count != 0 || catalog.requests.providers.count != 0
+    }
+}

@@ -1,0 +1,157 @@
+use publish_canonical_psiart.omg as publisher;
+use production/publication/block_state.omg;
+use production/publication/place_uses.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use production/storage_types.omg as storage;
+use {psi_wire_storage_operations}/storage_operations.omg as stores;
+use production/values/field_projection.omg as projection;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_block_wire}/block_wire.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+
+machine path_has_fixed_index(
+    path: @|projection|::Projection,
+    segment_index: u64
+) -> bool
+    requires segment_index <= path.segments.length
+    terminates by path.segments.length - segment_index {
+    transition {
+        segment_index >= path.count || segment_index >= path.segments.length -> false,
+        path.segments[segment_index].tag == |declaration|::SEG_FIXED_INDEX -> true,
+        _ -> path_has_fixed_index(path, segment_index + 1u64)
+    }
+}
+
+machine can_zero_fixed_array(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    ty: u32,
+    depth: u64
+) -> bool
+    terminates by depth {
+    transition |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY {
+        false -> false,
+        true ->
+            match |typed_table|::array_length(@typed.pool, ty) {
+                |typed_table|::FixedArrayLength::Literal { value } -> {
+                    let element: u32 = |typed_table|::type_data_a(@typed.pool, ty);
+                    let element_kind: u8 = |typed_table|::type_kind(@typed.pool, element);
+                    let element_owner: u32 = |typed_table|::type_data_a(@typed.pool, element);
+                    transition {
+                        |storage|::scalar_referent(typed, element) -> true,
+                        value == 0u64 -> false,
+                        element_kind == |typed_table|::TY_KIND_DATA -> |lowered_ir|::can_zero_record(program, element_owner),
+                        element_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE -> |lowered_ir|::can_zero_application(program, element_owner, element),
+                        element_kind == |typed_table|::TY_KIND_ARRAY && depth > 0u64 -> can_zero_fixed_array(typed, program, element, depth - 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+machine emit_replacement(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    destination: u64,
+    path: @|projection|::Projection,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let scalar: bool = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::nominal(@typed.pool, inst.type_id);
+    let replacement: u64 = match scalar {
+        true -> |place_uses|::element_value(typed, program, workspace, slot, inst),
+        false -> |place_uses|::replacement_place(program, workspace, slot, inst)
+    };
+    let first: u64 = workspace.input.path_seg_count;
+    let argument: u64 = workspace.input.struct_arg_count;
+    let index: u64 = workspace.input.struct_op_count;
+    let target: u64 = workspace.input.op_count;
+    transition {
+        destination == 0 || replacement == 0 || (!scalar && replacement == destination) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        (!scalar && argument >= workspace.input.struct_args.length) || index >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        path.count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        _ -> {
+            mutable operation: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+                result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                id_a: destination,
+                first_a: first as u32,
+                count_a: path.count as u32,
+                ..
+            };
+            match scalar {
+                true -> {
+                    operation.op_tag = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+                    operation.id_b = replacement;
+                },
+                false -> {
+                    workspace.input.struct_args[argument] = |canonical_publish|::PublishedStructArg {
+                        place_id: replacement,
+                        access: |declaration|::ACCESS_OWNED,
+                        ..
+                    };
+                    workspace.input.struct_arg_count = argument + 1;
+                    operation.op_tag = |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+                    operation.first_b = argument as u32;
+                    operation.count_b = 1;
+                }
+            };
+            workspace.input.struct_ops[index] = operation;
+            workspace.input.struct_op_count = index + 1;
+            workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                result: |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() },
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: index,
+                ..
+            };
+            workspace.input.op_count = target + 1;
+            match destination > 0 && destination <= workspace.changed_homes.length {
+                true -> {
+                    workspace.changed_homes[destination - 1] = true;
+                },
+                false -> {}
+            };
+            |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
+        }
+    }
+}
+
+// Preserve the evaluated selector on the source place until the query.
+// A scalar load or an aggregate copy would lose the selected location.
+machine observe_projection(
+    slot: u64,
+    place: u64,
+    access: u8,
+    path: @|projection|::Projection,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    let first: u64 = workspace.input.path_seg_count;
+    transition {
+        place == 0 || access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        _ -> {
+            workspace.value_places[slot] = |projection|::Place {
+                id: place,
+                access: access,
+                first_seg: first as u32,
+                seg_count: path.count as u32,
+                ..
+            };
+            state
+        }
+    }
+}

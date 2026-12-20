@@ -1,0 +1,331 @@
+use publish_canonical_psiart.omg as publisher;
+use production/publication/block_state.omg;
+use production/publication/value_bindings.omg;
+use production/publication/place_uses.omg;
+use production/publication/place_updates.omg;
+use {psi_artifact_codec}/measured_index_evidence.omg as measured_index;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use production/storage_types.omg as storage;
+use {psi_wire_storage_operations}/storage_operations.omg as stores;
+use production/values/field_projection.omg as projection;
+use production/values/integer_evidence.omg as evidence;
+use {psi_artifact_codec}/integer_evidence.omg as facts;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_block_wire}/block_wire.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
+
+// Trace collects segments from the leaf back to the root. Start at
+// the selected element for both reads and writes.
+machine emit_selected_element(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    collection: u64,
+    index: |canonical_publish|::ArrayIndex,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    mutable path: |projection|::Projection;
+    path.segments[0] = match index {
+        |canonical_publish|::ArrayIndex::Fixed { offset } -> |canonical_publish|::PublishedPathSeg { tag: |declaration|::SEG_FIXED_INDEX, u64_a: offset, .. },
+        |canonical_publish|::ArrayIndex::Runtime { value, obligation } ->
+            |canonical_publish|::PublishedPathSeg {
+                tag: |declaration|::SEG_RUNTIME_INDEX,
+                u64_a: value,
+                u64_b: obligation,
+                ..
+            }
+    };
+    path.count = 1;
+    let valid: bool = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, @workspace.value_places[..], collection, @mutable path);
+    let root: u64 = path.root;
+    transition {
+        !valid || root >= program.insts.length || root >= workspace.value_places.length ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            let destination: |projection|::Place = workspace.value_places[root];
+            let place: u64 = |projection|::projected_root(@workspace.input, destination, @mutable path);
+            let base: |lowered_ir|::LoweredInst = program.insts[root];
+            let borrowed: bool = (destination.access == |declaration|::ACCESS_MUTABLE_BORROW || destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW)
+                && |typed_table|::type_kind(@typed.pool, base.type_id) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
+                @typed.pool,
+                base.type_id
+            ) == |typed_table|::REF_ACCESS_MUTABLE || |typed_table|::type_data_b(@typed.pool, base.type_id) == |projection|::REF_ACCESS_WRITE_ONLY);
+            let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+            let segment: u64 = workspace.input.path_seg_count;
+            transition {
+                place == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                inst.op == |lowered_ir|::OP_INDEX_WRITE -> {
+                    transition borrowed || |place_uses|::writable_record_root(program, base, place, workspace) {
+                        true -> |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace),
+                        false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
+                    }
+                },
+                |place_uses|::observes_place(program, slot) -> |place_updates|::observe_projection(slot, place, destination.access, @path, state, workspace),
+                !(|projection|::nominal(@typed.pool, inst.type_id) || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY) -> {
+                    transition destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                        false -> {
+                            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                                id: state.next_value_id,
+                                scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id)
+                            };
+                            transition {
+                                path.count > 16 || !|projection|::append_path(@path, @mutable workspace.input, path.count, false) ->
+                                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                !|canonical_publish|::push_indexed_scalar_read(@mutable workspace.input, state.next_op_id, place, segment, result) ->
+                                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                _ -> {
+                                    workspace.val_remap[slot] = result.id;
+                                    workspace.val_types[slot] = result.scalar_type;
+                                    // An immediately following loan selects the same cell,
+                                    // including the checked selector and its obligation.
+                                    match path.count == 1 && segment < workspace.input.path_segs.length && |place_uses|::writable_record_root(
+                                            program,
+                                            base,
+                                            place,
+                                            workspace
+                                        ) {
+                                        true -> {
+                                            workspace.value_places[slot] = |projection|::Place {
+                                                id: place,
+                                                first_seg: segment as u32,
+                                                seg_count: 1,
+                                                access: |declaration|::ACCESS_MUTABLE_BORROW,
+                                                ..
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    |block_state|::block_state_with_op_and_value(
+                                        state,
+                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                        |block_state|::increment_u64_clamped(state.next_value_id)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                workspace.needs_value[slot] ->
+                    match destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                        false -> |place_uses|::capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace)
+                    },
+                segment >= workspace.input.path_segs.length -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                _ -> {
+                    // Keep the selector without creating an owned value. A
+                    // descendant field or loan traces through this segment.
+                    workspace.input.path_segs[segment] = path.segments[0];
+                    workspace.input.path_seg_count = segment + 1;
+                    workspace.value_places[slot] = |projection|::Place { first_seg: segment as u32, seg_count: 1, .. };
+                    state
+                }
+            }
+        }
+    }
+}
+
+// A literal selects a fixed path. Every other selector keeps its SSA
+// identity and names the seal for this access, even for a singleton range.
+machine emit_array_access(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let a: u64 = inst.arg_a as u64;
+    let b: u64 = inst.arg_b as u64;
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    transition {
+        a == 0 || a > slot || b == 0 || b > slot -> invalid,
+        _ -> {
+            let collection: u32 = |typed_table|::reference_carrier(@typed.pool, program.insts[a - 1].type_id);
+            let structural_element: bool = |projection|::nominal(@typed.pool, inst.type_id) || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY;
+            let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
+            let extent: u64 = match |typed_table|::array_length(@typed.pool, collection) {
+                |typed_table|::FixedArrayLength::Literal { value } -> value,
+                _ -> 0
+            };
+            let fixed: bool = index.op == |lowered_ir|::OP_CONST_UINT || index.op == |lowered_ir|::OP_CONST_INT || index.op == |lowered_ir|::OP_CONST_INTEGER128;
+            let selector: u64 = workspace.val_remap[b - 1];
+            let ty: |scalar_body|::ScalarType = workspace.val_types[b - 1];
+            let fact: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, selector, @workspace.input, @workspace.changed_homes[..], state.first_op);
+            let path: |canonical_publish|::ArrayIndex = match fixed {
+                true -> |canonical_publish|::ArrayIndex::Fixed { offset: index.imm_u64 },
+                false -> |canonical_publish|::ArrayIndex::Runtime { value: selector, obligation: state.next_obligation_id }
+            };
+            transition {
+                extent == 0 || inst.type_id == |typed_table|::TYPE_NONE || |typed_table|::type_kind(@typed.pool, collection) != |typed_table|::TY_KIND_ARRAY ->
+                    invalid,
+                |typed_table|::type_data_a(@typed.pool, collection) != inst.type_id -> invalid,
+                !structural_element && !|storage|::scalar_referent(typed, inst.type_id) -> invalid,
+                selector == 0 || !|value_bindings|::is_local_integer(ty) || (fixed && index.imm_u64 >= extent) -> invalid,
+                index.op == |lowered_ir|::OP_CONST_INTEGER128 && (index.arg_a != 0 || index.arg_b != 0) -> invalid,
+                !fixed && !|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, selector, ty, extent, fact) ->
+                    invalid,
+                _ -> {
+                    mutable next: |block_state|::MachineBlockState = state;
+                    match !fixed {
+                        true -> {
+                            next.next_obligation_id = |block_state|::increment_u64_clamped(state.next_obligation_id);
+                        },
+                        false -> {}
+                    };
+                    emit_selected_element(typed, program, slot, a - 1, path, next, workspace)
+                }
+            }
+        }
+    }
+}
+
+// The read reuses the length operation's argument. No path, source or
+// selector is reconstructed from the original expression.
+machine emit_measured_read(
+    byte: bool,
+    scalar: |scalar_body|::ScalarType,
+    path: @|projection|::Projection,
+    fact: |facts|::OperandFact,
+    minimum: u64,
+    guarded_length: u64,
+    slot: u64,
+    index: u64,
+    argument: u64,
+    length: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    let item: u64 = workspace.input.struct_op_count;
+    let target: u64 = workspace.input.op_count;
+    let obligation: u64 = state.next_obligation_id;
+    let first: u64 = workspace.input.path_seg_count;
+    transition {
+        argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        first > workspace.input.path_segs.length || path.count > 16 || path.count > workspace.input.path_segs.length - first || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        !|measured_index|::prove_element(@mutable workspace.input, state.machine_id, index, obligation, length, minimum, fact, guarded_length) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
+            workspace.input.struct_ops[item] = |canonical_publish|::PublishedStructOp {
+                op_tag: match {
+                    byte -> |structural|::OP_BYTE_SEQUENCE_READ,
+                    path.count == 0 -> |stores|::OP_ELEMENT_VIEW_READ,
+                    _ -> |stores|::OP_ELEMENT_VIEW_READ_PROJECTED
+                },
+                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                first_a: argument as u32,
+                count_a: 1,
+                first_b: first as u32,
+                count_b: path.count as u32,
+                id_a: index,
+                id_b: length,
+                id_c: obligation,
+                ..
+            };
+            workspace.input.struct_op_count = item + 1;
+            workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: item,
+                result: result,
+                ..
+            };
+            workspace.input.op_count = target + 1;
+            workspace.val_remap[slot] = result.id;
+            workspace.val_types[slot] = result.scalar_type;
+            mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                state,
+                |block_state|::increment_u64_clamped(state.next_op_id),
+                |block_state|::increment_u64_clamped(state.next_value_id)
+            );
+            next.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+            next
+        }
+    }
+}
+
+machine emit_measured_write(
+    source: |projection|::Place,
+    path: @|projection|::Projection,
+    fact: |facts|::OperandFact,
+    minimum: u64,
+    guarded_length: u64,
+    index: u64,
+    value: u64,
+    length: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState {
+    let dest_arg: u64 = workspace.input.struct_arg_count;
+    let item: u64 = workspace.input.struct_op_count;
+    let target: u64 = workspace.input.op_count;
+    let obligation: u64 = state.next_obligation_id;
+    let elem_first: u64 = workspace.input.path_seg_count;
+    transition {
+        dest_arg >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        path.count > 0 && (elem_first > workspace.input.path_segs.length || path.count > 16 || path.count > workspace.input.path_segs.length - elem_first || !|projection|::append_path(path, @mutable workspace.input, path.count, false)) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        !|measured_index|::prove_element(@mutable workspace.input, state.machine_id, index, obligation, length, minimum, fact, guarded_length) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            workspace.input.struct_args[dest_arg] = |canonical_publish|::PublishedStructArg {
+                place_id: source.id,
+                access: |declaration|::ACCESS_MUTABLE_BORROW,
+                first_seg: source.first_seg,
+                seg_count: source.seg_count
+            };
+            workspace.input.struct_arg_count = dest_arg + 1;
+            workspace.input.struct_ops[item] = |canonical_publish|::PublishedStructOp {
+                op_tag: |structural|::OP_ELEMENT_VIEW_WRITE,
+                result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                first_a: match path.count > 0 {
+                    true -> elem_first as u32,
+                    false -> 0u32
+                },
+                count_a: path.count as u32,
+                first_b: dest_arg as u32,
+                count_b: 1,
+                id_a: index,
+                id_b: value,
+                id_c: length,
+                id_d: obligation,
+                ..
+            };
+            workspace.input.struct_op_count = item + 1;
+            workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: item,
+                result: |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() },
+                ..
+            };
+            workspace.input.op_count = target + 1;
+            match source.id > 0 && source.id <= workspace.changed_homes.length {
+                true -> {
+                    workspace.changed_homes[source.id - 1] = true;
+                },
+                false -> {}
+            };
+            mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                state,
+                |block_state|::increment_u64_clamped(state.next_op_id),
+                state.next_value_id
+            );
+            next.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+            next
+        }
+    }
+}

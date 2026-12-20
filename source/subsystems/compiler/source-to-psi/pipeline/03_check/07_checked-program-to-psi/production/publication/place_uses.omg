@@ -1,0 +1,331 @@
+use publish_canonical_psiart.omg as publisher;
+use production/publication/block_state.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use production/storage_types.omg as storage;
+use production/values/field_projection.omg as projection;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+
+// Stage 06 checks active loans and write permission. A by-value write
+// must still name the current place of the same mutable local.
+machine writable_record_root(
+    program: @|lowered_ir|::LoweredProgram,
+    root: |lowered_ir|::LoweredInst,
+    place: u64,
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace
+) -> bool {
+    let id: u64 = root.arg_a as u64;
+    transition root.op == |lowered_ir|::OP_LOAD_LOCAL && id > 0 && id <= program.local_count && id <= program.locals.length && id <= workspace.local_places.length {
+        false -> false,
+        true -> {
+            let local: |lowered_ir|::LoweredLocal = program.locals[id - 1];
+            local.is_mutable && !local.is_param && local.type_id == root.type_id && place != 0 && workspace.local_places[id - 1].id == place
+        }
+    }
+}
+
+// The descriptor is borrowed from an earlier, complete source place.
+// A projected read must have been captured before its parent can change.
+machine byte_view_source(
+    program: @|lowered_ir|::LoweredProgram,
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    slot: u64,
+    inst: |lowered_ir|::LoweredInst
+) -> u64 {
+    let id: u64 = inst.arg_b as u64;
+    let ty: u64 = inst.type_id as u64;
+    transition {
+        id == 0 || id > slot || id > program.insts.length || id > workspace.value_places.length -> 0,
+        program.insts[id - 1].type_id != inst.type_id || ty == 0 || ty > workspace.storage_types.ids.length -> 0,
+        _ -> {
+            let place: |projection|::Place = workspace.value_places[id - 1];
+            match place.storage != 0 && place.storage == workspace.storage_types.ids[ty - 1] && place.access == |declaration|::ACCESS_SHARED_BORROW {
+                true -> |projection|::whole(place),
+                false -> 0
+            }
+        }
+    }
+}
+
+// lower/places/writes.rs uses an owned structural argument and a complete
+// destination path for replacement. A scalar store has a separate field ID.
+machine replacement_place(
+    program: @|lowered_ir|::LoweredProgram,
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    slot: u64,
+    inst: |lowered_ir|::LoweredInst
+) -> u64 {
+    let id: u64 = match inst.op == |lowered_ir|::OP_INDEX_WRITE {
+        true -> inst.imm_u64,
+        false -> inst.arg_b as u64
+    };
+    let ty: u64 = inst.type_id as u64;
+    transition {
+        id == 0 || id > slot || id > program.insts.length || id > workspace.value_places.length -> 0,
+        program.insts[id - 1].type_id != inst.type_id || ty == 0 || ty > workspace.storage_types.ids.length -> 0,
+        _ -> {
+            let storage: u64 = workspace.storage_types.ids[ty - 1];
+            transition {
+                storage == 0 || storage > workspace.input.structural_type_count || storage > workspace.input.structural_types.length -> 0,
+                _ -> {
+                    // storage_types folds these cleanup facts through every
+                    // child. Replacing an intact field cannot retire a claim.
+                    let row: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[storage - 1];
+                    transition {
+                        row.owns_linear_claim || !row.descriptor_cleanup -> 0,
+                        row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |declaration|::MULTIPLICITY_AFFINE ->
+                            |projection|::whole(workspace.value_places[id - 1]),
+                        _ -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine projects_place(
+    opcode: u8
+) -> bool {
+    opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_CASE_TEST
+}
+
+// A projection used only to reach a descendant or lend a field stays
+// a path. A value use needs its own home at the original read, before
+// later operands can change the parent. Index the uses once per program.
+machine mark_value_uses(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    needed: @mutable [bool],
+    last_storage_use: @mutable [u32],
+    index: u64,
+    has_callback: bool
+) -> bool
+    requires index <= |lowered_ir|::MAX_LOWERED_INSTS
+    terminates by |lowered_ir|::MAX_LOWERED_INSTS - index {
+    transition {
+        index >= |lowered_ir|::MAX_LOWERED_INSTS -> has_callback,
+        index >= (program.inst_count as u64) && index >= (program.arg_count as u64) && index >= (program.block_count as u64) -> has_callback,
+        _ -> {
+            match index < (program.arg_count as u64) && index < program.args.length {
+                true -> mark(needed, program.args[index]),
+                false -> {}
+            };
+            match index < (program.inst_count as u64) {
+                true -> {
+                    let instruction: |lowered_ir|::LoweredInst = program.insts[index];
+                    match {
+                        (instruction.op == |lowered_ir|::OP_BORROW || instruction.op == |lowered_ir|::OP_COLLECTION_WINDOW || storage_query(instruction.op)) && instruction.arg_a > 0 && instruction.arg_a as u64 <= index -> {
+                            let source: |lowered_ir|::LoweredInst = program.insts[(instruction.arg_a as u64) - 1];
+                            let base: u64 = source.arg_a as u64;
+                            match storage_query(instruction.op) {
+                                true -> {
+                                    mark(needed, instruction.arg_a);
+                                    match source.op == |lowered_ir|::OP_DEREF {
+                                        true -> mark(needed, source.arg_a),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            match {
+                                source.op == |lowered_ir|::OP_LOAD_LOCAL -> record_storage_use(last_storage_use, source.arg_a, (index + 1) as u32),
+                                (source.op == |lowered_ir|::OP_INDEX_READ || source.op == |lowered_ir|::OP_FIELD_READ) && base > 0 && base < instruction.arg_a as u64 && base <= program.insts.length -> {
+                                    let array: |lowered_ir|::LoweredInst = program.insts[base - 1];
+                                    match array.op == |lowered_ir|::OP_LOAD_LOCAL {
+                                        true -> record_storage_use(last_storage_use, array.arg_a, (index + 1) as u32),
+                                        false -> {}
+                                    }
+                                },
+                                _ -> {}
+                            }
+                        },
+                        instruction.op == |lowered_ir|::OP_DEREF || (instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(@typed.pool, instruction.type_id)) ->
+                            mark(needed, instruction.arg_a),
+                        instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE -> mark(needed, instruction.arg_b),
+                        instruction.op == |lowered_ir|::OP_INDEX_WRITE -> {
+                            match instruction.imm_u64 <= 4294967295 {
+                                true -> mark(needed, instruction.imm_u64 as u32),
+                                false -> {}
+                            };
+                            match instruction.arg_a > 0 && instruction.arg_a as u64 <= index {
+                                true -> {
+                                    let source: |lowered_ir|::LoweredInst = program.insts[(instruction.arg_a as u64) - 1];
+                                    match source.op == |lowered_ir|::OP_LOAD_LOCAL {
+                                        true -> record_storage_use(last_storage_use, source.arg_a, (index + 1) as u32),
+                                        false -> {}
+                                    }
+                                },
+                                false -> {}
+                            }
+                        },
+                        _ -> {}
+                    }
+                },
+                false -> {}
+            };
+            match index < (program.block_count as u64) && index < program.blocks.length && (program.blocks[index].terminator_kind == |lowered_ir|::TERM_RETURN
+                    || program.blocks[index].terminator_kind == |lowered_ir|::TERM_JUMP) {
+                true -> mark(needed, program.blocks[index].term_val_a),
+                false -> {}
+            };
+            let selected: bool = index < program.inst_count as u64 && program.insts[index].op == |lowered_ir|::OP_MACHINE_VALUE;
+            mark_value_uses(typed, program, needed, last_storage_use, index + 1, has_callback || selected)
+        }
+    }
+
+    machine record_storage_use(
+        last_storage_use: @mutable [u32],
+        local: u32,
+        instruction: u32
+    ) {
+        let slot: u64 = (local as u64) -| 1;
+        match local > 0 && slot < last_storage_use.length {
+            true -> {
+                last_storage_use[slot] = instruction;
+            },
+            false -> {}
+        }
+    }
+
+    machine mark(
+        values: @mutable [bool],
+        value: u32
+    ) {
+        let id: u64 = value as u64;
+        match id > 0 && id <= values.length {
+            true -> {
+                values[id - 1] = true;
+            },
+            false -> {}
+        }
+    }
+}
+
+// A whole affine transfer moves the resident out of its former home.
+// Only the checked store can bind the operation's result.
+machine move_local(
+    ty: u32,
+    source: u64,
+    original: |projection|::Place,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires source < |lowered_ir|::MAX_LOWERED_INSTS {
+    let key: u64 = (ty as u64) -| 1;
+    let first: u64 = workspace.input.path_seg_count;
+    transition {
+        ty == 0 || key >= workspace.storage_types.ids.length || workspace.storage_types.ids[key] != original.storage ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            let place: u64 = |canonical_publish|::push_projected_move(
+                @mutable workspace.input,
+                state.next_op_id,
+                original.storage,
+                |projection|::whole(original),
+                first
+            );
+            transition place == 0 {
+                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                false -> {
+                    workspace.value_places[source] = |projection|::Place {
+                        id: place,
+                        storage: original.storage,
+                        access: |declaration|::ACCESS_OWNED,
+                        ..
+                    };
+                    |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
+                }
+            }
+        }
+    }
+}
+
+machine capture_field(
+    ty: u32,
+    access: u8,
+    slot: u64,
+    source: u64,
+    path: @|projection|::Projection,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    let key: u64 = (ty as u64) -| 1;
+    let id: u64 = match key < |typed_table|::MAX_TYPES {
+        true -> workspace.storage_types.ids[key],
+        false -> 0
+    };
+    let first: u64 = workspace.input.path_seg_count;
+    transition {
+        id == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        _ -> {
+            let place: u64 = |canonical_publish|::push_field_copy(@mutable workspace.input, state.next_op_id, id, source, first, path.count, access);
+            transition place != 0 {
+                false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                true -> {
+                    workspace.value_places[slot] = |projection|::Place { id: place, storage: id, access: access, .. };
+                    |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
+                }
+            }
+        }
+    }
+}
+
+// Indexed scalar stores and structural replacements both address the
+// complete destination path. A scalar carries a value ID, never a place.
+machine element_value(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    slot: u64,
+    inst: |lowered_ir|::LoweredInst
+) -> u64 {
+    let id: u64 = match inst.op == |lowered_ir|::OP_FIELD_WRITE {
+        true -> inst.arg_b as u64,
+        false -> inst.imm_u64
+    };
+    let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
+    transition {
+        id == 0 || id > slot || id > program.insts.length || id > workspace.val_remap.length || id > workspace.val_types.length -> 0,
+        program.insts[id - 1].type_id != inst.type_id || !|scalar_body|::same_type(scalar, workspace.val_types[id - 1]) -> 0,
+        _ -> workspace.val_remap[id - 1]
+    }
+}
+
+// A directly observed field or address-backed local supplies a place.
+// Reading its contents would lose the location before the query.
+machine storage_query(
+    op: u8
+) -> bool {
+    op == |lowered_ir|::OP_STORAGE_ALIGNMENT || op == |lowered_ir|::OP_STORAGE_ADDRESS
+}
+
+machine observes_place(
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64
+) -> bool {
+    let next: u64 = slot +| 1;
+    let after: u64 = next +| 1;
+    transition {
+        next >= program.insts.length || next >= program.inst_count as u64 || program.insts[next].arg_a as u64 != next -> false,
+        program.insts[next].op == |lowered_ir|::OP_STORAGE_ALIGNMENT -> true,
+        program.insts[next].op != |lowered_ir|::OP_BORROW || after >= program.insts.length || after >= program.inst_count as u64 -> false,
+        _ -> program.insts[after].op == |lowered_ir|::OP_STORAGE_ADDRESS && program.insts[after].arg_a as u64 == after
+    }
+}
+
+machine calls_machine(
+    opcode: u8
+) -> bool {
+    opcode == |lowered_ir|::OP_CALL || opcode == |lowered_ir|::OP_BOUNDARY_CALL
+}
+
+machine establishes_storage(
+    op: u8
+) -> bool {
+    op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lowered_ir|::OP_CASE_INIT || op == |lowered_ir|::OP_STRUCT_INIT || op == |lowered_ir|::OP_ARRAY_INIT
+}
