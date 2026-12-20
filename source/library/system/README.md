@@ -48,3 +48,12 @@ zero probes without waiting. A successful count of zero means timeout. Check
 native scratch, not ownership: keep the sockets open until the wait finishes.
 Use `set_nonblocking` when an operation must not wait. Another reader may
 consume the data first, so a ready socket can still return `WouldBlock`.
+
+### Local byte streams
+
+`blocks? ConsoleProcessService::create_pipe()` returns a reader and a writer
+without starting a child or requiring `ProgramLaunch`. Use `write_pipe` and
+`read_pipe` on the endpoints. Close the writer to let the reader observe EOF
+after draining the remaining bytes, then close the reader. Pipe capacity is
+finite: arrange a concurrent reader before making a potentially blocking write
+that might fill the pipe.

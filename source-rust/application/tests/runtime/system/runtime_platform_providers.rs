@@ -1,6 +1,7 @@
 // End-to-end platform-provider tests verifying firmware vs. hosted
 // `InterruptControl` admission, QEMU+OVMF `RFLAGS.IF` preservation, and
-// unambiguous `assembly.omg` reach scoping across Build and Product.
+// unambiguous `assembly.omg` reach scoping across Build and Product. Local
+// pipe creation must work without granting child-process launch authority.
 
 #[path = "../../support/program.rs"]
 mod program;
@@ -19,6 +20,19 @@ fn omega_cmd(dir: &Path) -> Command {
         )
         .stdin(Stdio::null());
     cmd
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn anonymous_pipe_drains_before_eof_without_program_launch() {
+    let build = include_str!("../../fixtures/console_process/run/anonymous_pair/build.omg");
+    let main = include_str!("../../fixtures/console_process/run/anonymous_pair/main.omg");
+    let directory = program::project::stage(
+        "anonymous-pipe",
+        &[("build.omg", build), ("main.omg", main)],
+    );
+    let result = program::project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
 }
 
 #[test]

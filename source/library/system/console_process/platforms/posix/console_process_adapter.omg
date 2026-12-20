@@ -175,6 +175,20 @@ machine spawn_checked(
 }
 
 public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
+    machine create_pipe(
+    ) -> |cp|::PipePairOutcome
+        blocks?
+        reaches none {
+        mutable pair: [i32; 2] = [-1, -1];
+        let status: i32 = |raw_cp|::PosixConsoleProcessHost::create_pipe_raw(@mutable pair);
+        transition status == 0 {
+            true -> |cp|::PipePairOutcome::Ok { reader: fd_to_reader(pair[0]), writer: fd_to_writer(pair[1]) },
+            false -> |cp|::PipePairOutcome::Error {
+                    kind: |raw_cp|::PosixConsoleProcessTarget::error_kind(status)
+                }
+        }
+    }
+
     machine spawn_empty(
         executable: @[u8],
         working_directory: @[u8],

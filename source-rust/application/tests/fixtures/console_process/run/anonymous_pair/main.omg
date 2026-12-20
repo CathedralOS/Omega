@@ -1,0 +1,39 @@
+use {system}/console_process/console_process.omg as pipes;
+use {omega}/language/core/process/process_exit.omg as exit;
+
+machine exchange(
+    reader: |pipes|::PipeReader,
+    writer: |pipes|::PipeWriter
+) -> bool
+    blocks?
+    reaches none {
+    let sent: bool = match blocks? |pipes|::ConsoleProcessService::write_pipe(@writer, "abc") {
+        |pipes|::PipeTransferOutcome::Ok { count } -> count == 3,
+        _ -> false
+    };
+    let writer_closed: |pipes|::ProcessUnitOutcome = |pipes|::ConsoleProcessService::close_writer(writer);
+    mutable bytes: [u8; 8];
+    let received: bool = match blocks? |pipes|::ConsoleProcessService::read_pipe(@reader, @mutable bytes[..], 8) {
+        |pipes|::PipeTransferOutcome::Ok { count } -> count == 3 && bytes[0] == 97 && bytes[1] == 98 && bytes[2] == 99,
+        _ -> false
+    };
+    let ended: bool = match blocks? |pipes|::ConsoleProcessService::read_pipe(@reader, @mutable bytes[..], 8) {
+        |pipes|::PipeTransferOutcome::Ok { count } -> count == 0,
+        _ -> false
+    };
+    let reader_closed: |pipes|::ProcessUnitOutcome = |pipes|::ConsoleProcessService::close_reader(reader);
+    sent && received && ended && (writer_closed in |pipes|::ProcessUnitOutcome::Ok) && (reader_closed in |pipes|::ProcessUnitOutcome::Ok)
+}
+
+public machine main()
+    blocks?
+    reaches |exit|::ProcessExit {
+    let passed: bool = match blocks? |pipes|::ConsoleProcessService::create_pipe() {
+        |pipes|::PipePairOutcome::Ok { reader, writer } -> blocks? exchange(reader, writer),
+        _ -> false
+    };
+    transition passed {
+        true -> |exit|::ProcessExit::exit_process(0),
+        false -> |exit|::ProcessExit::exit_process(1)
+    }
+}

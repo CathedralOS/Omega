@@ -5,6 +5,13 @@ use {omega}/language/core/process/program_launch.omg as authority;
 
 // The macos_x86_64 raw POSIX console-process provider.
 public MacosX8664PosixConsoleProcess satisfies |posix|::PosixConsoleProcessHost {
+    machine create_pipe_raw(
+        pair: @mutable [i32; 2]
+    ) -> i32
+        reaches none {
+        |darwin_cp|::make_cloexec_pipe::<|operations|::MacosX8664PosixConsoleProcessIo>(pair)
+    }
+
     machine spawn_raw(
         executable: @[u8],
         arguments: @[@[u8]],
