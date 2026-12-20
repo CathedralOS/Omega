@@ -1720,15 +1720,10 @@ fn real_named_build_omg_publishes_via_side_table_checked_source() {
     let product = stage.open_product(Some(&inputs)).unwrap();
     let pstage = product.product_stage(&[target]).unwrap();
     let mut st_timings = source_compiler::CompileTimings::default();
-    let compiled = compiler::compile_product_via_side_tables(
-        &pstage.source(),
-        None,
-        None,
-        &mut st_timings,
-    )
-    .expect(
-        "named build.omg sample should compile via side tables after rejoin_product_occurrence",
-    );
+    let compiled =
+        compiler::compile_product_via_side_tables(&pstage.source(), None, &mut st_timings).expect(
+            "named build.omg sample should compile via side tables after rejoin_product_occurrence",
+        );
     assert!(
         compiled.psi.view().module().entry.is_some(),
         "named build.omg sample should lower its resolved root binding entry machine"
@@ -2068,7 +2063,7 @@ fn probe_25_samples_side_table_hit_rate() {
         open_ok += 1;
         let source = pstage.source();
         let mut st_timings = source_compiler::CompileTimings::default();
-        match compiler::compile_product_via_side_tables(&source, None, None, &mut st_timings) {
+        match compiler::compile_product_via_side_tables(&source, None, &mut st_timings) {
             Ok(_) => {
                 prod_st_hit += 1;
                 eprintln!("[PROD_ST_HIT] {rel}");

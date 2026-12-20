@@ -493,13 +493,6 @@ impl SideTablePipelineRequest {
         Ok(request)
     }
 
-    /// Returns `true` when `source` is a standalone, policy-free compilation
-    /// eligible to execute end-to-end through the zero-`TypedTrees` additive
-    /// side-table pipeline.
-    pub fn is_stage_source_eligible(source: &crate::StageSource<'_>) -> bool {
-        is_standalone_side_table_eligible(&source.product)
-    }
-
     /// Builds a [`SideTablePipelineRequest`] from an already-parsed
     /// [`crate::StageSource`], materializing any deferred toolchain parses into
     /// a local syntax copy.
@@ -547,32 +540,6 @@ impl SideTablePipelineRequest {
             &source.parsed,
             &source.product,
             entry_machine_name,
-            declaration_usage,
-            timings,
-        )
-    }
-
-    /// Compiles a settled [`crate::StageSource`] end-to-end through
-    /// `prepare_product_from_side_tables` -> Stage 03/04 side-tables ->
-    /// Stage 05/06/07 (`AcceptedTerminalSummary` + sealed portable `PublishedPsi`)
-    /// without constructing legacy `TypedTrees`.
-    pub fn compile_stage_product(
-        source: &crate::StageSource<'_>,
-        activation: Option<symbol_resolved_trees::side_table::SymbolId>,
-        declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-        timings: &mut CompileTimings,
-    ) -> Result<crate::compile_product::SideTableCompiledProduct, Vec<Diagnostic>> {
-        let resolved_activation = activation.or_else(|| {
-            source
-                .product
-                .policy
-                .activation
-                .is_some()
-                .then_some(symbol_resolved_trees::side_table::SymbolId::ROOT)
-        });
-        crate::compile_product::compile_product_via_side_tables(
-            source,
-            resolved_activation,
             declaration_usage,
             timings,
         )
@@ -1376,12 +1343,9 @@ fn find_entry_specialization_by_name(
     })
 }
 
-/// Returns `true` when `product` is a standalone, policy-free compilation that
-/// can execute end-to-end through the additive side-table pipeline without
-/// constructing legacy `SymbolResolvedTrees`, `TypedTrees`, or `PreparedTypedTrees`.
-pub(crate) fn is_standalone_side_table_eligible(
-    product: &crate::compile_product::ProductSourceInputs<'_>,
-) -> bool {
+/// The standalone encoder accepts no Build policy. Product policy is
+/// admitted against the resolved program in Product preparation.
+fn is_standalone(product: &crate::compile_product::ProductSourceInputs<'_>) -> bool {
     product.policy.activation.is_none()
         && product.policy.declared.is_empty()
         && product.policy.executed.is_empty()
@@ -1485,47 +1449,15 @@ pub(crate) fn check_standalone_stage_via_side_tables(
 ) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
     use artifacts::compile_timings::source as stages;
 
+    if !is_standalone(product) {
+        return Err(vec![
+            Diagnostic::error("standalone checking requires a policy-free StageSource")
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]);
+    }
     let started = Instant::now();
     let request =
         side_table_request_from_stage_source(parsed, product, entry_machine_name, timings)?;
-    if let Some(retained) = product.policy.activation {
-        let expected_owner = product.policy.activation_owner.or(product.subject);
-        let rejoined = parsed
-            .files
-            .rejoined_source_id(retained.source())
-            .or_else(|| {
-                let mut captures = parsed.files.selected_files().filter(|file| {
-                    (file.package_identity == expected_owner
-                        && file.continues_capture_of(retained.source()))
-                        || (expected_owner.is_none()
-                            && file.origin == source_admission::SourceOrigin::User
-                            && (file.continues_capture_of(retained.source())
-                                || retained.source().continues_capture_of(file)))
-                });
-                let candidate = captures.next()?;
-                captures.next().is_none().then_some(candidate.source_id)
-            });
-        let Some(source_id) = rejoined else {
-            return Err(vec![Diagnostic::error(
-                "retained declaration is absent or changed in the admitted source context",
-            )]);
-        };
-        let target_span = retained.span();
-        let found = request.resolution.syntax.root_items().any(|item| {
-            let syntax_trees::item::Item::Machine(machine) = item else {
-                return false;
-            };
-            let span = machine.name.source_span();
-            span.source_id == source_id
-                && span.span.start == target_span.start
-                && span.span.end == target_span.end
-        });
-        if !found {
-            return Err(vec![Diagnostic::error(
-                "retained declaration is absent or changed in the admitted source context",
-            )]);
-        }
-    }
     let optimization = request.optimization.clone();
     let proof_policy = request.proof_policy;
     let mut stats = FrontendStageStats::default();

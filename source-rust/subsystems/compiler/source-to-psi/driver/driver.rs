@@ -79,7 +79,6 @@ pub(crate) fn publish_stage(
     };
     let compiled = compile_product::compile_product_via_side_tables_with_entry(
         &source,
-        None,
         entry_name,
         declaration_usage,
         timings,
@@ -280,7 +279,6 @@ machine main() -> u64 { helper(41u64) }
             parsed: Box::new(parsed),
             product: standalone_product_inputs(),
         };
-        assert!(side_table_pipeline::SideTablePipelineRequest::is_stage_source_eligible(&stage));
 
         let mut timings = CompileTimings::default();
         let checked = side_table_pipeline::SideTablePipelineRequest::check_stage_source(

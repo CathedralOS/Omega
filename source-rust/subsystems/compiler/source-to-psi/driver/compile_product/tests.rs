@@ -374,7 +374,6 @@ fn prepare_logger_product(provider: &str) -> Result<SideTablePreparedProduct, Ve
     use semantic_vocabulary::{ProgramEntrySchema, ProgramEntrySourceContract};
     use std::path::PathBuf;
     use std::sync::Arc;
-    use symbol_resolved_trees::side_table::SymbolId;
 
     let build_source = "machine build() { }\n";
     let core_source = "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\n";
@@ -502,6 +501,11 @@ machine main() { }
         implementation: RootBindingSelection::AuthoredPath("main".to_owned()),
         source_span: build_span,
     }];
+    let activation = source_admission::RetainedDeclaration::from_source_occurrence(
+        sources.get(build_source_id).unwrap().clone(),
+        build_span.span,
+        symbols::SymbolKind::Machine,
+    );
     let inputs = ProductSourceInputs {
         reach_policy: Arc::new(ExecutionReachPolicy::default()),
         build_accounting: None,
@@ -513,6 +517,7 @@ machine main() { }
         subject: None,
         root_binding_requests: &root_binding_requests,
         policy: ProductPolicyInputs {
+            activation: Some(&activation),
             declared: &declared,
             executed: &executed,
             ..ProductPolicyInputs::default()
@@ -524,13 +529,11 @@ machine main() { }
         automatic_discharge: crate::AutomaticDischargeMode::Default,
     };
 
-    let activation = SymbolId::new(1).expect("non-zero symbol id");
     prepare_product_from_side_tables(
         &resolved.ast,
         &resolved.dense_index,
         &resolved.side_table,
         &sources,
-        Some(activation),
         &inputs,
     )
 }

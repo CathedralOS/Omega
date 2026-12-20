@@ -174,8 +174,6 @@ pub struct ProductPolicyInputs<'a> {
     pub exclusions: &'a [crate::declaration_selection::ExecutedEnumExclusion],
 }
 
-impl ProductPolicyInputs<'_> {}
-
 #[derive(Clone)]
 pub struct ProductSourceInputs<'a> {
     pub reach_policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
@@ -325,11 +323,10 @@ pub(super) fn admit_side_table_services(
 /// and sealed portable [`crate::PublishedPsi`], with zero `TypedTrees`.
 pub fn compile_product_via_side_tables(
     source: &crate::StageSource<'_>,
-    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    compile_product_via_side_tables_with_entry(source, activation, None, declaration_usage, timings)
+    compile_product_via_side_tables_with_entry(source, None, declaration_usage, timings)
 }
 
 /// Compile a settled [`crate::StageSource`] with pre-verified upstream Section 6 `.psi`
@@ -337,14 +334,12 @@ pub fn compile_product_via_side_tables(
 /// into Stage 02 in O(interface size) without lexing, parsing, or checking upstream bodies.
 pub fn compile_product_via_side_tables_with_imported_interfaces(
     source: &crate::StageSource<'_>,
-    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
     imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product_for_extent_target(
         source,
-        activation,
         None,
         declaration_usage,
         timings,
@@ -357,14 +352,12 @@ pub fn compile_product_via_side_tables_with_imported_interfaces(
 
 pub(crate) fn compile_product_via_side_tables_with_entry(
     source: &crate::StageSource<'_>,
-    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
     explicit_entry_machine: Option<&str>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product(
         source,
-        activation,
         explicit_entry_machine,
         declaration_usage,
         timings,
@@ -380,13 +373,7 @@ pub fn compile_test_cohort(
     bindings: &[crate::registered_tests::TestBinding],
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    let activation = source
-        .product
-        .policy
-        .activation
-        .is_some()
-        .then_some(symbol_resolved_trees::side_table::SymbolId::ROOT);
-    compile_product(source, activation, None, None, timings, None, bindings)
+    compile_product(source, None, None, timings, None, bindings)
 }
 
 pub fn compile_product_for_review(
@@ -394,15 +381,7 @@ pub fn compile_product_for_review(
     timings: &mut crate::CompileTimings,
 ) -> Result<(ReviewedProduct, PackageDeclarations), Vec<Diagnostic>> {
     let mut declarations = None;
-    let product = compile_product(
-        source,
-        None,
-        None,
-        None,
-        timings,
-        Some(&mut declarations),
-        &[],
-    )?;
+    let product = compile_product(source, None, None, timings, Some(&mut declarations), &[])?;
     let declarations = declarations.ok_or_else(|| {
         vec![Diagnostic::error(
             "checked Product lacks its package review declarations",
@@ -454,7 +433,6 @@ pub fn compile_product_for_review(
 
 fn compile_product(
     source: &crate::StageSource<'_>,
-    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
     explicit_entry_machine: Option<&str>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
@@ -463,7 +441,6 @@ fn compile_product(
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product_for_extent_target(
         source,
-        activation,
         explicit_entry_machine,
         declaration_usage,
         timings,

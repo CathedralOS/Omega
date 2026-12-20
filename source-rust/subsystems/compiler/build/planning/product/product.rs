@@ -455,9 +455,8 @@ impl<'a> ProductStage<'a> {
             ]
         })?;
         let mut timings = source_compiler::CompileTimings::default();
-        let compiled = source_compiler::SideTablePipelineRequest::compile_stage_product(
+        let compiled = source_compiler::compile_product::compile_product_via_side_tables(
             &source,
-            None,
             None,
             &mut timings,
         )?;

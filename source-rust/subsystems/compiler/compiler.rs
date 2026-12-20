@@ -146,14 +146,6 @@ pub fn compile_source_to_checked_program(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut source_compiler::CompileTimings,
 ) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
-    if !SideTablePipelineRequest::is_stage_source_eligible(&source) {
-        return Err(vec![
-            Diagnostic::error(
-                "compile_source_to_checked_program requires a standalone policy-free StageSource",
-            )
-            .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-        ]);
-    }
     SideTablePipelineRequest::check_stage_source(&source, None, declaration_usage, timings)
 }
 
@@ -167,12 +159,6 @@ pub fn publish_modular_psi(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut source_compiler::CompileTimings,
 ) -> Result<SideTableModularPsiPublication, Vec<Diagnostic>> {
-    if !SideTablePipelineRequest::is_stage_source_eligible(&source) {
-        return Err(vec![
-            Diagnostic::error("publish_modular_psi requires a standalone policy-free StageSource")
-                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-        ]);
-    }
     SideTablePipelineRequest::publish_stage_modular_psi(&source, None, declaration_usage, timings)
 }
 
@@ -190,7 +176,7 @@ impl CheckedPackageSource {
 }
 
 /// Source-free package review output produced directly by the zero-`TypedTrees`
-/// additive side-table pipeline (`compile_stage_product`), carrying the
+/// additive side-table pipeline (`compile_product_for_review`), carrying the
 /// [`source_compiler::publication::AcceptedTerminalSummary`] consumed by
 /// `project_build::package_review::review_package_from_accepted_summary`.
 pub struct SideTableCheckedPackageSource {
@@ -230,7 +216,7 @@ impl SideTableCheckedPackageSource {
 }
 
 /// Review a package's source end-to-end through the zero-`TypedTrees`
-/// additive side-table pipeline (`SideTablePipelineRequest::compile_stage_product`),
+/// additive side-table pipeline (`compile_product_for_review`),
 /// returning a [`SideTableCheckedPackageSource`] whose [`AcceptedTerminalSummary`]
 /// plugs directly into `review_package_from_accepted_summary`.
 pub fn review_package_source_via_side_tables(
@@ -1151,7 +1137,6 @@ machine main() -> u64 { add_one(41u64) }
         let mut usage = DeclarationUsageAdvisories::default();
         let compiled = compile_product_via_side_tables(
             &standalone_stage(source_text),
-            None,
             Some(&mut usage),
             &mut timings,
         )
@@ -1174,12 +1159,9 @@ machine main() -> u64 { add_one(41u64) }
 
         // Fail-closed soundness: an unproved postcondition must be refused in Stage 06.
         let invalid_source = "machine main(value: u64) -> u64 ensures result > 10u64 { value }\n";
-        let Err(refusal) = compile_product_via_side_tables(
-            &standalone_stage(invalid_source),
-            None,
-            None,
-            &mut timings,
-        ) else {
+        let Err(refusal) =
+            compile_product_via_side_tables(&standalone_stage(invalid_source), None, &mut timings)
+        else {
             panic!("unproved postcondition must fail closed");
         };
         assert!(!refusal.is_empty());
@@ -1308,16 +1290,15 @@ machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) 
         let stage = build_stage();
         let mut timings = CompileTimings::default();
         let mut usage = DeclarationUsageAdvisories::default();
-        let compiled =
-            compile_product_via_side_tables(&stage, None, Some(&mut usage), &mut timings)
-                .expect("multi-file + bundled-library StageSource compiles via side-tables");
+        let compiled = compile_product_via_side_tables(&stage, Some(&mut usage), &mut timings)
+            .expect("multi-file + bundled-library StageSource compiles via side-tables");
         assert!(compiled.advisories.is_empty());
         assert!(!compiled.psi.to_bytes().is_empty());
         assert!(compiled.stats.lowered_psi.machine_count >= 3);
 
         let mut missing_profile = build_stage();
         missing_profile.product.targets = &[];
-        let refusal = compile_product_via_side_tables(&missing_profile, None, None, &mut timings)
+        let refusal = compile_product_via_side_tables(&missing_profile, None, &mut timings)
             .err()
             .expect("the requested realization needs a target profile");
         assert_eq!(
@@ -1578,14 +1559,41 @@ public machine start() { }
             symbols::SymbolKind::Machine,
         );
         stage.product.policy.activation = Some(&stale);
-        let Err(diagnostics) = source_to_psi::compile(stage, None) else {
-            panic!("a different occurrence must not activate this product")
+        let fresh = || StageSource {
+            parsed: stage.parsed.clone(),
+            product: stage.product.clone(),
         };
-        assert!(
-            diagnostics.iter().any(|d| d
-                .message
-                .contains("retained declaration is absent or changed")),
-            "{diagnostics:?}"
+        let refused = |diagnostics: Vec<diagnostics::Diagnostic>| {
+            assert!(
+                diagnostics.iter().any(|diagnostic| diagnostic
+                    .message
+                    .contains("retained declaration is absent or changed")),
+                "{diagnostics:?}"
+            );
+        };
+        refused(
+            source_to_psi::check(fresh(), &mut timings)
+                .expect_err("check needs the exact Build occurrence"),
+        );
+        refused(
+            fresh()
+                .compile_deployments(None, &mut timings)
+                .err()
+                .expect("deployments need the exact Build occurrence"),
+        );
+        let cohort = [source_to_psi::registered_tests::TestBinding {
+            test: valid_bindings[0].clone(),
+            adapter: None,
+        }];
+        refused(
+            source_to_psi::compile_product::compile_test_cohort(&stage, &cohort, &mut timings)
+                .err()
+                .expect("test compilation needs the exact Build occurrence"),
+        );
+        refused(
+            source_to_psi::compile(stage, None)
+                .err()
+                .expect("portable publication needs the exact Build occurrence"),
         );
     }
 
@@ -1614,7 +1622,6 @@ machine main() -> u64 { add_one(41u64) }
         let mut expected_timings = CompileTimings::default();
         let expected = compile_product_via_side_tables(
             &standalone_stage(source_text),
-            None,
             None,
             &mut expected_timings,
         )
@@ -1723,13 +1730,9 @@ machine main() -> u64 {
         ));
 
         let mut st_timings = CompileTimings::default();
-        let compiled = compile_product_via_side_tables(
-            &standalone_stage(source_text),
-            None,
-            None,
-            &mut st_timings,
-        )
-        .expect("boundary-trait program compiles via side tables");
+        let compiled =
+            compile_product_via_side_tables(&standalone_stage(source_text), None, &mut st_timings)
+                .expect("boundary-trait program compiles via side tables");
 
         assert!(side_table_psi_has_no_external_providers(&compiled.psi));
         assert!(compiled.behavior_exclusions.is_empty());
@@ -1786,7 +1789,7 @@ machine main() -> u64 { exported_add(41u64) }
         stage.product.reach_policy = Arc::new(policy);
 
         let mut timings = CompileTimings::default();
-        let compiled = compile_product_via_side_tables(&stage, None, None, &mut timings)
+        let compiled = compile_product_via_side_tables(&stage, None, &mut timings)
             .expect("stage with enabled unsafe atom compiles via side tables");
         assert!(!compiled.has_native_borrow_unsafe_operations());
         assert!(
@@ -1953,9 +1956,8 @@ machine main() -> bool {
 }
 ";
         let float_stage = standalone_stage(float_cmp_source);
-        let float_compiled =
-            compile_product_via_side_tables(&float_stage, None, None, &mut timings)
-                .expect("float equality compiles via side tables");
+        let float_compiled = compile_product_via_side_tables(&float_stage, None, &mut timings)
+            .expect("float equality compiles via side tables");
         let float_module = float_compiled.psi.semantic_module();
         assert!(
             !float_module.machines.iter().any(|machine| {
