@@ -69,6 +69,24 @@ data ValidateDimsResult [copy] {
     has_zero_dim: bool;
 }
 
+machine has_duplicate_path_position(
+    dims: @[StorageRepetition],
+    limit: u64,
+    cursor: u64,
+    target_position: u64
+) -> bool
+    requires limit <= dims.length && cursor <= limit
+    terminates by limit - cursor {
+    transition cursor < limit {
+        false -> false,
+        true ->
+            match dims[cursor].path_position == target_position {
+                true -> true,
+                false -> has_duplicate_path_position(dims, limit, cursor + 1u64, target_position)
+            }
+    }
+}
+
 machine validate_dims(
     path: @[PathSegment],
     dims: @[StorageRepetition],
@@ -87,7 +105,7 @@ machine validate_dims(
                         false -> ValidateDimsResult { err: GEOM_ERR_INVALID_OPERANDS, has_zero_dim: false },
                         true -> {
                             let cur: PathSegment = path[dim.path_position];
-                            transition cur.kind == SEG_FIXED_INDEX && cur.value == 0u64 {
+                            transition cur.kind == SEG_FIXED_INDEX && cur.value == 0u64 && !has_duplicate_path_position(dims, idx, 0u64, dim.path_position) {
                                 false -> ValidateDimsResult { err: GEOM_ERR_INVALID_OPERANDS, has_zero_dim: false },
                                 true -> validate_dims(path, dims, idx + 1u64)
                             }
@@ -262,6 +280,28 @@ machine odometer_expand_loop(
     }
 }
 
+machine restore_path_indices_loop(
+    path: @mutable [PathSegment],
+    dims: @[StorageRepetition],
+    idx: u64
+)
+    requires idx <= dims.length
+    terminates by dims.length - idx {
+    transition idx < dims.length {
+        false -> {},
+        true -> {
+            let ppos: u64 = dims[idx].path_position;
+            transition ppos < path.length {
+                false -> restore_path_indices_loop(path, dims, idx + 1u64),
+                true -> {
+                    path[ppos] = PathSegment { kind: SEG_FIXED_INDEX, value: 0u64 };
+                    restore_path_indices_loop(path, dims, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `geometry.rs::expand_coordinates_in_place` with caller-supplied
 // odometer scratch: mutates `path` in place across `dims.length` dimensions,
 // fails closed with `GEOM_ERR_CAPACITY` if `indices.length < dims.length`, and
@@ -289,7 +329,14 @@ public machine expand_coordinates_with_scratch(
                         true -> ExpandResult { err: GEOM_OK, cell_count: 0u64, path_pool_len: 0u64 },
                         false -> {
                             zero_indices_loop(indices, dims.length, 0u64);
-                            odometer_expand_loop(path, byte_offset, dims, indices, out_cells, out_paths, 0u64, 0u64)
+                            let res: ExpandResult = odometer_expand_loop(path, byte_offset, dims, indices, out_cells, out_paths, 0u64, 0u64);
+                            transition res.err != GEOM_OK {
+                                true -> {
+                                    restore_path_indices_loop(path, dims, 0u64);
+                                    res
+                                },
+                                false -> res
+                            }
                         }
                     }
                 }

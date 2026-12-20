@@ -80,6 +80,30 @@ machine coalesce_sorted_intervals_loop(
     }
 }
 
+machine intervals_valid_and_sorted_loop(
+    intervals: @[ByteRangeInterval],
+    interval_count: u64,
+    index: u64
+) -> bool
+    requires interval_count <= intervals.length
+    requires index <= interval_count
+    terminates by interval_count - index {
+    match index < interval_count {
+        false -> true,
+        true -> {
+            let cur: ByteRangeInterval = intervals[index];
+            match cur.start_offset > cur.end_offset {
+                true -> false,
+                false ->
+                    match index > 0u64 && cur.start_offset < intervals[index - 1u64].start_offset {
+                        true -> false,
+                        false -> intervals_valid_and_sorted_loop(intervals, interval_count, index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
 public machine coalesce_sorted_intervals(
     intervals: @mutable [ByteRangeInterval],
     interval_count: u64
@@ -87,9 +111,13 @@ public machine coalesce_sorted_intervals(
     match interval_count > intervals.length {
         true -> 0u64,
         false ->
-            match interval_count <= 1u64 {
-                true -> interval_count,
-                false -> coalesce_sorted_intervals_loop(intervals, interval_count, 1u64, 0u64)
+            match !intervals_valid_and_sorted_loop(@intervals[..], interval_count, 0u64) {
+                true -> 0u64,
+                false ->
+                    match interval_count <= 1u64 {
+                        true -> interval_count,
+                        false -> coalesce_sorted_intervals_loop(intervals, interval_count, 1u64, 0u64)
+                    }
             }
     }
 }
@@ -134,53 +162,57 @@ public machine range_is_covered_coalesced(
     start_offset: u64,
     end_offset: u64
 ) -> bool {
-    match start_offset >= end_offset {
-        true -> true,
+    match start_offset > end_offset {
+        true -> false,
         false ->
-            match interval_count == 0u64 || interval_count > coalesced.length {
-                true -> false,
-                false -> {
-                    let first: ByteRangeInterval = coalesced[0u64];
-                    match start_offset < first.end_offset {
-                        true -> (first.start_offset <= start_offset) && (end_offset <= first.end_offset),
+            match start_offset == end_offset {
+                true -> true,
+                false ->
+                    match interval_count == 0u64 || interval_count > coalesced.length {
+                        true -> false,
                         false -> {
-                            let last_index: u64 = interval_count - 1u64;
-                            match last_index == 0u64 {
-                                true -> false,
+                            let first: ByteRangeInterval = coalesced[0u64];
+                            match start_offset < first.end_offset {
+                                true -> (first.start_offset <= start_offset) && (end_offset <= first.end_offset),
                                 false -> {
-                                    let last: ByteRangeInterval = coalesced[last_index];
-                                    match start_offset >= last.end_offset {
+                                    let last_index: u64 = interval_count - 1u64;
+                                    match last_index == 0u64 {
                                         true -> false,
-                                        false ->
-                                            match start_offset >= last.start_offset {
-                                                true -> end_offset <= last.end_offset,
+                                        false -> {
+                                            let last: ByteRangeInterval = coalesced[last_index];
+                                            match start_offset >= last.end_offset {
+                                                true -> false,
                                                 false ->
-                                                    match last_index <= 1u64 {
-                                                        true -> false,
-                                                        false -> {
-                                                            let candidate_index: u64 = first_interval_ending_after_loop(
-                                                                coalesced,
-                                                                interval_count,
-                                                                1u64,
-                                                                last_index - 1u64,
-                                                                start_offset
-                                                            );
-                                                            match candidate_index < interval_count {
-                                                                false -> false,
-                                                                true -> {
-                                                                    let interval: ByteRangeInterval = coalesced[candidate_index];
-                                                                    (interval.start_offset <= start_offset) && (end_offset <= interval.end_offset)
+                                                    match start_offset >= last.start_offset {
+                                                        true -> end_offset <= last.end_offset,
+                                                        false ->
+                                                            match last_index <= 1u64 {
+                                                                true -> false,
+                                                                false -> {
+                                                                    let candidate_index: u64 = first_interval_ending_after_loop(
+                                                                        coalesced,
+                                                                        interval_count,
+                                                                        1u64,
+                                                                        last_index - 1u64,
+                                                                        start_offset
+                                                                    );
+                                                                    match candidate_index < interval_count {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let interval: ByteRangeInterval = coalesced[candidate_index];
+                                                                            (interval.start_offset <= start_offset) && (end_offset <= interval.end_offset)
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
-                                                        }
                                                     }
                                             }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
     }
 }
@@ -194,13 +226,18 @@ public machine range_is_covered_coalesced_with_prefix(
     start_offset: u64,
     end_offset: u64
 ) -> bool {
-    let uncovered_start: u64 = match start_offset >= written_prefix {
-        true -> start_offset,
-        false -> written_prefix
-    };
-    match uncovered_start >= end_offset {
-        true -> true,
-        false -> range_is_covered_coalesced(coalesced, interval_count, uncovered_start, end_offset)
+    match start_offset > end_offset {
+        true -> false,
+        false -> {
+            let uncovered_start: u64 = match start_offset >= written_prefix {
+                true -> start_offset,
+                false -> written_prefix
+            };
+            match uncovered_start >= end_offset {
+                true -> true,
+                false -> range_is_covered_coalesced(coalesced, interval_count, uncovered_start, end_offset)
+            }
+        }
     }
 }
 
@@ -447,12 +484,16 @@ public machine range_is_covered_linear(
     start_offset: u64,
     end_offset: u64
 ) -> bool {
-    match start_offset >= end_offset {
-        true -> true,
+    match start_offset > end_offset {
+        true -> false,
         false ->
-            match interval_count <= intervals.length {
-                false -> false,
-                true -> range_is_covered_linear_loop(intervals, interval_count, 0u64, start_offset, end_offset)
+            match start_offset == end_offset {
+                true -> true,
+                false ->
+                    match interval_count <= intervals.length {
+                        false -> false,
+                        true -> range_is_covered_linear_loop(intervals, interval_count, 0u64, start_offset, end_offset)
+                    }
             }
     }
 }
@@ -979,6 +1020,135 @@ machine scan_opaque_regions_for_plan_loop(
     }
 }
 
+machine count_cell_overlaps_loop(
+    cells: @[SortedCellMeta],
+    cell_count: u64,
+    index: u64,
+    pointer_bytes: u64,
+    capacity: u64,
+    counted: u64
+) -> CollectCellOverlapsResult
+    requires cell_count <= cells.length
+    requires index <= cell_count
+    requires counted <= capacity
+    ensures result.count <= capacity
+    terminates by cell_count - index {
+    match index < cell_count {
+        false -> CollectCellOverlapsResult { ok: true, count: counted },
+        true -> {
+            let cell: SortedCellMeta = cells[index];
+            match cell.byte_offset < pointer_bytes && cell.byte_size != 0u64 {
+                false -> count_cell_overlaps_loop(cells, cell_count, index + 1u64, pointer_bytes, capacity, counted),
+                true ->
+                    match counted < capacity {
+                        false -> CollectCellOverlapsResult { ok: false, count: counted },
+                        true -> count_cell_overlaps_loop(cells, cell_count, index + 1u64, pointer_bytes, capacity, counted + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine validate_opaque_regions_for_plan_loop(
+    regions: @[ExpandedOpaqueRegion],
+    region_count: u64,
+    index: u64,
+    pointer_bytes: u64,
+    descriptor_bytes: u64,
+    has_selected: bool,
+    selected_path_id: u64,
+    capacity: u64,
+    counted: u64
+) -> PointerOutputPlanResult
+    requires region_count <= regions.length
+    requires index <= region_count
+    requires counted <= capacity
+    terminates by region_count - index {
+    match index < region_count {
+        false ->
+            match has_selected {
+                false -> PointerOutputPlanResult {
+                        status: PLAN_ERR_MISSING_POINTER_REGION,
+                        selected_path_id: 0u64,
+                        overlap_count: 0u64
+                    },
+                true -> PointerOutputPlanResult {
+                        status: PLAN_STATUS_OK,
+                        selected_path_id: selected_path_id,
+                        overlap_count: counted
+                    }
+            },
+        true -> {
+            let reg: ExpandedOpaqueRegion = regions[index];
+            match !reg.storage_path_valid {
+                true -> PointerOutputPlanResult {
+                        status: PLAN_ERR_INVALID_OPERANDS,
+                        selected_path_id: 0u64,
+                        overlap_count: 0u64
+                    },
+                false ->
+                    match reg.matches_declared_path {
+                        true ->
+                            match reg.byte_offset != 0u64 || reg.byte_size != descriptor_bytes || has_selected {
+                                true -> PointerOutputPlanResult {
+                                        status: PLAN_ERR_INVALID_REFERENCE_LANES,
+                                        selected_path_id: 0u64,
+                                        overlap_count: 0u64
+                                    },
+                                false ->
+                                    validate_opaque_regions_for_plan_loop(
+                                        regions,
+                                        region_count,
+                                        index + 1u64,
+                                        pointer_bytes,
+                                        descriptor_bytes,
+                                        true,
+                                        reg.path_id,
+                                        capacity,
+                                        counted
+                                    )
+                            },
+                        false ->
+                            match reg.byte_offset < pointer_bytes && reg.byte_size != 0u64 {
+                                false ->
+                                    validate_opaque_regions_for_plan_loop(
+                                        regions,
+                                        region_count,
+                                        index + 1u64,
+                                        pointer_bytes,
+                                        descriptor_bytes,
+                                        has_selected,
+                                        selected_path_id,
+                                        capacity,
+                                        counted
+                                    ),
+                                true ->
+                                    match counted < capacity {
+                                        false -> PointerOutputPlanResult {
+                                                status: PLAN_ERR_OVERLAP_CAPACITY,
+                                                selected_path_id: 0u64,
+                                                overlap_count: 0u64
+                                            },
+                                        true ->
+                                            validate_opaque_regions_for_plan_loop(
+                                                regions,
+                                                region_count,
+                                                index + 1u64,
+                                                pointer_bytes,
+                                                descriptor_bytes,
+                                                has_selected,
+                                                selected_path_id,
+                                                capacity,
+                                                counted + 1u64
+                                            )
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 // Mirrors `borrowed_storage.rs::PointerOutputPlan::prepare`.
 public machine prepare_pointer_output_plan(
     input: PointerOutputPlanInput,
@@ -1009,7 +1179,7 @@ public machine prepare_pointer_output_plan(
                     let scalar_lanes_bad: bool = input.referent_is_primitive_scalar && (!input.referent_scalar_codec_valid || input.scalar_ref_address_byte_size != input.pointer_bytes
                         || input.scalar_ref_address_byte_offset != 0u64 || input.scalar_ref_codec_byte_offset != input.scalar_ref_address_byte_size
                         || input.scalar_ref_codec_byte_offset > U64_MAX_VALUE - input.scalar_ref_codec_byte_size || input.scalar_ref_codec_byte_offset + input.scalar_ref_codec_byte_size != input.scalar_ref_byte_size
-                        || input.layout_alignment < input.scalar_ref_alignment);
+                        || input.layout_alignment < input.scalar_ref_alignment || input.layout_byte_size < input.scalar_ref_byte_size);
                     match scalar_lanes_bad {
                         true -> PointerOutputPlanResult {
                                 status: PLAN_ERR_INVALID_OPERANDS,
@@ -1021,23 +1191,22 @@ public machine prepare_pointer_output_plan(
                                 true -> input.scalar_ref_byte_size,
                                 false -> input.pointer_bytes
                             };
-                            let cell_overlaps: CollectCellOverlapsResult = collect_cell_overlaps_loop(
+                            let cell_count_check: CollectCellOverlapsResult = count_cell_overlaps_loop(
                                 cells,
                                 cell_count,
                                 0u64,
                                 input.pointer_bytes,
-                                out_overlap_ids,
+                                out_overlap_ids.length,
                                 0u64
                             );
-                            match !cell_overlaps.ok {
-                                true ->
-                                    PointerOutputPlanResult {
+                            match !cell_count_check.ok {
+                                true -> PointerOutputPlanResult {
                                         status: PLAN_ERR_OVERLAP_CAPACITY,
                                         selected_path_id: 0u64,
-                                        overlap_count: cell_overlaps.count
+                                        overlap_count: 0u64
                                     },
-                                false ->
-                                    scan_opaque_regions_for_plan_loop(
+                                false -> {
+                                    let precheck: PointerOutputPlanResult = validate_opaque_regions_for_plan_loop(
                                         regions,
                                         region_count,
                                         0u64,
@@ -1045,9 +1214,43 @@ public machine prepare_pointer_output_plan(
                                         descriptor_bytes,
                                         false,
                                         0u64,
-                                        out_overlap_ids,
-                                        cell_overlaps.count
-                                    )
+                                        out_overlap_ids.length,
+                                        cell_count_check.count
+                                    );
+                                    match precheck.status != PLAN_STATUS_OK {
+                                        true -> precheck,
+                                        false -> {
+                                            let cell_overlaps: CollectCellOverlapsResult = collect_cell_overlaps_loop(
+                                                cells,
+                                                cell_count,
+                                                0u64,
+                                                input.pointer_bytes,
+                                                out_overlap_ids,
+                                                0u64
+                                            );
+                                            match !cell_overlaps.ok {
+                                                true ->
+                                                    PointerOutputPlanResult {
+                                                        status: PLAN_ERR_OVERLAP_CAPACITY,
+                                                        selected_path_id: 0u64,
+                                                        overlap_count: 0u64
+                                                    },
+                                                false ->
+                                                    scan_opaque_regions_for_plan_loop(
+                                                        regions,
+                                                        region_count,
+                                                        0u64,
+                                                        input.pointer_bytes,
+                                                        descriptor_bytes,
+                                                        false,
+                                                        0u64,
+                                                        out_overlap_ids,
+                                                        cell_overlaps.count
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1260,7 +1463,7 @@ public machine validate_and_decode_stage_cell(
                     match !is_discriminator {
                         true -> StageCaseDecodeResult { status: STAGE_STATUS_OK, case_id: 0u64 },
                         false ->
-                            match cell_byte_size > 8u64 {
+                            match cell_byte_size == 0u64 || cell_byte_size > 8u64 {
                                 true -> StageCaseDecodeResult { status: STAGE_ERR_INVALID_OPERANDS, case_id: 0u64 },
                                 false -> {
                                     let tag: u64 = read_le_tag_loop(bytes, cell_byte_offset, cell_byte_size, 0u64, 0u64);
@@ -1581,40 +1784,42 @@ public machine handle_virtual_memory_effect(
                                         next_state: ledger_state
                                     },
                                 false -> {
-                                    let res: |al|::AllocateResult = |al|::allocate(ledger_state, allocs, hosts, len_or_size, 1u64, boundary_id);
-                                    match res.err != |al|::LEDGER_OK {
-                                        true ->
-                                            VirtualMemoryEffectOutcome {
-                                                status: VM_EFF_ERR_LEDGER,
-                                                signed_result: 0i64,
-                                                unsigned_result: 0u64,
-                                                ledger_err: res.err,
-                                                next_state: res.state
-                                            },
-                                        false ->
-                                            match res.address > 9223372036854775807u64 {
+                                    let planned_address: u64 = match ledger_state.next_address < 16u64 {
+                                        true -> 16u64,
+                                        false -> ledger_state.next_address
+                                    };
+                                    match planned_address > 9223372036854775807u64 {
+                                        true -> invalid_outcome,
+                                        false -> {
+                                            let res: |al|::AllocateResult = |al|::allocate(ledger_state, allocs, hosts, len_or_size, 1u64, boundary_id);
+                                            match res.err != |al|::LEDGER_OK {
                                                 true ->
                                                     VirtualMemoryEffectOutcome {
-                                                        status: VM_EFF_ERR_INVALID_OPERANDS,
+                                                        status: VM_EFF_ERR_LEDGER,
                                                         signed_result: 0i64,
                                                         unsigned_result: 0u64,
-                                                        ledger_err: |al|::LEDGER_OK,
+                                                        ledger_err: res.err,
                                                         next_state: res.state
                                                     },
-                                                false -> {
-                                                    let val: i64 = match res.address == 0u64 {
-                                                        true -> -12i64,
-                                                        false -> res.address as i64
-                                                    };
-                                                    VirtualMemoryEffectOutcome {
-                                                        status: VM_EFF_OK_SIGNED,
-                                                        signed_result: val,
-                                                        unsigned_result: 0u64,
-                                                        ledger_err: |al|::LEDGER_OK,
-                                                        next_state: res.state
+                                                false ->
+                                                    match res.address > 9223372036854775807u64 {
+                                                        true -> invalid_outcome,
+                                                        false -> {
+                                                            let val: i64 = match res.address == 0u64 {
+                                                                true -> -12i64,
+                                                                false -> res.address as i64
+                                                            };
+                                                            VirtualMemoryEffectOutcome {
+                                                                status: VM_EFF_OK_SIGNED,
+                                                                signed_result: val,
+                                                                unsigned_result: 0u64,
+                                                                ledger_err: |al|::LEDGER_OK,
+                                                                next_state: res.state
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -1914,9 +2119,35 @@ public machine flat_coord_spans_is_sorted(
     transition span_count <= spans.length {
         false -> false,
         true -> {
-            transition span_count <= 1u64 {
-                true -> true,
-                false -> check_sorted(spans, span_count, segments, 0u64)
+            transition spans_in_bounds(spans, span_count, segments.length, 0u64) {
+                false -> false,
+                true -> {
+                    transition span_count <= 1u64 {
+                        true -> true,
+                        false -> check_sorted(spans, span_count, segments, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine spans_in_bounds(
+        spans: @[PathSliceRef],
+        span_count: u64,
+        seg_len: u64,
+        idx: u64
+    ) -> bool
+        requires span_count <= spans.length && idx <= span_count
+        reaches none
+        terminates by span_count - idx {
+        transition idx < span_count {
+            false -> true,
+            true -> {
+                let s: PathSliceRef = spans[idx];
+                transition s.start <= seg_len && s.len <= seg_len - s.start {
+                    false -> false,
+                    true -> spans_in_bounds(spans, span_count, seg_len, idx + 1u64)
+                }
             }
         }
     }
