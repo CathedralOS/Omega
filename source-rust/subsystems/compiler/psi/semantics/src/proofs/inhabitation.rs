@@ -612,7 +612,8 @@ impl Inhabitation {
             match segment {
                 StructuralPathSegment::Case(case_id) if payload.is_none() => {
                     let (StructuralTypeShape::Sum { cases }
-                    | StructuralTypeShape::Mixed { cases, .. }) = &declaration.shape
+                    | StructuralTypeShape::Mixed { cases, .. }
+                    | StructuralTypeShape::TargetSum { cases, .. }) = &declaration.shape
                     else {
                         return Status::Unknown;
                     };
@@ -636,7 +637,8 @@ impl Inhabitation {
                         Some((_, case)) => &case.fields,
                         None => match &declaration.shape {
                             StructuralTypeShape::Record { fields, .. }
-                            | StructuralTypeShape::Mixed { fields, .. } => fields,
+                            | StructuralTypeShape::Mixed { fields, .. }
+                            | StructuralTypeShape::TargetSum { fields, .. } => fields,
                             _ => return Status::Unknown,
                         },
                     };
@@ -2033,5 +2035,120 @@ mod tests {
         assert_eq!(inhabitation.status(id(3)), Status::Unknown);
         assert_eq!(inhabitation.case_status(id(3), 0), Status::Unknown);
         assert_eq!(inhabitation.case_status(id(3), 1), Status::Unknown);
+    }
+
+    #[test]
+    fn declared_path_status_traverses_target_sum_common_fields_and_cases() {
+        let mut empty = declaration(1, record(&[]));
+        empty.requires.push(Proposition::Falsehood);
+        let live = declaration(2, record(&[]));
+
+        let common_field_identity = terminal_psi::TerminalIdentityIndex(101);
+        let payload_field_identity = terminal_psi::TerminalIdentityIndex(102);
+        let mut common_field = field(2);
+        common_field.id = StructuralFieldId::new(1).unwrap();
+        common_field.identity = common_field_identity;
+        let mut empty_payload = field(1);
+        empty_payload.id = StructuralFieldId::new(2).unwrap();
+        empty_payload.identity = payload_field_identity;
+        let mut live_payload = field(2);
+        live_payload.id = StructuralFieldId::new(3).unwrap();
+        live_payload.identity = payload_field_identity;
+
+        let target_sum = declaration(
+            3,
+            StructuralTypeShape::TargetSum {
+                storage: terminal_psi::StructuralSumStorage::Target(
+                    terminal_psi::LayoutApplicationId(1),
+                ),
+                fields: vec![common_field],
+                cases: vec![
+                    terminal_psi::StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: terminal_psi::TerminalIdentityIndex(201),
+                        fields: vec![empty_payload],
+                    },
+                    terminal_psi::StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(2).unwrap(),
+                        identity: terminal_psi::TerminalIdentityIndex(202),
+                        fields: vec![live_payload],
+                    },
+                ],
+            },
+        );
+
+        let mut target_sum_empty_common = target_sum.clone();
+        target_sum_empty_common.id = id(4);
+        if let StructuralTypeShape::TargetSum { fields, .. } = &mut target_sum_empty_common.shape {
+            fields[0].field_type = terminal_psi::StructuralFieldType::Structural(id(1));
+        }
+
+        let types = [empty, live, target_sum, target_sum_empty_common];
+        let contracts = TerminalContracts::new(&types);
+        let inhabitation = Inhabitation::prepare(&contracts).unwrap();
+
+        // Case 1 payload is proved empty; Case 2 payload and live common field remain unknown.
+        assert_eq!(
+            inhabitation.declared_path_status(
+                &contracts,
+                id(3),
+                &[StructuralPathSegment::Case(
+                    StructuralCaseId::new(1).unwrap()
+                )],
+            ),
+            Status::ProvedEmpty
+        );
+        assert_eq!(
+            inhabitation.declared_path_status(
+                &contracts,
+                id(3),
+                &[
+                    StructuralPathSegment::Case(StructuralCaseId::new(1).unwrap()),
+                    StructuralPathSegment::Field(payload_field_identity),
+                ],
+            ),
+            Status::ProvedEmpty
+        );
+        assert_eq!(
+            inhabitation.declared_path_status(
+                &contracts,
+                id(3),
+                &[
+                    StructuralPathSegment::Case(StructuralCaseId::new(2).unwrap()),
+                    StructuralPathSegment::Field(payload_field_identity),
+                ],
+            ),
+            Status::Unknown
+        );
+        assert_eq!(
+            inhabitation.declared_path_status(
+                &contracts,
+                id(3),
+                &[StructuralPathSegment::Field(common_field_identity)],
+            ),
+            Status::Unknown
+        );
+        // TargetSum with an empty common field proves both the common field and whole type empty.
+        assert_eq!(
+            inhabitation.declared_path_status(
+                &contracts,
+                id(4),
+                &[StructuralPathSegment::Field(common_field_identity)],
+            ),
+            Status::ProvedEmpty
+        );
+        // Unknown case stays Unknown.
+        assert_eq!(
+            inhabitation.declared_path_status(
+                &contracts,
+                id(3),
+                &[StructuralPathSegment::Case(
+                    StructuralCaseId::new(99).unwrap()
+                )],
+            ),
+            Status::Unknown
+        );
     }
 }

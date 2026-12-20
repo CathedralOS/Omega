@@ -1476,6 +1476,7 @@ impl DescriptorSlotKind {
                         StructuralTypeShape::Record { .. }
                             | StructuralTypeShape::Sum { .. }
                             | StructuralTypeShape::Mixed { .. }
+                            | StructuralTypeShape::TargetSum { .. }
                     )
             });
         slot_inventory_template_indexed(self, DescriptorStorageScope::Owned, types, structural_type)
@@ -1751,5 +1752,80 @@ impl DescriptorSlotKind {
             }
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod target_sum_inline_storage_tests {
+    use super::DescriptorSlotKind;
+    use crate::descriptor_lifetimes::locations::StructuralTypeIndex;
+    use semantic_vocabulary::{PlaceId, StructuralCaseId, StructuralTypeId};
+    use terminal_psi::{
+        LayoutApplicationId, StructuralAccess, StructuralCaseDeclaration, StructuralMultiplicity,
+        StructuralSumStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn borrows_inline_storage_accepts_erased_lifetime_target_sum_and_rejects_raw_reference() {
+        let target_sum_id = StructuralTypeId::new(1).unwrap();
+        let ref_id = StructuralTypeId::new(2).unwrap();
+        let target_sum = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: target_sum_id,
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: true,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: Vec::new(),
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(10),
+                    fields: Vec::new(),
+                }],
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let raw_ref = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: ref_id,
+            identity: TerminalIdentityIndex(2),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Reference {
+                referent: target_sum_id,
+                access: StructuralAccess::SharedBorrow,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let types = [target_sum, raw_ref];
+        let index = StructuralTypeIndex::new(&types);
+        let place = PlaceId::new(1).unwrap();
+
+        assert!(
+            DescriptorSlotKind::BorrowedStorage.borrows_inline_storage_indexed(
+                &index,
+                place,
+                target_sum_id,
+            )
+        );
+        assert!(
+            !DescriptorSlotKind::BorrowedStorage
+                .borrows_inline_storage_indexed(&index, place, ref_id,)
+        );
     }
 }
