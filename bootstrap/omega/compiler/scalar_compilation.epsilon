@@ -1547,15 +1547,17 @@ machine OmegaScalarCompiler::parameter_type(
     // rebinding a reference carrier remains unsupported by place checking.
     transition (parameter.is_const == 0) &&
         ((parameter.is_mutable == 0) || (self.reference_target(kind) > 0) || (omega_slice_element(kind) > 0)) {
-        true -> retain(kind)
+        true -> self.retain_parameter_type(source, kind)
         _ -> 0
     }
-    machine retain(kind: i32) {
-        let array: i32 = omega_array_reference_row(kind);
-        transition self.construction.active {
-            1 -> construction_array(kind, array, self.fixed_array_row(kind))
-            _ -> kind
-        }
+}
+
+// A requirement and its implementation can be loaded from different
+// source units. Retain the shape before the next unit reuses the syntax row.
+machine OmegaScalarCompiler::retain_parameter_type(@mutable self, source: @[u8], carrier: i32) -> i32 {
+    transition self.construction.active {
+        1 -> construction_array(carrier, omega_array_reference_row(carrier), self.fixed_array_row(carrier))
+        _ -> carrier
     }
     machine construction_array(kind: i32, referent: i32, owned: i32) {
         transition referent >= 0 {
