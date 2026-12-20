@@ -19,6 +19,7 @@ public const SHAPE_RECORD: u8 = 5u8;
 public const SHAPE_SUM: u8 = 6u8;
 public const SHAPE_MIXED: u8 = 7u8;
 public const SHAPE_HIDDEN_CONTENTS: u8 = 8u8;
+public const SHAPE_TARGET_SUM: u8 = 9u8;
 
 public const LEAF_REFERENCE: u8 = 0u8;
 public const LEAF_VIEW: u8 = 1u8;
@@ -1098,7 +1099,7 @@ machine borrowed_leaves_dfs(
                                                                                     ),
                                                                                 false ->
                                                                                     match decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_SUM
-                                                                                            || decl.shape_kind == SHAPE_MIXED {
+                                                                                            || decl.shape_kind == SHAPE_MIXED || decl.shape_kind == SHAPE_TARGET_SUM {
                                                                                         false ->
                                                                                             LeavesResult {
                                                                                                 status: BRL_CAPACITY,
@@ -1108,7 +1109,7 @@ machine borrowed_leaves_dfs(
                                                                                         true -> {
                                                                                             let children_base: u64 = stack_len;
                                                                                             let c_res: PushRes = match decl.shape_kind == SHAPE_SUM
-                                                                                                    || decl.shape_kind == SHAPE_MIXED {
+                                                                                                    || decl.shape_kind == SHAPE_MIXED || decl.shape_kind == SHAPE_TARGET_SUM {
                                                                                                 true ->
                                                                                                     push_cases_rev_loop(
                                                                                                         cases,
@@ -1142,7 +1143,8 @@ machine borrowed_leaves_dfs(
                                                                                                     },
                                                                                                 true -> {
                                                                                                     let f_res: PushRes = match decl.shape_kind == SHAPE_RECORD
-                                                                                                            || decl.shape_kind == SHAPE_MIXED {
+                                                                                                            || decl.shape_kind == SHAPE_MIXED
+                                                                                                            || decl.shape_kind == SHAPE_TARGET_SUM {
                                                                                                         true ->
                                                                                                             push_fields_rev_loop(
                                                                                                                 fields,
@@ -1794,7 +1796,8 @@ machine ref_inventory_dfs(
                                                                     },
                                                                 true -> {
                                                                     let used: u64 = refs_len + unknown_len;
-                                                                    let f_res: InvPushRes = match decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_MIXED {
+                                                                    let f_res: InvPushRes = match decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_MIXED
+                                                                            || decl.shape_kind == SHAPE_TARGET_SUM {
                                                                         true ->
                                                                             inv_push_fields_rev(
                                                                                 types,
@@ -1828,7 +1831,8 @@ machine ref_inventory_dfs(
                                                                                 pool_len: f_res.pool_len
                                                                             },
                                                                         true -> {
-                                                                            let c_res: InvPushRes = match decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED {
+                                                                            let c_res: InvPushRes = match decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED
+                                                                                    || decl.shape_kind == SHAPE_TARGET_SUM {
                                                                                 true ->
                                                                                     inv_push_cases_rev(
                                                                                         types,

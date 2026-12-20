@@ -902,3 +902,161 @@ public machine test_borrowed_result_leaves_and_inventory_unbounded_scratch()
     require_true(deep_inv.refs_len == 40u64);
     require_true(deep_inv.unknown_len == 0u64);
 }
+
+public machine test_target_sum_leaves_and_reference_inventory()
+    satisfies BorrowedResultLeavesTests::run
+    crashes? Trap {
+    // 1: SHAPE_TARGET_SUM with 2 common fields (1 relevant ref -> 2, 1 erased ref -> 3)
+    //    and 1 case (id 5) with 1 relevant ref field -> 3.
+    // 2: Shared reference
+    // 3: Mutable reference
+    let types: [|brl|::TypeDeclRow; 3] = [
+        |brl|::TypeDeclRow {
+            id: 1u64,
+            shape_kind: |brl|::SHAPE_TARGET_SUM,
+            declared_access: |brl|::ACCESS_NONE,
+            referent_or_elem: 0u64,
+            has_literal_len: false,
+            array_len: 0u64,
+            has_erased_lifetimes: false,
+            contains_reference: true,
+            fields_start: 0u64,
+            fields_len: 2u64,
+            cases_start: 0u64,
+            cases_len: 1u64
+        },
+        |brl|::TypeDeclRow {
+            id: 2u64,
+            shape_kind: |brl|::SHAPE_REFERENCE,
+            declared_access: |brl|::ACCESS_SHARED,
+            referent_or_elem: 100u64,
+            has_literal_len: false,
+            array_len: 0u64,
+            has_erased_lifetimes: false,
+            contains_reference: true,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        },
+        |brl|::TypeDeclRow {
+            id: 3u64,
+            shape_kind: |brl|::SHAPE_REFERENCE,
+            declared_access: |brl|::ACCESS_MUTABLE,
+            referent_or_elem: 200u64,
+            has_literal_len: false,
+            array_len: 0u64,
+            has_erased_lifetimes: false,
+            contains_reference: true,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64
+        }
+    ];
+    let fields: [|brl|::FieldDeclRow; 3] = [
+        |brl|::FieldDeclRow {
+            identity: 10u64,
+            is_erased: false,
+            is_structural: true,
+            child_type: 2u64,
+            is_borrowed_bytes: false,
+            bytes_access: |brl|::ACCESS_NONE
+        },
+        |brl|::FieldDeclRow {
+            identity: 11u64,
+            is_erased: true,
+            is_structural: true,
+            child_type: 3u64,
+            is_borrowed_bytes: false,
+            bytes_access: |brl|::ACCESS_NONE
+        },
+        |brl|::FieldDeclRow {
+            identity: 20u64,
+            is_erased: false,
+            is_structural: true,
+            child_type: 3u64,
+            is_borrowed_bytes: false,
+            bytes_access: |brl|::ACCESS_NONE
+        }
+    ];
+    let cases: [|brl|::CaseDeclRow; 1] = [|brl|::CaseDeclRow { id: 5u64, fields_start: 2u64, fields_len: 1u64 }];
+    mutable leaves: [|brl|::LeafOut; 8];
+    mutable unknowns: [|brl|::LeafOut; 8];
+    mutable pool: [|brl|::PathSeg; 32];
+
+    let ok_leaves: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        |brl|::ACCESS_SHARED,
+        8u64,
+        @mutable leaves[..],
+        @mutable pool[..]
+    );
+    require_true(ok_leaves.status == |brl|::BRL_OK);
+    require_true(ok_leaves.leaves_len == 2u64);
+    require_true(leaves[0].target_type == 100u64);
+    require_true(leaves[0].path_len == 1u64);
+    let s0: u64 = leaves[0].path_start;
+    require_true(
+        match s0 < 32u64 {
+            true -> pool[s0].kind == |brl|::SEG_FIELD && pool[s0].id == 10u64,
+            false -> false
+        }
+    );
+    require_true(leaves[1].target_type == 200u64);
+    require_true(leaves[1].path_len == 2u64);
+    let s1: u64 = leaves[1].path_start;
+    require_true(
+        match s1 < 31u64 {
+            true -> pool[s1].kind == |brl|::SEG_CASE && pool[s1].id == 5u64 && pool[s1 + 1u64].kind == |brl|::SEG_FIELD && pool[s1 + 1u64].id == 20u64,
+            false -> false
+        }
+    );
+
+    // Negative: budget of 1 must fail when TargetSum has both direct and case leaves.
+    let over_budget: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        |brl|::ACCESS_SHARED,
+        1u64,
+        @mutable leaves[..],
+        @mutable pool[..]
+    );
+    require_true(over_budget.status == |brl|::BRL_TOO_MANY_LEAVES);
+
+    // Reference inventory collects all structural reference fields (including erased
+    // fields and case payload fields) for TargetSum, matching Rust result_regions.rs.
+    let ok_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        8u64,
+        false,
+        @mutable leaves[..],
+        @mutable unknowns[..],
+        @mutable pool[..]
+    );
+    require_true(ok_inv.ok);
+    require_true(ok_inv.refs_len == 3u64);
+    require_true(ok_inv.unknown_len == 0u64);
+
+    // Negative: budget of 2 fails reference inventory on TargetSum with 3 reference fields.
+    let bad_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        2u64,
+        false,
+        @mutable leaves[..],
+        @mutable unknowns[..],
+        @mutable pool[..]
+    );
+    require_true(!bad_inv.ok);
+}
