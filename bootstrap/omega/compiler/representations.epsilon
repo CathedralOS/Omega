@@ -56,6 +56,7 @@ data OmegaRequestEnvelope {
 // The package count is checked independently of the request byte budget
 // before indexing the 2048 owner rows.
 data OmegaRequestOwner {
+    previous_key: i32;
     key_start: i32;
     key_end: i32;
     role_offset: i32;
@@ -80,6 +81,7 @@ data OmegaRequestStructure {
     outcome_limit: i32;
     outcome_requested: i32;
     owners: [OmegaRequestOwner; 2048];
+    first_key: [i32; 2048];
     anonymous_root: i32;
     build_offset: i32;
     has_build: i32;

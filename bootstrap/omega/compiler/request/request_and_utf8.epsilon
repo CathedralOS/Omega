@@ -487,9 +487,20 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     machine have_package_count(count: i32) {
         self.package_count = count;
         transition (count > 0) && (count <= 2048) {
-            true -> package_row(0)
+            true -> clear_keys(0)
             _ -> invalid(self.cursor - 4)
         }
+    }
+
+    machine clear_keys(bucket: i32) {
+        transition bucket < self.package_count {
+            true -> clear_key(bucket)
+            _ -> package_row(0)
+        }
+    }
+    machine clear_key(bucket: i32) {
+        self.first_key[bucket] = -1;
+        transition true { true -> clear_keys(bucket + 1) }
     }
 
     machine package_row(index: i32) {
@@ -590,16 +601,24 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     machine package_lineage(index: i32) {
         let result: i32 = self.take_lineage(request);
         transition result >= 0 {
-            true -> unique_key(index, 0)
+            true -> index_key(index, self.owners[index].key_start)
             _ -> refuse()
         }
     }
 
-    // Compare the two framed acquisition fields only. Different
-    // resolutions cannot justify duplicating an owner row.
-    machine unique_key(index: i32, previous: i32) {
+    // The name is nonempty and its four-byte length starts at start.
+    // Use the framed key extent and the first name byte only to choose
+    // candidates. Compare the full name and lineage, excluding resolution.
+    machine index_key(index: i32, start: i32) {
+        let bucket: i32 = (self.cursor - start + request[start + 4] * 31) % self.package_count;
+        let previous: i32 = self.first_key[bucket];
         self.owners[index].key_end = self.cursor;
-        transition previous < index {
+        self.owners[index].previous_key = previous;
+        self.first_key[bucket] = index;
+        transition true { true -> unique_key(index, previous) }
+    }
+    machine unique_key(index: i32, previous: i32) {
+        transition previous >= 0 {
             true -> compare_key(index, previous)
             _ -> package_revision(index)
         }
@@ -610,7 +629,7 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
         let end: i32 = self.owners[previous].key_end;
         transition omega_request_order(request[start..self.cursor], request[other..end]) {
             0 -> invalid(start)
-            _ -> unique_key(index, previous + 1)
+            _ -> unique_key(index, self.owners[previous].previous_key)
         }
     }
 

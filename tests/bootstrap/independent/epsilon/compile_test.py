@@ -16,7 +16,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tests/bootstrap/conformance"))
-from vectors import ocreq_lineage_cases, ocreq_phase3_lineage_cases, ocreq_provenance_cases, ocreq_request
+from vectors import (ocreq_lineage_cases, ocreq_multi_package_request,
+                     ocreq_phase3_lineage_cases, ocreq_provenance_cases, ocreq_request)
 
 COMPILER = ROOT / 'bootstrap/epsilon/compiler'
 FIXTURES = Path(__file__).resolve().parent
@@ -190,6 +191,25 @@ def console_lines(boundary, program, observe, reference, compiler):
     return report
 
 
+def check_request_owner_collisions(executable, observe):
+    # Same initial and framed width put all three keys in one bucket.
+    # A different revision cannot hide the first owner behind the second.
+    lineage = b'\x03' + b'W' * 32 + struct.pack('<I', 3) + b'app'
+    for last in (b'acca', b'aaaa'):
+        packages = [
+            dict(name=name, lineage_payload=lineage, revision=bytes([index + 1]),
+                 role=2 if index == 0 else 1)
+            for index, name in enumerate((b'aaaa', b'abba', last))
+        ]
+        request, offsets = ocreq_multi_package_request(
+            packages, [(0, 1, b'left', 1), (0, 1, b'right', 2)])
+        reply = observe(executable, request)
+        assert reply[:5] == b'\0' + struct.pack('<i', 42), last
+        # Two tags and two digests precede the framed name.
+        expected = (1, -1) if last == b'acca' else (0, offsets[-1] + 8 + 64)
+        assert struct.unpack('<14i', reply[5:])[6:8] == expected, (last, reply)
+
+
 def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     boundary = CONSOLE_BOUNDARY
 
@@ -247,6 +267,8 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         fields = struct.unpack('<14i', reply[5:])
         expected = (1, -1) if failure is None else (0, failure)
         assert fields[6:8] == expected, (label, fields)
+
+    check_request_owner_collisions(executable, observe)
 
     lineage_source = (
         (base / 'representations.epsilon').read_bytes()
