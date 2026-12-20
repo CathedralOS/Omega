@@ -10697,24 +10697,35 @@ public machine check_lowered_program(
         !|lpir|::is_ok(program) -> {},
         machine_count > |lpir|::MAX_LOWERED_MACHINES || program.crash_route_count > |lpir|::MAX_CRASH_ROUTES ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-        _ -> {
-            mutable states: LocalStateTable;
-            mutable workspace: MachineCheckWorkspace;
-            workspace.unproved_count = 0;
-            collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
-            check_requirement_ceilings(program, typed, @workspace, 0u64, machine_count, verdict);
-            loop_machines(program, typed, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
-            mutable waits: |waiting_guarantees|::Waiting;
-            let needed: bool = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, typed, 0, machine_count, @mutable waits, false);
-            |call_progress|::check(@mutable workspace.calls, program, typed, machine_count, needed, verdict);
-            match needed && |cverdict|::is_ok(verdict) {
-                true -> |waiting_guarantees|::check(program, @workspace.calls, machine_count, @mutable waits, verdict),
-                false -> {}
-            };
-            transition workspace.unproved_count <= workspace.unproved.length {
-                true -> finalize_canonical_verdict(@workspace, verdict),
-                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
-            }
+        _ -> check_machines(program, typed, machine_count, verdict)
+    }
+
+    // The dense proof columns are clear before the machine workspace
+    // becomes live. Their reset storage need not share this stack frame.
+    machine check_machines(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        machine_count: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+    {
+        mutable states: LocalStateTable;
+        mutable workspace: MachineCheckWorkspace;
+        workspace.unproved_count = 0;
+        collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
+        check_requirement_ceilings(program, typed, @workspace, 0u64, machine_count, verdict);
+        loop_machines(program, typed, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
+        mutable waits: |waiting_guarantees|::Waiting;
+        let needed: bool = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, typed, 0, machine_count, @mutable waits, false);
+        |call_progress|::check(@mutable workspace.calls, program, typed, machine_count, needed, verdict);
+        match needed && |cverdict|::is_ok(verdict) {
+            true -> |waiting_guarantees|::check(program, @workspace.calls, machine_count, @mutable waits, verdict),
+            false -> {}
+        };
+        transition workspace.unproved_count <= workspace.unproved.length {
+            true -> finalize_canonical_verdict(@workspace, verdict),
+            false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
         }
     }
 
