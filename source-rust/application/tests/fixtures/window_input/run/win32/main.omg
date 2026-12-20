@@ -37,10 +37,11 @@ machine send_test(
     _ = Test::post(window.handle, 257, 65, 0xC01E0001);
     _ = Test::post(window.handle, 258, 0xD83D, 1);
     _ = Test::post(window.handle, 258, 0xDE00, 1);
-    _ = Test::post(window.handle, 512, 0, 0x0011000C);
-    _ = Test::post(window.handle, 513, 1, 0x0011000C);
+    // Shift on motion, Control on press, neither on release, both on scroll.
+    _ = Test::post(window.handle, 512, 4, 0x0011000C);
+    _ = Test::post(window.handle, 513, 9, 0x0011000C);
     _ = Test::post(window.handle, 514, 0, 0x0011000C);
-    _ = Test::post(window.handle, 522, 7864320, 0);
+    _ = Test::post(window.handle, 522, 0x0078000C, 0);
 }
 
 public machine main()
@@ -76,7 +77,7 @@ machine drain(
     _ = |api|::WindowHost::poll(window, @mutable event);
     let seen: u32 = found | checked(@event);
     transition {
-        seen == 31 -> true,
+        seen == 63 -> true,
         remaining > 0 -> drain(window, seen, remaining - 1),
         _ -> false
     }
@@ -85,12 +86,14 @@ machine drain(
 machine checked(
     event: @|api|::Event
 ) -> u32 {
+    let keys: u32 = event.input.modifiers & (|input|::SHIFT | |input|::CONTROL);
     transition {
         event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed -> 1,
         event.kind == |input|::TEXT && event.input.scalar == 0x1F600 -> 2,
-        event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 -> 4,
-        event.kind == |input|::BUTTON && event.input.button == 1 && event.input.pressed -> 8,
-        event.kind == |input|::SCROLL && event.input.vertical == 1.0 -> 16,
+        event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 && keys == |input|::SHIFT -> 4,
+        event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && keys == |input|::CONTROL -> 8,
+        event.kind == |input|::SCROLL && event.input.vertical == 1.0 && keys == (|input|::SHIFT | |input|::CONTROL) -> 16,
+        event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && !event.input.pressed && keys == 0 -> 32,
         _ -> 0
     }
 }

@@ -5,24 +5,34 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {omega}/language/core/float/float_operations.omg as floats;
 
 machine modifiers(
+    shift: bool,
+    control: bool
 ) -> u32 {
     mutable flags: u32 = 0;
-    flags = flags | match |native|::UserInput::key_state(16) < 0 {
-        true -> 1,
+    flags = flags | match shift {
+        true -> |input|::SHIFT,
         false -> 0
     };
-    flags = flags | match |native|::UserInput::key_state(17) < 0 {
-        true -> 2,
+    flags = flags | match control {
+        true -> |input|::CONTROL,
         false -> 0
     };
     flags = flags | match |native|::UserInput::key_state(18) < 0 {
-        true -> 4,
+        true -> |input|::ALT,
         false -> 0
     };
     flags | match |native|::UserInput::key_state(91) < 0 || |native|::UserInput::key_state(92) < 0 {
-        true -> 8,
+        true -> |input|::SUPER,
         false -> 0
     }
+}
+
+// Mouse messages carry MK_SHIFT and MK_CONTROL at the time of the
+// event. Alt and the Windows keys still come from the thread's key state.
+machine pointer_modifiers(
+    word: u32
+) -> u32 {
+    modifiers((word & 4) != 0, (word & 8) != 0)
 }
 
 machine position(
@@ -75,7 +85,7 @@ public machine decode(
             event.input.physical = usage;
             event.input.logical = |input|::logical(|native|::UserInput::translate_key(key, 2) & 65535, usage);
             event.input.native_code = scan;
-            event.input.modifiers = modifiers();
+            event.input.modifiers = modifiers(|native|::UserInput::key_state(16) < 0, |native|::UserInput::key_state(17) < 0);
             event.input.pressed = kind == 256 || kind == 260;
             event.input.repeated = event.input.pressed && (packed & 0x40000000) != 0;
             true
@@ -94,7 +104,7 @@ public machine decode(
         kind == 522 || kind == 526 -> {
             let delta: f64 = signed_word(key >> 16) / 120.0;
             event.kind = |input|::SCROLL;
-            event.input.modifiers = modifiers();
+            event.input.modifiers = pointer_modifiers(key);
             event.input.unit = |input|::STEPS;
             event.input.horizontal = match kind == 526 {
                 true -> delta,
@@ -109,7 +119,7 @@ public machine decode(
         kind >= 512 && kind <= 521 || kind >= 523 && kind <= 525 -> {
             event.input.horizontal = signed_word(packed);
             event.input.vertical = signed_word(packed >> 16);
-            event.input.modifiers = modifiers();
+            event.input.modifiers = pointer_modifiers(key);
             transition kind == 512 {
                 true -> {
                     event.kind = |input|::MOTION;
