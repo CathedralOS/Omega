@@ -1,0 +1,29 @@
+data Index [copy] {
+    entry_count: u64;
+    entries: [u64; 4];
+}
+
+machine count_into(items: @[u64], buf: @mutable [u64]) -> u64
+    requires items.length <= buf.length
+    ensures result == items.length {
+    let n: u64 = items.length;
+    n
+}
+
+machine build_index_bad(items: @[u64], other: @[u64]) -> Index
+    requires items.length <= 4u64 && other.length <= 4u64
+    ensures result.entry_count == items.length {
+    mutable idx: Index;
+    idx.entry_count = count_into(other, @mutable idx.entries[..]);
+    idx
+}
+
+public machine main() -> u8 {
+    let a: [u64; 2] = [1u64, 2u64];
+    let b: [u64; 3] = [1u64, 2u64, 3u64];
+    let idx: Index = build_index_bad(@a[..], @b[..]);
+    match idx.entry_count == 2u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

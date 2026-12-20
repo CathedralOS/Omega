@@ -1,0 +1,33 @@
+data Inner [copy] {
+    count: u64;
+}
+
+data Outer [copy] {
+    reach: Inner;
+    ok: bool;
+}
+
+machine nested_err() -> Outer
+    ensures result.reach.count == 1u64 {
+    Outer {
+        reach: Inner { count: 1u64 },
+        ok: false
+    }
+}
+
+machine nested_bad(out: @mutable [u64], flag: bool) -> Outer
+    ensures result.reach.count <= out.length {
+    match flag {
+        false -> nested_err(),
+        _ -> Outer { reach: Inner { count: 0u64 }, ok: true }
+    }
+}
+
+public machine main() -> u8 {
+    mutable out: [u64; 4];
+    let o: Outer = nested_bad(@mutable out[..], false);
+    match o.ok {
+        true -> 1u8,
+        _ -> 42u8
+    }
+}
