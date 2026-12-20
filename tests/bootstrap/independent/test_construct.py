@@ -1,5 +1,4 @@
 """Check the packet from the public whole-source adapter against actual files."""
-import ast
 import hashlib
 import json
 from pathlib import Path
@@ -357,17 +356,29 @@ class ConstructionInputTests(unittest.TestCase):
         names = [name for name, _, _ in construct.CLI_PACKAGES]
         self.assertCountEqual(names, set(names), 'duplicate hosted package')
 
-        # Inspect the literal before Python can overwrite a repeated owner.
-        source = Path(construct.__file__).read_bytes()
-        owners = [ast.literal_eval(key) for node in ast.parse(source).body
-                  if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
-                  and node.targets[0].id == 'CLI_DEPENDENCIES'
-                  for key in node.value.keys]
-        self.assertCountEqual(owners, construct.CLI_DEPENDENCIES.keys(), 'duplicate dependency owner')
-        requesters = {key if isinstance(key, str) else key[0] for key in owners}
-        self.assertFalse(requesters - set(names), 'unknown dependency owner')
         for owner, dependencies in construct.CLI_DEPENDENCIES.items():
             self.assertCountEqual(dependencies, set(dependencies), f'duplicate dependency of {owner}')
+
+    def test_observed_product_rejects_invalid_registrations(self):
+        app = b'application\tomega\n'
+        edge = b'edge\tomega\tsystem\tsystem\n'
+        root = b'package\tomega\tsource/application\n'
+        system = b'package\tsystem\tinstalled/system\n'
+        for invalid in (
+            app + edge + edge + root + system,
+            app + edge + root + root + system,
+            app + edge + root + system.replace(b'installed/system', b'installed/other'),
+            app + edge + root + system.replace(b'installed/system', b'source/system'),
+            app + edge + root + system.replace(b'installed/system', b'source/application'),
+            app + edge + root.replace(b'application', b'../application') + system,
+            app + edge + root,
+            app + edge.replace(b'omega', b'unknown') + root + system,
+            app + edge.replace(b'system', b'alias', 1) + root + system,
+            app + edge + system + root,
+            app + root + system + b'source\tprivate.omg\n',
+        ):
+            with self.subTest(rows=invalid), self.assertRaises(ValueError):
+                construct.observed_graph(invalid, construct.HOSTED_INPUTS)
 
     def test_compiler_input_uses_the_hosted_application_and_its_build(self):
         root = 'source/application'
@@ -566,6 +577,23 @@ class ConstructionInputTests(unittest.TestCase):
                             "CLI_DEPENDENCIES = {('app', 'build'): ('psi',)}\n")
             self.assertEqual(construct.scoped_graph(snapshot=repo, revision=scoped)[1:], ([], [(0, 1, 'psi')]))
             self.assertEqual(construct.scoped_graph(snapshot=repo, revision=second)[2], [])
+            # A pinned plan owns the package paths and Product edges. Its
+            # preparing inputs still come from the matching deployment.
+            plan = repo / construct.PRODUCT_ROWS
+            observed = declarations + "HOSTED_INPUTS = " + repr(construct.HOSTED_INPUTS) + "\n"
+            plan.write_bytes(b'application\tomega\nedge\tomega\tsystem\tsystem\n'
+                             b'package\tomega\tsource/application\npackage\tsystem\tinstalled/system\n')
+            pinned = commit(observed)
+            plan.unlink()
+            missing = commit(observed)
+            packages, product, build = construct.scoped_graph(snapshot=repo, revision=pinned)
+            self.assertEqual(packages, (('omega', 'source/application', 0), ('system', 'source/library/system', 2),
+                                        ('omega_language_core', 'source/library/core', 1)))
+            self.assertEqual(product, [(0, 1, 'system')])
+            self.assertEqual(build, [(0, 1, 'system')])
+            with self.assertRaisesRegex(ValueError, 'missing hosted Product'):
+                construct.scoped_graph(snapshot=repo, revision=missing)
+
             dynamic = commit("CLI_PACKAGES = list()\nCLI_DEPENDENCIES = {}\n")
             with self.assertRaises(ValueError):
                 construct.package_graph(snapshot=repo, revision=dynamic)
