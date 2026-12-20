@@ -233,7 +233,7 @@ public machine test_sorted_file_observations_and_comparison()
     require_true(|fo|::compare_observed_files(@pool[..], @obs_bad_kind[..], @pool[..], @obs_bad_kind[..]).verdict == |fo|::CMP_INVALID_KIND);
 }
 
-public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()
+public machine test_registered_engine_planning()
     satisfies FileObservationsTests::run
     crashes? Trap
 {
@@ -317,7 +317,38 @@ public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()
         99u8
     );
     require_true(!bad_exec_mode.psi_scheduled && !bad_exec_mode.native_scheduled && !bad_exec_mode.has_native_destination);
+}
 
+public machine test_riscv_psi_needs_no_native_host_or_private_adapter()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    let ordinary: |pw|::PlannedEnginesResult = plan(false);
+    require_true(ordinary.psi_scheduled && ordinary.has_native_destination && !ordinary.native_scheduled);
+    require_true(ordinary.native_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_CROSS_TARGET);
+    let private: |pw|::PlannedEnginesResult = plan(true);
+    require_true(!private.psi_scheduled && private.psi_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_NO_PRIVATE_FS);
+
+    machine plan(
+        filesystem: bool
+    ) -> |pw|::PlannedEnginesResult {
+        |pw|::plan_test_engines(
+            |pw|::TARGET_PROFILE_LINUX_RISCV64,
+            true,
+            |pw|::TARGET_PROFILE_LINUX_X64,
+            false,
+            filesystem,
+            |pw|::ENGINE_POLICY_IF_AVAILABLE,
+            |pw|::ENGINE_POLICY_IF_AVAILABLE,
+            |pw|::EXECUTION_MODE_AVAILABLE
+        )
+    }
+}
+
+public machine test_wasm_shared_memory_in_core_modules_and_components()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
     let unshared_wasm: [u8; 13] = [
         0u8,
         97u8,
@@ -407,7 +438,12 @@ public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()
     ];
     require_true(|pw|::wasm_uses_shared_memory(@shared_import_component[..], 29u64));
     require_true(|pw|::wasm_uses_shared_memory(@shared_import_core[..], 19u64));
+}
 
+public machine test_wasm_unsigned_leb_payload_and_overflow()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
     let max_leb: [u8; 10] = [
         255u8,
         255u8,
@@ -420,7 +456,7 @@ public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()
         255u8,
         1u8
     ];
-    let overflow_leb: [u8; 10] = [
+    mutable overflow_leb: [u8; 10] = [
         128u8,
         128u8,
         128u8,
@@ -432,9 +468,22 @@ public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()
         128u8,
         2u8
     ];
-    require_true(|pw|::read_leb_u64(@max_leb[..], 0u64, 10u64).valid);
+    let full: |pw|::LebDecodeResult = |pw|::read_leb_u64(@max_leb[..], 0, 10);
+    require_true(full.valid && full.decoded_value == 18446744073709551615u64 && full.next_offset == 10);
+    let sample: [u8; 5] = [0, 229, 142, 38, 0];
+    let decoded: |pw|::LebDecodeResult = |pw|::read_leb_u64(@sample[..], 1, 5);
+    require_true(decoded.valid && decoded.decoded_value == 624485 && decoded.next_offset == 4);
+    require_true(!|pw|::read_leb_u64(@sample[..], 1, 3).valid);
     require_true(!|pw|::read_leb_u64(@overflow_leb[..], 0u64, 10u64).valid);
+    overflow_leb[9] = 128;
+    let continued: |pw|::LebDecodeResult = |pw|::read_leb_u64(@overflow_leb[..], 0, 10);
+    require_true(!continued.valid && continued.next_offset == 10);
+}
 
+public machine test_wasmtime_trap_stderr()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
     let trap_stderr: [u8; 66] = "guest\nError: failed to run a.wasm\nCaused by:\n  0: wasm trap: trap\n";
     let trap_result: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(@trap_stderr[..], 66u64, false);
     require_true(trap_result.status == |pw|::WASMTIME_STDERR_TRAP && trap_result.truncate_offset == 6u64);
