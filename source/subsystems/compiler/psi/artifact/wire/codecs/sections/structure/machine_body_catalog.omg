@@ -3,6 +3,7 @@ use {wire}/record_views.omg as views;
 // (fields 1 through 12 of `TerminalMachine` in `machine_wire.rs`, stopping
 // cleanly at field 13 `contract`).
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/cpu_feature.omg;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use codecs/values/semantic_prefix.omg as prefix;
 use verification/operation_evidence.omg as evidence;
@@ -1763,7 +1764,7 @@ machine decode_operation_kind_high(
         operation_tag == 155u8 -> decode_integer_bit_op(reader, bytes),
         operation_tag == 156u8 -> decode_packed_integer_ternary(reader, bytes, keys, sites),
         operation_tag == 158u8 -> skip_fixed_ids(reader, bytes, 2u64),
-        operation_tag == 159u8 -> skip_cpu_feature(reader, bytes),
+        operation_tag == 159u8 -> |cpu_feature|::skip(reader, bytes),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -5551,7 +5552,7 @@ machine decode_single_proposition_row(
                         false -> ids_status
                     }
                 },
-                row_tag == 30u8 -> skip_cpu_feature(reader, bytes),
+                row_tag == 30u8 -> |cpu_feature|::skip(reader, bytes),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
@@ -5999,23 +6000,6 @@ machine skip_byte_sequence_predicate_tag(
     transition {
         predicate_tag.status != |codec|::CODEC_OK -> predicate_tag.status,
         predicate_tag.value == 1u8 || predicate_tag.value == 2u8 || predicate_tag.value == 4u8 || predicate_tag.value == 8u8 -> |codec|::CODEC_OK,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
-}
-
-machine skip_cpu_feature(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let architecture: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let feature_tag: |wire|::ReadU8Result = match architecture.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(reader, bytes),
-        false -> |wire|::ReadU8Result { status: architecture.status, value: 0u8 }
-    };
-    transition {
-        feature_tag.status != |codec|::CODEC_OK -> feature_tag.status,
-        architecture.value == 0u8 && feature_tag.value >= 1u8 && feature_tag.value <= 19u8 -> |codec|::CODEC_OK,
-        architecture.value == 1u8 && feature_tag.value >= 1u8 && feature_tag.value <= 5u8 -> |codec|::CODEC_OK,
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }

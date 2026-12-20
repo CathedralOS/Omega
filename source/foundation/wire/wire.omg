@@ -4,6 +4,7 @@
 // - `codec.omg`             — legacy byte codec helpers
 // - `codec_bytes.omg`       — little-endian scalar byte codecs
 // - `cursor.omg`            — bounded read cursor
+// - `cpu_feature_tags.omg`  — portable CPU architecture and feature tags
 // - `error_display.omg`     — fixed-size error formatting helpers
 // - `record_views.omg`      — record view accessor tags
 // - `tagged_vocabulary.omg` — tagged variant descriptors

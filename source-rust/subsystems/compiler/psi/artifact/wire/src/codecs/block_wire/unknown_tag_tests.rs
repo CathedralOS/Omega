@@ -72,6 +72,8 @@ fn unassigned_operation_tags_71_and_72_reject() {
 #[test]
 fn cpu_feature_queries_round_trip_every_catalog_case() {
     use language_core::cpu_features::{Aarch64TargetFeature, CpuFeature, X86TargetFeature};
+    use psi_declaration_encoding::terms::proposition::{decode_proposition, encode_proposition};
+    use semantic_vocabulary::Proposition;
 
     let (mut module, _, _) = module_with_one_operation();
     for feature in X86TargetFeature::ALL
@@ -86,19 +88,53 @@ fn cpu_feature_queries_round_trip_every_catalog_case() {
         module.machines[0].blocks[0].operations[0].kind = OperationKind::CpuSupports { feature };
         let bytes = encode_module(&module).unwrap();
         assert_eq!(decode_module(&bytes).unwrap(), module);
+
+        let mut operation = Writer::default();
+        super::encode_operation_kind(&mut operation, OperationKind::CpuSupports { feature })
+            .unwrap();
+        let proposition = Proposition::CpuSupports(feature);
+        let mut proof = Writer::default();
+        encode_proposition(&mut proof, &proposition).unwrap();
+        let proof = proof.finish();
+        let (architecture, tag) = feature.tags();
+        assert_eq!(operation.finish(), [159, architecture, tag]);
+        assert_eq!(proof, [1, 0, 0, 0, 30, architecture, tag]);
+        assert_eq!(
+            decode_proposition(&mut super::Reader::new(&proof)).unwrap(),
+            proposition
+        );
     }
 }
 
 #[test]
 fn cpu_feature_query_rejects_unknown_isa_and_feature_tags() {
     use super::{Reader, decode_operation_kind};
+    use psi_declaration_encoding::terms::proposition::decode_proposition;
 
     assert!(matches!(
         decode_operation_kind(&mut Reader::new(&[159, 2, 1])),
         Err(CodecError::InvalidTag("CpuFeatureArchitecture", 2))
     ));
     assert!(matches!(
-        decode_operation_kind(&mut Reader::new(&[159, 1, 255])),
-        Err(CodecError::InvalidTag("CpuFeature", 255))
+        decode_proposition(&mut Reader::new(&[1, 0, 0, 0, 30, 2, 1])),
+        Err(CodecError::InvalidTag("CpuFeatureArchitecture", 2))
+    ));
+    for (architecture, tag) in [(0, 0), (0, 22), (1, 6), (1, 255)] {
+        assert!(matches!(
+            decode_operation_kind(&mut Reader::new(&[159, architecture, tag])),
+            Err(CodecError::InvalidTag("CpuFeature", rejected)) if rejected == tag
+        ));
+        assert!(matches!(
+            decode_proposition(&mut Reader::new(&[1, 0, 0, 0, 30, architecture, tag])),
+            Err(CodecError::InvalidTag("CpuFeature", rejected)) if rejected == tag
+        ));
+    }
+    assert!(matches!(
+        decode_operation_kind(&mut Reader::new(&[159, 0])),
+        Err(CodecError::UnexpectedEnd)
+    ));
+    assert!(matches!(
+        decode_proposition(&mut Reader::new(&[1, 0, 0, 0, 30, 0])),
+        Err(CodecError::UnexpectedEnd)
     ));
 }

@@ -74,34 +74,6 @@ delegated_fields! {
         => terminator_wire::encode_terminator, terminator_wire::decode_terminator;
 }
 
-struct CpuFeatureField;
-impl Field<language_core::cpu_features::CpuFeature> for CpuFeatureField {
-    fn write(
-        writer: &mut Writer,
-        feature: &language_core::cpu_features::CpuFeature,
-    ) -> Result<(), CodecError> {
-        let (architecture, tag) = feature.tags();
-        writer.u8(architecture);
-        writer.u8(tag);
-        Ok(())
-    }
-
-    fn read(
-        reader: &mut Reader<'_>,
-    ) -> Result<language_core::cpu_features::CpuFeature, CodecError> {
-        let architecture = reader.u8()?;
-        let tag = reader.u8()?;
-        if architecture > 1 {
-            return Err(CodecError::InvalidTag(
-                "CpuFeatureArchitecture",
-                architecture,
-            ));
-        }
-        language_core::cpu_features::CpuFeature::from_tags(architecture, tag)
-            .ok_or(CodecError::InvalidTag("CpuFeature", tag))
-    }
-}
-
 struct OperationKindField;
 impl Field<OperationKind> for OperationKindField {
     fn write(writer: &mut Writer, kind: &OperationKind) -> Result<(), CodecError> {
