@@ -92,49 +92,89 @@ mod tests {
     };
     use language_core::sealed_intrinsics::PackedIntegerPrimitive;
 
+    fn omega_table<'source>(
+        source: &'source str,
+        declaration: &str,
+    ) -> impl Iterator<Item = &'source str> {
+        let (_, table) = source.split_once(declaration).unwrap();
+        let (_, rows) = table.split_once("= [").unwrap();
+        let (rows, _) = rows.split_once("];").unwrap();
+        rows.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(|line| line.trim_end_matches(','))
+    }
+
     #[test]
-    fn omega_packed_catalog_matches_each_rust_mnemonic_and_feature_mask() {
+    fn omega_target_aliases_use_the_corresponding_language_primitive() {
         let source = include_str!(
             "../../../../../../../source/subsystems/compiler/psi-to-code/targets/target/features/simd_features.omg"
         );
-        let count = format!(
-            "public const PACKED_PRIMITIVE_COUNT: u64 = {}u64;",
-            PackedIntegerPrimitive::ALL.len()
-        );
-        assert!(source.lines().any(|line| line == count));
-
-        for line in source
+        for declaration in source
             .lines()
             .filter_map(|line| line.strip_prefix("public const PRIM_"))
         {
-            let (name, index) = line.split_once(": u64 = ").unwrap();
-            let index: usize = index.trim_end_matches("u64;").parse().unwrap();
-            let primitive = PackedIntegerPrimitive::ALL[index];
+            let (name, value) = declaration.split_once(": u64 = ").unwrap();
+            assert_eq!(value, format!("|primitives|::PACKED_{name} as u64;"));
+        }
+    }
+
+    #[test]
+    fn omega_packed_catalog_matches_each_rust_mnemonic_and_feature_mask() {
+        let catalog = include_str!(
+            "../../../../../../../source/subsystems/compiler/foundation/language-core/intrinsics/packed_integer_intrinsics.omg"
+        );
+        let features = include_str!(
+            "../../../../../../../source/subsystems/compiler/foundation/language-core/machine/cpu_features.omg"
+        );
+        let count = format!(
+            "public const PACKED_INTEGER_PRIMITIVE_COUNT: u64 = {}u64;",
+            PackedIntegerPrimitive::ALL.len()
+        );
+        assert!(catalog.lines().any(|line| line == count));
+        let mut ordinals = catalog.lines().filter_map(|line| {
+            let declaration = line.strip_prefix("public const PACKED_")?;
+            declaration.split_once(": u16 = ")
+        });
+        let mut names = omega_table(catalog, "const MNEMONICS:");
+        let mut operands = omega_table(catalog, "const OPERAND_COUNTS:");
+        let mut masks = omega_table(features, "const PACKED_FEATURE_MASKS:");
+        for (ordinal, primitive) in PackedIntegerPrimitive::ALL.into_iter().enumerate() {
+            let (name, index) = ordinals.next().unwrap();
+            assert_eq!(index, format!("{ordinal}u16;"));
             assert_eq!(
                 name.replace('_', ""),
                 format!("{primitive:?}").to_uppercase()
             );
-        }
-        let (_, table) = source.split_once("const PACKED_FEATURE_MASKS:").unwrap();
-        let (_, rows) = table.split_once("= [").unwrap();
-        let (rows, _) = rows.split_once("];").unwrap();
-        let mut rows = rows.lines().filter(|line| !line.trim().is_empty());
-        for primitive in PackedIntegerPrimitive::ALL {
+            assert_eq!(names.next().unwrap(), format!("{:?}", primitive.mnemonic()));
+            let expected_counts =
+                format!("[{}u8, {}u8]", primitive.inputs(), primitive.immediates());
+            let (counts, mnemonic) = operands.next().unwrap().split_once("//").unwrap();
+            assert_eq!(mnemonic.trim(), primitive.mnemonic());
+            assert_eq!(
+                counts.trim().trim_end_matches(','),
+                expected_counts,
+                "{primitive:?}"
+            );
+
             let requirement = packed_primitive_features(primitive);
             fn mask(tags: impl Iterator<Item = u8>) -> u32 {
                 tags.fold(0, |bits, tag| bits | (1 << (tag - 1)))
             }
             let x86 = mask(requirement.x86_64.iter().map(X86TargetFeature::tag));
             let arm = mask(requirement.aarch64.iter().map(Aarch64TargetFeature::tag));
-            let (masks, mnemonic) = rows.next().unwrap().split_once("//").unwrap();
+            let (bits, mnemonic) = masks.next().unwrap().split_once("//").unwrap();
             assert_eq!(mnemonic.trim(), primitive.mnemonic());
             assert_eq!(
-                masks.trim().trim_end_matches(','),
+                bits.trim().trim_end_matches(','),
                 format!("[{x86}u32, {arm}u32]"),
                 "{primitive:?}"
             );
         }
-        assert_eq!(rows.next(), None);
+        assert_eq!(ordinals.next(), None);
+        assert_eq!(names.next(), None);
+        assert_eq!(operands.next(), None);
+        assert_eq!(masks.next(), None);
     }
 
     #[test]

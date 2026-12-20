@@ -971,495 +971,349 @@ public machine target_cpu_policies_supports(
     }
 }
 
-// --- Exhaustive SIMD feature contract for all 312 packed primitives ---------
-
-machine simd_requirement_from_tier(
-    tier_code: u8
-) -> SimdTargetFeatureRequirement
-    reaches none {
-    match tier_code {
-        1u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_F16C),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
-            },
-        2u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_AVX),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
-            },
-        3u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_AVX2),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
-            },
-        4u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_union(x86_feature_set_from_feature(X86_FEATURE_AVX2), x86_feature_set_from_feature(X86_FEATURE_FMA3)),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
-            },
-        5u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_FMA3),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
-            },
-        6u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_PCLMULQDQ),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_PMULL)
-            },
-        7u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSE2),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
-            },
-        8u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSE4_1),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_DOT_PROD)
-            },
-        9u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSE4_1),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
-            },
-        10u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSE4_2),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
-            },
-        11u8 ->
-            SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSSE3),
-                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
-            },
-        _ -> SimdTargetFeatureRequirement {
-                x86_64: x86_feature_set_empty(),
-                aarch64: aarch64_feature_set_empty()
-            }
-    }
-}
-
-machine packed_primitive_tier_block_0(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        0u16 -> 7u8,
-        1u16 -> 7u8,
-        2u16 -> 7u8,
-        3u16 -> 7u8,
-        4u16 -> 7u8,
-        5u16 -> 7u8,
-        6u16 -> 7u8,
-        7u16 -> 7u8,
-        8u16 -> 7u8,
-        9u16 -> 9u8,
-        10u16 -> 7u8,
-        11u16 -> 9u8,
-        12u16 -> 7u8,
-        13u16 -> 7u8,
-        14u16 -> 7u8,
-        15u16 -> 7u8,
-        16u16 -> 7u8,
-        17u16 -> 7u8,
-        18u16 -> 7u8,
-        19u16 -> 11u8,
-        20u16 -> 7u8,
-        21u16 -> 8u8,
-        22u16 -> 7u8,
-        23u16 -> 6u8,
-        24u16 -> 7u8,
-        25u16 -> 7u8,
-        26u16 -> 7u8,
-        27u16 -> 5u8,
-        28u16 -> 7u8,
-        29u16 -> 7u8,
-        30u16 -> 11u8,
-        31u16 -> 7u8,
-        _ -> 0u8
-    }
-}
-
-machine packed_primitive_tier_block_1(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        32u16 -> 7u8,
-        33u16 -> 9u8,
-        34u16 -> 7u8,
-        35u16 -> 9u8,
-        36u16 -> 7u8,
-        37u16 -> 7u8,
-        38u16 -> 7u8,
-        39u16 -> 7u8,
-        40u16 -> 7u8,
-        41u16 -> 7u8,
-        42u16 -> 7u8,
-        43u16 -> 7u8,
-        44u16 -> 7u8,
-        45u16 -> 7u8,
-        46u16 -> 9u8,
-        47u16 -> 7u8,
-        48u16 -> 7u8,
-        49u16 -> 7u8,
-        50u16 -> 7u8,
-        51u16 -> 7u8,
-        52u16 -> 7u8,
-        53u16 -> 7u8,
-        54u16 -> 7u8,
-        55u16 -> 7u8,
-        56u16 -> 7u8,
-        57u16 -> 7u8,
-        58u16 -> 7u8,
-        59u16 -> 7u8,
-        60u16 -> 7u8,
-        61u16 -> 7u8,
-        62u16 -> 7u8,
-        63u16 -> 7u8,
-        _ -> 0u8
-    }
-}
-
-machine packed_primitive_tier_block_2(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        64u16 -> 7u8,
-        65u16 -> 7u8,
-        66u16 -> 7u8,
-        67u16 -> 7u8,
-        68u16 -> 7u8,
-        69u16 -> 7u8,
-        70u16 -> 7u8,
-        71u16 -> 2u8,
-        72u16 -> 2u8,
-        73u16 -> 2u8,
-        74u16 -> 2u8,
-        75u16 -> 2u8,
-        76u16 -> 4u8,
-        77u16 -> 4u8,
-        78u16 -> 2u8,
-        79u16 -> 2u8,
-        80u16 -> 7u8,
-        81u16 -> 7u8,
-        82u16 -> 7u8,
-        83u16 -> 7u8,
-        84u16 -> 7u8,
-        85u16 -> 7u8,
-        86u16 -> 7u8,
-        87u16 -> 7u8,
-        88u16 -> 7u8,
-        89u16 -> 7u8,
-        90u16 -> 7u8,
-        91u16 -> 11u8,
-        92u16 -> 7u8,
-        93u16 -> 7u8,
-        94u16 -> 7u8,
-        95u16 -> 7u8,
-        _ -> 0u8
-    }
-}
-
-machine packed_primitive_tier_block_3(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        96u16 -> 7u8,
-        97u16 -> 7u8,
-        98u16 -> 7u8,
-        99u16 -> 7u8,
-        100u16 -> 7u8,
-        101u16 -> 7u8,
-        102u16 -> 7u8,
-        103u16 -> 7u8,
-        104u16 -> 7u8,
-        105u16 -> 9u8,
-        106u16 -> 9u8,
-        107u16 -> 9u8,
-        108u16 -> 9u8,
-        109u16 -> 9u8,
-        110u16 -> 9u8,
-        111u16 -> 9u8,
-        112u16 -> 9u8,
-        113u16 -> 7u8,
-        114u16 -> 7u8,
-        115u16 -> 7u8,
-        116u16 -> 7u8,
-        117u16 -> 7u8,
-        118u16 -> 9u8,
-        119u16 -> 10u8,
-        120u16 -> 7u8,
-        121u16 -> 7u8,
-        122u16 -> 7u8,
-        123u16 -> 7u8,
-        124u16 -> 7u8,
-        125u16 -> 7u8,
-        126u16 -> 7u8,
-        127u16 -> 7u8,
-        _ -> 0u8
-    }
-}
-
-machine packed_primitive_tier_block_4(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        128u16 -> 7u8,
-        129u16 -> 7u8,
-        130u16 -> 7u8,
-        131u16 -> 7u8,
-        132u16 -> 5u8,
-        133u16 -> 11u8,
-        134u16 -> 11u8,
-        135u16 -> 7u8,
-        136u16 -> 7u8,
-        137u16 -> 7u8,
-        138u16 -> 1u8,
-        139u16 -> 1u8,
-        140u16 -> 1u8,
-        141u16 -> 1u8,
-        142u16 -> 7u8,
-        143u16 -> 11u8,
-        144u16 -> 7u8,
-        145u16 -> 7u8,
-        146u16 -> 7u8,
-        147u16 -> 7u8,
-        148u16 -> 7u8,
-        149u16 -> 11u8,
-        150u16 -> 7u8,
-        151u16 -> 7u8,
-        152u16 -> 7u8,
-        153u16 -> 7u8,
-        154u16 -> 7u8,
-        155u16 -> 7u8,
-        156u16 -> 7u8,
-        157u16 -> 7u8,
-        158u16 -> 7u8,
-        159u16 -> 7u8,
-        _ -> 0u8
-    }
-}
-
-machine packed_primitive_tier_block_5(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        160u16 -> 7u8,
-        161u16 -> 7u8,
-        162u16 -> 7u8,
-        163u16 -> 7u8,
-        164u16 -> 7u8,
-        165u16 -> 7u8,
-        166u16 -> 7u8,
-        167u16 -> 7u8,
-        168u16 -> 7u8,
-        169u16 -> 7u8,
-        170u16 -> 7u8,
-        171u16 -> 7u8,
-        172u16 -> 9u8,
-        173u16 -> 9u8,
-        174u16 -> 9u8,
-        175u16 -> 7u8,
-        176u16 -> 7u8,
-        177u16 -> 7u8,
-        178u16 -> 3u8,
-        179u16 -> 3u8,
-        180u16 -> 3u8,
-        181u16 -> 3u8,
-        182u16 -> 3u8,
-        183u16 -> 3u8,
-        184u16 -> 3u8,
-        185u16 -> 3u8,
-        186u16 -> 3u8,
-        187u16 -> 3u8,
-        188u16 -> 3u8,
-        189u16 -> 3u8,
-        190u16 -> 3u8,
-        191u16 -> 3u8,
-        _ -> 0u8
-    }
-}
-
-machine packed_primitive_tier_block_6(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        192u16 -> 3u8,
-        193u16 -> 3u8,
-        194u16 -> 3u8,
-        195u16 -> 3u8,
-        196u16 -> 3u8,
-        197u16 -> 3u8,
-        198u16 -> 3u8,
-        199u16 -> 3u8,
-        200u16 -> 3u8,
-        201u16 -> 3u8,
-        202u16 -> 7u8,
-        203u16 -> 7u8,
-        204u16 -> 3u8,
-        205u16 -> 2u8,
-        206u16 -> 3u8,
-        207u16 -> 3u8,
-        208u16 -> 3u8,
-        209u16 -> 3u8,
-        210u16 -> 3u8,
-        211u16 -> 3u8,
-        212u16 -> 3u8,
-        213u16 -> 3u8,
-        214u16 -> 3u8,
-        215u16 -> 3u8,
-        216u16 -> 3u8,
-        217u16 -> 3u8,
-        218u16 -> 3u8,
-        219u16 -> 3u8,
-        220u16 -> 3u8,
-        221u16 -> 3u8,
-        222u16 -> 3u8,
-        223u16 -> 7u8,
-        _ -> 0u8
-    }
-}
-
-machine packed_primitive_tier_block_7(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        224u16 -> 7u8,
-        225u16 -> 7u8,
-        226u16 -> 7u8,
-        227u16 -> 7u8,
-        228u16 -> 7u8,
-        229u16 -> 7u8,
-        230u16 -> 7u8,
-        231u16 -> 7u8,
-        232u16 -> 7u8,
-        233u16 -> 7u8,
-        234u16 -> 7u8,
-        235u16 -> 7u8,
-        236u16 -> 7u8,
-        237u16 -> 7u8,
-        238u16 -> 7u8,
-        239u16 -> 7u8,
-        240u16 -> 7u8,
-        241u16 -> 7u8,
-        242u16 -> 7u8,
-        243u16 -> 7u8,
-        244u16 -> 7u8,
-        245u16 -> 7u8,
-        246u16 -> 7u8,
-        247u16 -> 7u8,
-        248u16 -> 7u8,
-        249u16 -> 7u8,
-        250u16 -> 7u8,
-        251u16 -> 7u8,
-        252u16 -> 7u8,
-        253u16 -> 7u8,
-        254u16 -> 7u8,
-        255u16 -> 7u8,
-        _ -> 0u8
-    }
-}
-
-machine packed_primitive_tier_block_8(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        256u16 -> 7u8,
-        257u16 -> 7u8,
-        258u16 -> 7u8,
-        259u16 -> 7u8,
-        260u16 -> 7u8,
-        261u16 -> 7u8,
-        262u16 -> 7u8,
-        263u16 -> 7u8,
-        264u16 -> 7u8,
-        265u16 -> 7u8,
-        266u16 -> 3u8,
-        267u16 -> 3u8,
-        268u16 -> 3u8,
-        269u16 -> 3u8,
-        270u16 -> 3u8,
-        271u16 -> 3u8,
-        272u16 -> 3u8,
-        273u16 -> 3u8,
-        274u16 -> 3u8,
-        275u16 -> 3u8,
-        276u16 -> 3u8,
-        277u16 -> 3u8,
-        278u16 -> 3u8,
-        279u16 -> 3u8,
-        280u16 -> 3u8,
-        281u16 -> 3u8,
-        282u16 -> 3u8,
-        283u16 -> 3u8,
-        284u16 -> 3u8,
-        285u16 -> 3u8,
-        286u16 -> 3u8,
-        287u16 -> 3u8,
-        _ -> 0u8
-    }
-}
-
-machine packed_primitive_tier_block_9(
-    primitive: u16
-) -> u8
-    reaches none {
-    match primitive {
-        288u16 -> 3u8,
-        289u16 -> 3u8,
-        290u16 -> 3u8,
-        291u16 -> 3u8,
-        292u16 -> 3u8,
-        293u16 -> 3u8,
-        294u16 -> 3u8,
-        295u16 -> 3u8,
-        296u16 -> 3u8,
-        297u16 -> 11u8,
-        298u16 -> 3u8,
-        299u16 -> 3u8,
-        300u16 -> 3u8,
-        301u16 -> 3u8,
-        302u16 -> 7u8,
-        303u16 -> 7u8,
-        304u16 -> 7u8,
-        305u16 -> 7u8,
-        306u16 -> 7u8,
-        307u16 -> 7u8,
-        308u16 -> 7u8,
-        309u16 -> 7u8,
-        310u16 -> 7u8,
-        311u16 -> 7u8,
-        _ -> 0u8
-    }
-}
+// Raw x86-64 and AArch64 requirements in PackedIntegerPrimitive::ALL order.
+// The target backend consumes these same masks before implication closure.
+const PACKED_FEATURE_MASKS: [[u32; 2]; |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT] = [
+    [4u32, 1u32], // vpaddw
+    [4u32, 1u32], // vpsubw
+    [4u32, 1u32], // vpunpcklwd
+    [4u32, 1u32], // vpunpckhwd
+    [4u32, 1u32], // vpunpckldq
+    [4u32, 1u32], // vpunpckhdq
+    [4u32, 1u32], // vpunpcklqdq
+    [4u32, 1u32], // vpunpckhqdq
+    [4u32, 1u32], // vpsraw
+    [32u32, 1u32], // vpmovzxbw
+    [4u32, 1u32], // vpackuswb
+    [32u32, 1u32], // vpmovzxbw_low4
+    [4u32, 1u32], // vpackuswb_low4
+    [4u32, 1u32], // vmovq
+    [4u32, 1u32], // vpaddb
+    [4u32, 1u32], // vpminsw
+    [4u32, 1u32], // vpcmpgtw
+    [4u32, 1u32], // vpand
+    [4u32, 1u32], // vpandn
+    [16u32, 1u32], // vpabsw
+    [4u32, 1u32], // vpaddd
+    [32u32, 2u32], // vudot
+    [4u32, 1u32], // vpxor
+    [256u32, 4u32], // vclmul_step
+    [4u32, 1u32], // vaddps
+    [4u32, 1u32], // vsubps
+    [4u32, 1u32], // vmulps
+    [2u32, 1u32], // vfmaddps
+    [4u32, 1u32], // vpabsdiffw
+    [4u32, 1u32], // vpmullw
+    [16u32, 1u32], // vpshufb
+    [4u32, 1u32], // vpor
+    [4u32, 1u32], // vpaddd_i32
+    [32u32, 1u32], // vpmulld
+    [4u32, 1u32], // vpsrad
+    [32u32, 1u32], // vpmovsxwd_low4
+    [4u32, 1u32], // vpackssdw_low4
+    [4u32, 1u32], // vpsubd_i32
+    [4u32, 1u32], // vpackssdw_i16x8
+    [4u32, 1u32], // vdeinterleave3_u8x16
+    [4u32, 1u32], // vinterleave3_u8x16
+    [4u32, 1u32], // vconcat_u8x8
+    [4u32, 1u32], // vdeinterleave4_u8x16
+    [4u32, 1u32], // vinterleave4_u8x16
+    [4u32, 1u32], // vinterleave4_u8x8
+    [4u32, 1u32], // vpackuswb_u8x16
+    [32u32, 1u32], // vwiden_dup_u8x4_i16x8
+    [4u32, 1u32], // vsrshrd
+    [4u32, 1u32], // vwiden_low_i16x8
+    [4u32, 1u32], // vwiden_high_i16x8
+    [4u32, 1u32], // vpcmpeqb
+    [4u32, 1u32], // vpcmpgtb
+    [4u32, 1u32], // vpand_u8x16
+    [4u32, 1u32], // vpmovmskb
+    [4u32, 1u32], // vmovmskps
+    [4u32, 1u32], // vmovmskpd
+    [4u32, 1u32], // vpslld
+    [4u32, 1u32], // vpsrld
+    [4u32, 1u32], // vpand_u32x4
+    [4u32, 1u32], // vpandn_u32x4
+    [4u32, 1u32], // vpxor_u32x4
+    [4u32, 1u32], // vpor_u32x4
+    [4u32, 1u32], // vload_le_u32x4
+    [4u32, 1u32], // vpunpckldq_u32x4
+    [4u32, 1u32], // vpunpckhdq_u32x4
+    [4u32, 1u32], // vpunpcklqdq_u32x4
+    [4u32, 1u32], // vpunpckhqdq_u32x4
+    [4u32, 1u32], // vpunpckldq_i32x4
+    [4u32, 1u32], // vpunpckhdq_i32x4
+    [4u32, 1u32], // vpunpcklqdq_i32x4
+    [4u32, 1u32], // vpunpckhqdq_i32x4
+    [1u32, 1u32], // add_f32x8
+    [1u32, 1u32], // add_f32x16
+    [1u32, 1u32], // sub_f32x8
+    [1u32, 1u32], // mul_f32x8
+    [1u32, 1u32], // mul_f32x16
+    [130u32, 1u32], // fma_f32x8
+    [130u32, 1u32], // fma_f32x16
+    [1u32, 1u32], // splat_f32x8
+    [1u32, 1u32], // hsum_f32x8
+    [4u32, 1u32], // vpsubb
+    [4u32, 1u32], // vpminub
+    [4u32, 1u32], // vpmaxub
+    [4u32, 1u32], // vpcmpeqd
+    [4u32, 1u32], // vpcmpgtd
+    [4u32, 1u32], // vdivps
+    [4u32, 1u32], // vaddpd
+    [4u32, 1u32], // vsubpd
+    [4u32, 1u32], // vmulpd
+    [4u32, 1u32], // vdivpd
+    [4u32, 1u32], // vpmulhw
+    [16u32, 1u32], // vpmulhrsw
+    [4u32, 1u32], // vpaddq
+    [4u32, 1u32], // vpsubq
+    [4u32, 1u32], // vpmaxsw
+    [4u32, 1u32], // vpcmpeqw
+    [4u32, 1u32], // vpsubd
+    [4u32, 1u32], // vpaddusb
+    [4u32, 1u32], // vpsubusb
+    [4u32, 1u32], // vpaddsb
+    [4u32, 1u32], // vpsubsb
+    [4u32, 1u32], // vpaddsw
+    [4u32, 1u32], // vpsubsw
+    [4u32, 1u32], // vpaddusw
+    [4u32, 1u32], // vpsubusw
+    [32u32, 1u32], // vpminsb
+    [32u32, 1u32], // vpmaxsb
+    [32u32, 1u32], // vpminuw
+    [32u32, 1u32], // vpmaxuw
+    [32u32, 1u32], // vpminsd
+    [32u32, 1u32], // vpmaxsd
+    [32u32, 1u32], // vpminud
+    [32u32, 1u32], // vpmaxud
+    [4u32, 1u32], // vpavgb
+    [4u32, 1u32], // vpavgb_u8x8
+    [4u32, 1u32], // vpavgw
+    [4u32, 1u32], // vpmulhuw
+    [4u32, 1u32], // vpmaddwd
+    [32u32, 1u32], // vpcmpeqq
+    [64u32, 1u32], // vpcmpgtq
+    [4u32, 1u32], // vsqrtps
+    [4u32, 1u32], // vsqrtpd
+    [4u32, 1u32], // vpsllw
+    [4u32, 1u32], // vpsrlw
+    [4u32, 1u32], // vpsllq
+    [4u32, 1u32], // vpsrlq
+    [4u32, 1u32], // vcmpeqps
+    [4u32, 1u32], // vcmpltps
+    [4u32, 1u32], // vcmpleps
+    [4u32, 1u32], // vcmpeqpd
+    [4u32, 1u32], // vcmpltpd
+    [4u32, 1u32], // vcmplepd
+    [2u32, 1u32], // vfmaddpd
+    [16u32, 1u32], // vpabsb
+    [16u32, 1u32], // vpabsd
+    [4u32, 1u32], // vpslldq
+    [4u32, 1u32], // vpsrldq
+    [4u32, 1u32], // vcvtdq2ps
+    [8192u32, 1u32], // vcvtph2ps
+    [8192u32, 1u32], // vcvtph2ps_f16x8
+    [8192u32, 1u32], // vcvtps2ph
+    [8192u32, 1u32], // vcvtps2ph_f32x8
+    [4u32, 1u32], // vcvttps2dq
+    [16u32, 1u32], // vpalignr
+    [4u32, 1u32], // vpshufd
+    [4u32, 1u32], // vminps
+    [4u32, 1u32], // vmaxps
+    [4u32, 1u32], // vminpd
+    [4u32, 1u32], // vmaxpd
+    [16u32, 1u32], // vtbl2_u8x16
+    [4u32, 1u32], // vnegps
+    [4u32, 1u32], // vbslps
+    [4u32, 1u32], // vpand_i32x4
+    [4u32, 1u32], // vpandn_i32x4
+    [4u32, 1u32], // vpor_i32x4
+    [4u32, 1u32], // vpxor_i32x4
+    [4u32, 1u32], // vpor_i16x8
+    [4u32, 1u32], // vpxor_i16x8
+    [4u32, 1u32], // vpand_u16x8
+    [4u32, 1u32], // vpandn_u16x8
+    [4u32, 1u32], // vpor_u16x8
+    [4u32, 1u32], // vpxor_u16x8
+    [4u32, 1u32], // vpand_i8x16
+    [4u32, 1u32], // vpandn_i8x16
+    [4u32, 1u32], // vpor_i8x16
+    [4u32, 1u32], // vpxor_i8x16
+    [4u32, 1u32], // vpandn_u8x16
+    [4u32, 1u32], // vpslld_i32x4
+    [4u32, 1u32], // vpsrld_i32x4
+    [4u32, 1u32], // vpshufd_f32x4
+    [4u32, 1u32], // vpmuladdw
+    [4u32, 1u32], // vpmulsubw
+    [32u32, 1u32], // vuaddl_u8x8
+    [32u32, 1u32], // vuaddl_low_u8x16
+    [32u32, 1u32], // vuaddl_high_u8x16
+    [4u32, 1u32], // vumull_u8x8
+    [4u32, 1u32], // vumlal_u8x8
+    [4u32, 1u32], // vuqrshrn_u16x8
+    [128u32, 1u32], // vpaddw_i16x16
+    [128u32, 1u32], // vpsubw_i16x16
+    [128u32, 1u32], // vpmaddwd_i16x16
+    [128u32, 1u32], // vpaddd_i32x8
+    [128u32, 1u32], // vpsubd_i32x8
+    [128u32, 1u32], // vpmulld_i32x8
+    [128u32, 1u32], // vpackssdw_i32x8
+    [128u32, 1u32], // vpackuswb_i16x16
+    [128u32, 1u32], // vpsraw_i16x16
+    [128u32, 1u32], // vpsrad_i32x8
+    [128u32, 1u32], // vpmovzxbw_u8x16
+    [128u32, 1u32], // vpmovsxwd_i16x8
+    [128u32, 1u32], // vpaddb_u8x32
+    [128u32, 1u32], // vpsubb_u8x32
+    [128u32, 1u32], // vpaddusb_u8x32
+    [128u32, 1u32], // vpsubusb_u8x32
+    [128u32, 1u32], // vpxor_u8x32
+    [128u32, 1u32], // vpand_u8x32
+    [128u32, 1u32], // vpor_u8x32
+    [128u32, 1u32], // vpminub_u8x32
+    [128u32, 1u32], // vpshufb_u8x32
+    [128u32, 1u32], // vpmaxub_u8x32
+    [128u32, 1u32], // vpcmpeqb_u8x32
+    [128u32, 1u32], // vpunpcklwd_i16x16
+    [128u32, 1u32], // vpunpckhwd_i16x16
+    [128u32, 1u32], // vpackssdw_in_lanes_i32x8
+    [4u32, 1u32], // vudot_add
+    [4u32, 1u32], // vsdot_add
+    [128u32, 1u32], // vsdot_add_i8x32
+    [1u32, 1u32], // vusdot_add
+    [128u32, 1u32], // vusdot_add_u8_i8_x32
+    [128u32, 1u32], // vusdot_add_u8_i8_x64
+    [128u32, 1u32], // vpunpckldq_i16x16
+    [128u32, 1u32], // vpunpckhdq_i16x16
+    [128u32, 1u32], // vpunpcklqdq_i16x16
+    [128u32, 1u32], // vpunpckhqdq_i16x16
+    [128u32, 1u32], // vpackuswb_in_lanes_i16x16
+    [128u32, 1u32], // vpbroadcastq_pair_i16x16
+    [128u32, 1u32], // vinserti128_u8x32
+    [128u32, 1u32], // vpunpcklbw_zero_u8x32
+    [128u32, 1u32], // vpunpckhbw_zero_u8x32
+    [128u32, 1u32], // vextracti128_low_u8x32
+    [128u32, 1u32], // vextracti128_high_u8x32
+    [128u32, 1u32], // vextracti128_low_i16x16
+    [128u32, 1u32], // vextracti128_high_i16x16
+    [128u32, 1u32], // vextracti128_low_i32x8
+    [128u32, 1u32], // vextracti128_high_i32x8
+    [4u32, 1u32], // vpcmpgeuw
+    [4u32, 1u32], // vpcmpgtuw
+    [4u32, 1u32], // vuhsubw
+    [4u32, 1u32], // vsshlw
+    [4u32, 1u32], // vushlw
+    [4u32, 1u32], // vsqrshrun_i16x8
+    [4u32, 1u32], // vaddv_u8x16
+    [4u32, 1u32], // vuminv_u8x16
+    [4u32, 1u32], // vumaxv_u8x16
+    [4u32, 1u32], // vaddv_i16x8
+    [4u32, 1u32], // vsminv_i16x8
+    [4u32, 1u32], // vsmaxv_i16x8
+    [4u32, 1u32], // vuminv_u16x8
+    [4u32, 1u32], // vumaxv_u16x8
+    [4u32, 1u32], // vaddv_i32x4
+    [4u32, 1u32], // vsminv_i32x4
+    [4u32, 1u32], // vsmaxv_i32x4
+    [4u32, 1u32], // vuminv_u32x4
+    [4u32, 1u32], // vumaxv_u32x4
+    [4u32, 1u32], // vload_le_i16x8
+    [4u32, 1u32], // vstore_le_i16x8
+    [4u32, 1u32], // vload_le_u16x8
+    [4u32, 1u32], // vstore_le_u16x8
+    [4u32, 1u32], // vload_le_i32x4
+    [4u32, 1u32], // vstore_le_i32x4
+    [4u32, 1u32], // vstore_le_u32x4
+    [4u32, 1u32], // vcast_u16x8_to_i16x8
+    [4u32, 1u32], // vcast_i16x8_to_u16x8
+    [4u32, 1u32], // vcast_u32x4_to_i32x4
+    [4u32, 1u32], // vcast_i32x4_to_u32x4
+    [4u32, 1u32], // vabsps
+    [4u32, 1u32], // vabspd
+    [4u32, 1u32], // vnegpd
+    [4u32, 1u32], // hsum_f32x4
+    [4u32, 1u32], // hmin_f32x4
+    [4u32, 1u32], // hmax_f32x4
+    [4u32, 1u32], // hsum_f64x2
+    [4u32, 1u32], // hmin_f64x2
+    [4u32, 1u32], // hmax_f64x2
+    [4u32, 1u32], // vload_le_f32x4
+    [4u32, 1u32], // vstore_le_f32x4
+    [4u32, 1u32], // vload_le_f64x2
+    [4u32, 1u32], // vstore_le_f64x2
+    [128u32, 1u32], // vpmullw_i16x16
+    [128u32, 1u32], // vpmulhrsw_i16x16
+    [128u32, 1u32], // vpunpckldq_i32x8
+    [128u32, 1u32], // vpunpckhdq_i32x8
+    [128u32, 1u32], // vpmovzxbd_u8x8
+    [128u32, 1u32], // vpunpcklbw_u8x32
+    [128u32, 1u32], // vpunpckhbw_u8x32
+    [128u32, 1u32], // vpunpcklwd_u8x32
+    [128u32, 1u32], // vpunpckhwd_u8x32
+    [128u32, 1u32], // vpminsd_i32x8
+    [128u32, 1u32], // vpmaxsd_i32x8
+    [128u32, 1u32], // vpand_i32x8
+    [128u32, 1u32], // vpor_i32x8
+    [128u32, 1u32], // vpsrld_i32x8
+    [128u32, 1u32], // vpermd_i32x8
+    [128u32, 1u32], // bitcast_i32x8_to_u8x32
+    [128u32, 1u32], // vpminsw_i16x16
+    [128u32, 1u32], // vpmaxsw_i16x16
+    [128u32, 1u32], // vpor_i16x16
+    [128u32, 1u32], // vpsllw_i16x16
+    [128u32, 1u32], // bitcast_i16x16_to_u8x32
+    [128u32, 1u32], // min_f32x8
+    [128u32, 1u32], // max_f32x8
+    [128u32, 1u32], // vcvttps2dq_f32x8
+    [128u32, 1u32], // vcvtdq2ps_i32x8
+    [128u32, 1u32], // vpcmpgtw_i16x16
+    [128u32, 1u32], // vpand_i16x16
+    [128u32, 1u32], // vpandn_i16x16
+    [128u32, 1u32], // abs_diff_i16x16
+    [128u32, 1u32], // vinserti128_i16x16
+    [128u32, 1u32], // vinserti128_i32x8
+    [128u32, 1u32], // vpmulhw_i16x16
+    [16u32, 1u32], // vpmaddubsw
+    [128u32, 1u32], // vpmaddubsw_i16x16
+    [128u32, 1u32], // vpalignr_u8x32
+    [128u32, 1u32], // vperm2i128_i16x16
+    [128u32, 1u32], // vload_le_i32x8
+    [4u32, 1u32], // vcast_u64x2_to_u8x16
+    [4u32, 1u32], // vcast_u8x16_to_u64x2
+    [4u32, 1u32], // vpunpcklbw_u8x16
+    [4u32, 1u32], // vpunpckhbw_u8x16
+    [4u32, 1u32], // vpunpcklwd_u8x16
+    [4u32, 1u32], // vpunpckhwd_u8x16
+    [4u32, 1u32], // vpunpckldq_u8x16
+    [4u32, 1u32], // vpunpckhdq_u8x16
+    [4u32, 1u32], // vpunpcklqdq_u8x16
+    [4u32, 1u32], // vpunpckhqdq_u8x16
+    [128u32, 1u32], // vextractf128_low_f32x8
+    [128u32, 1u32], // vextractf128_high_f32x8
+    [128u32, 1u32], // vinsertf128_f32x8
+    [128u32, 1u32], // vnegps_f32x8
+    [128u32, 1u32], // vcmpeqps_f32x8
+    [128u32, 1u32], // vcmpltps_f32x8
+    [128u32, 1u32], // vcmpleps_f32x8
+    [128u32, 1u32] // vbsl_f32x8
+];
 
 public machine packed_primitive_features(
     primitive: u16
 ) -> SimdTargetFeatureRequirement
     reaches none {
-    let tier_code: u8 = match primitive >> 5u16 {
-        0u16 -> packed_primitive_tier_block_0(primitive),
-        1u16 -> packed_primitive_tier_block_1(primitive),
-        2u16 -> packed_primitive_tier_block_2(primitive),
-        3u16 -> packed_primitive_tier_block_3(primitive),
-        4u16 -> packed_primitive_tier_block_4(primitive),
-        5u16 -> packed_primitive_tier_block_5(primitive),
-        6u16 -> packed_primitive_tier_block_6(primitive),
-        7u16 -> packed_primitive_tier_block_7(primitive),
-        8u16 -> packed_primitive_tier_block_8(primitive),
-        9u16 -> packed_primitive_tier_block_9(primitive),
-        _ -> 0u8
-    };
-    simd_requirement_from_tier(tier_code)
+    let ordinal: u64 = primitive as u64;
+    transition ordinal < |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT {
+        true -> {
+            let masks: [u32; 2] = PACKED_FEATURE_MASKS[ordinal];
+            SimdTargetFeatureRequirement {
+                x86_64: X86FeatureSet { bits: masks[0] },
+                aarch64: Aarch64FeatureSet { bits: masks[1] }
+            }
+        },
+        false -> SimdTargetFeatureRequirement { .. }
+    }
 }
 
 public machine packed_primitive_count(

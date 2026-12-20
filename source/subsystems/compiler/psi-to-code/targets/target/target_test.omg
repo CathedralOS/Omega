@@ -1033,8 +1033,8 @@ public machine test_simd_features(
 )
     satisfies TargetTests::run
     crashes? Trap {
-    // Every single one of the 312 packed primitives declares non-empty x86-64 and AArch64 requirements.
-    require_true(|sf|::PACKED_PRIMITIVE_COUNT == 312u64);
+    // Each primitive declares non-empty x86-64 and AArch64 requirements.
+    require_true(|sf|::PACKED_PRIMITIVE_COUNT > 0);
     check_all_primitives(0u64);
 
     let sse2: |xf|::X86FeatureSet = |xf|::x86_set_baseline();
@@ -1078,8 +1078,8 @@ public machine test_simd_features(
     require_true(!arm_miss_res.ok && arm_miss_res.valid_primitive && arm_miss_res.missing.bits == |af|::aarch64_feature_bit(|af|::AARCH64_FEAT_DOT_PROD));
 
     // Out-of-bounds primitive indices fail closed for both missing-set and structured checks, even with all features enabled.
-    check_oob_packed_primitive(312u64);
-    check_oob_packed_primitive(313u64);
+    check_oob_packed_primitive(|sf|::PACKED_PRIMITIVE_COUNT);
+    check_oob_packed_primitive(|sf|::PACKED_PRIMITIVE_COUNT + 1u64);
     check_oob_packed_primitive(18446744073709551615u64);
 
     machine check_oob_packed_primitive(
