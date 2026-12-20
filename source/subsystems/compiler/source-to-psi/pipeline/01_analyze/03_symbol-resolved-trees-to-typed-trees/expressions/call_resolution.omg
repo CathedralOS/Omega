@@ -1,0 +1,800 @@
+use expressions/expression_queries.omg as queries;
+use expressions/inferred_call_types.omg;
+use expressions/member_resolution.omg as members;
+use types/input_indices.omg;
+use types/type_compatibility.omg as compatibility;
+use types/type_declarations.omg;
+use types/value_destinations.omg as destinations;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {stage03_constructor_applications}/call_selection.omg as call_select;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {typed_trees_type_system_indices}/substitution.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+// Rust select_overload receives the complete visible group. These are
+// ordinary, non-generic headers with a declared dispatch key. Their
+// parameter ranges already address the canonical argument pool.
+machine select_direct_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    group: u32,
+    call: |exprs|::TableCallExpression,
+    expected_domain: u32,
+    slot: u64,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires slot < |tside|::MAX_EXPR_TYPES {
+    let symbols: u64 = resolved.symbol_count as u64;
+    let used: u64 = typed.pool.args_count as u64;
+    let callee: u64 = call.callee.arena_index as u64;
+    let count: u64 = call.arguments.count as u64;
+    let first: u64 = call.arguments.start.arena_index as u64;
+    let base: u64 = match first == 0 {
+        true -> 0u64,
+        false -> first - 1
+    };
+    transition {
+        symbols >|rside|::MAX_SYMBOLS || used >|tside|::MAX_TYPE_ARGS || count > 256u64 -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
+            |rside|::SYMBOL_NONE
+        },
+        slot >= |rside|::MAX_EXPR_SYMS || callee == 0 || callee >|tside|::MAX_EXPR_TYPES || (count > 0 && first == 0) || base > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - base -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+            |rside|::SYMBOL_NONE
+        },
+        _ -> {
+            mutable candidates: [|call_select|::OverloadCandidateRow; 256];
+            mutable formals: [|call_select|::FormalParamRow; |tside|::MAX_TYPE_ARGS];
+            mutable actuals: [|call_select|::CallArgumentRow; 256];
+            let members: u64 = collect(
+                resolved,
+                typed,
+                group,
+                resolved.call_routes[slot].kind == |rside|::CALL_PUBLIC_ONLY,
+                @mutable candidates[..],
+                0,
+                0,
+                symbols
+            );
+            transition members > candidates.length {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
+                    |rside|::SYMBOL_NONE
+                },
+                false -> {
+                    fill_formals(resolved, @typed.pool, @mutable formals[..], 0, used);
+                    arguments(tables, resolved, typed, base, @mutable actuals[..], 0, count);
+                    let selected: |call_select|::OverloadSelectionResult = |call_select|::select_call_overload(
+                        @candidates[..members],
+                        @formals[..used],
+                        @actuals[..count],
+                        expected_domain,
+                        false,
+                        0,
+                        false
+                    );
+                    let structural: u32 = match selected.status {
+                        |call_select|::OVERLOAD_STATUS_SELECTED -> selected.selected_symbol,
+                        |call_select|::OVERLOAD_STATUS_AMBIGUOUS_ERROR -> |rside|::SYMBOL_NONE,
+                        _ ->
+                            select_structural_overload(
+                                tables,
+                                typed,
+                                @candidates[..members],
+                                @actuals[..count],
+                                @formals[..used],
+                                expected_domain,
+                                base,
+                                0u64,
+                                |rside|::SYMBOL_NONE
+                            )
+                    };
+                    transition structural != |rside|::SYMBOL_NONE {
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0);
+                            |rside|::SYMBOL_NONE
+                        },
+                        true -> {
+                            let symbol: u32 = structural;
+                            let signature: u32 = |type_declarations|::get_sym_type(typed, symbol);
+                            typed.call_targets[slot] = symbol;
+                            typed.expr_types[callee - 1] = signature;
+                            symbol
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine candidate(
+        typed: @|tside|::TypedSyntaxSideTable,
+        symbol: u32
+    ) -> |call_select|::OverloadCandidateRow {
+        let sig: u32 = |type_declarations|::get_sym_type(typed, symbol);
+        |call_select|::OverloadCandidateRow {
+            kind: |call_select|::CANDIDATE_KIND_ORDINARY_MACHINE,
+            target_symbol: symbol,
+            formal_start: |tside|::type_data_a(@typed.pool, sig),
+            formal_count: |tside|::type_data_b(@typed.pool, sig),
+            result_dispatch_set: |type_declarations|::result_dispatch(typed, symbol),
+            has_invalid_owner: |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE,
+            ..
+        }
+    }
+
+    machine collect(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        group: u32,
+        public_only: bool,
+        out: @mutable [|call_select|::OverloadCandidateRow],
+        index: u64,
+        n: u64,
+        limit: u64
+    ) -> u64
+        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && n <= out.length && out.length <= 256u64
+        ensures result <= 257u64 {
+        let group_u64: u64 = group as u64;
+        transition index == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[group_u64 - 1] != 0u32 {
+            true -> {
+                let parent: u32 = resolved.symbol_parent[group_u64 - 1];
+                let name: u32 = resolved.symbol_name[group_u64 - 1];
+                collect_chain(resolved, typed, group, public_only, out, |rside|::first_parent_name_symbol(resolved, parent, name), n, limit, limit)
+            },
+            false -> collect_scan(resolved, typed, group, public_only, out, index, n, limit)
+        }
+    }
+
+    machine collect_chain(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        group: u32,
+        public_only: bool,
+        out: @mutable [|call_select|::OverloadCandidateRow],
+        symbol: u32,
+        n: u64,
+        remaining: u64,
+        limit: u64
+    ) -> u64
+        requires n <= out.length && out.length <= 256u64 && limit <= |rside|::MAX_SYMBOLS
+        ensures result <= 257u64
+        terminates by remaining {
+        transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
+            true -> n,
+            false -> {
+                let index: u64 = (symbol - 1u32) as u64;
+                let next_sym: u32 = |rside|::next_parent_name_symbol(resolved, symbol);
+                transition {
+                    index >= limit || !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) ->
+                        collect_chain(resolved, typed, group, public_only, out, next_sym, n, remaining - 1, limit),
+                    n >= out.length -> 257u64,
+                    _ -> {
+                        out[n] = candidate(typed, symbol);
+                        collect_chain(resolved, typed, group, public_only, out, next_sym, n + 1, remaining - 1, limit)
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        group: u32,
+        public_only: bool,
+        out: @mutable [|call_select|::OverloadCandidateRow],
+        index: u64,
+        n: u64,
+        limit: u64
+    ) -> u64
+        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && n <= out.length && out.length <= 256u64
+        ensures result <= 257u64
+        terminates by limit - index {
+        transition {
+            index >= limit -> n,
+            !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) ->
+                collect_scan(resolved, typed, group, public_only, out, index + 1, n, limit),
+            n >= out.length -> 257u64,
+            _ -> {
+                let symbol: u32 = (index + 1) as u32;
+                out[n] = candidate(typed, symbol);
+                collect_scan(resolved, typed, group, public_only, out, index + 1, n + 1, limit)
+            }
+        }
+    }
+
+    machine nominal(
+        pool: @|tside|::TypePool,
+        ty: u32
+    ) -> u32 {
+        let kind: u8 = |tside|::type_kind(pool, ty);
+        transition kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
+            true -> |tside|::type_data_a(pool, ty),
+            false -> |call_select|::CALL_SEL_ABSENT
+        }
+    }
+
+    machine fill_formals(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        pool: @|tside|::TypePool,
+        out: @mutable [|call_select|::FormalParamRow],
+        i: u64,
+        limit: u64
+    )
+        requires i <= limit && limit <= |tside|::MAX_TYPE_ARGS && limit <= out.length
+        terminates by limit - i {
+        transition i < limit {
+            false -> {},
+            true -> {
+                let ty: u32 = pool.args[i];
+                out[i] = |call_select|::FormalParamRow {
+                    type_identity: ty,
+                    fixed_nominal_head: nominal(pool, ty),
+                    is_numeric_scalar_destination: |tside|::is_numeric_type(pool, ty),
+                    is_boolean_destination: |queries|::boolean_carrier(resolved, pool, ty)
+                };
+                fill_formals(resolved, pool, out, i + 1, limit)
+            }
+        }
+    }
+
+    machine arguments(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        base: u64,
+        out: @mutable [|call_select|::CallArgumentRow],
+        i: u64,
+        count: u64
+    )
+        requires i <= count
+            && count <= out.length
+            && base <= tables.expressions.expression_handles.length
+            && count <= tables.expressions.expression_handles.length - base
+        terminates by count - i {
+        transition i < count {
+            false -> {},
+            true -> {
+                let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + i];
+                let ty: u32 = |queries|::get_expr_type(typed, handle);
+                out[i] = |call_select|::CallArgumentRow {
+                    inferred_type_identity: ty,
+                    fixed_nominal_head: nominal(@typed.pool, ty),
+                    has_anonymous_numeric_results: ty == |tside|::TYPE_UNTYPED_INT || ty == |tside|::TYPE_UNTYPED_FLOAT,
+                    is_contextual_truth: ty == |tside|::TYPE_BOOL && |queries|::fresh_truth(tables, resolved, handle, typed)
+                };
+                arguments(tables, resolved, typed, base, out, i + 1, count)
+            }
+        }
+    }
+
+    machine is_empty_array_literal(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle
+    ) -> bool {
+        let index: u64 = handle.arena_index as u64;
+        match index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
+            false -> false,
+            true ->
+                match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::ArrayLiteral { elements } -> elements.count == 0u32,
+                    _ -> false
+                }
+        }
+    }
+
+    machine overload_argument_compatible(
+        pool: @|tside|::TypePool,
+        formal: u32,
+        actual: u32,
+        empty_array: bool,
+        depth: u64
+    ) -> bool
+        terminates by depth {
+        let fk: u8 = |tside|::type_kind(pool, formal);
+        let ak: u8 = |tside|::type_kind(pool, actual);
+        transition {
+            formal == actual || fk == |tside|::TY_KIND_GENERIC_PARAM || |tside|::types_compatible(pool, formal, actual) -> true,
+            empty_array && (fk == |tside|::TY_KIND_SLICE || (fk == |tside|::TY_KIND_ARRAY && match |tside|::array_length(pool, formal) { |tside|::FixedArrayLength::Literal { value } -> value == 0u64, _ -> false })) ->
+                true,
+            actual == |tside|::TYPE_STR && ((fk == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(pool, formal) == |tside|::REF_ACCESS_SHARED && |tside|::type_kind(pool, |tside|::type_data_a(pool, formal)) == |tside|::TY_KIND_SLICE && |tside|::type_data_a(pool, |tside|::type_data_a(pool, formal)) == |tside|::TYPE_U8) || (fk == |tside|::TY_KIND_ARRAY && |tside|::type_data_a(pool, formal) == |tside|::TYPE_U8)) ->
+                true,
+            depth == 0 -> false,
+            fk == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE && |members|::compatible_reference_access(pool, formal, actual) ->
+                overload_argument_compatible(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), false, depth - 1u64),
+            fk == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) ->
+                overload_argument_compatible(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), false, depth - 1u64),
+            fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY ->
+                overload_argument_compatible(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), false, depth - 1u64),
+            (fk == |tside|::TY_KIND_DATA || fk == |tside|::TY_KIND_GENERIC_INSTANCE) && (ak == |tside|::TY_KIND_DATA || ak == |tside|::TY_KIND_GENERIC_INSTANCE) ->
+                |tside|::type_data_a(pool, formal) == |tside|::type_data_a(pool, actual),
+            _ -> false
+        }
+    }
+
+    machine candidate_arguments_match(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        actuals: @[|call_select|::CallArgumentRow],
+        formals: @[|call_select|::FormalParamRow],
+        formal_start: u64,
+        base: u64,
+        arg_index: u64
+    ) -> bool
+        requires arg_index <= actuals.length
+            && base <= tables.expressions.expression_handles.length
+            && actuals.length <= tables.expressions.expression_handles.length - base
+            && formal_start <= formals.length
+            && actuals.length <= formals.length - formal_start
+        terminates by actuals.length - arg_index {
+        transition arg_index < actuals.length {
+            false -> true,
+            true -> {
+                let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + arg_index];
+                let formal: |call_select|::FormalParamRow = formals[formal_start + arg_index];
+                let actual: |call_select|::CallArgumentRow = actuals[arg_index];
+                let compatible: bool = match actual.is_contextual_truth {
+                    true -> formal.is_boolean_destination || |tside|::type_kind(@typed.pool, formal.type_identity) == |tside|::TY_KIND_GENERIC_PARAM,
+                    false ->
+                        overload_argument_compatible(
+                            @typed.pool,
+                            formal.type_identity,
+                            actual.inferred_type_identity,
+                            is_empty_array_literal(tables, handle),
+                            8u64
+                        )
+                };
+                transition compatible {
+                    false -> false,
+                    true -> candidate_arguments_match(tables, typed, actuals, formals, formal_start, base, arg_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine select_structural_overload(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        candidates: @[|call_select|::OverloadCandidateRow],
+        actuals: @[|call_select|::CallArgumentRow],
+        formals: @[|call_select|::FormalParamRow],
+        expected_domain: u32,
+        base: u64,
+        candidate_index: u64,
+        matched_symbol: u32
+    ) -> u32
+        requires candidate_index <= candidates.length
+            && base <= tables.expressions.expression_handles.length
+            && actuals.length <= tables.expressions.expression_handles.length - base
+        terminates by candidates.length - candidate_index {
+        transition candidate_index < candidates.length {
+            false -> matched_symbol,
+            true -> {
+                let row: |call_select|::OverloadCandidateRow = candidates[candidate_index];
+                let fstart: u64 = row.formal_start as u64;
+                let matches: bool = !row.has_invalid_owner && row.result_dispatch_set == expected_domain && (row.formal_count as u64) == actuals.length
+                    && fstart <= formals.length && actuals.length <= formals.length - fstart && candidate_arguments_match(
+                    tables,
+                    typed,
+                    actuals,
+                    formals,
+                    fstart,
+                    base,
+                    0u64
+                );
+                transition matches && matched_symbol != |rside|::SYMBOL_NONE {
+                    true -> |rside|::SYMBOL_NONE,
+                    false -> {
+                        let next: u32 = match matches {
+                            true -> row.target_symbol,
+                            false -> matched_symbol
+                        };
+                        select_structural_overload(tables, typed, candidates, actuals, formals, expected_domain, base, candidate_index + 1u64, next)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Substitution preserves generic instances. Rebuild the callable only when
+// a width application has become a concrete carrier.
+machine close_widths(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    signature: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+    let count: u32 = |tside|::type_data_b(@typed.pool, signature);
+    let result: u32 = |tside|::type_data_c(@typed.pool, signature);
+    let end: u64 = first + (count as u64);
+    transition {
+        |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> signature,
+        end > typed.pool.args_count || end > typed.pool.args.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, signature, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let returned: u32 = close_carrier(resolved, result, typed);
+            let before: u32 = typed.pool.args_count;
+            let changed: bool = copy_parameters(resolved, first, count, returned != result, typed);
+            transition {
+                !|tside|::is_ok(typed) || !changed -> {
+                    typed.pool.args_count = before;
+                    signature
+                },
+                _ -> |tside|::finish_signature(@mutable typed.pool, before, count, returned)
+            }
+        }
+    }
+
+    machine copy_parameters(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        slot: u64,
+        remaining: u32,
+        changed: bool,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> bool
+        terminates by remaining {
+        transition {
+            remaining == 0 -> changed,
+            slot >= typed.pool.args.length || !|tside|::is_ok(typed) -> false,
+            _ -> {
+                let original: u32 = typed.pool.args[slot];
+                let closed: u32 = close_carrier(resolved, original, typed);
+                let next: bool = changed || original != closed;
+                match |tside|::append_type_arg(@mutable typed.pool, closed) {
+                    false -> {
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
+                        false
+                    },
+                    true -> copy_parameters(resolved, slot + 1, remaining - 1, next, typed)
+                }
+            }
+        }
+    }
+
+    machine close_carrier(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        original: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32 {
+        let slot: u64 = |tside|::type_data_b(@typed.pool, original) as u64;
+        transition {
+            |tside|::type_kind(@typed.pool, original) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_data_c(@typed.pool, original) != 1 -> original,
+            slot >= typed.pool.args_count || slot >= typed.pool.args.length -> original,
+            _ -> {
+                let family: u32 = |tside|::type_data_a(@typed.pool, original);
+                let sign: u8 = |type_declarations|::integer_family(resolved, family);
+                let boolean: bool = |type_declarations|::boolean_family(resolved, family);
+                let length: |tside|::FixedArrayLength = |tside|::argument_extent(@typed.pool, typed.pool.args[slot]);
+                transition sign == 255 && !boolean {
+                    true -> original,
+                    false ->
+                        match length {
+                            |tside|::FixedArrayLength::Literal { value } ->
+                                match {
+                                    value == 0 -> {
+                                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, original, 0);
+                                        |tside|::TYPE_NONE
+                                    },
+                                    boolean -> |type_declarations|::fixed_boolean_type(value, typed),
+                                    _ -> |type_declarations|::fixed_integer_type(|carrier|::FixedInteger { sign: sign, width: value }, typed)
+                                },
+                            _ -> original
+                        }
+                }
+            }
+        }
+    }
+}
+
+// A default member belongs to the trait, so its signature is expressed
+// in the trait's binders. Close the provider's application first.
+machine requirement_signature(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    receiver: u32,
+    member: u32,
+    signature: u32,
+    slot: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let index: u64 = member as u64;
+    let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
+    transition {
+        index == 0 || index > resolved.symbol_parent.length || index > resolved.machine_overloads.length -> signature,
+        |tside|::type_kind(@typed.pool, receiver) != |tside|::TY_KIND_GENERIC_INSTANCE -> signature,
+        resolved.symbol_parent[index - 1] == owner -> |substitution|::instantiate(resolved, receiver, signature, typed),
+        |type_declarations|::lookup_symbol_kind(resolved, owner) != |rside|::KIND_CONFORMANCE || !resolved.machine_overloads[index - 1].has_body -> signature,
+        _ -> {
+            let declared: u32 = |type_declarations|::get_sym_type(typed, owner);
+            let application: u32 = |substitution|::instantiate(resolved, receiver, declared, typed);
+            transition {
+                declared == |tside|::TYPE_NONE -> signature,
+                slot >= typed.default_trait_applications.length || |tside|::type_data_a(@typed.pool, application) != resolved.symbol_parent[index - 1] ->
+                    |tside|::TYPE_NONE,
+                _ -> {
+                    typed.default_trait_applications[slot] = application;
+                    |substitution|::instantiate(resolved, application, signature, typed)
+                }
+            }
+        }
+    }
+}
+
+// Instantiate only this occurrence. A simple call without written arguments
+// resolves its callee name directly, leaving the group slot empty.
+machine direct_signature(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    call: |exprs|::TableCallExpression,
+    selected: u32,
+    destination: u32,
+    slot: u64,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let raw: u32 = |queries|::get_expr_type(typed, call.callee);
+    let head: u64 = call.callee.arena_index as u64;
+    let symbol: u32 = match selected == |rside|::SYMBOL_NONE && call.machine_arguments.count == 0 && call.receiver.arena_index == 0 && call.lifetime_arguments.count == 0
+            && call.evidence_arguments.count == 0 && head > 0 && head <= resolved.expr_syms.length {
+        true -> resolved.expr_syms[head - 1],
+        false -> selected
+    };
+    let owner: u64 = symbol as u64;
+    let args: |rel|::PageHandleSpan = call.machine_arguments;
+    transition {
+        owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
+        resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
+            raw,
+        !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_closed_extent(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
+            raw,
+        args.count > resolved.type_parameters[owner - 1].count -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);
+            |tside|::TYPE_NONE
+        },
+        head == 0 || head > typed.expr_types.length || head > resolved.expr_syms.length || resolved.expr_syms[head - 1] != symbol || slot >= typed.call_targets.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let written: u32 = match args.count == 0 {
+                true -> |tside|::TYPE_NONE,
+                false -> |type_declarations|::lower_type_or_application(tables, resolved, |rel|::PageHandle { .. }, symbol, args, typed)
+            };
+            let partial: bool = args.count < parameters.count;
+            let receiver: u32 = match partial && |tside|::is_ok(typed) {
+                true -> |inferred_call_types|::complete_arguments(tables, resolved, symbol, parameters, raw, written, destination, call.arguments, typed),
+                false -> written
+            };
+            transition {
+                receiver == |tside|::TYPE_NONE && args.count == 0 -> raw,
+                receiver == |tside|::TYPE_NONE -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, parameters.count, args.count);
+                    |tside|::TYPE_NONE
+                },
+                _ -> {
+                    match resolved.generic_binders[owner - 1].bounded {
+                        true -> |type_declarations|::check_type_bounds(resolved, symbol, parameters, receiver, 0, typed),
+                        false -> {}
+                    };
+                    let applied: u32 = |substitution|::instantiate(resolved, receiver, raw, typed);
+                    let signature: u32 = close_widths(resolved, applied, typed);
+                    match |tside|::is_ok(typed) && signature != |tside|::TYPE_NONE {
+                        true -> {
+                            typed.expr_types[head - 1] = signature;
+                            typed.call_targets[slot] = symbol;
+                            match partial {
+                                true -> {
+                                    typed.inferred_calls[slot] = receiver;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    signature
+                }
+            }
+        }
+    }
+}
+
+machine has_closed_extent(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    first: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    transition first > 0 && first <= resolved.static_syms.length && remaining > 0 {
+        false -> false,
+        true -> {
+            let id: u64 = resolved.static_syms[first - 1] as u64;
+            transition known_constant(resolved, typed, id) || (first <= expressions.static_count && first <= expressions.static_arguments.length
+                    && expressions.static_arguments[first - 1] in |exprs|::StaticMachineArgument::ConstLiteral) {
+                true -> true,
+                false -> has_closed_extent(expressions, resolved, typed, first + 1, remaining - 1)
+            }
+        }
+    }
+
+    machine known_constant(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        id: u64
+    ) -> bool {
+        transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= typed.index_values.length {
+            true -> resolved.symbol_kind[id - 1] == |rside|::KIND_CONSTANT && typed.index_values[id - 1] in |tside|::IndexValue::Literal,
+            false -> false
+        }
+    }
+}
+
+machine check_call_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    arguments: |rel|::PageHandleSpan,
+    parameter_start: u32,
+    parameter_count: u32,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let first: u64 = arguments.start.arena_index as u64;
+    let count: u64 = arguments.count as u64;
+    let parameter_base: u64 = parameter_start as u64;
+    transition {
+        arguments.count != parameter_count ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span_start, span_end, parameter_count, arguments.count),
+        count == 0 -> {},
+        first == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0),
+        _ -> {
+            let argument_base: u64 = first - 1;
+            let argument_end: u64 = argument_base + count;
+            let parameter_end: u64 = parameter_base + count;
+            transition argument_end <= (tables.expressions.handle_count as u64) && parameter_end <= (typed.pool.args_count as u64) && argument_base <= tables.expressions.expression_handles.length
+                    && count <= tables.expressions.expression_handles.length - argument_base && parameter_base <= |tside|::MAX_TYPE_ARGS && count <= |tside|::MAX_TYPE_ARGS - parameter_base {
+                true -> check_arguments(tables, resolved, arguments, argument_base, parameter_base, 0, count, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0)
+            }
+        }
+    }
+
+    machine accepts_generic_call_argument(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        pool: @|tside|::TypePool,
+        formal: u32,
+        actual: u32,
+        depth: u64
+    ) -> bool
+        terminates by depth {
+        transition {
+            actual == |tside|::TYPE_NONE || formal == |tside|::TYPE_NONE -> false,
+            |tside|::accepts_call_argument(pool, formal, actual) -> true,
+            |queries|::boolean_carrier(resolved, pool, formal) && |queries|::boolean_carrier(resolved, pool, actual) -> false,
+            |members|::accessor_reference_compatible(resolved, pool, formal, actual) -> true,
+            depth == 0 -> false,
+            _ -> {
+                let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, pool, formal);
+                transition layout_carrier != |tside|::TYPE_NONE {
+                    true -> accepts_generic_call_argument(resolved, pool, layout_carrier, actual, depth - 1u64),
+                    false -> {
+                        let fk: u8 = |tside|::type_kind(pool, formal);
+                        let ak: u8 = |tside|::type_kind(pool, actual);
+                        transition {
+                            fk == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
+                            fk == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
+                                transition |members|::compatible_reference_access(pool, formal, actual) {
+                                    false -> false,
+                                    true ->
+                                        accepts_generic_call_argument(
+                                            resolved,
+                                            pool,
+                                            |tside|::type_data_a(pool, formal),
+                                            |tside|::type_data_a(pool, actual),
+                                            depth - 1
+                                        )
+                                }
+                            },
+                            fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY -> {
+                                // intern_array gives equal extents one identity. Inferring
+                                // an element type cannot relax a fixed length.
+                                let extent: |tside|::FixedArrayLength = |tside|::array_length(pool, formal);
+                                transition {
+                                    extent in |tside|::FixedArrayLength::Missing -> false,
+                                    !(extent in |tside|::FixedArrayLength::ConstParameter) && |tside|::type_data_b(pool, formal) != |tside|::type_data_b(pool, actual) ->
+                                        false,
+                                    _ ->
+                                        accepts_generic_call_argument(
+                                            resolved,
+                                            pool,
+                                            |tside|::type_data_a(pool, formal),
+                                            |tside|::type_data_a(pool, actual),
+                                            depth - 1
+                                        )
+                                }
+                            },
+                            fk == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) ->
+                                accepts_generic_call_argument(resolved, pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
+                            fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
+                                |compatibility|::compatible_application(pool, formal, actual),
+                            fk == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE ->
+                                |tside|::type_data_b(pool, formal) == |tside|::type_data_b(pool, actual),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_arguments(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        arguments: |rel|::PageHandleSpan,
+        argument_base: u64,
+        parameter_base: u64,
+        offset: u64,
+        count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count
+            && argument_base <= tables.expressions.expression_handles.length
+            && count <= tables.expressions.expression_handles.length - argument_base
+            && parameter_base <= |tside|::MAX_TYPE_ARGS
+            && count <= |tside|::MAX_TYPE_ARGS - parameter_base
+        terminates by count - offset {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let argument: |rel|::PageHandle = tables.expressions.expression_handles[argument_base + offset];
+                let declared: u32 = typed.pool.args[parameter_base + offset];
+                let expected_type: u32 = |input_indices|::bind_result(@tables.expressions, resolved, arguments, declared, typed);
+                // construction_destinations pairs each argument with its selected formal.
+                let argument_type: u32 = |destinations|::destination_type(tables, resolved, argument, expected_type, typed);
+                match (declared == expected_type || expected_type == argument_type) && accepts_generic_call_argument(
+                        resolved,
+                        @typed.pool,
+                        expected_type,
+                        argument_type,
+                        8u64
+                    ) {
+                    true -> {},
+                    false ->
+                        |destinations|::reject_destination(@tables.expressions, argument, |tside|::TypeEvidence::Parameter, expected_type, argument_type, typed)
+                };
+                check_arguments(tables, resolved, arguments, argument_base, parameter_base, offset + 1u64, count, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine check_case_arity(
+    variant: u32,
+    supplied: u32,
+    zero_omitted: bool,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition variant > 0 && (variant as u64) <= |tside|::MAX_TYPED_SYMBOLS {
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+        true -> {
+            let arity: u32 = typed.variant_arity[(variant - 1) as u64];
+            match supplied > arity || (!zero_omitted && supplied != arity) {
+                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, arity, supplied),
+                false -> {}
+            };
+        }
+    }
+}

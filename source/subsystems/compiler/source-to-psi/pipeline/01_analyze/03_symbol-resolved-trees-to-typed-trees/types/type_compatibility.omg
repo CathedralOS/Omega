@@ -1,0 +1,197 @@
+use expressions/expression_queries.omg as queries;
+use expressions/member_resolution.omg as members;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+// The parser consumes the reference access before parsing the target.
+// For a shared scalar view, every bit pattern is valid on both sides.
+// Leave layout-dependent and domain-qualified storage to their own checks.
+machine view_recast_admitted(
+    pool: @|tside|::TypePool,
+    cast: |exprs|::TableCastExpression,
+    source: u32,
+    target: u32
+) -> bool {
+    let is_ref: bool = |tside|::type_kind(pool, source) == |tside|::TY_KIND_REFERENCE;
+    let src_access: u32 = |tside|::type_data_b(pool, source);
+    let target_kind: u8 = |tside|::type_kind(pool, target);
+    let access_ok: bool = match {
+        cast.form.recast_access == |semantics|::REF_MUTABLE -> src_access == |tside|::REF_ACCESS_MUTABLE,
+        cast.form.recast_access == |semantics|::REF_SHARED -> src_access == |tside|::REF_ACCESS_SHARED || src_access == |tside|::REF_ACCESS_MUTABLE,
+        _ -> false
+    };
+    let structural_view: bool = target_kind == |tside|::TY_KIND_DATA || target_kind == |tside|::TY_KIND_GENERIC_INSTANCE || target_kind == |tside|::TY_KIND_ARRAY
+        || target_kind == |tside|::TY_KIND_SLICE;
+    shared_scalar_view(pool, cast, source, target) || (is_ref && access_ok && structural_view)
+}
+
+data ArgumentPair [copy] {
+    left: u32;
+    right: u32;
+}
+
+// A data constructor may still need its receiver arguments inferred. Once
+// both sides name an application, compare each argument. A binder in one
+// position cannot erase a concrete mismatch in another.
+machine compatible_application(
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32
+) -> bool {
+    let owner: u32 = |tside|::type_data_a(pool, expected);
+    transition {
+        owner == 0 || owner != |tside|::type_data_a(pool, actual) -> false,
+        |tside|::type_kind(pool, expected) == |tside|::TY_KIND_DATA || |tside|::type_kind(pool, actual) == |tside|::TY_KIND_DATA -> true,
+        _ -> {
+            mutable pending: [ArgumentPair; |tside|::MAX_TYPE_ARGS];
+            pending[0] = ArgumentPair { left: expected, right: actual };
+            walk(pool, @mutable pending, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS)
+        }
+    }
+
+    machine walk(
+        pool: @|tside|::TypePool,
+        pending: @mutable [ArgumentPair; |tside|::MAX_TYPE_ARGS],
+        count: u64,
+        fuel: u64
+    ) -> bool
+        terminates by fuel {
+        transition {
+            count == 0 -> true,
+            count > pending.length || fuel == 0 -> false,
+            _ -> {
+                let top: u64 = count - 1;
+                let pair: ArgumentPair = pending[top];
+                let a: u8 = |tside|::type_kind(pool, pair.left);
+                let b: u8 = |tside|::type_kind(pool, pair.right);
+                let x: u32 = |tside|::type_data_a(pool, pair.left);
+                let y: u32 = |tside|::type_data_a(pool, pair.right);
+                transition {
+                    a == 0 || b == 0 -> false,
+                    pair.left == pair.right || a == |tside|::TY_KIND_GENERIC_PARAM || b == |tside|::TY_KIND_GENERIC_PARAM -> walk(pool, pending, top, fuel - 1),
+                    a != b -> false,
+                    a == |tside|::TY_KIND_GENERIC_INSTANCE && x == y -> {
+                        let n: u64 = |tside|::type_data_c(pool, pair.left) as u64;
+                        transition n > 0 && n == |tside|::type_data_c(pool, pair.right) as u64 && n <= pending.length - top && append(
+                                pool,
+                                pair,
+                                pending,
+                                top,
+                                0,
+                                n
+                            ) {
+                            true -> walk(pool, pending, top + n, fuel - 1),
+                            false -> false
+                        }
+                    },
+                    // Access and fixed length are invariant inside an application.
+                    (a == |tside|::TY_KIND_REFERENCE || a == |tside|::TY_KIND_ARRAY || a == |tside|::TY_KIND_SLICE) && |tside|::type_data_b(pool, pair.left) == |tside|::type_data_b(pool, pair.right) -> {
+                        pending[top] = ArgumentPair { left: x, right: y };
+                        walk(pool, pending, count, fuel - 1)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine append(
+        pool: @|tside|::TypePool,
+        pair: ArgumentPair,
+        pending: @mutable [ArgumentPair; |tside|::MAX_TYPE_ARGS],
+        start: u64,
+        offset: u64,
+        size: u64
+    ) -> bool
+        requires offset <= size && size <= |tside|::MAX_TYPE_ARGS && start <= pending.length && size <= pending.length - start
+        terminates by size - offset {
+        let a: u64 = (|tside|::type_data_b(pool, pair.left) as u64) + offset;
+        let b: u64 = (|tside|::type_data_b(pool, pair.right) as u64) + offset;
+        transition {
+            offset == size -> true,
+            a >= pool.args.length || b >= pool.args.length || a >= pool.args_count as u64 || b >= pool.args_count as u64 -> false,
+            _ -> {
+                pending[start + offset] = ArgumentPair { left: pool.args[a], right: pool.args[b] };
+                append(pool, pair, pending, start, offset + 1, size)
+            }
+        }
+    }
+}
+
+machine types_compatible_with_generic_core(
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32
+) -> bool {
+    let ek: u8 = |tside|::type_kind(pool, expected);
+    let ak: u8 = |tside|::type_kind(pool, actual);
+    match {
+        |tside|::types_compatible(pool, expected, actual) -> true,
+        expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
+        ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
+        ek == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
+            let e_inner: u8 = |tside|::type_kind(pool, |tside|::type_data_a(pool, expected));
+            let a_inner: u8 = |tside|::type_kind(pool, |tside|::type_data_a(pool, actual));
+            |members|::compatible_reference_access(pool, expected, actual) && (e_inner == |tside|::TY_KIND_GENERIC_PARAM || a_inner == |tside|::TY_KIND_GENERIC_PARAM)
+        },
+        ek == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE && |tside|::type_data_b(pool, expected) == |tside|::type_data_b(pool, actual) -> true,
+        ek == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) -> {
+            let exp_elem: u32 = |tside|::type_data_a(pool, expected);
+            let act_elem: u32 = |tside|::type_data_a(pool, actual);
+            let eek: u8 = |tside|::type_kind(pool, exp_elem);
+            let aek: u8 = |tside|::type_kind(pool, act_elem);
+            |tside|::types_compatible(pool, exp_elem, act_elem) || eek == |tside|::TY_KIND_GENERIC_PARAM || aek == |tside|::TY_KIND_GENERIC_PARAM
+                || ((eek == |tside|::TY_KIND_GENERIC_INSTANCE || eek == |tside|::TY_KIND_DATA) && (aek == |tside|::TY_KIND_GENERIC_INSTANCE || aek == |tside|::TY_KIND_DATA)
+                && compatible_application(pool, exp_elem, act_elem))
+        },
+        (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
+            compatible_application(pool, expected, actual),
+        _ -> false
+    }
+}
+
+machine types_compatible_with_generic(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32
+) -> bool {
+    match {
+        // A width parameter is an index, not a wildcard type argument.
+        |queries|::boolean_carrier(resolved, pool, expected) && |queries|::boolean_carrier(resolved, pool, actual) -> expected == actual,
+        types_compatible_with_generic_core(pool, expected, actual) -> true,
+        |members|::accessor_reference_compatible(resolved, pool, expected, actual) -> true,
+        _ -> {
+            let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, pool, expected);
+            layout_carrier != |tside|::TYPE_NONE && types_compatible_with_generic_core(pool, layout_carrier, actual)
+        }
+    }
+}
+
+machine shared_scalar_view(
+    pool: @|tside|::TypePool,
+    cast: |exprs|::TableCastExpression,
+    source: u32,
+    target: u32
+) -> bool {
+    let original: u32 = |tside|::type_data_a(pool, source);
+    let bits: u32 = width(pool, original);
+    |tside|::type_kind(pool, source) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(pool, source) == |tside|::REF_ACCESS_SHARED && cast.form.recast_access == |semantics|::REF_SHARED
+        && cast.domain == |numeric|::ARITH_EXACT && cast.semantic_domain.name.path.count == 0 && cast.semantic_domain.arguments.count == 0 && bits != 0
+        && bits == width(pool, target)
+
+    machine width(
+        pool: @|tside|::TypePool,
+        scalar: u32
+    ) -> u32 {
+        let kind: u8 = |tside|::type_kind(pool, scalar);
+        transition {
+            kind == |tside|::TY_KIND_INT -> |tside|::type_data_b(pool, scalar),
+            kind == |tside|::TY_KIND_FLOAT -> |tside|::type_data_a(pool, scalar),
+            _ -> 0
+        }
+    }
+}

@@ -1,0 +1,457 @@
+use expressions/expression_queries.omg as queries;
+use build_root_operands.omg;
+use expressions/inferred_call_types.omg;
+use types/type_declarations.omg;
+use {compiler_foundation}/language-core/build_ops.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {stage03_selections}/call_results_and_build_selections.omg as selections;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {typed_trees_type_system_indices}/substitution.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+// Retain Product names before the next source page replaces the current one. The runtime
+// values flow through the installed receiver, prepare and commit signatures.
+machine type_build_selection(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    site: |exprs|::TableCallExpression,
+    slot: u64,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires slot < resolved.call_routes.length && slot < typed.call_targets.length {
+    let expressions: @|exprs|::ExpressionTable = @tables.expressions;
+    let args: |rel|::PageHandleSpan = site.arguments;
+    let at: u64 = args.start.arena_index as u64;
+    let route: |rside|::CallRoute = resolved.call_routes[slot];
+    let root: bool = route.kind != |rside|::CALL_PRODUCT;
+    let facet: bool = !root && |build_ops|::build_op_uses_tests_facet(route.operation);
+    let description: bool = route.kind == |rside|::CALL_ROOT_DESCRIPTION;
+    let request: |selections|::BuildSelectionRequest = match root {
+        true -> |selections|::BuildSelectionRequest::Entry { description: description },
+        false -> |selections|::BuildSelectionRequest::Product { operation: route.operation }
+    };
+    let arity: u32 = match {
+        |tside|::description_route(route) -> 0,
+        facet -> 1,
+        !root -> args.count,
+        description -> 2,
+        _ -> 1
+    };
+    let plan: |selections|::BuildSelectionPlan = |selections|::plan_build_selection_protocol(request, arity as u64);
+    let preparing: u8 = match plan.uses_tests_facet {
+        true -> |build_ops|::SEL_PROTO_PREPARE_TESTS,
+        false -> |build_ops|::SEL_PROTO_PREPARE
+    };
+    let prepare: u32 = requirement(resolved, preparing);
+    let commit: u32 = requirement(resolved, plan.protocol_op);
+    let receiver: u32 = |type_declarations|::get_sym_type(typed, resolved.selection_receiver);
+    let setup: u32 = |type_declarations|::get_sym_type(typed, prepare);
+    let call: u32 = |type_declarations|::get_sym_type(typed, commit);
+    let shared: u32 = parameter(@typed.pool, setup, 0);
+    let input: u32 = match facet {
+        true -> |tside|::type_data_a(@typed.pool, shared),
+        false -> parameter(@typed.pool, receiver, 0)
+    };
+    let activation: u32 = |tside|::type_data_c(@typed.pool, setup);
+    let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
+    let used: u64 = expressions.handle_count as u64;
+    let requirement: u32 = requirement_symbol(resolved, site.machine_arguments, route);
+    let selected: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, requirement);
+    transition {
+        |tside|::description_route(route) -> describe(source, expressions, resolved, typed, slot, site, route, plan, commit, call, start, end),
+        !root && !static_arity(route.operation, site.machine_arguments.count as u64) ->
+            refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, site.machine_arguments.count),
+        requirement != |rside|::SYMBOL_NONE && !boundary_requirement(resolved, requirement) ->
+            refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, requirement, 0),
+        !root && !product_names(expressions, site, route.operation, selected) -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, 0),
+        plan.protocol_op == |selections|::PROTO_INVALID -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
+        arity == 0 || (facet && args.count != 0) || (root && args.count != 3) -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
+        !facet && (at == 0 || at > used || args.count == 0 || used > expressions.expression_handles.length || (args.count as u64) > used - at + 1) ->
+            refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+        !signature(@typed.pool, setup, 1, activation) || !signature(@typed.pool, call, arity, result_type) || |tside|::type_kind(@typed.pool, shared) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, shared) != |tside|::REF_ACCESS_SHARED || activation != |tside|::TYPE_U64 || parameter(@typed.pool, call, 0) != activation || result_type == |tside|::TYPE_NONE ->
+            refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
+        facet && (!plan.uses_tests_facet || |tside|::type_kind(@typed.pool, result_type) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, result_type) != |tside|::REF_ACCESS_MUTABLE) ->
+            refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
+        !facet && (plan.helper0_kind != |selections|::HELPER_RECEIVER || !signature(@typed.pool, receiver, 1, input) || |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, input) != |tside|::REF_ACCESS_MUTABLE || |tside|::type_data_a(@typed.pool, input) != |tside|::type_data_a(@typed.pool, shared) || (result_type != |tside|::TYPE_UNIT) != (plan.protocol_op == |build_ops|::SEL_PROTO_DESCRIBE_SERVICE)) ->
+            refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
+        _ -> {
+            let index: u64 = typed.selection_count;
+            let operand: |rel|::PageHandle = match !facet && at > 0 && at <= expressions.expression_handles.length {
+                true -> expressions.expression_handles[at - 1],
+                false -> site.receiver
+            };
+            let builder: u32 = |queries|::get_expr_type(typed, operand);
+            let argument_end: u64 = (at -| 1) + (args.count as u64);
+            transition {
+                !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
+                index >= typed.selections.length || slot >= typed.selection_ids.length -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+                !values(expressions, args.start.arena_index, description, call, plan, resolved, typed, 1, arity, start, end) -> |tside|::TYPE_NONE,
+                arity == 0 || (!facet && arity > args.count) || argument_end > 4294967295 ->
+                    refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+                _ -> {
+                    let limit: u32 = |queries|::clamp_u64_to_u32(argument_end);
+                    let first_value: u32 = limit -| (arity - 1);
+                    let preparation: u32 = |tside|::retain_boundary_application(typed, prepare, 0, 0, setup, start, end);
+                    let member: u64 = commit as u64;
+                    let applied: u32 = match member > 0 && member <= resolved.type_parameters.length && resolved.type_parameters[member - 1].count != 0 {
+                        true ->
+                            |inferred_call_types|::complete_arguments(tables, resolved, commit, resolved.type_parameters[member - 1], call, 0, 0, args, typed),
+                        false -> 0
+                    };
+                    let signature: u32 = |substitution|::instantiate(resolved, applied, call, typed);
+                    let committed: u32 = |tside|::retain_boundary_application(typed, commit, 0, applied, signature, start, end);
+                    match preparation == 0 || committed == 0 || signature == |tside|::TYPE_NONE || (member > 0 && member <= resolved.type_parameters.length
+                            && resolved.type_parameters[member - 1].count > 0 && applied == 0) {
+                        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, commit, 0),
+                        false -> {}
+                    };
+                    let request_row: |tside|::RootBindingRequest = match root {
+                        true -> |build_root_operands|::retain(source, expressions, site, description, @mutable typed.selection_names),
+                        false -> |tside|::RootBindingRequest { .. }
+                    };
+                    let selecting: bool = !root && route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION;
+                    let service: bool = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
+                    let paired: bool = selecting || (facet && site.machine_arguments.count == 2);
+                    // The activation, target and locator are evaluated. The native
+                    // requirement or export belongs to the eventual Product.
+                    let native: bool = plan.protocol_op == |build_ops|::SEL_PROTO_BIND_NATIVE || plan.protocol_op == |build_ops|::SEL_PROTO_EXPORT_NATIVE;
+                    let designated: bool = selecting || service || facet || native;
+                    let operands: |tside|::ProductOperands = match designated {
+                        true -> |build_root_operands|::retain_product(source, expressions, site, paired, @mutable typed.selection_names),
+                        false -> |tside|::ProductOperands { .. }
+                    };
+                    transition (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || (designated && operands.subject.name == 0)
+                            || (paired && operands.provider.name == 0) {
+                        true -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+                        false -> {
+                            typed.selections[index] = |tside|::BuildSelection {
+                                root: request_row,
+                                operands: operands,
+                                route: route,
+                                protocol: plan.protocol_op,
+                                requirement_symbol: requirement,
+                                unsafe_atom: selected.vocab.sub,
+                                receiver: match facet {
+                                    true -> |tside|::SelectionReceiver::Tests { shared: shared },
+                                    false -> |tside|::SelectionReceiver::Helper { symbol: resolved.selection_receiver }
+                                },
+                                prepare: preparation,
+                                commit: committed,
+                                target: match plan.helper1_kind == |selections|::HELPER_TARGET {
+                                    true -> resolved.selection_target,
+                                    false -> |rside|::SYMBOL_NONE
+                                },
+                                builder: operand,
+                                names: match root {
+                                    true -> |rel|::page_handle_span(args.start.arena_index, first_value, args.start.generation),
+                                    false -> site.machine_arguments
+                                },
+                                values: |rel|::page_handle_span(first_value, limit, args.start.generation)
+                            };
+                            typed.selection_count = index + 1;
+                            typed.selection_ids[slot] = (index + 1) as u32;
+                            typed.call_targets[slot] = commit;
+                            result_type
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Rust product_queries::description_request replaces the authored
+    // core call with exactly one zero-argument protocol commit. Its
+    // authenticated stub may still be deferred (no typed signature).
+    machine describe(
+        source: @[u8],
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        slot: u64,
+        site: |exprs|::TableCallExpression,
+        route: |rside|::CallRoute,
+        plan: |selections|::BuildSelectionPlan,
+        commit: u32,
+        call: u32,
+        start: u64,
+        end: u64
+    ) -> u32 {
+        let index: u64 = typed.selection_count;
+        transition {
+            site.arguments.count != 1 || site.machine_arguments.count != 0 || site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 ->
+                refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 1, site.arguments.count),
+            slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.selection_ids.length || index >= typed.selections.length ->
+                refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+            _ -> {
+                let declaration: u32 = resolved.expr_syms[slot];
+                let query: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, declaration);
+                let original: u32 = |type_declarations|::get_sym_type(typed, declaration);
+                let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
+                let owner: u32 = |tside|::type_data_a(@typed.pool, result_type);
+                let record: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, owner);
+                let paired: bool = match route.operation {
+                    |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION ->
+                        query.vocab.sub == |vocabulary|::REFL_PARAMETER && record.vocab.sub == |vocabulary|::REFL_PARAMETER_INFO,
+                    |build_ops|::BUILD_OP_FIELD_DESCRIPTION -> query.vocab.sub == |vocabulary|::REFL_FIELD && record.vocab.sub == |vocabulary|::REFL_FIELD_INFO,
+                    |build_ops|::BUILD_OP_CASE_DESCRIPTION -> query.vocab.sub == |vocabulary|::REFL_CASE_OF && record.vocab.sub == |vocabulary|::REFL_CASE_INFO,
+                    _ -> false
+                };
+                transition {
+                    declaration == 0 || (declaration as u64) > resolved.symbol_kind.length || resolved.symbol_kind[(declaration - 1) as u64] != |rside|::KIND_MACHINE ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
+                    !query.found || query.vocab.tag != |vocabulary|::CV_REFLECTION || !record.found || record.vocab.tag != |vocabulary|::CV_REFLECTION || !paired ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
+                    !|rside|::body_deferred(resolved, declaration) && (!signature(@typed.pool, original, 1, result_type) || parameter(@typed.pool, original, 0) != |tside|::TYPE_UNIT) ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, original, call),
+                    owner == 0 || (owner as u64) > resolved.data_lifetime_count.length || resolved.data_lifetime_count[(owner - 1) as u64] != 1 ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, original, call),
+                    plan.needs_preparation || plan.helper_count != 0 || !signature(@typed.pool, call, 0, result_type) ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, original, call),
+                    _ -> {
+                        let operands: |tside|::ProductOperands = |build_root_operands|::retain_description(
+                            source,
+                            expressions,
+                            site,
+                            @mutable typed.selection_names
+                        );
+                        let application: u32 = |tside|::retain_boundary_application(typed, commit, 0, 0, call, start, end);
+                        match application != 0 && (application as u64) <= typed.boundary_applications.length {
+                            true -> {
+                                typed.boundary_applications[(application - 1) as u64].description_protocol = plan.protocol_op;
+                                typed.boundary_applications[(application - 1) as u64].description_declaration = declaration;
+                            },
+                            false -> {}
+                        };
+                        let row: |tside|::BuildSelection = |tside|::BuildSelection {
+                            operands: operands,
+                            route: route,
+                            protocol: plan.protocol_op,
+                            receiver: |tside|::SelectionReceiver::Description { declaration: declaration },
+                            commit: application,
+                            names: site.arguments,
+                            ..
+                        };
+                        transition |tside|::valid_description(typed, row) {
+                            false -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
+                            true -> {
+                                typed.selections[index] = row;
+                                typed.selection_count = index + 1;
+                                typed.selection_ids[slot] = (index + 1) as u32;
+                                typed.call_targets[slot] = commit;
+                                result_type
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine requirement_symbol(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        span: |rel|::PageHandleSpan,
+        route: |rside|::CallRoute
+    ) -> u32 {
+        let first: u64 = span.start.arena_index as u64;
+        transition {
+            route.kind != |rside|::CALL_PRODUCT || span.count != 1 || first == 0 || first > resolved.static_syms.length -> |rside|::SYMBOL_NONE,
+            route.operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE || route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION ->
+                resolved.static_syms[first - 1],
+            _ -> |rside|::SYMBOL_NONE
+        }
+    }
+
+    machine boundary_requirement(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> bool {
+        let index: u64 = (symbol as u64) -| 1;
+        transition {
+            symbol == 0 || symbol > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.symbol_is_boundary_trait.length -> false,
+            _ -> resolved.symbol_kind[index] == |rside|::KIND_TRAIT && resolved.symbol_is_boundary_trait[index]
+        }
+    }
+
+    // product_selections.rs checks declaration roles before invoking the
+    // protocol. Readiness additionally designates a Build-side requirement.
+    machine static_arity(
+        operation: u8,
+        count: u64
+    ) -> bool {
+        transition operation == |build_ops|::BUILD_OP_PROVIDER_READINESS {
+            true -> count == 2,
+            false -> |build_ops|::build_op_product_operand_count_valid(operation, count)
+        }
+    }
+
+    machine product_names(
+        expressions: @|exprs|::ExpressionTable,
+        site: |exprs|::TableCallExpression,
+        operation: u8,
+        selected: |vocabulary|::CoreVocabularyResult
+    ) -> bool {
+        let span: |rel|::PageHandleSpan = site.machine_arguments;
+        let first: u64 = span.start.arena_index as u64;
+        let count: u64 = span.count as u64;
+        let used: u64 = expressions.static_count as u64;
+        transition {
+            // Readiness also needs a Build-side boundary requirement.
+            operation == |build_ops|::BUILD_OP_PROVIDER_READINESS -> false,
+            site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 || span.start.generation != site.callee.generation -> false,
+            used > expressions.static_arguments.length || first == 0 || first > used || count > used - first + 1 -> false,
+            operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE ->
+                match expressions.static_arguments[first - 1] {
+                    |exprs|::StaticMachineArgument::Name { path, application } ->
+                        selected.found && selected.vocab.tag == |vocabulary|::CV_UNSAFE_ATOM && path.count == 1 && path.start.generation == span.start.generation
+                            && application.member.arena_index == 0 && !|exprs|::has_application(application),
+                    _ -> false
+                },
+            _ -> names(expressions, operation, span.start.generation, first - 1, 0, count)
+        }
+
+        machine names(
+            expressions: @|exprs|::ExpressionTable,
+            operation: u8,
+            generation: u32,
+            base: u64,
+            index: u64,
+            count: u64
+        ) -> bool
+            requires base <= expressions.static_arguments.length && index <= count && count <= 4294967295u64
+            terminates by count - index {
+            transition {
+                index == count -> true,
+                base + index >= expressions.static_arguments.length -> false,
+                _ -> {
+                    let operand: |exprs|::StaticMachineArgument = expressions.static_arguments[base + index];
+                    match operand {
+                        |exprs|::StaticMachineArgument::Name { path, application } -> {
+                            let at: u64 = path.start.arena_index as u64;
+                            let length: u64 = path.count as u64;
+                            let limit: u64 = expressions.path_count as u64;
+                            let role: |build_ops|::ProductOperandRoleResult = |build_ops|::build_op_product_operand_role(operation, index);
+                            let nominal: bool = role.found && (role.role == |build_ops|::ROLE_BOUNDARY_SUBJECT || role.role == |build_ops|::ROLE_PROVIDER
+                                || role.role == |build_ops|::ROLE_ROOT_GRANT_SUBJECT || role.role == |build_ops|::ROLE_TEST_REQUIREMENT || role.role == |build_ops|::ROLE_REQUIREMENT);
+                            transition {
+                                limit > expressions.path_members.length || at == 0 || at > limit || length == 0 || length > limit - at + 1 -> false,
+                                path.start.generation != generation || !role.found || (|exprs|::has_application(application) && !nominal) -> false,
+                                role.role == |build_ops|::ROLE_TEST_REQUIREMENT && !|build_root_operands|::test_requirement(expressions, application, generation, base + index) ->
+                                    false,
+                                role.role == |build_ops|::ROLE_CHECKED_MACHINE && application.member.arena_index != 0 -> false,
+                                _ -> names(expressions, operation, generation, base, index + 1, count)
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+
+    // The first argument becomes the activation. A runtime description
+    // follows the designated slot, which has no runtime argument position.
+    machine values(
+        expressions: @|exprs|::ExpressionTable,
+        at: u32,
+        description: bool,
+        call: u32,
+        plan: |selections|::BuildSelectionPlan,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        index: u32,
+        arity: u32,
+        start: u64,
+        end: u64
+    ) -> bool
+        requires index > 0 && index <= arity
+        terminates by arity - index {
+        let slot: u64 = match description {
+            true -> (at as u64) + (index as u64),
+            false -> (at as u64) + ((index - 1) as u64)
+        };
+        transition {
+            index == arity -> true,
+            slot >= expressions.expression_handles.length -> {
+                _ = refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+                false
+            },
+            _ -> {
+                let expected: u32 = parameter(@typed.pool, call, index);
+                let actual: u32 = |queries|::get_expr_type(typed, expressions.expression_handles[slot]);
+                let target: bool = plan.helper1_kind == |selections|::HELPER_TARGET && index == (plan.helper1_pos as u32);
+                let helper: u32 = |type_declarations|::get_sym_type(typed, resolved.selection_target);
+                let input: u32 = match target {
+                    true -> parameter(@typed.pool, helper, 0),
+                    false -> expected
+                };
+                transition {
+                    target && (!signature(@typed.pool, helper, 1, |tside|::TYPE_U64) || expected != |tside|::TYPE_U64) -> {
+                        _ = refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, helper);
+                        false
+                    },
+                    actual == |tside|::TYPE_NONE || (!|tside|::types_compatible(@typed.pool, input, actual) && |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_GENERIC_PARAM) -> {
+                        _ = refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, actual);
+                        false
+                    },
+                    _ -> values(expressions, at, description, call, plan, resolved, typed, index + 1, arity, start, end)
+                }
+            }
+        }
+    }
+
+    machine requirement(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        operation: u8
+    ) -> u32 {
+        let name: u32 = |rside|::lookup_name_id(@resolved.names, |build_ops|::selection_protocol_requirement_name(operation));
+        transition resolved.selection_protocol == 0 || name == 0 {
+            true -> |rside|::SYMBOL_NONE,
+            false -> {
+                let state_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.selection_protocol, name, |rside|::KIND_STATE);
+                transition state_sym != |rside|::SYMBOL_NONE || !resolved.module_in_build_scope[0] {
+                    true -> state_sym,
+                    false -> |rside|::find_child_by_name_and_kind(resolved, resolved.selection_protocol, name, |rside|::KIND_MACHINE)
+                }
+            }
+        }
+    }
+
+    machine signature(
+        pool: @|tside|::TypePool,
+        ty: u32,
+        arity: u32,
+        output: u32
+    ) -> bool {
+        |tside|::type_kind(pool, ty) == |tside|::TY_KIND_MACHINE && |tside|::type_data_b(pool, ty) == arity && |tside|::type_data_c(pool, ty) == output
+    }
+
+    machine parameter(
+        pool: @|tside|::TypePool,
+        ty: u32,
+        index: u32
+    ) -> u32 {
+        let slot: u64 = (|tside|::type_data_a(pool, ty) as u64) + (index as u64);
+        transition index < |tside|::type_data_b(pool, ty) && slot < (pool.args_count as u64) && slot < pool.args.length {
+            true -> pool.args[slot],
+            false -> |tside|::TYPE_NONE
+        }
+    }
+
+    machine refuse(
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        kind: u8,
+        start: u64,
+        end: u64,
+        expected: u32,
+        actual: u32
+    ) -> u32 {
+        |tside|::record_refusal(typed, kind, start, end, expected, actual);
+        |tside|::TYPE_NONE
+    }
+}

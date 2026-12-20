@@ -1,0 +1,252 @@
+use expressions/expression_queries.omg as queries;
+use types/type_declarations.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+// Resolution retains unique declarations. For an overload, an exact
+// spelling takes precedence over relative spellings. Only a bare leaf
+// without an exact declaration needs a search by carrier.
+machine late_membership_domain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    path: |rel|::PageHandleSpan,
+    subject: u32,
+    arity: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let at: u64 = path.start.arena_index as u64;
+    let last: u64 = match path.count == 2 {
+        true -> at + 1,
+        false -> at
+    };
+    transition {
+        path.count == 0 || path.count > 2 || at == 0 || at > tables.expressions.path_members.length -> 0u32,
+        last == 0 || last > tables.expressions.path_members.length || last >(tables.expressions.path_count as u64) -> 0u32,
+        _ -> {
+            let head: |ids|::Identifier = tables.expressions.path_members[at - 1];
+            let member: |ids|::Identifier = tables.expressions.path_members[last - 1];
+            let leaf: u32 = |queries|::lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, member);
+            let name: u32 = |queries|::lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, head);
+            transition {
+                head.kind != |ids|::IDENT_KIND_SOURCE_BACKED || leaf == 0 || name == 0 -> 0u32,
+                path.count == 2 -> exact(resolved, leaf, name, resolved.domain_count),
+                _ -> {
+                    let direct: u32 = exact(resolved, leaf, 0, resolved.domain_count);
+                    transition direct != 0 {
+                        true -> direct,
+                        false -> by_carrier(resolved, leaf, subject, arity, member.source_span.span, resolved.domain_count, 0, typed)
+                    }
+                }
+            }
+        }
+    }
+
+    machine exact(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        leaf: u32,
+        owner: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining {
+        transition remaining > 0 && remaining <= resolved.domains.length {
+            false -> 0u32,
+            true -> {
+                let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+                transition item.leaf_name == leaf && ((owner == 0 && item.generic) || (owner != 0 && item.owner_name == owner)) {
+                    true -> item.symbol,
+                    false -> exact(resolved, leaf, owner, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine by_carrier(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        leaf: u32,
+        subject: u32,
+        arity: u32,
+        span: |rel|::SyntaxSpan,
+        remaining: u64,
+        found: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32
+        terminates by remaining {
+        transition remaining > 0 && remaining <= resolved.domains.length {
+            false -> found,
+            true -> {
+                let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+                let sym: u32 = item.symbol;
+                let applies: bool = item.leaf_name == leaf && |tside|::domain_arity_matches(typed, sym, arity) && |type_declarations|::get_sym_type(typed, sym) == subject;
+                transition {
+                    !applies -> by_carrier(resolved, leaf, subject, arity, span, remaining - 1, found, typed),
+                    found == 0 -> by_carrier(resolved, leaf, subject, arity, span, remaining - 1, sym, typed),
+                    _ -> {
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS, span.start, span.end, 0, subject);
+                        0u32
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine const_parameter(
+    page: @|decl|::GenericParameterPage,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    transition symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
+        false -> false,
+        true -> {
+            let slot: u64 = resolved.symbol_decl_index[(symbol - 1) as u64] as u64;
+            slot < (page.type_count as u64) && slot < page.types.length && page.types[slot].kind in |decl|::TypeParameterKind::Const
+        }
+    }
+}
+
+// Pair written indices after overload selection. The carrier is implicit and
+// need not occupy the first generic slot of the selected declaration.
+machine check_domain_indices(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declared: |rel|::PageHandleSpan,
+    supplied: |rel|::PageHandleSpan,
+    offset: u32,
+    span: |rel|::SyntaxSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires offset <= supplied.count
+    terminates by supplied.count - offset {
+    transition offset < supplied.count && |tside|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let parameter: u64 = |type_declarations|::domain_argument(@tables.type_references, declared, offset);
+            let argument: u64 = |type_declarations|::domain_argument(@tables.type_references, supplied, offset);
+            transition {
+                parameter == 0 || parameter > resolved.type_syms.length || argument == 0 || argument > resolved.type_syms.length || argument > tables.type_references.nodes.length ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+                _ -> {
+                    let binder: u32 = resolved.type_syms[parameter - 1];
+                    // Always overwrite this occurrence, including type and symbolic indices
+                    // when a workspace is reused across files.
+                    mutable binding: |tside|::DomainIndex = |tside|::DomainIndex { .. };
+                    match const_parameter(@tables.generics, resolved, binder) {
+                        true -> {
+                            let expected: u32 = |type_declarations|::get_sym_type(typed, binder);
+                            let node: |types|::TypeReferenceNode = tables.type_references.nodes[argument - 1];
+                            let actual: u32 = match node {
+                                |types|::TypeReferenceNode::ConstExpression { expression } -> {
+                                    binding = |tside|::DomainIndex { binder: binder, value: expression };
+                                    |queries|::get_expr_type(typed, expression)
+                                },
+                                |types|::TypeReferenceNode::Named { .. } -> {
+                                    let target: u32 = resolved.type_syms[argument - 1];
+                                    match |type_declarations|::lookup_symbol_kind(resolved, target) == |rside|::KIND_CONSTANT || const_parameter(
+                                            @tables.generics,
+                                            resolved,
+                                            target
+                                        ) {
+                                        true -> |type_declarations|::get_sym_type(typed, target),
+                                        false -> |tside|::TYPE_NONE
+                                    }
+                                },
+                                _ -> |tside|::TYPE_NONE
+                            };
+                            match |tside|::types_compatible(@typed.pool, expected, actual) {
+                                true -> {},
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, expected, actual)
+                            };
+                        },
+                        false -> {}
+                    };
+                    retain_index(typed, supplied.start.arena_index, offset, binding);
+                    check_domain_indices(tables, resolved, declared, supplied, offset + 1, span, typed)
+                }
+            }
+        }
+    }
+
+    machine retain_index(
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        first: u32,
+        offset: u32,
+        binding: |tside|::DomainIndex
+    ) {
+        transition first > 0 {
+            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            true -> {
+                let slot: u64 = ((first - 1) as u64) + (offset as u64);
+                transition slot < typed.domain_indices.length {
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    true -> {
+                        typed.domain_indices[slot] = binding;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Both expression nodes and direct contract facts select the same targets.
+machine membership_target(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    expression: |exprs|::TableMembershipExpression,
+    candidate: u32,
+    span: |rel|::SyntaxSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    // Rust selects overloads on the declared operand type. A test of the
+    // chosen declaration may then read the value through a borrow.
+    let operand: u32 = |queries|::get_expr_type(typed, expression.value);
+    let subject: u32 = |tside|::reference_carrier(@typed.pool, operand);
+    let arity: u32 = expression.domain_arguments.count;
+    let selected: u32 = match candidate == 0 {
+        true -> late_membership_domain(source, tables, resolved, expression.domain, operand, arity, typed),
+        false -> candidate
+    };
+    let expected: u32 = |type_declarations|::get_sym_type(typed, selected);
+    transition {
+        |tside|::is_variant(typed, selected) ->
+            match {
+                arity != 0 -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span.start, span.end, 0, arity);
+                    0u32
+                },
+                !|tside|::case_matches_subject(typed, selected, operand) -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, expected, operand);
+                    0u32
+                },
+                _ -> selected
+            },
+        selected == 0 || (selected as u64) > |tside|::MAX_TYPED_SYMBOLS || expected == 0 || subject == 0 -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span.start, span.end, expected, subject);
+            0u32
+        },
+        typed.domain_predicates[(selected - 1) as u64].indices.count != arity -> {
+            let required: u32 = typed.domain_predicates[(selected - 1) as u64].indices.count;
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span.start, span.end, required, arity);
+            0u32
+        },
+        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_PARAM && !|tside|::types_compatible(@typed.pool, expected, subject) -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span.start, span.end, expected, subject);
+            0u32
+        },
+        _ -> {
+            let declared: |rel|::PageHandleSpan = typed.domain_predicates[(selected - 1) as u64].indices;
+            check_domain_indices(tables, resolved, declared, expression.domain_arguments, 0, span, typed);
+            match |tside|::is_ok(typed) {
+                true -> selected,
+                false -> 0u32
+            }
+        }
+    }
+}
