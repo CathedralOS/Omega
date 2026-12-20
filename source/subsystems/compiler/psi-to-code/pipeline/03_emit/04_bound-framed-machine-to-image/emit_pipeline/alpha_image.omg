@@ -74,7 +74,7 @@ machine emit_alpha_batched_image(
         },
         |link|::Outcome::EmptyProgram -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_EMPTY_PROGRAM, 0, selected_profile),
         |link|::Outcome::InvalidSpan { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, site, selected_profile),
-        |link|::Outcome::BufferTooSmall { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, site, selected_profile),
+        |link|::Outcome::BufferTooSmall { site,.. } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, site, selected_profile),
         |link|::Outcome::Unsupported { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, selected_profile),
         |link|::Outcome::EncodingFailure { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, selected_profile)
     }

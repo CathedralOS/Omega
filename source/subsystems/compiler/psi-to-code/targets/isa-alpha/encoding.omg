@@ -39,7 +39,8 @@ public data AlphaCallPatch [copy] {
 
 public data RelocatablePackageOutcome [copy] {
     case Unsupported;
-    case BufferTooSmall;
+    // Absolute end from the sizing pass, including earlier batches.
+    case BufferTooSmall(required: u64);
     case SymbolBufferTooSmall;
     case PatchBufferTooSmall;
     case Ready(length: u64, symbol_count: u64, patch_count: u64);
@@ -184,7 +185,8 @@ public machine encode_package_relocatable(
             };
             transition {
                 !functions(@mutable t, out, program, imports, true, pending_patches, @mutable patch_cursor, 0u64) -> RelocatablePackageOutcome::Unsupported,
-                t.length < base_address || t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall,
+                t.length < base_address -> RelocatablePackageOutcome::Unsupported,
+                t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall { required: t.length },
                 patch_cursor.count > pending_patches.length -> RelocatablePackageOutcome::PatchBufferTooSmall,
                 _ -> {
                     let end_address: u64 = t.length;

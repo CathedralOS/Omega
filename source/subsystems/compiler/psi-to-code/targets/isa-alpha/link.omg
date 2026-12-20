@@ -14,7 +14,7 @@ public data Outcome [copy] {
     case Pending(next: u64, progress: Progress);
     case Ready(progress: Progress);
     case EmptyProgram;
-    case BufferTooSmall(site: u64);
+    case BufferTooSmall(site: u64, required: u64);
     case InvalidSpan(site: u64);
     case Unsupported(site: u64);
     case EncodingFailure(site: u64);
@@ -38,7 +38,8 @@ public machine append(
     transition {
         total == 0 || total > symbols.length || first > total || bound.function_count == 0 || bound.function_count > total - first || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count == 0 || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS ->
             Outcome::EmptyProgram,
-        base < |tape|::ENTRY_STUB_BYTES || base > output.length -> Outcome::BufferTooSmall { site: base },
+        base < |tape|::ENTRY_STUB_BYTES -> Outcome::InvalidSpan { site: base },
+        base > output.length -> Outcome::BufferTooSmall { site: 0, required: base },
         patch_base > patches.length -> Outcome::EncodingFailure { site: patch_base },
         _ -> {
             let end: u64 = first + bound.function_count;
@@ -52,7 +53,7 @@ public machine append(
                 @mutable patches[patch_base..]
             );
             transition encoded {
-                |alpha|::RelocatablePackageOutcome::BufferTooSmall -> Outcome::BufferTooSmall { site: base },
+                |alpha|::RelocatablePackageOutcome::BufferTooSmall { required } -> Outcome::BufferTooSmall { site: base, required: required },
                 |alpha|::RelocatablePackageOutcome::Unsupported -> Outcome::Unsupported { site: first },
                 |alpha|::RelocatablePackageOutcome::SymbolBufferTooSmall -> Outcome::InvalidSpan { site: first },
                 |alpha|::RelocatablePackageOutcome::PatchBufferTooSmall -> Outcome::EncodingFailure { site: patch_base },
@@ -97,7 +98,7 @@ machine finish(
             Outcome::InvalidSpan { site: patches.length },
         _ ->
             match |alpha|::encode_entry_stub(entry, @mutable output[..|tape|::ENTRY_STUB_BYTES]) {
-                |alpha|::Outcome::BufferTooSmall -> Outcome::BufferTooSmall { site: 0 },
+                |alpha|::Outcome::BufferTooSmall -> Outcome::BufferTooSmall { site: 0, required: |tape|::ENTRY_STUB_BYTES },
                 |alpha|::Outcome::Unsupported -> Outcome::Unsupported { site: 0 },
                 |alpha|::Outcome::Ready { length } ->
                     match length == |tape|::ENTRY_STUB_BYTES {

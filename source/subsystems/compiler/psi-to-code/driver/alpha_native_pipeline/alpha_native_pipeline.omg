@@ -11,6 +11,7 @@ use {admit_native_pipeline}/admit_pipeline.omg as stage00_admit;
 use {allocate_native_pipeline}/allocate_pipeline.omg as stage03_allocate;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use {backend_isa_alpha}/link.omg;
+use {backend_isa_alpha}/tape.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {compiler_foundation}/optimization-selections/catalog.omg;
@@ -33,6 +34,7 @@ public const STAGE_ALLOCATE: u8 = 4u8;
 public const STAGE_EMIT: u8 = 5u8;
 public const STAGE_DECODE: u8 = |admitted_bridge|::BRIDGE_STAGE_DECODE;
 
+public const MAX_TAPE_BYTES: u64 = |tape|::MAX_BYTES;
 public const EMIT_OK: u32 = 0u32;
 public const EMIT_REFUSAL_EMPTY_PROGRAM: u32 = 403u32;
 public const EMIT_REFUSAL_INVALID_SPAN: u32 = 404u32;
@@ -63,6 +65,7 @@ public data AlphaNativeResult [copy] {
     failed_stage: u8;
     status_code: u32;
     refusal_site: u64;
+    required_tape_bytes: u64;
     entry_machine_id: u64;
     machine_count: u64;
     encoded_instruction_count: u64;
@@ -128,7 +131,14 @@ machine emit_alpha_batch(
             },
         |link|::Outcome::EmptyProgram -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_EMPTY_PROGRAM, 0),
         |link|::Outcome::InvalidSpan { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_INVALID_SPAN, site),
-        |link|::Outcome::BufferTooSmall { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, site),
+        |link|::Outcome::BufferTooSmall { site, required } ->
+            AlphaNativeResult {
+                failed_stage: STAGE_EMIT,
+                status_code: EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                refusal_site: site,
+                required_tape_bytes: required,
+                ..
+            },
         |link|::Outcome::Unsupported { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_UNSUPPORTED_OP, site),
         |link|::Outcome::EncodingFailure { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, site)
     }
