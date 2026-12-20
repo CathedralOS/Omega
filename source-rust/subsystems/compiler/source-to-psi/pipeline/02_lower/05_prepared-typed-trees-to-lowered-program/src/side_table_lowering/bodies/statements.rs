@@ -1176,25 +1176,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             if call.operational_acknowledgement
                                 != language_core::CallOperationalAcknowledgement::default()
                     );
-                    if subject_is_waiting
-                        && !matches!(subject_expr.kind, ExpressionKind::Slot(_))
-                        && let Some(subject_type) = subject_expr.result
-                    {
-                        let temp_slot = self.scope.push_local(
-                            subject_type,
-                            None,
-                            format!("__dispatch_subject_{}", self.scope.slots.len()),
+                    if subject_is_waiting {
+                        subject_expr = self.bind_dispatch_subject(
+                            subject_expr,
+                            SourceOrigin::of(dispatch.source_span),
+                            out,
                         );
-                        out.push(Statement::Bind {
-                            slot: temp_slot,
-                            value: subject_expr,
-                        });
-                        subject_expr = Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Slot(temp_slot),
-                            result: Some(subject_type),
-                            source: SourceOrigin::of(dispatch.source_span),
-                        };
                     }
                     if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
                         if !matches!(subject_expr.kind, ExpressionKind::Slot(_)) {
@@ -1608,6 +1595,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         false
                     };
+                    // A complementary boolean pair tests the subject in the first guard
+                    // and falls through to the other arm. Otherwise the guards can use
+                    // the value several times, or never use it for a wildcard alone.
+                    if selected_arm.is_none() && !exhaustive_bool_pair {
+                        subject_expr = self.bind_dispatch_subject(
+                            subject_expr,
+                            SourceOrigin::of(dispatch.source_span),
+                            out,
+                        );
+                    }
                     for (arm_index, arm) in dispatch.arms.iter().enumerate() {
                         if selected_arm.is_some_and(|selected| selected != arm_index) {
                             continue;
@@ -2068,6 +2065,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 )
             }
             StatementNode::AssemblyFact(_) => Ok(()),
+        }
+    }
+
+    fn bind_dispatch_subject(
+        &mut self,
+        subject: Expression,
+        source: SourceOrigin,
+        out: &mut Vec<Statement>,
+    ) -> Expression {
+        let Some(subject_type) = subject.result else {
+            return subject;
+        };
+        if matches!(subject.kind, ExpressionKind::Slot(_)) {
+            return subject;
+        }
+        let slot = self.scope.push_local(
+            subject_type,
+            None,
+            format!("__dispatch_subject_{}", self.scope.slots.len()),
+        );
+        out.push(Statement::Bind {
+            slot,
+            value: subject,
+        });
+        Expression {
+            call_context: None,
+            kind: ExpressionKind::Slot(slot),
+            result: Some(subject_type),
+            source,
         }
     }
 
