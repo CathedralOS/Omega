@@ -20,7 +20,6 @@ use {build_providers_settled_roster}/settled_roster.omg as roster;
 use {build_providers_settled_roster}/settled_roster.omg as sr;
 use validation/acceptance.omg as acc;
 use model/evaluated_bindings.omg as eb;
-use model/plans.omg as pl;
 use validation/review_index.omg as ri;
 use validation/selections.omg;
 use validation/selections.omg as sel;
@@ -62,8 +61,7 @@ machine validate_all_row_bindings(
     row_index: u64
 ) -> u8
     requires row_index <= row_checks.length
-    terminates by row_checks.length - row_index
-{
+    terminates by row_checks.length - row_index {
     transition row_index < row_checks.length {
         false -> |validation|::ROW_OK,
         true -> {
@@ -101,8 +99,7 @@ public machine admit_provider_plan_into_roster(
     requires schema_slots.length <= 64u64
     requires plan_count <= identities.length
     requires plan_count <= boundary_slots.length
-    requires settled_count <= settled_identities.length
-{
+    requires settled_count <= settled_identities.length {
     let header_status: u8 = |validation|::validate_plan_header(header);
     match header_status != |validation|::PLAN_HEADER_OK {
         true -> ProviderPlanAdmissionResult {
@@ -203,8 +200,7 @@ machine all_settled_in_selected(
     requires selected_count <= selected_identities.length
     requires settled_count <= settled_identities.length
     requires settled_index <= settled_count
-    terminates by settled_count - settled_index
-{
+    terminates by settled_count - settled_index {
     transition settled_index < settled_count {
         false -> true,
         true ->
@@ -233,8 +229,7 @@ public machine recover_and_verify_provider_closure_slice(
 ) -> ClosureRecoveryVerificationResult
     requires selected_count <= selected_identities.length
     requires recovered_settled_count <= recovered_settled.length
-    requires candidate_settled_count <= candidate_settled.length
-{
+    requires candidate_settled_count <= candidate_settled.length {
     let candidate_status: u8 = |recovery|::validate_recovered_candidate(candidate_comparison);
     match candidate_status != |recovery|::RECOVERY_OK {
         true ->
@@ -325,8 +320,7 @@ public machine recover_and_verify_provider_closure(
     requires external_application_count <= 8u64
     requires resolved_service_count <= 8u64
     requires upper_bound_service_count <= 8u64
-    requires specialization_count <= 8u64
-{
+    requires specialization_count <= 8u64 {
     recover_and_verify_provider_closure_slice(
         candidate_comparison,
         selected_identities,
@@ -359,8 +353,7 @@ public machine settled_roster_contains_identity(
     len: u64,
     target: u64
 ) -> bool
-    requires len <= table.length
-{
+    requires len <= table.length {
     |sr|::contains_u64(table, len, target)
 }
 
@@ -377,8 +370,7 @@ public machine prov_id_slice_intern(
     count: u64,
     text: @[u8]
 ) -> |acc|::IdentitySliceInternResult
-    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length)
-{
+    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length) {
     |acc|::id_slice_intern(dst_bytes, byte_len, dst_spans, count, text)
 }
 
@@ -413,8 +405,7 @@ public machine prov_accepted_binding_validate_and_reintern_permissions_into(
     out_bytes: @mutable [u8],
     out_spans: @mutable [|acc|::TextSpan]
 ) -> |acc|::AcceptedPermissionsSliceResult
-    ensures result.permission_count <= out_permissions.length && result.ident_count <= out_spans.length && result.ident_byte_len <= out_bytes.length
-{
+    ensures result.permission_count <= out_permissions.length && result.ident_count <= out_spans.length && result.ident_byte_len <= out_bytes.length {
     |acc|::accepted_binding_validate_and_reintern_permissions_into(
         role,
         normalized_schema_digest,
@@ -453,8 +444,7 @@ public machine prov_evaluated_binding_receipt_new_into(
     enc: @mutable |dde|::DomainDigestEncoder,
     out: @mutable |eb|::EvaluatedBindingReceipt
 ) -> |eb|::EvaluatedBindingSliceResult
-    ensures result.status != |eb|::EVAL_BIND_OK || (result.ident_byte_len <= dst_ident_bytes.length && result.ident_count <= dst_ident_spans.length)
-{
+    ensures result.status != |eb|::EVAL_BIND_OK || (result.ident_byte_len <= dst_ident_bytes.length && result.ident_count <= dst_ident_spans.length) {
     |eb|::evaluated_binding_receipt_new_into(
         has_producer_package,
         producer_package,
@@ -473,51 +463,6 @@ public machine prov_evaluated_binding_receipt_new_into(
         enc,
         out
     )
-}
-
-public machine prov_empty_short_text(
-) -> |pl|::ShortText {
-    |pl|::empty_short_text()
-}
-
-public machine prov_plan_identity_digest_slice_checked(
-    header: @|pl|::ProviderPlanHeader,
-    rows: @[|pl|::ProviderPlanRowRecord],
-    order_scratch: @mutable [u64],
-    enc: @mutable |dde|::DomainDigestEncoder,
-    out: @mutable [u8; 32]
-) -> bool {
-    |pl|::provider_plan_identity_digest_slice_checked(header, rows, order_scratch, enc, out)
-}
-
-public machine prov_plan_report_fingerprint_slice_checked(
-    header: @|pl|::ProviderPlanHeader,
-    rows: @[|pl|::ProviderPlanRowRecord],
-    order_scratch: @mutable [u64],
-    out: @mutable u64
-) -> bool {
-    |pl|::provider_plan_report_fingerprint_slice_checked(header, rows, order_scratch, out)
-}
-
-public machine prov_plan_identity_digest_slice(
-    header: @|pl|::ProviderPlanHeader,
-    rows: @[|pl|::ProviderPlanRowRecord],
-    order_scratch: @mutable [u64],
-    enc: @mutable |dde|::DomainDigestEncoder
-) -> [u8; 32]
-    requires rows.length <= order_scratch.length
-{
-    |pl|::provider_plan_identity_digest_slice(header, rows, order_scratch, enc)
-}
-
-public machine prov_plan_report_fingerprint_slice(
-    header: @|pl|::ProviderPlanHeader,
-    rows: @[|pl|::ProviderPlanRowRecord],
-    order_scratch: @mutable [u64]
-) -> u64
-    requires rows.length <= order_scratch.length
-{
-    |pl|::provider_plan_report_fingerprint_slice(header, rows, order_scratch)
 }
 
 public machine prov_admit_provider_plan_into_roster(
@@ -541,8 +486,7 @@ public machine prov_admit_provider_plan_into_roster(
     requires schema_slots.length <= 64u64
     requires plan_count <= identities.length
     requires plan_count <= boundary_slots.length
-    requires settled_count <= settled_identities.length
-{
+    requires settled_count <= settled_identities.length {
     admit_provider_plan_into_roster(
         header,
         service_reach_ids,
@@ -578,8 +522,7 @@ public machine prov_recover_and_verify_provider_closure_slice(
 ) -> ClosureRecoveryVerificationResult
     requires selected_count <= selected_identities.length
     requires recovered_settled_count <= recovered_settled.length
-    requires candidate_settled_count <= candidate_settled.length
-{
+    requires candidate_settled_count <= candidate_settled.length {
     recover_and_verify_provider_closure_slice(
         candidate_comparison,
         selected_identities,
@@ -618,8 +561,7 @@ public machine prov_recover_and_verify_provider_closure(
     requires external_application_count <= 8u64
     requires resolved_service_count <= 8u64
     requires upper_bound_service_count <= 8u64
-    requires specialization_count <= 8u64
-{
+    requires specialization_count <= 8u64 {
     recover_and_verify_provider_closure(
         candidate_comparison,
         selected_identities,
@@ -700,17 +642,4 @@ public machine prov_schema_calling_matches_indexed(
     right_slots: @mutable [u64]
 ) -> bool {
     |ss|::schema_calling_matches_indexed(left_apps, left_req, right_apps, right_req, agreement, right_slots)
-}
-
-public machine prov_encode_provider_binding_summary_slices(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    kind: u8,
-    number_or_slot: i64,
-    text_a: @[u8],
-    has_package: bool,
-    package_digest: @[u8],
-    receipt_digest: @[u8],
-    selector_digest: @[u8]
-) -> bool {
-    |ss|::encode_provider_binding_summary_slices(enc, kind, number_or_slot, text_a, has_package, package_digest, receipt_digest, selector_digest)
 }

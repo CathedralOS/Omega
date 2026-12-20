@@ -707,7 +707,7 @@ impl NativeImageProviders {
             psi,
             entry,
             profile,
-            selected_provider_closure_report_identity: selected.compatibility_report_identity(),
+            selected_provider_closure_report_identity: selected.report_fingerprint(),
             selected_provider_closure_digest: NativeSelectedProviderClosureDigest::from_digest(
                 *selected.identity_digest().as_bytes(),
             ),

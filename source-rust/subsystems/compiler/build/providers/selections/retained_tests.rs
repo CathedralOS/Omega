@@ -13,6 +13,22 @@ fn selection_identity_matches_the_published_v6_digest() {
     let selected =
         crate::selections::SelectedProviderPlanFacts::from_selected_plans(vec![selected_plan()])
             .unwrap();
+    for facts in [&empty, &selected] {
+        assert_eq!(
+            facts.report_fingerprint().to_le_bytes(),
+            facts.identity_digest().as_bytes()[..8]
+        );
+        for (plan, key) in facts.plans_with_report_fingerprints() {
+            assert_eq!(
+                key.to_le_bytes(),
+                facts.plan_digest_for(plan).as_bytes()[..8]
+            );
+            assert_eq!(key, plan.report_fingerprint());
+        }
+        let mut stale = facts.recovery_candidate();
+        stale.report_fingerprint ^= 1;
+        assert!(stale.validate().is_err());
+    }
     assert_eq!(
         wire::digest_encoder::hex(empty.identity_digest().as_bytes()),
         "9dc5575919c534d6a04a6209cbf188df9a8f5295f8c25ce681f37b95d86a5193"
@@ -21,6 +37,52 @@ fn selection_identity_matches_the_published_v6_digest() {
         wire::digest_encoder::hex(selected.identity_digest().as_bytes()),
         "7ce007d2b017a9bbf50f7a76d98c44cbbafca0a9ba0b03dd91572b46effbee72"
     );
+}
+
+#[test]
+fn direct_and_settled_joins_preserve_plan_order_and_evidence() {
+    use super::SelectedProviderPlanFacts;
+    let plan = |index: u8| {
+        let mut plan = selected_plan();
+        plan.name = format!("provider-{index:02}");
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([index; 32]);
+        let surface = std::sync::Arc::make_mut(&mut plan.schema.declaration);
+        surface.trait_package_identity = package;
+        surface.receiver_applications[0].trait_package_identity = package;
+        plan
+    };
+    let initial = SelectedProviderPlanFacts::from_selected_plans(vec![plan(3)]).unwrap();
+    let mut collision = plan(3);
+    collision.name = "other".into();
+    assert!(
+        initial
+            .clone()
+            .with_direct_boundary_plans(vec![collision])
+            .is_err()
+    );
+    let joined = initial
+        .with_direct_boundary_plans(vec![plan(4), plan(1)])
+        .unwrap()
+        .with_toolchain_settled_plan(plan(2))
+        .unwrap();
+    let together =
+        SelectedProviderPlanFacts::from_selected_plans((1..=4).rev().map(plan).collect()).unwrap();
+    assert_eq!(joined.plans(), together.plans());
+    assert_eq!(joined.identity_digest(), together.identity_digest());
+    for (member, key) in joined.plans_with_report_fingerprints() {
+        assert_eq!(member.report_fingerprint(), key);
+        assert_eq!(joined.plan_digest_for(member), member.identity_digest());
+        assert_eq!(
+            joined.schema_digest_for(member),
+            member.schema_identity_digest()
+        );
+        assert_eq!(joined.plan_by_exact_evidence(key, member), Some(member));
+        assert_eq!(
+            joined.is_toolchain_settled(member),
+            member.name == "provider-02"
+        );
+    }
+    assert_eq!(joined.recovery_candidate().validate().unwrap(), joined);
 }
 
 #[test]

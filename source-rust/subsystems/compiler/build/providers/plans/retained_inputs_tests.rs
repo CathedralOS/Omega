@@ -48,6 +48,12 @@ fn checked_provider_fixture_matches_the_published_plan() {
     let errors = plan.validate_against_schema();
     assert!(errors.is_empty(), "{errors:?}");
     let bytes = plan.identity_preimage();
+    // Shared with test_retained_provider_identity in build_providers_test.omg.
+    assert_eq!(plan.report_fingerprint(), 8_054_420_579_863_000_957);
+    assert_eq!(
+        plan.report_fingerprint().to_le_bytes(),
+        plan.identity_digest().as_bytes()[..8]
+    );
     assert_eq!(
         bytes.as_slice(),
         include_bytes!(
