@@ -944,3 +944,92 @@ public machine seal_publication_facts(
         }
     }
 }
+
+public const EXTERNAL_PARAM_SCALAR: u8 = 1u8;
+public const EXTERNAL_PARAM_POINTER: u8 = 2u8;
+public const EXTERNAL_PARAM_SLICE: u8 = 3u8;
+public const MAX_EXTERNAL_IMPORTS: u64 = 32u64;
+public const MAX_EXTERNAL_IMPORT_BYTES: u64 = 2048u64;
+public const MAX_EXTERNAL_PARAMS: u64 = 8u64;
+
+public data ExternalImportEntry [copy] {
+    boundary_id: u64;
+    library_start: u32;
+    library_len: u32;
+    symbol_start: u32;
+    symbol_len: u32;
+    param_count: u8;
+    param_kinds: [u8; MAX_EXTERNAL_PARAMS];
+    is_process_exit: bool;
+}
+
+public data ExternalImportTable {
+    count: u64;
+    entries: [ExternalImportEntry; MAX_EXTERNAL_IMPORTS];
+    name_pool: [u8; MAX_EXTERNAL_IMPORT_BYTES];
+    name_len: u64;
+    has_process_exit: bool;
+    process_exit_import_index: u64;
+}
+
+public machine reset_external_imports(
+    table: @mutable ExternalImportTable
+) {
+    table.count = 0u64;
+    table.name_len = 0u64;
+    table.has_process_exit = false;
+    table.process_exit_import_index = 0u64;
+}
+
+public machine append_external_import_name(
+    table: @mutable ExternalImportTable,
+    bytes: @[u8]
+) -> u64 {
+    let start: u64 = table.name_len;
+    transition bytes.length == 0 || start > table.name_pool.length || bytes.length > table.name_pool.length - start {
+        true -> table.name_pool.length + 1u64,
+        false -> {
+            copy_name(@mutable table.name_pool[..], bytes, start, 0u64);
+            table.name_len = start + bytes.length;
+            start
+        }
+    }
+
+    machine copy_name(
+        dst: @mutable [u8],
+        src: @[u8],
+        base: u64,
+        index: u64
+    )
+        requires index <= src.length && base <= dst.length && src.length <= dst.length - base
+        terminates by src.length - index {
+        transition index < src.length {
+            true -> {
+                dst[base + index] = src[index];
+                copy_name(dst, src, base, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine find_external_import_by_boundary(
+    table: @ExternalImportTable,
+    boundary_id: u64
+) -> u64 {
+    scan(table, boundary_id, 0u64)
+
+    machine scan(
+        table: @ExternalImportTable,
+        boundary_id: u64,
+        index: u64
+    ) -> u64
+        requires index <= MAX_EXTERNAL_IMPORTS
+        terminates by MAX_EXTERNAL_IMPORTS - index {
+        transition {
+            index >= table.count || index >= MAX_EXTERNAL_IMPORTS -> MAX_EXTERNAL_IMPORTS,
+            table.entries[index].boundary_id == boundary_id -> index,
+            _ -> scan(table, boundary_id, index + 1u64)
+        }
+    }
+}

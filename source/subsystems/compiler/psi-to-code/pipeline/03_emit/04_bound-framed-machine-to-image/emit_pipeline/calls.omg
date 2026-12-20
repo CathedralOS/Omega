@@ -241,8 +241,8 @@ machine emit_call_arg_marshaling(
         true -> text_len,
         false -> {
             let bank: u64 = layout.register_count;
-            transition bank == 0 || bank > 8 || arg_count > |bound_ir|::MAX_PARAMETERS || (arg_count > bank && opcode != |selected_ir|::SEL_OP_CALL_DIRECT)
-                    || layout.shadow_bytes > 32 || text_len > |text|::REL32_SPAN {
+            transition bank == 0 || bank > 8 || arg_count > |bound_ir|::MAX_PARAMETERS || (arg_count > bank && opcode != |selected_ir|::SEL_OP_CALL_DIRECT
+                    && opcode != |selected_ir|::SEL_OP_CALL_EXTERNAL) || layout.shadow_bytes > 32 || text_len > |text|::REL32_SPAN {
                 true -> |text|::INVALID_OFFSET,
                 false ->
                     match {

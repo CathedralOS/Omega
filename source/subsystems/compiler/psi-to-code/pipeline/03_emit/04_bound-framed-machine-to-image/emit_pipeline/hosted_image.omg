@@ -48,6 +48,7 @@ machine emit_hosted_image(
                     match first == 0 {
                         true -> {
                             workspace.call_patch_count = 0;
+                            workspace.pe_iat_call_count = 0;
                             workspace.pending_length = 0;
                             workspace.pending_encoded = 0;
                         },

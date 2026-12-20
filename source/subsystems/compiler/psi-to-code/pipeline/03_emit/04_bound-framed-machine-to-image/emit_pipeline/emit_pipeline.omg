@@ -9,6 +9,7 @@ use {omega}/language/core/cryptography/sha256.omg;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
+use {image_pe}/imports/imports.omg as pe_imports;
 
 public const EMIT_OK: u32 = 0u32;
 public const EMIT_REFUSAL_NOT_ADMITTED: u32 = 400u32;
@@ -52,6 +53,10 @@ public data EmitScratch {
     patch_count: u64;
     call_patch_count: u64;
     flags_dead_after_cache: [u8; |bound_ir|::MAX_BOUND_BLOCKS];
+    external_imports: |publication|::ExternalImportTable;
+    pe_iat_call_count: u64;
+    pe_iat_calls: [|pe_imports|::PeIatCallSite; 256];
+    pe_rdata_scratch: [u8; 8192];
 }
 
 public data EmittedNativeImage [copy] {

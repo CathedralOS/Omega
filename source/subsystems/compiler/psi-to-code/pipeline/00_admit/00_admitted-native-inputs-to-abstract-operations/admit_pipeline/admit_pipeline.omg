@@ -384,9 +384,10 @@ machine lower_operation_entry(
                                         true -> {
                                             let call_ok: bool = match is_call {
                                                 true ->
-                                                    source_op.call_target_id > 0u64 && (source_op.result_field_count == 0 || (op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE
-                                                        && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS && source_op.result_value_id > 0
-                                                        && source_op.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_op.result_value_id))
+                                                    (op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || source_op.call_target_id > 0u64) && (source_op.result_field_count == 0
+                                                        || (op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS
+                                                        && source_op.result_value_id > 0 && source_op.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS
+                                                        && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_op.result_value_id))
                                                         && admit_arguments(@input.arguments, source_op.arguments, @mutable out_program.arguments),
                                                 false -> source_op.arguments.count == 0 && source_op.result_field_count == 0
                                             };

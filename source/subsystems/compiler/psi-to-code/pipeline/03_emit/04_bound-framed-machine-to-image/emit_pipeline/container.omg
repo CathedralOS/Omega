@@ -3,9 +3,39 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_image_elf}/static_executable.omg as elf_static;
 use {image_pe}/emit_pe.omg as pe_emit;
 use {image_pe}/headers.omg as pe_headers;
+use {image_pe}/imports/imports.omg as pe_imports;
+use {target_vocabulary}/publication.omg;
 use {image_macho}/emit_macho.omg as macho_emit;
 use {image_macho}/dyld_linking/imports.omg as macho_imports;
 use {image_macho}/isa.omg as macho_isa;
+
+machine build_pe_import_specs(
+    table: @|publication|::ExternalImportTable,
+    out: @mutable [|pe_imports|::PeImportSpec],
+    index: u64
+)
+    requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS
+    terminates by out.length - index {
+    transition index < out.length {
+        true -> {
+            let entry: |publication|::ExternalImportEntry = table.entries[index];
+            out[index] = |pe_imports|::PeImportSpec {
+                library: |pe_imports|::PeImportNameSpan {
+                    offset: entry.library_start as u64,
+                    length: entry.library_len as u64
+                },
+                is_ordinal: false,
+                ordinal: 0u16,
+                export_name: |pe_imports|::PeImportNameSpan {
+                    offset: entry.symbol_start as u64,
+                    length: entry.symbol_len as u64
+                }
+            };
+            build_pe_import_specs(table, out, index + 1u64)
+        },
+        false -> {}
+    }
+}
 
 machine emit_container(
     text_store: @mutable [u8],
@@ -58,43 +88,118 @@ machine emit_container(
                 true -> |pe_headers|::PE_ISA_X86_64,
                 false -> |pe_headers|::PE_ISA_AARCH64
             };
-            let pe_spec: |pe_emit|::PeContainerSpec = |pe_emit|::PeContainerSpec {
-                isa: pe_isa,
-                kind: |pe_emit|::PE_KIND_EXECUTABLE,
-                subsystem: standalone_meta.subsystem,
-                stack_reserve: stack_reserve,
-                entry_text_offset: entry_offset,
-                bss_size: 0u64,
-                import_directory_rva: 0u32,
-                import_directory_size: 0u32,
-                iat_rva: 0u32,
-                iat_size: 0u32,
-                export_directory_rva: 0u32,
-                export_directory_size: 0u32,
-                exception_directory_rva: 0u32,
-                exception_directory_size: 0u32
-            };
-            let emitted: |pe_emit|::PeEmitResult = |pe_emit|::emit_pe_container(pe_spec, text_slice, empty_slice, empty_slice, empty_slice, image_output);
-            transition emitted.ok {
-                false ->
-                    match emitted.output_too_small {
-                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
-                        false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
-                    },
-                true ->
-                    |pipeline|::EmittedNativeImage {
-                        admitted: true,
-                        status: |pipeline|::EMIT_OK,
-                        refusal_site: 0u64,
-                        target_profile: selected_profile,
-                        object_format: native_target.object_format,
-                        architecture: native_target.architecture,
-                        encoded_instruction_count: encoded_count,
-                        text_byte_length: text_length,
-                        text_file_offset: emitted.plan.text_raw,
-                        entry_address: emitted.entry_rva as u64,
-                        image_byte_length: emitted.bytes_written
+            let import_count: u64 = workspace.external_imports.count;
+            let iat_count: u64 = workspace.pe_iat_call_count;
+            transition {
+                import_count > |publication|::MAX_EXTERNAL_IMPORTS || iat_count > workspace.pe_iat_calls.length || (iat_count > 0 && import_count == 0) ->
+                    |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
+                import_count > 0u64 -> {
+                    mutable specs: [|pe_imports|::PeImportSpec; |publication|::MAX_EXTERNAL_IMPORTS];
+                    build_pe_import_specs(@workspace.external_imports, @mutable specs[..import_count], 0u64);
+                    let empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
+                    mutable scratch_groups: [|pe_imports|::PeLibraryGroup; |publication|::MAX_EXTERNAL_IMPORTS];
+                    mutable scratch_next: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
+                    mutable scratch_hints: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
+                    mutable out_iat_offsets: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
+                    let pool_len: u64 = match workspace.external_imports.name_len <= workspace.external_imports.name_pool.length {
+                        true -> workspace.external_imports.name_len,
+                        false -> workspace.external_imports.name_pool.length
+                    };
+                    let emitted: |pe_emit|::PeEmitWithImportsResult = |pe_emit|::emit_pe_executable_with_imports(
+                        pe_isa,
+                        standalone_meta.subsystem,
+                        stack_reserve,
+                        entry_offset,
+                        0u64,
+                        text_store,
+                        text_length,
+                        empty_slice,
+                        empty_slice,
+                        @workspace.external_imports.name_pool[..pool_len],
+                        @specs[..import_count],
+                        @empty_thunks[..],
+                        @workspace.pe_iat_calls[..iat_count],
+                        @mutable scratch_groups[..],
+                        @mutable scratch_next[..import_count],
+                        @mutable scratch_hints[..import_count],
+                        @mutable out_iat_offsets[..import_count],
+                        @mutable workspace.pe_rdata_scratch[..],
+                        image_output
+                    );
+                    transition emitted.ok {
+                        false ->
+                            match emitted.output_too_small {
+                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                                false ->
+                                    |pipeline|::failed_emit(
+                                        |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
+                                        (emitted.status as u64) * 256u64 + (emitted.detail_code as u64),
+                                        selected_profile
+                                    )
+                            },
+                        true ->
+                            |pipeline|::EmittedNativeImage {
+                                admitted: true,
+                                status: |pipeline|::EMIT_OK,
+                                refusal_site: 0u64,
+                                target_profile: selected_profile,
+                                object_format: native_target.object_format,
+                                architecture: native_target.architecture,
+                                encoded_instruction_count: encoded_count,
+                                text_byte_length: text_length,
+                                text_file_offset: emitted.plan.text_raw,
+                                entry_address: emitted.entry_rva as u64,
+                                image_byte_length: emitted.bytes_written
+                            }
                     }
+                },
+                _ -> {
+                    let pe_spec: |pe_emit|::PeContainerSpec = |pe_emit|::PeContainerSpec {
+                        isa: pe_isa,
+                        kind: |pe_emit|::PE_KIND_EXECUTABLE,
+                        subsystem: standalone_meta.subsystem,
+                        stack_reserve: stack_reserve,
+                        entry_text_offset: entry_offset,
+                        bss_size: 0u64,
+                        import_directory_rva: 0u32,
+                        import_directory_size: 0u32,
+                        iat_rva: 0u32,
+                        iat_size: 0u32,
+                        export_directory_rva: 0u32,
+                        export_directory_size: 0u32,
+                        exception_directory_rva: 0u32,
+                        exception_directory_size: 0u32
+                    };
+                    let emitted: |pe_emit|::PeEmitResult = |pe_emit|::emit_pe_container(
+                        pe_spec,
+                        text_slice,
+                        empty_slice,
+                        empty_slice,
+                        empty_slice,
+                        image_output
+                    );
+                    transition emitted.ok {
+                        false ->
+                            match emitted.output_too_small {
+                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                                false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
+                            },
+                        true ->
+                            |pipeline|::EmittedNativeImage {
+                                admitted: true,
+                                status: |pipeline|::EMIT_OK,
+                                refusal_site: 0u64,
+                                target_profile: selected_profile,
+                                object_format: native_target.object_format,
+                                architecture: native_target.architecture,
+                                encoded_instruction_count: encoded_count,
+                                text_byte_length: text_length,
+                                text_file_offset: emitted.plan.text_raw,
+                                entry_address: emitted.entry_rva as u64,
+                                image_byte_length: emitted.bytes_written
+                            }
+                    }
+                }
             }
         },
         // The Mach-O writer bounds the signed text region independently.
