@@ -1,9 +1,9 @@
 # Psi semantics
 
 Start with the question raised by a machine body. The [Rust module](../../../../../source-rust/subsystems/compiler/psi/semantics/src/lib.rs)
-uses the same subject areas. The [Omega build plan](build.omg) identifies
-individual packages. The two envelope files check that those packages
-fit together.
+uses the same subject areas. Each Omega package registers its own tests in its local `build.omg`.
+The [semantics tests](psi_semantics_test.omg) exercise integer layouts,
+control flow, synchronization and the combined dataflow verifier.
 
 | Question | Where to look |
 | --- | --- |

@@ -77,15 +77,6 @@ public data InputEntailmentResult [copy] {
     entails: bool;
 }
 
-public machine bit_u64(
-    idx: u64
-) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
-        _ -> 0u64
-    }
-}
-
 /// 1:1 port of `inputs::formal_binding`: matches a membership row against
 /// scalar or structural formals and maps it to the corresponding actual.
 public machine bind_formal_input(

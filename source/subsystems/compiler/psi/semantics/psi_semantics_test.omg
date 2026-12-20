@@ -1,13 +1,9 @@
-// Requirement-based tests for `source/subsystems/compiler/psi/semantics/`.
-// Mirrors Rust tests in `default-integer-layouts/default_integer_layouts.rs`
-// and verifies the wired combined semantic verifier facade.
-
-use scalars/default_integer_layouts.omg as dil;
-use psi_semantics_verifiers.omg as verifiers;
-use psi_semantics_envelope_part1.omg as env1;
-use psi_semantics_envelope_part2.omg as env2;
-use psi_semantics_entrypoints.omg as entrypoints;
-use scalars/default_integer_layouts.omg as int_layouts;
+// Integration checks use the same semantic operations as their consumers.
+use {psi_default_integer_layouts}/default_integer_layouts.omg as dil;
+use {primitive_store_memberships}/primitive_store_memberships.omg as memberships;
+use {psi_closed_predicates}/evaluators/budget.omg;
+use {psi_semantics_byte_operations}/byte_carriers.omg as carriers;
+use {psi_semantics_module_analyses}/module_analyses.omg as analyses;
 use {access_referent}/access_referent.omg as ar;
 use {control_graph}/control_graph.omg as cg;
 use {sync_model}/sync_model.omg as sm;
@@ -53,9 +49,9 @@ machine check_int_geom(
     expected_field: u64
 ) -> bool
     reaches none {
-    let s: |dil|::StorageGeometryResult = |dil|::standalone_integer_geometry(bits);
-    let f: |dil|::StorageGeometryResult = |dil|::field_integer_geometry(bits);
-    s.found && f.found && s.geometry.byte_size == expected_size && s.geometry.byte_alignment == expected_standalone && f.geometry.byte_size == expected_size
+    let s: |dil|::OptionalGeometry = |dil|::standalone_integer_geometry(bits);
+    let f: |dil|::OptionalGeometry = |dil|::field_integer_geometry(bits);
+    s.present && f.present && s.geometry.byte_size == expected_size && s.geometry.byte_alignment == expected_standalone && f.geometry.byte_size == expected_size
         && f.geometry.byte_alignment == expected_field
 }
 
@@ -63,12 +59,12 @@ machine check_int_geom(
 public machine test_default_integer_layouts_closed_host_widths()
     satisfies PsiSemanticsTests::run
     crashes? Trap {
-    let rej_ok: bool = !|dil|::standalone_integer_geometry(0u16).found && !|dil|::field_integer_geometry(0u16).found && !|dil|::standalone_integer_geometry(4097u16).found
-        && !|dil|::field_integer_geometry(4097u16).found && !|dil|::standalone_integer_geometry(65535u16).found && !|dil|::field_integer_geometry(65535u16).found;
+    let rej_ok: bool = !|dil|::standalone_integer_geometry(0u16).present && !|dil|::field_integer_geometry(0u16).present && !|dil|::standalone_integer_geometry(4097u16).present
+        && !|dil|::field_integer_geometry(4097u16).present && !|dil|::standalone_integer_geometry(65535u16).present && !|dil|::field_integer_geometry(65535u16).present;
 
-    let valid_ok: bool = check_int_geom(1u16, 1u64, 1u64, 1u64) && check_int_geom(17u16, 3u64, 4u64, 4u64) && check_int_geom(65u16, 9u64, 8u64, 16u64)
-        && check_int_geom(128u16, 16u64, 8u64, 16u64) && check_int_geom(129u16, 17u64, 8u64, 16u64) && check_int_geom(257u16, 33u64, 8u64, 16u64)
-        && check_int_geom(4096u16, 512u64, 8u64, 16u64);
+    let valid_ok: bool = check_int_geom(1u16, 1u64, 1u64, 1u64) && check_int_geom(17u16, 3u64, 4u64, 4u64) && check_int_geom(64u16, 8u64, 8u64, 8u64)
+        && check_int_geom(65u16, 9u64, 8u64, 16u64) && check_int_geom(128u16, 16u64, 8u64, 16u64) && check_int_geom(129u16, 17u64, 8u64, 16u64)
+        && check_int_geom(257u16, 33u64, 8u64, 16u64) && check_int_geom(4096u16, 512u64, 8u64, 16u64);
 
     require_true(rej_ok && valid_ok);
 }
@@ -216,98 +212,68 @@ machine valid_dataflow_cells_spin_request(
     }
 }
 
-public machine test_wired_dataflow_cells_and_spin_verifier()
+public machine test_dataflow_cells_and_spin_verifier()
     satisfies PsiSemanticsTests::run
     crashes? Trap {
     let base_req: |dcv|::DataflowCellsSpinRequest = valid_dataflow_cells_spin_request();
 
-    // Positive: all 3 substages (27 subpackages) admit cleanly through `psi_semantics_verifiers`.
-    let admitted: |dcv|::DataflowCellsSpinVerdict = |verifiers|::verify_psi_dataflow_private_cells_and_spin(@base_req);
+    let admitted: |dcv|::DataflowCellsSpinVerdict = |dcv|::verify_dataflow_private_cells_and_spin(@base_req);
     require_true(admitted.admitted && admitted.failing_stage == |dcv|::VERIFIER_STAGE_NONE && admitted.refusal_code == |dcv|::VERIFIER_ADMITTED);
 
     // Negative 1: excessive descriptor read depth fails closed at stage 1 (`VERIFIER_STAGE_DESCRIPTOR_DATAFLOW`).
     mutable bad_dataflow: |dcv|::DataflowCellsSpinRequest = base_req;
     bad_dataflow.dataflow.read_depth = 128u64;
-    let df_refused: |dcv|::DataflowCellsSpinVerdict = |verifiers|::verify_psi_dataflow_private_cells_and_spin(@bad_dataflow);
+    let df_refused: |dcv|::DataflowCellsSpinVerdict = |dcv|::verify_dataflow_private_cells_and_spin(@bad_dataflow);
     require_true(!df_refused.admitted && df_refused.failing_stage == |dcv|::VERIFIER_STAGE_DESCRIPTOR_DATAFLOW && df_refused.refusal_code == |dfv|::DATAFLOW_REFUSED_ENGINE_DEPTH_OR_SUMMARY);
 
     // Negative 2: private-parameter escape in private cells fails closed at stage 2 (`VERIFIER_STAGE_PRIVATE_CELLS`).
     mutable bad_cells: |dcv|::DataflowCellsSpinRequest = base_req;
     bad_cells.private_cells.private_candidate_used_place = 10u64;
-    let cells_refused: |dcv|::DataflowCellsSpinVerdict = |verifiers|::verify_psi_dataflow_private_cells_and_spin(@bad_cells);
+    let cells_refused: |dcv|::DataflowCellsSpinVerdict = |dcv|::verify_dataflow_private_cells_and_spin(@bad_cells);
     require_true(!cells_refused.admitted && cells_refused.failing_stage == |dcv|::VERIFIER_STAGE_PRIVATE_CELLS && cells_refused.refusal_code == |pcv|::PRIVATE_CELLS_REFUSED_PRIVATE_PARAMETER_ESCAPE);
 
     // Negative 3: stalled zero-step RMW orbit in spin termination fails closed at stage 3 (`VERIFIER_STAGE_SPIN_TERMINATION`).
     mutable bad_spin: |dcv|::DataflowCellsSpinRequest = base_req;
     bad_spin.spin.orbit_step = 0u64;
-    let spin_refused: |dcv|::DataflowCellsSpinVerdict = |verifiers|::verify_psi_dataflow_private_cells_and_spin(@bad_spin);
+    let spin_refused: |dcv|::DataflowCellsSpinVerdict = |dcv|::verify_dataflow_private_cells_and_spin(@bad_spin);
     require_true(!spin_refused.admitted && spin_refused.failing_stage == |dcv|::VERIFIER_STAGE_SPIN_TERMINATION && spin_refused.refusal_code == |stv|::SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT);
 }
 
-public machine test_wired_control_graph_module_analyses_and_sync_model()
+public machine test_control_graph_module_analyses_and_sync_model()
     satisfies PsiSemanticsTests::run
     crashes? Trap {
-    let env_ok: |env2|::PsiSemanticsEnvelopePart2Result = |env2|::validate_psi_semantics_part2(true);
-    let env_off: |env2|::PsiSemanticsEnvelopePart2Result = |env2|::validate_psi_semantics_part2(false);
-    require_true(env_ok.status == |env2|::SEM_P2_OK && env_ok.checked_subpackages == 106u64);
-    require_true(env_off.status != |env2|::SEM_P2_OK && env_off.checked_subpackages == 0u64);
-
-    // 1. control_graph: connected 2-block graph admits; missing entry refuses.
     let block_ids: [u64; 2] = [10u64, 20u64];
-    let succ_masks: [u64; 2] = [2u64, 0u64];
-    require_true(|env2|::semantics_validate_control_graph(@block_ids[..], 10u64, @succ_masks[..], 2u64) == |cg|::ERR_OK);
-    require_true(|env2|::semantics_validate_control_graph(@block_ids[..], 99u64, @succ_masks[..], 2u64) == |cg|::ERR_MISSING_ENTRY);
+    let offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let targets: [u64; 1] = [1u64];
+    mutable reached: [bool; 2];
+    mutable pending: [u64; 2];
+    require_true(|cg|::csr_validate_control_graph(@block_ids[..], 10u64, @offsets[..], @targets[..], 2u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
+    require_true(|cg|::csr_validate_control_graph(@block_ids[..], 99u64, @offsets[..], @targets[..], 2u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);
 
-    // 2. psi_semantics_module_analyses: matching dimensions reuse; mismatching refuse.
-    require_true(|env2|::semantics_reusable_analyses_compatible(8u64, 8u64, 16u64, 16u64));
-    require_true(!|env2|::semantics_reusable_analyses_compatible(8u64, 9u64, 16u64, 16u64));
+    // Reuse requires matching machine and type counts.
+    require_true(|analyses|::reusable_analyses_compatible(8u64, 8u64, 16u64, 16u64));
+    require_true(!|analyses|::reusable_analyses_compatible(8u64, 9u64, 16u64, 16u64));
 
-    // 3. sync_model: store-const 7 implies EQ 7, fails closed on unknown predicate kind.
+    // A constant store proves equality but cannot establish an unknown predicate.
     let eff: |sm|::WriteEffectRow = |sm|::WriteEffectRow { kind: |sm|::EFF_STORE_CONST, value: 7u64 };
     let pred_ok: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: |sm|::PRED_EQ, mask: 0u64, value: 7u64 };
     let pred_bad: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: |sm|::PRED_UNKNOWN, mask: 0u64, value: 7u64 };
-    require_true(|env2|::semantics_sync_write_effect_implies(eff, pred_ok));
-    require_true(!|env2|::semantics_sync_write_effect_implies(eff, pred_bad));
+    require_true(|sm|::write_effect_implies(eff, pred_ok));
+    require_true(!|sm|::write_effect_implies(eff, pred_bad));
 }
 
-public machine test_wired_psi_semantics_part1_envelope()
+public machine test_access_interval_literal_and_layout_limits()
     satisfies PsiSemanticsTests::run
     crashes? Trap {
-    let env_ok: |env1|::PsiSemanticsEnvelopePart1Result = |env1|::validate_psi_semantics_part1(true);
-    let env_off: |env1|::PsiSemanticsEnvelopePart1Result = |env1|::validate_psi_semantics_part1(false);
-    require_true(env_ok.status == |env1|::SEM_P1_OK && env_ok.checked_subpackages == 102u64);
-    require_true(env_off.status == |env1|::SEM_P1_DISABLED && env_off.checked_subpackages == 0u64);
+    require_true(|ar|::access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_SHARED_BORROW));
+    require_true(!|ar|::access_reference_admits(|ar|::ACCESS_SHARED_BORROW, |ar|::ACCESS_MUTABLE_BORROW));
 
-    // Positive & negative twins through part-1 semantic forwarders.
-    require_true(|env1|::semantics_access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_SHARED_BORROW));
-    require_true(!|env1|::semantics_access_reference_admits(|ar|::ACCESS_SHARED_BORROW, |ar|::ACCESS_MUTABLE_BORROW));
+    require_true(|memberships|::interval_entails(2u64, 5u64, 1u64, 8u64));
+    require_true(!|memberships|::interval_entails(0u64, 5u64, 1u64, 8u64));
 
-    require_true(|env1|::semantics_interval_entails(2u64, 5u64, 1u64, 8u64));
-    require_true(!|env1|::semantics_interval_entails(0u64, 5u64, 1u64, 8u64));
+    require_true(|budget|::admits_literal_bits(64u64));
+    require_true(!|budget|::admits_literal_bits(4096u64));
 
-    require_true(|env1|::semantics_admits_literal_bits(64u64));
-    require_true(!|env1|::semantics_admits_literal_bits(4096u64));
-
-    require_true(|env1|::semantics_layout_fits_at(4u64, 4u64, 8u64));
-    require_true(!|env1|::semantics_layout_fits_at(5u64, 4u64, 8u64));
-}
-
-public machine test_wired_all_psi_semantics_entrypoints()
-    satisfies PsiSemanticsTests::run
-    crashes? Trap {
-    let p1_off: |env1|::PsiSemanticsEnvelopePart1Result = |entrypoints|::psi_semantics_validate_part1(false);
-    require_true(p1_off.status == |env1|::SEM_P1_DISABLED && p1_off.checked_subpackages == 0u64);
-    require_true(|entrypoints|::psi_semantics_admits_literal_bits(64u64));
-    require_true(!|entrypoints|::psi_semantics_admits_literal_bits(4096u64));
-
-    let p2_off: |env2|::PsiSemanticsEnvelopePart2Result = |entrypoints|::psi_semantics_validate_part2(false);
-    require_true(p2_off.status == |env2|::SEM_P2_DISABLED && p2_off.checked_subpackages == 0u64);
-
-    let spec: |env2|::PsiSemanticsPart2ClosureSpec = |entrypoints|::psi_semantics_default_part2_closure_spec();
-    require_true(spec.phase2_scalar_bit_width == 64u64);
-
-    let geom64: |int_layouts|::StorageGeometryResult = |entrypoints|::psi_semantics_standalone_integer_geometry(64u16);
-    require_true(geom64.found && geom64.geometry.byte_size == 8u64 && geom64.geometry.byte_alignment == 8u64);
-    let geom0: |int_layouts|::StorageGeometryResult = |entrypoints|::psi_semantics_field_integer_geometry(0u16);
-    require_true(!geom0.found);
+    require_true(|carriers|::layout_fits_at(4u64, 4u64, 8u64));
+    require_true(!|carriers|::layout_fits_at(5u64, 4u64, 8u64));
 }

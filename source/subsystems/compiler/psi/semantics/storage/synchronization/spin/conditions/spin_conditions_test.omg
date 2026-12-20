@@ -26,6 +26,10 @@ machine require_true(
 public machine test_conditions_and_cell_updates()
     satisfies SpinConditionsTests::run
     crashes? Trap {
+    require_true(|sc|::reverse_order(|sc|::cmp_u64(3u64, 5u64)) == |sc|::ORDER_GREATER);
+    require_true(|sc|::reverse_order(|sc|::cmp_u64(5u64, 3u64)) == |sc|::ORDER_LESS);
+    require_true(|sc|::reverse_order(|sc|::cmp_u64(3u64, 3u64)) == |sc|::ORDER_EQUAL);
+
     // Operand::intersect: identical param keeps param; two literals mask; literal+param fails.
     let p0: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_PARAM, val: 0u64, width: 8u64 };
     let l_0f: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_LITERAL, val: 15u64, width: 8u64 };

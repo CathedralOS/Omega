@@ -62,15 +62,6 @@ data CollectResult [copy] {
     lock_count: u64;
 }
 
-public machine bit_u64(
-    idx: u64
-) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
-        _ -> 0u64
-    }
-}
-
 public machine cond_matches(
     cond: SpinCond,
     value: u64
