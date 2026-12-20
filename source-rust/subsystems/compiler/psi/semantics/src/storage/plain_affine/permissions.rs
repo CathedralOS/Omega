@@ -189,6 +189,7 @@ pub(super) fn prepare_disposition(
         StructuralTypeShape::Record { .. }
             | StructuralTypeShape::Sum { .. }
             | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
     ) {
         let mut complete = true;
         let mut nontrivial_child = false;
@@ -290,4 +291,128 @@ pub(super) fn analyze(
         claim_mode,
     )
     .map(|walked| walked.plan)
+}
+
+#[cfg(test)]
+mod target_sum_disposition_tests {
+    use super::{DispositionState, prepare_disposition};
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, LayoutApplicationId, StructuralCaseDeclaration,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralSumStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    fn decl(
+        id: u64,
+        multiplicity: StructuralMultiplicity,
+        no_code_affine_cleanup: bool,
+        descriptor_cleanup: bool,
+        shape: StructuralTypeShape,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity,
+            no_code_affine_cleanup,
+            descriptor_cleanup,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn prepare_disposition_handles_target_sum_with_nontrivial_disposable_and_linear_children() {
+        let disposable_child = decl(
+            1,
+            StructuralMultiplicity::Affine,
+            false,
+            false,
+            StructuralTypeShape::TypeParameter,
+        );
+        let linear_child = decl(
+            2,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+            StructuralTypeShape::TypeParameter,
+        );
+        let field = |id, child, erased| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: if erased {
+                BindingRelevance::Erased
+            } else {
+                BindingRelevance::Relevant
+            },
+            field_type: StructuralFieldType::Structural(StructuralTypeId::new(child).unwrap()),
+            storage: None,
+        };
+        let target_sum = |id, child, erased| {
+            decl(
+                id,
+                StructuralMultiplicity::Affine,
+                false,
+                false,
+                StructuralTypeShape::TargetSum {
+                    storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                    fields: Vec::new(),
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(10),
+                        fields: vec![field(1, child, erased)],
+                    }],
+                },
+            )
+        };
+        let types = [
+            disposable_child,
+            linear_child,
+            target_sum(3, 1, false),
+            target_sum(4, 2, false),
+            target_sum(5, 1, true),
+        ];
+        let mut rows = vec![None; types.len()];
+        let mut state = vec![DispositionState::default(); types.len()];
+        assert!(
+            prepare_disposition(
+                &types,
+                None,
+                StructuralTypeId::new(3).unwrap(),
+                &mut rows,
+                &mut state,
+            )
+            .unwrap()
+        );
+        assert!(
+            !prepare_disposition(
+                &types,
+                None,
+                StructuralTypeId::new(4).unwrap(),
+                &mut rows,
+                &mut state,
+            )
+            .unwrap()
+        );
+        assert!(
+            !prepare_disposition(
+                &types,
+                None,
+                StructuralTypeId::new(5).unwrap(),
+                &mut rows,
+                &mut state,
+            )
+            .unwrap()
+        );
+    }
 }

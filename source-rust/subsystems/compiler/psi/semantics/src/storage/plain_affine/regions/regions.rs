@@ -670,6 +670,7 @@ impl Root {
                 StructuralTypeShape::Record { .. }
                     | StructuralTypeShape::Sum { .. }
                     | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
             )
     }
 }
@@ -1027,4 +1028,53 @@ pub(super) fn classify_store(
         return Ok(StoreTarget::AmbiguousIndex);
     }
     Ok(StoreTarget::Partial)
+}
+
+#[cfg(test)]
+mod target_sum_region_tests {
+    use super::super::Decomposition;
+    use super::Root;
+    use semantic_vocabulary::StructuralTypeId;
+    use terminal_psi::{
+        LayoutApplicationId, StructuralMultiplicity, StructuralSumStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn can_dispose_remaining_fields_accepts_affine_target_sum_and_rejects_linear() {
+        let mut decl = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(1),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: Vec::new(),
+                cases: Vec::new(),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let make_root = |multiplicity| Root {
+            lexical_cleanup: false,
+            structural_type: decl.id,
+            owned: true,
+            affine: multiplicity != StructuralMultiplicity::Unrestricted,
+            multiplicity,
+            whole_restoration: false,
+            decomposition: Decomposition::Plain,
+            parameter: false,
+            exclusive: false,
+        };
+        assert!(make_root(StructuralMultiplicity::Affine).can_dispose_remaining_fields(&decl));
+        assert!(!make_root(StructuralMultiplicity::Linear).can_dispose_remaining_fields(&decl));
+        decl.owns_linear_claim = true;
+        assert!(!make_root(StructuralMultiplicity::Affine).can_dispose_remaining_fields(&decl));
+    }
 }
