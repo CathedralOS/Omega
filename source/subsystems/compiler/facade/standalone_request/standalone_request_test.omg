@@ -284,6 +284,14 @@ machine test_ocreq_structure_and_vectors()
     require_true(valid.admission_count == 0u32);
     require_true(valid.outcome_tag == |request|::HALT_COMPLETE);
 
+    let header: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20u64, total_length);
+    require_true(header.complete && header.owner_kind == |request|::OWNER_NAMED);
+    require_true(header.build_offset == 24u64 && header.build_kind == |request|::BUILD_LOCAL);
+    require_true(header.identity_start == 60u64 && header.role_offset == 93u64);
+    require_true(header.role == |request|::ROLE_PACKAGE && header.snapshot_count == 0u32 && header.snapshots_start == 101u64);
+    let truncated: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20u64, 59u64);
+    require_true(!truncated.complete && truncated.malformed_offset == 59u64);
+
     // Phase 0: empty, short valid prefix, short invalid prefix, bad magic, trailing byte.
     let empty_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..0u64]);
     require_true(!empty_res.complete && empty_res.outcome_code == 1u32 && empty_res.outcome_coordinate == 0u64);
@@ -494,25 +502,81 @@ machine build_rich_request(
     total_end
 }
 
+machine check_snapshot_edge(
+    bytes: @[u8],
+    kind: u32,
+    executable: u32,
+    payload_width: u64,
+    scope: u32
+)
+    requires bytes.length >= 20u64 && bytes.length <= 320u64 && payload_width <= 8u64
+    crashes? Trap {
+    let owner: |request|::PackageHeader = |request|::read_package_header(bytes, 20u64, bytes.length);
+    require_true(owner.complete && owner.snapshot_count == 1u32);
+    let row: |request|::SnapshotRow = |request|::read_snapshot_row(bytes, owner.snapshots_start, bytes.length);
+    require_true(row.complete && row.kind == kind && row.executable == executable);
+    require_true(row.path_start + 1u64 == row.path_end && row.next == row.path_end + payload_width);
+    require_true(row.payload_start == row.next);
+    let start: u64 = row.next + 4u64;
+    transition start <= bytes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let edge: |request|::DependencyEdge = |request|::read_dependency_edge(bytes, start, bytes.length);
+            require_true(edge.complete && edge.scope == scope);
+            require_true(edge.alias_start == edge.alias_end && edge.next == start + 16u64);
+        }
+    }
+}
+
 public machine run_lineage_snapshot_edge_vectors()
     satisfies StandaloneRequestTests::run
     crashes? Trap {
     mutable buffer: [u8; 320];
 
+    // Anonymous owners omit the identity. The default source revision
+    // still precedes their role, even when their snapshot is empty.
+    let owner: u64 = put_u32(@mutable buffer[..], 0u64, |request|::OWNER_ANONYMOUS);
+    _ = put_u32(@mutable buffer[..], owner, |request|::BUILD_DEFAULT);
+    _ = put_zeroes(@mutable buffer[..], 8u64, 64u64);
+    _ = put_u32(@mutable buffer[..], 72u64, |request|::ROLE_APPLICATION);
+    _ = put_u32(@mutable buffer[..], 76u64, 0u32);
+    let anonymous: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 0u64, 80u64);
+    require_true(anonymous.complete && anonymous.build_kind == |request|::BUILD_DEFAULT);
+    require_true(anonymous.identity_start == anonymous.role_offset && anonymous.role_offset == 72u64 && anonymous.snapshots_start == 80u64);
+    let short_revision: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 0u64, 71u64);
+    require_true(!short_revision.complete && short_revision.malformed_offset == 71u64);
+    require_true(short_revision.snapshots_start == 0u64 && short_revision.snapshot_count == 0u32);
+
+    // Partial fields do not expose a payload or alias to the caller.
+    _ = put_u32(@mutable buffer[..], 0u64, |request|::SNAPSHOT_REGULAR_FILE);
+    _ = put_u32(@mutable buffer[..], 4u64, 1u32);
+    let short_path: |request|::SnapshotRow = |request|::read_snapshot_row(@buffer[..], 0u64, 8u64);
+    require_true(!short_path.complete && short_path.malformed_offset == 8u64);
+    require_true(short_path.path_start == short_path.path_end && short_path.payload_start == short_path.next && short_path.next == 0u64);
+    _ = put_u32(@mutable buffer[..], 8u64, 0u32);
+    let short_target: |request|::DependencyEdge = |request|::read_dependency_edge(@buffer[..], 0u64, 12u64);
+    require_true(!short_target.complete && short_target.malformed_offset == 12u64);
+    require_true(short_target.alias_start == short_target.alias_end && short_target.next == 0u64);
+
     // GitHub + directory + product edge
     let len_gh: u64 = build_rich_request(@mutable buffer[..], 0u8, 1u32, 1u32, 0u32);
     let res_gh: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_gh]);
     require_true(res_gh.complete && res_gh.edge_count == 1u32 && res_gh.root_role == 2u32 && res_gh.product == 1u32);
+    check_snapshot_edge(@buffer[..len_gh], |request|::SNAPSHOT_DIRECTORY, 0u32, 0u64, |request|::EDGE_SCOPE_PRODUCT);
 
     // Git SSH (with user + port) + regular_file + build edge
     let len_git: u64 = build_rich_request(@mutable buffer[..], 2u8, 2u32, 2u32, 0u32);
     let res_git: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_git]);
     require_true(res_git.complete && res_git.edge_count == 1u32);
+    check_snapshot_edge(@buffer[..len_git], |request|::SNAPSHOT_REGULAR_FILE, 1u32, 8u64, |request|::EDGE_SCOPE_BUILD);
 
     // Workspace (32-byte digest) + symbolic_link + product edge
     let len_ws: u64 = build_rich_request(@mutable buffer[..], 3u8, 3u32, 1u32, 0u32);
     let res_ws: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_ws]);
     require_true(res_ws.complete);
+    check_snapshot_edge(@buffer[..len_ws], |request|::SNAPSHOT_SYMBOLIC_LINK, 0u32, 4u64, |request|::EDGE_SCOPE_PRODUCT);
 
     // Adjacent invalid lineage tag 6 refuses at lineage payload start (offset 16 + 4 + 5 + 4 = 29).
     let len_bad_lin: u64 = build_rich_request(@mutable buffer[..], 6u8, 1u32, 1u32, 0u32);

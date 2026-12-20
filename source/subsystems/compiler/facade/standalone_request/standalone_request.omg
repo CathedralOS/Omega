@@ -87,6 +87,21 @@ public data RequestStructureResult [copy] {
     outcome_requested: u64;
 }
 
+// All offsets refer to the original request. A local Build carries
+// just the core revision. A default Build carries both revisions.
+public data PackageHeader [copy] {
+    complete: bool;
+    malformed_offset: u64;
+    owner_kind: u32;
+    build_offset: u64;
+    build_kind: u32;
+    identity_start: u64;
+    role_offset: u64;
+    role: u32;
+    snapshot_count: u32;
+    snapshots_start: u64;
+}
+
 public data OcoutEncodeResult [copy] {
     encoded: bool;
     length: u64;
@@ -732,24 +747,89 @@ machine take_lineage(
     }
 }
 
-machine decode_snapshot_payload(
-    request_bytes: @[u8],
-    after_path: CursorState,
-    kind_tag: u32
-) -> CursorState
-    requires after_path.section_end <= request_bytes.length && after_path.cursor <= after_path.section_end
+// Publish offsets only for a complete, bounded row. Failure preserves
+// the first malformed byte and leaves an empty range at the input cursor.
+// Path and payload are half-open ranges in the request. A directory
+// has an empty payload. A link's payload describes its target.
+public data SnapshotRow [copy] {
+    complete: bool;
+    malformed_offset: u64;
+    kind: u32;
+    path_start: u64;
+    path_end: u64;
+    executable: u32;
+    payload_start: u64;
+    next: u64;
+}
+
+machine field_start(
+    field: CursorState
+) -> u64
     reaches none
-    ensures result.section_end == after_path.section_end && result.cursor <= result.section_end {
-    match after_path.ok {
-        false -> after_path,
-        _ ->
-            match kind_tag {
-                2u32 -> {
-                    let after_exec: CursorState = take_tag(request_bytes, after_path, 0u32, 1u32);
-                    take_bytes(request_bytes, after_exec)
+    ensures result <= field.cursor {
+    let size: u64 = field.value as u64;
+    match field.ok && size <= field.cursor {
+        true -> field.cursor - size,
+        false -> field.cursor
+    }
+}
+
+public machine read_snapshot_row(
+    request_bytes: @[u8],
+    cursor: u64,
+    limit: u64
+) -> SnapshotRow
+    requires cursor <= limit && limit <= request_bytes.length
+    reaches none
+    ensures result.next <= limit && result.path_start <= result.path_end && result.path_end <= limit
+    ensures result.payload_start <= result.next {
+    let state: CursorState = CursorState {
+        ok: true,
+        cursor: cursor,
+        section_end: limit,
+        malformed_offset: 0u64,
+        value: 0u32
+    };
+    let kind: CursorState = take_tag(request_bytes, state, SNAPSHOT_DIRECTORY, SNAPSHOT_SYMBOLIC_LINK);
+    let path: CursorState = take_bytes(request_bytes, kind);
+    let flags: CursorState = match kind.value == SNAPSHOT_REGULAR_FILE {
+        true -> take_tag(request_bytes, path, 0u32, 1u32),
+        false -> path
+    };
+    let payload: CursorState = match kind.value == SNAPSHOT_DIRECTORY {
+        true -> path,
+        false -> take_bytes(request_bytes, flags)
+    };
+    let start: u64 = field_start(path);
+    let content: u64 = match kind.value == SNAPSHOT_DIRECTORY {
+        true -> path.cursor,
+        false -> field_start(payload)
+    };
+    transition payload.ok && payload.cursor <= limit && start <= path.cursor && path.cursor <= limit && content <= payload.cursor {
+        true ->
+            SnapshotRow {
+                complete: true,
+                malformed_offset: 0u64,
+                kind: kind.value,
+                path_start: start,
+                path_end: path.cursor,
+                executable: match kind.value == SNAPSHOT_REGULAR_FILE {
+                    true -> flags.value,
+                    false -> 0u32
                 },
-                3u32 -> take_bytes(request_bytes, after_path),
-                _ -> after_path
+                payload_start: content,
+                next: payload.cursor
+            },
+        false ->
+            SnapshotRow {
+                complete: false,
+                malformed_offset: payload.malformed_offset,
+                kind: 0u32,
+                path_start: cursor,
+                path_end: cursor,
+                executable: 0u32,
+                payload_start: cursor,
+                next: cursor
             }
     }
 }
@@ -765,10 +845,14 @@ machine walk_snapshot_rows(
     ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end {
     transition remaining_rows > 0u64 && state.ok {
         true -> {
-            let after_kind: CursorState = take_tag(request_bytes, state, SNAPSHOT_DIRECTORY, SNAPSHOT_SYMBOLIC_LINK);
-            let kind_tag: u32 = after_kind.value;
-            let after_path: CursorState = take_bytes(request_bytes, after_kind);
-            let after_payload: CursorState = decode_snapshot_payload(request_bytes, after_path, kind_tag);
+            let row: SnapshotRow = read_snapshot_row(request_bytes, state.cursor, state.section_end);
+            let after_payload: CursorState = CursorState {
+                ok: row.complete,
+                cursor: row.next,
+                section_end: state.section_end,
+                malformed_offset: row.malformed_offset,
+                value: 0u32
+            };
             walk_snapshot_rows(request_bytes, after_payload, remaining_rows - 1u64)
         },
         _ -> state
@@ -790,6 +874,66 @@ machine decode_named_identity(
     take_bytes(request_bytes, after_content)
 }
 
+public machine read_package_header(
+    request_bytes: @[u8],
+    cursor: u64,
+    limit: u64
+) -> PackageHeader
+    requires cursor <= limit && limit <= request_bytes.length
+    reaches none
+    ensures result.snapshots_start <= limit {
+    let state: CursorState = CursorState {
+        ok: true,
+        cursor: cursor,
+        section_end: limit,
+        malformed_offset: 0u64,
+        value: 0u32
+    };
+    let after_owner: CursorState = take_tag(request_bytes, state, OWNER_NAMED, OWNER_ANONYMOUS);
+    let owner_kind: u32 = after_owner.value;
+    let after_build: CursorState = take_tag(request_bytes, after_owner, BUILD_LOCAL, BUILD_DEFAULT);
+    let build_kind: u32 = after_build.value;
+    let after_core: CursorState = take_fixed(after_build, OCREQ_COMMITMENT_BYTES);
+    let after_default: CursorState = match after_core.ok && build_kind == BUILD_DEFAULT {
+        true -> take_fixed(after_core, OCREQ_COMMITMENT_BYTES),
+        _ -> after_core
+    };
+    let after_identity: CursorState = match after_default.ok && owner_kind == OWNER_NAMED {
+        true -> decode_named_identity(request_bytes, after_default),
+        _ -> after_default
+    };
+    let after_role: CursorState = take_tag(request_bytes, after_identity, ROLE_PACKAGE, ROLE_APPLICATION);
+    let after_snapshot_count: CursorState = take_count(request_bytes, after_role, 8u64);
+    transition after_snapshot_count.ok && after_snapshot_count.cursor <= limit {
+        true ->
+            PackageHeader {
+                complete: true,
+                malformed_offset: 0u64,
+                owner_kind: owner_kind,
+                build_offset: after_owner.cursor,
+                build_kind: build_kind,
+                identity_start: after_default.cursor,
+                role_offset: after_identity.cursor,
+                role: after_role.value,
+                snapshot_count: after_snapshot_count.value,
+                snapshots_start: after_snapshot_count.cursor
+            },
+        false ->
+            PackageHeader {
+                complete: false,
+                malformed_offset: after_snapshot_count.malformed_offset,
+                owner_kind: 0u32,
+                build_offset: cursor,
+                build_kind: 0u32,
+                identity_start: cursor,
+                role_offset: cursor,
+                role: 0u32,
+                snapshot_count: 0u32,
+                snapshots_start: cursor
+            }
+    }
+}
+
 machine walk_package_rows(
     request_bytes: @[u8],
     state: CursorState,
@@ -801,21 +945,14 @@ machine walk_package_rows(
     ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end {
     transition remaining_packages > 0u64 && state.ok {
         true -> {
-            let after_owner: CursorState = take_tag(request_bytes, state, OWNER_NAMED, OWNER_ANONYMOUS);
-            let owner_kind: u32 = after_owner.value;
-            let after_build: CursorState = take_tag(request_bytes, after_owner, BUILD_LOCAL, BUILD_DEFAULT);
-            let build_kind: u32 = after_build.value;
-            let after_core: CursorState = take_fixed(after_build, OCREQ_COMMITMENT_BYTES);
-            let after_default: CursorState = match after_core.ok && build_kind == BUILD_DEFAULT {
-                true -> take_fixed(after_core, OCREQ_COMMITMENT_BYTES),
-                _ -> after_core
+            let header: PackageHeader = read_package_header(request_bytes, state.cursor, state.section_end);
+            let after_snapshot_count: CursorState = CursorState {
+                ok: header.complete,
+                cursor: header.snapshots_start,
+                section_end: state.section_end,
+                malformed_offset: header.malformed_offset,
+                value: header.snapshot_count
             };
-            let after_identity: CursorState = match after_default.ok && owner_kind == OWNER_NAMED {
-                true -> decode_named_identity(request_bytes, after_default),
-                _ -> after_default
-            };
-            let after_role: CursorState = take_tag(request_bytes, after_identity, ROLE_PACKAGE, ROLE_APPLICATION);
-            let after_snapshot_count: CursorState = take_count(request_bytes, after_role, 8u64);
             let after_snapshots: CursorState = match after_snapshot_count.ok {
                 true -> walk_snapshot_rows(request_bytes, after_snapshot_count, after_snapshot_count.value as u64),
                 _ -> after_snapshot_count
@@ -823,6 +960,65 @@ machine walk_package_rows(
             walk_package_rows(request_bytes, after_snapshots, remaining_packages - 1u64)
         },
         _ -> state
+    }
+}
+
+// Purpose belongs to each dependency edge. Build and Product can
+// bind the same alias independently.
+public data DependencyEdge [copy] {
+    complete: bool;
+    malformed_offset: u64;
+    requester: u32;
+    scope: u32;
+    alias_start: u64;
+    alias_end: u64;
+    target: u32;
+    next: u64;
+}
+
+public machine read_dependency_edge(
+    request_bytes: @[u8],
+    cursor: u64,
+    limit: u64
+) -> DependencyEdge
+    requires cursor <= limit && limit <= request_bytes.length
+    reaches none
+    ensures result.next <= limit && result.alias_start <= result.alias_end && result.alias_end <= limit {
+    let state: CursorState = CursorState {
+        ok: true,
+        cursor: cursor,
+        section_end: limit,
+        malformed_offset: 0u64,
+        value: 0u32
+    };
+    let requester: CursorState = take_u32(request_bytes, state);
+    let scope: CursorState = take_tag(request_bytes, requester, EDGE_SCOPE_PRODUCT, EDGE_SCOPE_BUILD);
+    let alias_bytes: CursorState = take_bytes(request_bytes, scope);
+    let target: CursorState = take_u32(request_bytes, alias_bytes);
+    let start: u64 = field_start(alias_bytes);
+    transition target.ok && target.cursor <= limit && start <= alias_bytes.cursor && alias_bytes.cursor <= limit {
+        true ->
+            DependencyEdge {
+                complete: true,
+                malformed_offset: 0u64,
+                requester: requester.value,
+                scope: scope.value,
+                alias_start: start,
+                alias_end: alias_bytes.cursor,
+                target: target.value,
+                next: target.cursor
+            },
+        false ->
+            DependencyEdge {
+                complete: false,
+                malformed_offset: target.malformed_offset,
+                requester: 0u32,
+                scope: 0u32,
+                alias_start: cursor,
+                alias_end: cursor,
+                target: 0u32,
+                next: cursor
+            }
     }
 }
 
@@ -837,10 +1033,14 @@ machine walk_edge_rows(
     ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end {
     transition remaining_edges > 0u64 && state.ok {
         true -> {
-            let after_requester: CursorState = take_u32(request_bytes, state);
-            let after_scope: CursorState = take_tag(request_bytes, after_requester, EDGE_SCOPE_PRODUCT, EDGE_SCOPE_BUILD);
-            let after_alias: CursorState = take_bytes(request_bytes, after_scope);
-            let after_target: CursorState = take_u32(request_bytes, after_alias);
+            let edge: DependencyEdge = read_dependency_edge(request_bytes, state.cursor, state.section_end);
+            let after_target: CursorState = CursorState {
+                ok: edge.complete,
+                cursor: edge.next,
+                section_end: state.section_end,
+                malformed_offset: edge.malformed_offset,
+                value: edge.target
+            };
             walk_edge_rows(request_bytes, after_target, remaining_edges - 1u64)
         },
         _ -> state
