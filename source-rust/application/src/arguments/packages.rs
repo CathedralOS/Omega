@@ -77,7 +77,7 @@ pub(super) fn parse_arguments(
             .into_string()
             .map_err(|_| "package arguments must be UTF-8 (except --project paths)".to_owned())?;
         match argument.as_str() {
-            "--help" | "-h" => super::set_flag(&mut help, &argument)?,
+            "--help" => super::set_flag(&mut help, &argument)?,
             "--offline" => super::set_flag(&mut offline, &argument)?,
             "--resume" => super::set_flag(&mut resume, &argument)?,
             "--discard-review" => super::set_flag(&mut discard_review, &argument)?,

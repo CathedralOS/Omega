@@ -393,7 +393,7 @@ impl<'a> ProductStage<'a> {
             } else {
                 retained_typing.clone()
             };
-            if partition_typing.is_none() && self.is_side_table_eligible(&source) {
+            if partition_typing.is_none() {
                 let mut side_table_timings = if timings.is_enabled() {
                     source_compiler::CompileTimings::enabled()
                 } else {
@@ -483,11 +483,6 @@ impl<'a> ProductStage<'a> {
             partitions.push(Vec::new());
         }
         Ok(partitions)
-    }
-
-    pub(super) fn is_side_table_eligible(&self, source: &StageSource<'_>) -> bool {
-        let _ = source;
-        true
     }
 
     pub(super) fn side_table_product_ready(

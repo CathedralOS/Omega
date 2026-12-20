@@ -113,7 +113,7 @@ pub(super) fn parse_source(
                 build_arguments = arguments.take_section("Build", separator, false)?;
                 break;
             }
-            Some(flag @ ("--help" | "-h")) => super::set_flag(&mut help, flag)?,
+            Some(flag @ "--help") => super::set_flag(&mut help, flag)?,
             Some("--offline") => super::set_flag(&mut offline, "--offline")?,
             Some("--psi-work-budget") => {
                 super::parse_psi_work_budget(arguments, &mut psi_work_budget)?

@@ -213,8 +213,8 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         Some("run") => {
             finish_subcommand(run::parse_arguments(arguments), run::USAGE, Invocation::Run)
         }
-        Some("--help" | "-h" | "help") => Ok(Invocation::Help(compile::USAGE)),
-        Some("--version" | "-V") => {
+        Some("--help") => Ok(Invocation::Help(compile::USAGE)),
+        Some("--version") => {
             if arguments.next_argument().is_some() {
                 return Err("omega --version takes no arguments".to_owned().into());
             }
@@ -321,7 +321,7 @@ fn parse_packages_subsystem(arguments: &mut Arguments) -> Result<Invocation, Str
                 },
             )
         }
-        Some("--help" | "-h") => Ok(Invocation::Help(packages::USAGE)),
+        Some("--help") => Ok(Invocation::Help(packages::USAGE)),
         _ => {
             let name = action.to_string_lossy();
             Err(format!(
@@ -340,7 +340,7 @@ fn parse_psi_subsystem(arguments: &mut Arguments) -> Result<Invocation, String> 
             inspect::USAGE,
             Invocation::InspectTerminal,
         ),
-        Some("--help" | "-h") => Ok(Invocation::Help(inspect::USAGE)),
+        Some("--help") => Ok(Invocation::Help(inspect::USAGE)),
         _ => match action {
             None => Err(format!("missing psi command\n{}", inspect::USAGE)),
             Some(action) => Err(format!(
@@ -616,31 +616,20 @@ mod tests {
     fn help_succeeds_across_every_command_surface() {
         for invocation in [
             &["--help"][..],
-            &["-h"],
-            &["help"],
             &["--check", "--help"],
             &["run", "--help"],
-            &["run", "-h"],
             &["psi", "--help"],
-            &["psi", "-h"],
             &["psi", "inspect", "--help"],
-            &["psi", "inspect", "-h"],
             &["packages"],
             &["packages", "help", "add"],
             &["packages", "help", "update"],
             &["packages", "--help"],
-            &["packages", "-h"],
             &["packages", "install", "--help"],
-            &["packages", "install", "-h"],
             &["packages", "update", "--help"],
-            &["packages", "update", "-h"],
             &["packages", "audit", "--help"],
-            &["packages", "audit", "-h"],
             &["source", "--help"],
             &["source", "complexity", "--help"],
-            &["source", "complexity", "-h"],
             &["source", "rewrite", "--help"],
-            &["source", "rewrite", "-h"],
         ] {
             assert!(
                 matches!(parse_slice(invocation), Ok(Invocation::Help(_))),
@@ -986,6 +975,28 @@ mod tests {
 
     #[test]
     fn retired_spellings_are_rejected() {
+        for invocation in [
+            &["-h"][..],
+            &["-V"],
+            &["help"],
+            &["build", "-h"],
+            &["run", "-h"],
+            &["psi", "-h"],
+            &["psi", "inspect", "-h"],
+            &["packages", "-h"],
+            &["packages", "install", "-h"],
+            &["packages", "update", "-h"],
+            &["packages", "audit", "-h"],
+            &["source", "-h"],
+            &["source", "parse", "-h"],
+            &["source", "format", "-h"],
+            &["source", "analyze", "-h"],
+            &["source", "complexity", "-h"],
+            &["source", "rewrite", "-h"],
+        ] {
+            assert!(parse_slice(invocation).is_err(), "{invocation:?}");
+        }
+
         for invocation in [
             &["run", "--both", "main.omg"][..],
             &["run", "--engine", "native", "main.omg"],

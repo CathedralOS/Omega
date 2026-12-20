@@ -22,7 +22,6 @@ pub(super) struct BuildRecheck {
     inputs: Option<PackageCompilationInputs>,
     declaration: Option<source_admission::RetainedDeclaration>,
     constants: BuildConstants, // Constant values observed during Build execution; rejoined values must match.
-    libraries: Arc<[package_compilation::source_imports::SuppliedBuildLibrary]>,
     interpreter_providers: source_compiler::InterpretedProviderSelections,
     subject_validation: BuildSubjectValidation,
     timings: bool,
@@ -80,7 +79,6 @@ impl BuildRecheck {
                 .selected_build_declaration()
                 .cloned(),
             constants: constants.clone(),
-            libraries: Arc::clone(&product.supplied_build_libraries),
             interpreter_providers: evaluated.interpreter_providers.clone(),
             subject_validation: evaluated.subject_validation,
             timings: product.timings.is_enabled(),
@@ -123,24 +121,8 @@ impl BuildRecheck {
             .as_ref()
             .filter(|inputs| build_owner.is_none_or(|owner| owner == inputs.root()));
         let subject = build_owner.or_else(|| inputs.map(|inputs| inputs.root()));
-        let authority = inputs
-            .map(|inputs| {
-                inputs.declaration_scope(
-                    package_compilation::build_declarations::DependencyPurpose::Build,
-                )
-            })
-            .or_else(|| {
-                package_compilation::source_imports::SuppliedBuildLibrary::declaration_scope(
-                    &self.libraries,
-                    subject,
-                )
-            })
-            .map(Arc::new);
         // Recheck only Build-scope sources and attach file/line/column locations.
         let checked = (|| -> Result<SourceCompletionAccounting, CompileFailure> {
-            // @Cleanup: `authority` was computed above for legacy declaration-scope
-            // checking and is currently unused on the side-table recheck path.
-            let _ = authority;
             let stage = self.stage?.prepare(timings)?;
             if self.subject_validation != BuildSubjectValidation::EntryOnly {
                 stage

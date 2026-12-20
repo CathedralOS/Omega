@@ -26,7 +26,7 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Invocation, UsageError>
             Invocation::Complexity,
         )?),
         Some("rewrite") => rewrite_source(arguments),
-        Some("-h" | "--help") => Ok(Invocation::Help(SOURCE)),
+        Some("--help") => Ok(Invocation::Help(SOURCE)),
         Some(other) => Err(format!("unknown source command `{other}`\n{SOURCE}").into()),
         None => Err(format!("missing source command\n{SOURCE}").into()),
     }
@@ -58,7 +58,7 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
     let mut compare = None;
     while let Some(argument) = arguments.next_argument() {
         match argument.to_str() {
-            Some("--help" | "-h") => return Ok(None),
+            Some("--help") => return Ok(None),
             Some("--measurements") => super::set_once(&mut measurements, "--measurements", || {
                 super::take_value(arguments, "--measurements").map(PathBuf::from)
             })?,
@@ -152,7 +152,7 @@ fn rewrite_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                     saw_double_dash = true;
                     continue;
                 }
-                Some("--help" | "-h") => return Ok(Invocation::Help(REWRITE)),
+                Some("--help") => return Ok(Invocation::Help(REWRITE)),
                 Some("--check") => {
                     if check {
                         return Err(usage());
@@ -241,7 +241,7 @@ fn parse_file(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
             }
             return Ok(Invocation::ParseSource(path.into()));
         }
-        Some("--help" | "-h") => {
+        Some("--help") => {
             if arguments.next_argument().is_some() {
                 return Err(usage());
             }
@@ -278,7 +278,7 @@ fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                     saw_double_dash = true;
                     continue;
                 }
-                Some("--help" | "-h") => {
+                Some("--help") => {
                     if check || stdin || !paths.is_empty() || arguments.next_argument().is_some() {
                         return Err(usage());
                     }
