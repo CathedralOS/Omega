@@ -608,8 +608,21 @@ pub(super) fn statement(
     }
     let mut equality = render(arena, entries, goal, &names);
     // A field of a record is a projection of a tuple, which carries no name
-    // to print. The clause as written says it, where there is one to quote.
-    if equality.contains('?') && case.is_none() && !law.text.is_empty() {
+    // to print, and an abstract type-parameter law states its goal over a
+    // generic carrier. The clause as written says it, where there is one to quote.
+    let abstract_carrier = matches!(
+        arena.get(goal),
+        Term::Id { ty, .. }
+            if matches!(
+                arena.get(ty),
+                Term::Constant { declaration, .. }
+                    if matches!(
+                        entries.get(declaration as usize).map(|entry| &entry.kind),
+                        Some(SignatureEntryKind::TypeParameter { .. })
+                    )
+            )
+    );
+    if (equality.contains('?') || abstract_carrier) && case.is_none() && !law.text.is_empty() {
         equality.clone_from(&law.text);
     }
     if law.text.is_empty() {

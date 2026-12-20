@@ -976,6 +976,31 @@ fn lower_single_machine(
         .any(|row| row.0 == plan.machine_id)
         || super::structural_laws::is_direct_proof_citation(context, machine_decl)
     {
+        if let Some(state) = context.machine_state(plan.source, plan.state_index) {
+            for &param_handle in context.syntax.items.state_parameters(state.parameters) {
+                let param = context.syntax.items.state_parameter(param_handle);
+                scratch
+                    .names
+                    .formals
+                    .push(param.name.as_str(context.syntax).to_owned());
+            }
+            for type_param in context
+                .syntax
+                .items
+                .type_parameters(machine_decl.type_parameters)
+            {
+                if matches!(
+                    type_param.kind,
+                    syntax_trees::item::TypeParameterKind::Value { .. }
+                ) && !super::contracts::is_theorem_type_parameter(context, type_param)
+                {
+                    scratch
+                        .names
+                        .formals
+                        .push(type_param.name.as_str(context.syntax).to_owned());
+                }
+            }
+        }
         return Ok((
             Body {
                 assembly_target_requirement: Default::default(),

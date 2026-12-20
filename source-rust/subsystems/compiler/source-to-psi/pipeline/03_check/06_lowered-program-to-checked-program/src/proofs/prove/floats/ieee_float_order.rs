@@ -600,7 +600,7 @@ impl Prover<'_> {
             return false;
         };
         let bound_facts = self.bound_facts();
-        bound_facts.tracks_value(*id) && !bound_facts.float_facts(*id).is_non_nan()
+        bound_facts.tracks_float_value(*id) && !bound_facts.float_facts(*id).is_non_nan()
     }
 
     /// `left == right` through a chain of IEEE equality premises, joined by

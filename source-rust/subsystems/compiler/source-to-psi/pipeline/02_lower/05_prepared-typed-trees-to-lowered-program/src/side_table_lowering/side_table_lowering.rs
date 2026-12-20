@@ -722,12 +722,6 @@ pub fn populate_side_table_proof_scope(
             cleanup,
         });
     }
-    for &(boundary_id, id) in &boundary_declarations {
-        scope.callables.insert(ProofCallableAssociation::Callable {
-            declaration: id,
-            callable: TargetMachineCallable::Boundary(boundary_id),
-        });
-    }
     scope.calls.index_machines();
     scope.plan.declarations = scope
         .plan
@@ -4457,9 +4451,19 @@ fn lower_from_side_tables_internal(
             )
         })?;
         if !context.indexed.records.is_empty() {
+            for (theorem_id, _, theorem_names, _) in &mut context.indexed.theorems {
+                if let Some(machine_names) = names.get(*theorem_id) {
+                    if theorem_names.formals.is_empty() {
+                        theorem_names.formals.clone_from(&machine_names.formals);
+                    }
+                    if theorem_names.ensures.is_empty() {
+                        theorem_names.ensures.clone_from(&machine_names.ensures);
+                    }
+                }
+            }
             *output = context.indexed.signature(entry)?;
         }
-        structural_laws::append(&context, output)?;
+        structural_laws::append(&context, sources, output)?;
     }
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.

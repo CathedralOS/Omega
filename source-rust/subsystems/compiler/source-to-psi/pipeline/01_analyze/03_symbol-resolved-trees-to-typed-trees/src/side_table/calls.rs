@@ -41,11 +41,11 @@ impl<'input> SideTableTyper<'input> {
         call_bindings: &[(u32, TypeId)],
         span: SourceSpan,
     ) {
-        let const_entries: Vec<(u32, Option<TypeId>)> = self
+        let const_entries: Vec<(u32, Option<TypeId>, bool)> = self
             .generic_params
             .iter()
             .filter(|entry| entry.owner_symbol == owner && entry.is_const)
-            .map(|entry| (entry.param_index, entry.const_type))
+            .map(|entry| (entry.param_index, entry.const_type, entry.is_value_param))
             .collect();
         if const_entries.is_empty() {
             return;
@@ -58,7 +58,7 @@ impl<'input> SideTableTyper<'input> {
         let align_const =
             static_args.len() < total_entries && static_args.len() == const_entries.len();
         let mut effective_call_bindings = call_bindings.to_vec();
-        for (const_idx, &(param_index, _)) in const_entries.iter().enumerate() {
+        for (const_idx, &(param_index, _, _)) in const_entries.iter().enumerate() {
             let Some(param_symbol) = self
                 .generic_params
                 .iter()
@@ -102,14 +102,16 @@ impl<'input> SideTableTyper<'input> {
             };
             effective_call_bindings.push((param_symbol.raw(), supplied_type));
         }
-        for (const_idx, (param_index, const_ty_opt)) in const_entries.into_iter().enumerate() {
+        for (const_idx, (param_index, const_ty_opt, is_value_param)) in
+            const_entries.into_iter().enumerate()
+        {
             let Some(const_ty) = const_ty_opt else {
                 continue;
             };
             let Some(trait_row) = self.typed.type_pool.row(const_ty) else {
                 continue;
             };
-            if trait_row.kind == TypeKind::Machine {
+            if trait_row.kind == TypeKind::Machine && !is_value_param {
                 let arg_pos = if align_const {
                     const_idx
                 } else {

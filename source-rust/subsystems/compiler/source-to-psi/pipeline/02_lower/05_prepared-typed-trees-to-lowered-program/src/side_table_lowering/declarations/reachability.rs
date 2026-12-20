@@ -90,11 +90,19 @@ pub(super) fn collect_reachable_machine_sources(
             if let Some(cand_decl) = context.machine_decl(candidate) {
                 let cand_sid = cand_decl.name.source_span().source_id;
                 let in_primary = seed_primary_file && seed_source_id == Some(cand_sid);
+                let is_user_product_file = context.sources.is_some_and(|sources| {
+                    sources.get(cand_sid).is_some_and(|file| {
+                        file.origin == source_admission::SourceOrigin::User
+                            && file.dependency_scope == source_provenance::DependencyScope::Product
+                    })
+                });
                 let is_entry_file_law = (seed_source_id == Some(cand_sid)
-                    || entry_decl_source_id == Some(cand_sid))
-                    && super::super::structural_laws::has_mathematical_obligation(
+                    || entry_decl_source_id == Some(cand_sid)
+                    || is_user_product_file)
+                    && (super::super::structural_laws::has_mathematical_obligation(
                         context, cand_decl,
-                    );
+                    ) || (!context.indexed.records.is_empty()
+                        && super::super::indexed::is_theorem(context, cand_decl)));
                 if (in_primary || is_entry_file_law) && !reachable.contains(&candidate) {
                     reachable.push(candidate);
                     worklist.push(candidate);
