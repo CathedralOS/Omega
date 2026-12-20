@@ -148,3 +148,31 @@ machine convert(value: i64) -> i64 in Quantity<Units::METER> {
         "unknown const argument in domain cast must fail closed"
     );
 }
+
+#[test]
+fn only_canonical_positive_decimal_widths_install_carrier_types() {
+    for family in ["bool", "i", "u"] {
+        for width in ["1", "8", "257", "18446744073709551615"] {
+            let name = format!("{family}{width}");
+            let source = format!("machine keep({name}: {name}) -> {name} {{ {name} }}");
+            assert_eq!(resolve_source(&source), [], "{source}");
+        }
+        for width in ["0", "01", "18446744073709551616", "100000000000000000000"] {
+            let name = format!("{family}{width}");
+            let reference = format!("machine take(value: {name}) {{}}");
+            assert_eq!(
+                resolve_source(&reference),
+                [ResolveRefusalKind::UndeclaredType],
+                "{reference}"
+            );
+            let declaration = format!("data {name} {{ field: u8; }}");
+            assert_eq!(
+                resolve_source(&declaration),
+                [ResolveRefusalKind::BindingNameConflict],
+                "{declaration}"
+            );
+            let value = format!("machine keep({name}: u8) -> u8 {{ {name} }}");
+            assert_eq!(resolve_source(&value), [], "{value}");
+        }
+    }
+}
