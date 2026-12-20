@@ -355,7 +355,11 @@ impl<'a> SideTableContext<'a> {
         match row.kind {
             // `TypePool` packs 64-bit const integers across `data_second` (low 32) and `data_third` (high 32).
             // Exclude `bool` const arguments (`data_first == TypeId::BOOL`) so they canonicalize as `ConstBool`.
-            TypeKind::ConstInteger if row.data_first != TypeId::BOOL.raw() => {
+            TypeKind::ConstInteger
+                if TypeId::new(row.data_first)
+                    .and_then(|carrier| self.typed.type_pool.kind(carrier))
+                    == Some(TypeKind::Int) =>
+            {
                 Some(u64::from(row.data_second) | (u64::from(row.data_third) << 32))
             }
             TypeKind::Data => {
@@ -1950,6 +1954,14 @@ impl<'a> SideTableContext<'a> {
         let symbol =
             if let Some(target) = prepared_source::side_table::decode_spec_callable(argument) {
                 self.prepared.specialization(target)?.declaration_symbol_id
+            } else if let Some(
+                prepared_source::side_table::StaticSyntaxArgument::RequirementBinding {
+                    machine_symbol,
+                    ..
+                },
+            ) = self.prepared.decode_syntax_argument(argument)
+            {
+                machine_symbol
             } else {
                 prepared_source::side_table::decode_spec_symbol(argument)?
             };

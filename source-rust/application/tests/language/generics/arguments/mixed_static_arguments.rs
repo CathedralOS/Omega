@@ -394,7 +394,9 @@ machine main() {}
     let (output, report) = program::invoke(source, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("the bounds do not decide the comparison"),
+        report.contains("cannot prove requires clause 1")
+            && (report.contains("bit 1 is 0 where the equality requires 1")
+                || report.contains("the bounds do not decide the comparison")),
         "{report}"
     );
 }

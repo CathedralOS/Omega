@@ -817,8 +817,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .type_parameters(declaration.type_parameters)
                     .iter()
                     .any(|parameter| {
-                        parameter.name.as_str(self.context.syntax)
-                            == name.as_str(self.context.syntax)
+                        matches!(parameter.kind, syntax_trees::item::TypeParameterKind::Type)
+                            && parameter.name.as_str(self.context.syntax)
+                                == name.as_str(self.context.syntax)
                     })
             {
                 self.context

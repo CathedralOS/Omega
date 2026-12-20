@@ -1053,10 +1053,10 @@ pub(super) fn resolve_machine_type_param_reference(
                 context.syntax.type_references.type_reference(target_ref)
             {
                 let name = ident.as_str(context.syntax);
-                if let Some(ordinal) = machine_tparams
-                    .iter()
-                    .position(|tp| tp.name.as_str(context.syntax) == name)
-                    && let Some(&raw_arg) = method_args.get(ordinal)
+                if let Some(ordinal) = machine_tparams.iter().position(|tp| {
+                    matches!(tp.kind, syntax_trees::item::TypeParameterKind::Type)
+                        && tp.name.as_str(context.syntax) == name
+                }) && let Some(&raw_arg) = method_args.get(ordinal)
                     && let Some(arg_type) = TypeId::new(raw_arg)
                 {
                     return arg_type;

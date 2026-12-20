@@ -55,7 +55,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             // The stored schema owns the binder. Only the receiver can open it.
             None
-        } else if matches!(node, ExpressionNode::Call(_) | ExpressionNode::Member(_)) {
+        } else if matches!(node, ExpressionNode::Call(_) | ExpressionNode::Member(_))
+            || (matches!(
+                node,
+                ExpressionNode::Name {
+                    application: None,
+                    ..
+                }
+            ) && self.is_local_callable(handle))
+        {
             self.expression_value_type(handle).ok().flatten()
         } else if matches!(
             node,

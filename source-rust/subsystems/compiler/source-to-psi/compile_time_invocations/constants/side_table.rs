@@ -75,6 +75,14 @@ pub fn evaluate_constants_from_side_tables(
         }
 
         let Some(value) = context.prepared.symbol_const_value(symbol_id) else {
+            if constant.value().is_valid()
+                && matches!(
+                    context.syntax.expressions.expression(constant.value()),
+                    syntax_trees::expression::ExpressionNode::RequirementBinding(_)
+                )
+            {
+                continue;
+            }
             diagnostics.push(
                 Diagnostic::error(format!(
                     "constant `{name}` has no evaluated side-table value"

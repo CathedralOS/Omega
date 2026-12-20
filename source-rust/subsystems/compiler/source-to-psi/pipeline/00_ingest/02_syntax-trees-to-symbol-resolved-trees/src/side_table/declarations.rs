@@ -1327,13 +1327,18 @@ fn index_item(
                     conformance.trait_name.source_span(),
                     Identifier::source_span,
                 );
-                SideTableSymbolIndex::record_refusal(
-                    sink.side_table,
-                    ResolveRefusalKind::DuplicateDeclaration,
+                sink.side_table
+                    .record_refusal(symbol_resolved_trees::side_table::ResolveRefusal {
+                    kind: ResolveRefusalKind::DuplicateDeclaration,
                     span,
-                    Some(existing),
-                    None,
-                );
+                    existing_symbol: Some(existing),
+                    related_symbol: None,
+                    type_lookup: Some(
+                        symbol_resolved_trees::side_table::TypeLookup::DuplicateConformanceAlias(
+                            item_handle,
+                        ),
+                    ),
+                });
                 return;
             }
             let conformance_symbol = symbols.insert_symbol(

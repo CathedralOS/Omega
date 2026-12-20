@@ -414,6 +414,9 @@ pub enum TypeLookup {
     ImplementationOperation(ExpressionHandle),
     DataMember(ExpressionHandle),
     SomeOpeningSlot,
+    BuiltinSomeOpening(TypeReferenceHandle),
+    DuplicateConformanceAlias(ItemHandle),
+    AmbiguousStaticCallOwner(ExpressionHandle),
 }
 
 /// Structured Stage 02 resolution refusal anchored to an authored source span.
@@ -1685,6 +1688,44 @@ impl ResolvedSyntaxProgram {
             }
             TypeLookup::SomeOpeningSlot => {
                 return Some("a named opening must occupy a declared `some` slot".to_owned());
+            }
+            TypeLookup::BuiltinSomeOpening(handle) => {
+                if let TypeReferenceNode::SomeOpening(ident) =
+                    self.ast.type_references.type_reference(handle)
+                {
+                    let name = ident.as_str(&self.ast);
+                    return Some(format!(
+                        "package opening type binder `{name}` is spelled like the builtin type `{name}`"
+                    ));
+                }
+                return None;
+            }
+            TypeLookup::DuplicateConformanceAlias(handle) => {
+                if let Item::Conformance(conformance) = self.ast.root_item(handle)
+                    && let Some(alias) = &conformance.alias
+                {
+                    return Some(format!(
+                        "ambiguous static call owner `{}`: duplicate named implementation",
+                        alias.as_str(&self.ast)
+                    ));
+                }
+                return None;
+            }
+            TypeLookup::AmbiguousStaticCallOwner(handle) => {
+                if let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(handle)
+                    && let Some(owner) = self
+                        .ast
+                        .expressions
+                        .identifier_path_members(*members)
+                        .first()
+                {
+                    return Some(format!(
+                        "ambiguous static call owner `{}`",
+                        owner.as_str(&self.ast)
+                    ));
+                }
+                return None;
             }
             TypeLookup::ConformancePrivateInterface {
                 conformance,

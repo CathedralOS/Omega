@@ -463,7 +463,7 @@ impl<'input> SideTableTyper<'input> {
                         None,
                         None,
                         format!(
-                            "`{supplied_leaf}` does not satisfy `{required_name}` with the required type arguments"
+                            "`{supplied_leaf}` does not satisfy `{required_name}` with the required type arguments (belongs to another declared schema)"
                         ),
                     );
                 }
@@ -740,6 +740,70 @@ impl<'input> SideTableTyper<'input> {
         let mut explicit_args = Vec::with_capacity(arguments.len());
         for (ordinal, argument) in arguments.iter().enumerate() {
             let expected_const = expected_const_for(&self.generic_params, ordinal);
+            // Validate static enum/data-carrier arguments (e.g. `Other::Fixed` passed to
+            // `const Plan: Storage`, or forwarded `const Plan: OtherStorage` passed to
+            // `const Plan: ActivationStorage`) against the parameter's declared carrier.
+            if let Some(expected_ty) = expected_const
+                && let Some(exp_row) = self.typed.type_pool.row(expected_ty)
+                && exp_row.kind == TypeKind::Data
+                && self.data_names.contains_key(exp_row.data_first)
+            {
+                let expected_owner = exp_row.data_first;
+                let actual_owner = if let Some(sym) = self
+                    .resolved
+                    .static_argument_symbol(self.dense_index, argument)
+                {
+                    if let Some((variant_owner, _)) = self.resolved.variant_owner(sym) {
+                        Some(variant_owner.raw())
+                    } else if let Some(active) = self.const_parameter(sym)
+                        && let Some(actual_ty) = active.const_type
+                        && let Some(act_row) = self.typed.type_pool.row(actual_ty)
+                        && act_row.kind == TypeKind::Data
+                    {
+                        Some(act_row.data_first)
+                    } else {
+                        None
+                    }
+                } else if let [single] = argument.path.as_ref()
+                    && argument.application.is_none()
+                    && let Some(active) = self
+                        .active_generic_params
+                        .iter()
+                        .rev()
+                        .find(|p| p.is_const && p.param_name == single.as_str(self.ast))
+                    && let Some(actual_ty) = active.const_type
+                    && let Some(act_row) = self.typed.type_pool.row(actual_ty)
+                    && act_row.kind == TypeKind::Data
+                {
+                    Some(act_row.data_first)
+                } else {
+                    None
+                };
+                if let Some(actual_owner) = actual_owner
+                    && actual_owner != expected_owner
+                {
+                    let exp_name = self
+                        .data_names
+                        .get(expected_owner)
+                        .copied()
+                        .unwrap_or("data");
+                    let act_name = self.data_names.get(actual_owner).copied().unwrap_or("data");
+                    let arg_span = argument
+                        .selected_members(self.ast)
+                        .last()
+                        .map(|ident| ident.source_span())
+                        .unwrap_or(span);
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        arg_span,
+                        Some(expected_ty),
+                        None,
+                        format!(
+                            "static argument carrier `{act_name}` does not match expected carrier `{exp_name}`"
+                        ),
+                    );
+                }
+            }
             if let Some(argument_type) =
                 self.lower_static_machine_argument_with_expected(argument, expected_const, span)
             {

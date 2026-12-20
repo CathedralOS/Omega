@@ -216,8 +216,19 @@ pub fn decode_spec_symbol(argument: u32) -> Option<u32> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StaticSyntaxArgument {
     TypeReference(u32),
-    Projection { call_slot: u32, ordinal: u32 },
-    FixedWidthInt { signed: bool, bits: u16 },
+    Projection {
+        call_slot: u32,
+        ordinal: u32,
+    },
+    FixedWidthInt {
+        signed: bool,
+        bits: u16,
+    },
+    RequirementBinding {
+        machine_symbol: u32,
+        trait_symbol: u32,
+        requirement_ordinal: u32,
+    },
 }
 
 // :SpecArgTagSpace

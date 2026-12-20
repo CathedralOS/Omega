@@ -947,23 +947,43 @@ impl<'input> SideTableTyper<'input> {
                 self.typed.type_pool.row(act_peeled),
             )
         {
-            if exp_peeled_row.kind == TypeKind::Array
-                && act_peeled_row.kind == TypeKind::Array
-                && (matches!(
-                    self.typed.type_pool.array_extent(exp_peeled),
-                    FixedArrayExtent::ConstParameter { .. } | FixedArrayExtent::Expression { .. }
-                ) || matches!(
-                    self.typed.type_pool.array_extent(act_peeled),
-                    FixedArrayExtent::ConstParameter { .. } | FixedArrayExtent::Expression { .. }
-                ))
-                && let (Some(exp_elem), Some(act_elem)) = (
-                    TypeId::new(exp_peeled_row.data_first),
-                    TypeId::new(act_peeled_row.data_first),
-                )
-                && (self.typed.type_pool.types_compatible(exp_elem, act_elem)
-                    || self.is_generic_parameter_type(exp_elem))
-            {
-                return Some(expected);
+            if exp_peeled_row.kind == TypeKind::Array && act_peeled_row.kind == TypeKind::Array {
+                let exp_extent = self.typed.type_pool.array_extent(exp_peeled);
+                let act_extent = self.typed.type_pool.array_extent(act_peeled);
+                let distinct_active_const_params = matches!(
+                    (exp_extent, act_extent),
+                    (
+                        FixedArrayExtent::ConstParameter { symbol_slot: exp_sym },
+                        FixedArrayExtent::ConstParameter { symbol_slot: act_sym }
+                    ) if exp_sym != act_sym
+                        && self.active_generic_params.iter().any(|param| {
+                            param.is_const
+                                && param.param_symbol.map(SymbolId::raw) == Some(exp_sym)
+                        })
+                        && self.active_generic_params.iter().any(|param| {
+                            param.is_const
+                                && param.param_symbol.map(SymbolId::raw) == Some(act_sym)
+                        })
+                );
+                if !distinct_active_const_params
+                    && (matches!(
+                        exp_extent,
+                        FixedArrayExtent::ConstParameter { .. }
+                            | FixedArrayExtent::Expression { .. }
+                    ) || matches!(
+                        act_extent,
+                        FixedArrayExtent::ConstParameter { .. }
+                            | FixedArrayExtent::Expression { .. }
+                    ))
+                    && let (Some(exp_elem), Some(act_elem)) = (
+                        TypeId::new(exp_peeled_row.data_first),
+                        TypeId::new(act_peeled_row.data_first),
+                    )
+                    && (self.typed.type_pool.types_compatible(exp_elem, act_elem)
+                        || self.is_generic_parameter_type(exp_elem))
+                {
+                    return Some(expected);
+                }
             }
             if matches!(
                 exp_peeled_row.kind,

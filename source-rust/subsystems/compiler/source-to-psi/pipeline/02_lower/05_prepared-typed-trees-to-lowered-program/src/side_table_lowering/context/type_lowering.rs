@@ -248,13 +248,16 @@ impl<'a> SideTableContext<'a> {
         let lookup_in = |params: &[syntax_trees::item::TypeParameter]| -> Option<usize> {
             if let Some(symbol) = symbol {
                 params.iter().position(|parameter| {
-                    self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
+                    matches!(parameter.kind, syntax_trees::item::TypeParameterKind::Type)
+                        && self.resolved.parameter_symbol(parameter.name.source_span())
+                            == Some(symbol)
                 })
             } else {
                 let name = ident.as_str(self.syntax);
-                params
-                    .iter()
-                    .position(|parameter| parameter.name.as_str(self.syntax) == name)
+                params.iter().position(|parameter| {
+                    matches!(parameter.kind, syntax_trees::item::TypeParameterKind::Type)
+                        && parameter.name.as_str(self.syntax) == name
+                })
             }
         };
         let tp_index = if let Some(span) = self.active_type_parameters
@@ -1076,6 +1079,67 @@ impl<'a> SideTableContext<'a> {
                 if concrete_scalar_domain {
                     candidates.push((scalar, arg_ref));
                 }
+            }
+        }
+        let mut field_refs = Vec::new();
+        for &item_handle in self.syntax.root_item_handles() {
+            if let Item::Data(data) = self.syntax.items.item(item_handle) {
+                for member in self.syntax.items.data_members(data.members) {
+                    match member {
+                        syntax_trees::item::DataMember::Field(field) => {
+                            field_refs.push(field.type_reference);
+                        }
+                        syntax_trees::item::DataMember::Variant(variant) => {
+                            for field in self.syntax.items.data_payload_fields(variant.payload) {
+                                field_refs.push(field.type_reference);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for arg_ref in field_refs {
+            if !arg_ref.is_valid() {
+                continue;
+            }
+            let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                *self.syntax.type_references.type_reference(arg_ref)
+            else {
+                continue;
+            };
+            if constraints.is_empty() {
+                continue;
+            }
+            let Some(inner_ty) = self.type_reference_type(arg_ref) else {
+                continue;
+            };
+            let scalar = if inner_ty == TypeId::BOOL {
+                ScalarType::Boolean
+            } else if let Some(int_ty) = self.integer_type(inner_ty) {
+                ScalarType::Integer(int_ty)
+            } else {
+                continue;
+            };
+            let concrete_scalar_domain = (0..constraints.len()).all(|ordinal| {
+                self.constraint_definition(arg_ref, ordinal)
+                    .is_some_and(|definition| {
+                        !definition.facts.is_empty()
+                            && definition.access_policy.is_none()
+                            && definition.alias.is_none()
+                            && definition.cleanup_selection.is_none()
+                            && self
+                                .syntax
+                                .type_references
+                                .constraints(constraints)
+                                .get(ordinal)
+                                .is_some_and(|constraint| {
+                                    self.literal_arguments(constraint.arguments).is_some()
+                                })
+                    })
+            });
+            if concrete_scalar_domain {
+                candidates.push((scalar, arg_ref));
             }
         }
         for (scalar, arg_ref) in candidates {

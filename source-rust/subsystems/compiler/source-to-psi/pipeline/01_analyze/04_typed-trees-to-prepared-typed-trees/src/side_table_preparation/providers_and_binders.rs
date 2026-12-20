@@ -488,14 +488,70 @@ impl<'input> ResolvedTraits<'input> {
 
 pub(super) fn validate_call_static_binder_contracts(
     traits: ResolvedTraits<'_>,
+    prepared: &PreparedSideTable,
     caller_type_params: &[TypeParameter],
+    active_spec_args: &[u32],
     callee_machine: &Machine,
     callee_symbol: u32,
     static_args: &[StaticMachineArgument],
 ) -> Option<PrepareRefusalKind> {
     let syntax = traits.syntax;
     let parameters = syntax.items.type_parameters(callee_machine.type_parameters);
+    let binding_satisfies = |binding_expr: syntax_trees::expression::ExpressionHandle,
+                             owner: u32,
+                             member: &str|
+     -> bool {
+        let ExpressionNode::RequirementBinding(binding) =
+            syntax.expressions.expression(binding_expr)
+        else {
+            return false;
+        };
+        if binding.requirement.as_str(syntax) != member {
+            return false;
+        }
+        traits
+            .resolved
+            .expression_symbol(traits.dense_index, binding_expr)
+            .is_some_and(|trait_sym| traits.satisfies(trait_sym.raw(), owner))
+    };
+    let encoded_binding_satisfies = |raw_arg: u32, owner: u32, member: &str| -> bool {
+        let Some(prepared_source::side_table::StaticSyntaxArgument::RequirementBinding {
+            trait_symbol,
+            requirement_ordinal,
+            ..
+        }) = prepared.decode_syntax_argument(raw_arg)
+        else {
+            return false;
+        };
+        traits.satisfies(trait_symbol, owner)
+            && traits
+                .definition(trait_symbol)
+                .and_then(|definition| {
+                    syntax
+                        .items
+                        .state_signatures(definition.machines)
+                        .get(requirement_ordinal as usize)
+                })
+                .is_some_and(|&signature| {
+                    syntax.items.state_signature(signature).name.as_str(syntax) == member
+                })
+    };
     for (parameter, argument) in parameters.iter().zip(static_args) {
+        if let Some((owner, member)) = traits.requirement(parameter)
+            && argument.type_reference.is_valid()
+            && let TypeReferenceNode::ConstExpression(expr) = syntax
+                .type_references
+                .type_reference(argument.type_reference)
+            && matches!(
+                syntax.expressions.expression(*expr),
+                ExpressionNode::RequirementBinding(_)
+            )
+        {
+            if !binding_satisfies(*expr, owner, member) {
+                return Some(PrepareRefusalKind::BinderContract);
+            }
+            continue;
+        }
         let Some(selected) = traits
             .resolved
             .static_argument_symbol(traits.dense_index, argument)
@@ -505,12 +561,13 @@ pub(super) fn validate_call_static_binder_contracts(
             }
             continue;
         };
-        let forwarded = caller_type_params.iter().find(|candidate| {
+        let forwarded_pos = caller_type_params.iter().position(|candidate| {
             traits
                 .resolved
                 .parameter_symbol(candidate.name.source_span())
                 == Some(selected)
         });
+        let forwarded = forwarded_pos.and_then(|pos| caller_type_params.get(pos));
         if let Some((owner, member)) = traits.requirement(parameter) {
             let valid = if let Some(binder) = forwarded {
                 traits
@@ -518,6 +575,25 @@ pub(super) fn validate_call_static_binder_contracts(
                     .is_some_and(|(contract, method)| {
                         method == member && traits.satisfies(contract, owner)
                     })
+                    || forwarded_pos
+                        .and_then(|pos| active_spec_args.get(pos).copied())
+                        .is_some_and(|raw| encoded_binding_satisfies(raw, owner, member))
+            } else if let Some(const_binding_expr) = syntax.roots.items.iter().find_map(|&handle| {
+                if traits.resolved.item_symbol(traits.dense_index, handle) != Some(selected) {
+                    return None;
+                }
+                let Item::Const(const_def) = syntax.items.item(handle) else {
+                    return None;
+                };
+                let value = const_def.value();
+                (value.is_valid()
+                    && matches!(
+                        syntax.expressions.expression(value),
+                        ExpressionNode::RequirementBinding(_)
+                    ))
+                .then_some(value)
+            }) {
+                binding_satisfies(const_binding_expr, owner, member)
             } else if let Some(implementation) = traits.resolved.conformance_member_owner(selected)
             {
                 traits
