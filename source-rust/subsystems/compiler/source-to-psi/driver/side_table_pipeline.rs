@@ -128,7 +128,7 @@ pub(crate) fn lowering_diagnostics(refusal: terminal_check_tables::Refusal) -> V
         }
     };
     diagnostic.source_span = refusal.source_span;
-    vec![diagnostic]
+    diagnostics::DiagnosticStage::Lowering.attribute(vec![diagnostic])
 }
 
 /// Request for compiling frozen [`syntax_trees::SyntaxTrees`] through the additive
@@ -1575,44 +1575,6 @@ pub(crate) fn check_standalone_stage_via_side_tables(
         advisories,
         stats,
     })
-}
-
-/// Compiles and seals an eligible standalone [`crate::StageSource`] directly
-/// through Stages `02 -> 07` via the additive side-table pipeline (zero
-/// `SymbolResolvedTrees`, zero `TypedTrees`, zero `PreparedTypedTrees`).
-pub(crate) fn publish_standalone_stage_via_side_tables(
-    parsed: &crate::ParsedStageSources,
-    product: &crate::compile_product::ProductSourceInputs<'_>,
-    entry_machine_name: Option<&str>,
-    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Result<(crate::PublishedPsi, SideTableCheckedProgram), Vec<Diagnostic>> {
-    use artifacts::compile_timings::source as stages;
-
-    let started = Instant::now();
-    let mut checked_program = check_standalone_stage_via_side_tables(
-        parsed,
-        product,
-        entry_machine_name,
-        declaration_usage,
-        timings,
-    )?;
-    let artifact = timings.record_scope(stages::EMIT_PSI, |timings| {
-        let produced = publish_checked_program(
-            checked_program.checked.program(),
-            terminal_codec::TerminalPublication::Portable,
-            timings,
-        )?;
-        let sealed = produced.into_portable_publication().map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "side-table portable publication seal failed: {error:?}"
-            ))]
-        })?;
-        Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
-    })?;
-
-    checked_program.stats.record_baseline(started.elapsed());
-    Ok((artifact, checked_program))
 }
 
 /// Compiles and publishes an eligible standalone [`crate::StageSource`] directly

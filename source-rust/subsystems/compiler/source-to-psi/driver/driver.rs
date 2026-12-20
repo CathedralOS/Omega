@@ -7,29 +7,20 @@
 //   - 02–04 (`side_table_pipeline`, `prepare_typed_source`): resolve symbols,
 //     type-check, and prepare additive side-tables over frozen `SyntaxTrees`,
 //     settling compile-time constants and layout/access policies.
-//   - 05–06 (`judge_lowered_source`): lower to Terminal Psi, drop frontend
+//   - 05–06 (`compile_product`): lower to Terminal Psi, drop frontend
 //     tables at the translation cliff, and obtain the sole checker verdict.
 //   - 07 (`compile_product`, `side_table_pipeline`): seal and publish
 //     `PublishedPsi`, then project target-specific provider supply via
 //     `published_target`.
 //
-// Policy-free standalone compilations take the direct fast path in
-// `side_table_pipeline::publish_standalone_stage_via_side_tables`; full product
-// builds route through `compile_product::compile_product_via_side_tables_with_entry`.
-// Both pass through the same Stage 06 checker so there is no second verdict path.
+// Standalone sources, Build products and named inspections retain the same
+// accepted summary that supplied the portable artifact.
 
 // Scope Boundary
 //
 // This module owns target-neutral source compilation only. It does not select
 // native ABI plans, allocate registers, emit object files, or execute Build
 // scripts (see `psi-to-code/driver/driver.rs` and `build/project_build.rs`).
-
-// Why advisories are collected after publication rather than during stage 06:
-//
-// The lowered-form checker computes optional advisories lazily on first read.
-// Pulling `advisories` only when the caller passed `Some(advisories)` avoids
-// paying advisory scan cost on quiet builds and keeps stage-06 timing rows
-// isolated to proof and semantic judgment.
 
 // Lifecycle (one deployment vs. shared multi-target judgment):
 //
@@ -53,7 +44,8 @@ pub mod core_store;
 pub(crate) mod declaration_usage;
 pub mod frontend_stats;
 pub mod interface_summary_store;
-pub(crate) mod judge_lowered_source;
+#[cfg(test)]
+mod judge_lowered_source;
 pub(crate) mod package_handoff;
 #[path = "parse_source_batch/parse_source_batch.rs"]
 pub(crate) mod parse_source_batch;
@@ -80,61 +72,16 @@ pub(crate) fn publish_stage(
     stats: Option<&mut frontend_stats::FrontendStageStats>,
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
     let started_at = stats.as_ref().map(|_| std::time::Instant::now());
-    if side_table_pipeline::is_standalone_side_table_eligible(&source.product)
-        && let Some(entry_name) = match entry {
-            ProductEntry::BuildBindings => Some(None),
-            ProductEntry::Inspection(machine) => Some(Some(machine)),
-            _ => None,
-        }
-    {
-        let mut observed_usage = declaration_usage
-            .as_ref()
-            .map(|_| crate::DeclarationUsageAdvisories::default());
-        if let Ok((psi, checked_side_table)) =
-            side_table_pipeline::publish_standalone_stage_via_side_tables(
-                &source.parsed,
-                &source.product,
-                entry_name,
-                observed_usage.as_mut(),
-                timings,
-            )
-        {
-            if let Some(stats) = stats {
-                *stats = checked_side_table.stats;
-                if let Some(started) = started_at {
-                    stats.record_baseline(started.elapsed());
-                }
-            }
-            if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
-                target_usage.extend(&observed);
-            }
-            if let Some(advisories) = advisories {
-                let found = timings
-                    .record_result(artifacts::compile_timings::source::ADVISORIES, || {
-                        Ok::<_, Vec<Diagnostic>>(checked_side_table.advisories.get())
-                    })?;
-                advisories.extend_from_slice(found);
-            }
-            let completed = CompletedProductSource::from_side_table(
-                checked_side_table.advisories,
-                checked_side_table.stats,
-            );
-            return Ok((psi, completed));
-        }
-    }
     let (entry_name, review_package) = match entry {
         ProductEntry::BuildBindings => (None, false),
         ProductEntry::PackageReview => (None, true),
         ProductEntry::Inspection(machine) => (Some(machine), false),
     };
-    let mut observed_usage = declaration_usage
-        .as_ref()
-        .map(|_| crate::DeclarationUsageAdvisories::default());
     let compiled = compile_product::compile_product_via_side_tables_with_entry(
         &source,
         None,
         entry_name,
-        observed_usage.as_mut(),
+        declaration_usage,
         timings,
     )?;
     if let Some(stats) = stats {
@@ -143,15 +90,8 @@ pub(crate) fn publish_stage(
             stats.record_baseline(started.elapsed());
         }
     }
-    if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
-        target_usage.extend(&observed);
-    }
     if let Some(advisories) = advisories {
-        let found = timings
-            .record_result(artifacts::compile_timings::source::ADVISORIES, || {
-                Ok::<_, Vec<Diagnostic>>(compiled.advisories.as_slice())
-            })?;
-        advisories.extend_from_slice(found);
+        advisories.extend_from_slice(&compiled.advisories);
     }
     let psi = std::sync::Arc::clone(&compiled.psi);
     let completed = CompletedProductSource::from_side_table_compiled(
@@ -231,6 +171,13 @@ mod tests {
         }
     }
 
+    pub(super) fn standalone_stage(text: &str) -> StageSource<'static> {
+        StageSource {
+            parsed: Box::new(parse_standalone_stage(text)),
+            product: standalone_product_inputs(),
+        }
+    }
+
     #[test]
     fn publish_stage_routes_standalone_build_and_inspection_via_side_tables() {
         let source_text = "\
@@ -255,14 +202,11 @@ machine main() -> u64 { helper(41u64) }
             &mut timings,
             Some(&mut stats),
         )
-        .expect("standalone publish_stage must succeed via side-table fast path");
+        .expect("standalone publish_stage must succeed");
 
-        assert!(
-            completed
-                .terminal_publication()
-                .side_table_stats()
-                .is_some(),
-            "eligible standalone publish_stage must route through side-table publication"
+        assert_eq!(
+            terminal_codec::terminal_psi_identity(completed.summary.module()).unwrap(),
+            psi.view().identity(),
         );
         assert!(
             !psi.to_bytes().is_empty(),
@@ -301,36 +245,31 @@ machine main() -> u64 { helper(41u64) }
             &mut timings,
             None,
         )
-        .expect("standalone inspection publish_stage must succeed via side-table fast path");
-        assert!(
-            inspected_completed
-                .terminal_publication()
-                .side_table_stats()
-                .is_some()
+        .expect("standalone inspection publish_stage must succeed");
+        assert_eq!(
+            terminal_codec::terminal_psi_identity(inspected_completed.summary.module()).unwrap(),
+            inspected_psi.view().identity(),
         );
         assert!(!inspected_psi.to_bytes().is_empty());
     }
 
     #[test]
     fn direct_portable_check_and_publication_require_a_proved_result() {
-        let stage = |text| StageSource {
-            parsed: Box::new(parse_standalone_stage(text)),
-            product: standalone_product_inputs(),
-        };
         let proved = "machine main() -> u64 ensures result == 42 { 42 }";
         let unproved = "machine main() -> u64 ensures result == 42 { 43 }";
         let mut timings = CompileTimings::enabled();
-        crate::check(stage(proved), &mut timings).expect("proved result");
+        crate::check(standalone_stage(proved), &mut timings).expect("proved result");
         assert!(
             timings
                 .phases()
                 .iter()
                 .any(|row| row.phase == stages::EMIT_PSI.label())
         );
-        let artifact = crate::compile(stage(proved), None).expect("publish proved result");
+        let artifact =
+            crate::compile(standalone_stage(proved), None).expect("publish proved result");
         assert!(!artifact.to_bytes().is_empty());
-        assert!(crate::check(stage(unproved), &mut CompileTimings::default()).is_err());
-        assert!(crate::compile(stage(unproved), None).is_err());
+        assert!(crate::check(standalone_stage(unproved), &mut CompileTimings::default()).is_err());
+        assert!(crate::compile(standalone_stage(unproved), None).is_err());
     }
 
     #[test]

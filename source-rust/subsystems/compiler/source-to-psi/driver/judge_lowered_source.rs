@@ -10,45 +10,12 @@ use lowered_program_to_checked_program::{
 };
 use optimization::PsiOptimizationSelections;
 
-#[cfg(test)]
 #[derive(Debug)]
-enum PublicationKind {
-    SideTable {
-        stats: crate::driver::frontend_stats::FrontendStageStats,
-    },
-}
-
-/// Source preparation may judge a new roster before the fixed product is published.
-#[derive(Debug)]
-pub struct SourcePublication {
-    #[cfg(test)]
-    kind: PublicationKind,
-    advisories: AcceptedAdvisories, // Computed lazily on first `advisories()` read.
+struct SourcePublication {
+    stats: crate::driver::frontend_stats::FrontendStageStats,
 }
 
 impl SourcePublication {
-    pub(crate) fn from_side_table(
-        advisories: AcceptedAdvisories,
-        stats: crate::driver::frontend_stats::FrontendStageStats,
-    ) -> Self {
-        #[cfg(not(test))]
-        let _ = stats;
-        Self {
-            #[cfg(test)]
-            kind: PublicationKind::SideTable { stats },
-            advisories,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn side_table_stats(
-        &self,
-    ) -> Option<crate::driver::frontend_stats::FrontendStageStats> {
-        match &self.kind {
-            PublicationKind::SideTable { stats } => Some(*stats),
-        }
-    }
-
     /// Lower a prepared Stage 04 side-table frontier across the Stage 05 translation
     /// cliff and judge it through Stage 06 without `TypedTrees` or `PreparedTypedTrees`.
     pub fn judge_prepared_side_table_with_timings(
@@ -121,7 +88,7 @@ impl SourcePublication {
             },
         );
         match Self::judge_lowered_check_only(program, policy, timings) {
-            Ok(advisories) => Ok((Self::from_side_table(advisories, stats), accounting)),
+            Ok(_) => Ok((Self { stats }, accounting)),
             Err(diagnostics) => Err(prepare_typed_source::SourcePreparationFailure {
                 diagnostics,
                 accounting,
@@ -229,7 +196,7 @@ impl SourcePublication {
                 judge_publication(compilation, optimizations, policy)
             })
             .map_err(|rows| DiagnosticStage::Checking.attribute(rows));
-        let (checked_program, advisories) = match checked {
+        let (checked_program, _) = match checked {
             Ok(pair) => pair,
             Err(diagnostics) => {
                 return Err(prepare_typed_source::SourcePreparationFailure {
@@ -251,11 +218,7 @@ impl SourcePublication {
                 });
             }
         };
-        Ok((
-            produced,
-            Self::from_side_table(advisories, stats),
-            accounting,
-        ))
+        Ok((produced, Self { stats }, accounting))
     }
 
     pub fn judge_lowered_check_only(
@@ -293,23 +256,6 @@ impl SourcePublication {
             .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
         Ok(advisories)
     }
-
-    /// What the checker says about the accepted source without refusing it:
-    /// warnings and their notes, in the order the parts were judged. The
-    /// checker computes them on the first read.
-    pub fn advisories(&self) -> &[Diagnostic] {
-        self.advisories.get()
-    }
-
-    /// Check the package selections against the module the source judgment owns,
-    /// then return the source judgment's advisories.
-    pub fn check(
-        &self,
-        _authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
-        timings: &mut CompileTimings,
-    ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-        timings.record_result(stages::ADVISORIES, || Ok(self.advisories().to_vec()))
-    }
 }
 
 #[test]
@@ -323,7 +269,7 @@ fn judge_prepared_side_table_checks_positive_and_refuses_invalid_without_typed_t
         &mut CompileTimings::default(),
     )
     .expect("valid side-table program should pass Stage 05 + Stage 06");
-    assert!(publication.side_table_stats().is_some());
+    assert!(publication.stats.typed.machine_count > 0);
 
     let invalid =
         prepare_test_source("machine main(x: u64) -> u64 ensures result > 10 reaches none { x }");
@@ -354,7 +300,7 @@ fn judge_and_publish_prepared_side_table_seals_valid_and_refuses_invalid() {
         .into_portable_publication()
         .expect("portable Psi seal");
     assert!(sealed.semantic_bytes().starts_with(b"PSITERM\0"));
-    assert!(publication.side_table_stats().is_some());
+    assert!(publication.stats.typed.machine_count > 0);
 
     let invalid =
         prepare_test_source("machine main(x: u64) -> u64 ensures result > 10 reaches none { x }");

@@ -524,7 +524,7 @@ fn with_bundled_core_preloads_toolchain_indexing_declarations() {
 }
 
 #[test]
-fn publish_stage_routes_eligible_standalone_source_through_side_table_fast_path() {
+fn publish_stage_retains_the_accepted_standalone_and_inspection_modules() {
     let source_text = "\
 machine helper(value: u64) -> u64 {
     value +% 7
@@ -582,12 +582,12 @@ machine main() -> u64 {
         &mut timings,
         Some(&mut stats),
     )
-    .expect("standalone stage source should publish via side-table fast path");
+    .expect("standalone stage source should publish");
 
     assert_sealed_psi_artifact(&psi);
-    assert!(
-        completed.terminal_publication.side_table_stats().is_some(),
-        "eligible standalone StageSource must execute through the side-table fast path"
+    assert_eq!(
+        terminal_codec::terminal_psi_identity(completed.summary.module()).unwrap(),
+        psi.view().identity(),
     );
     assert_eq!(stats.syntax.root_item_count, 2);
     assert_eq!(stats.typed.machine_count, 2);
@@ -625,14 +625,11 @@ machine main() -> u64 {
         &mut crate::CompileTimings::default(),
         None,
     )
-    .expect("named standalone inspection entry should publish via side-table fast path");
+    .expect("named standalone inspection entry should publish");
     assert_sealed_psi_artifact(&inspected_psi);
-    assert!(
-        inspected_completed
-            .terminal_publication
-            .side_table_stats()
-            .is_some(),
-        "named standalone inspection must route through the side-table fast path"
+    assert_eq!(
+        terminal_codec::terminal_psi_identity(inspected_completed.summary.module()).unwrap(),
+        inspected_psi.view().identity(),
     );
 }
 
@@ -765,7 +762,7 @@ fn publish_sample_files_via_side_tables(
     root: &std::path::Path,
     rel_paths: &[String],
     product_inputs: &crate::compile_product::ProductSourceInputs<'_>,
-) -> Result<(crate::PublishedPsi, super::SideTableCheckedProgram), Vec<diagnostics::Diagnostic>> {
+) -> Result<crate::PublishedPsi, Vec<diagnostics::Diagnostic>> {
     let mut sources = crate::source_inputs::SourceMap::default();
     let mut roots = Vec::with_capacity(rel_paths.len());
     for rel_path in rel_paths {
@@ -788,13 +785,18 @@ fn publish_sample_files_via_side_tables(
         roots.push(source_id);
     }
     let parsed = crate::ParsedStageSources::parse(Arc::new(sources), roots, Vec::new())?;
-    super::publish_standalone_stage_via_side_tables(
-        &parsed,
-        product_inputs,
+    crate::driver::publish_stage(
+        crate::StageSource {
+            parsed: Box::new(parsed),
+            product: product_inputs.clone(),
+        },
+        crate::compile_product::ProductEntry::BuildBindings,
         None,
         None,
         &mut crate::CompileTimings::default(),
+        None,
     )
+    .map(|(psi, _)| psi)
 }
 
 fn classify_side_table_failure(diagnostics: &[diagnostics::Diagnostic]) -> String {
@@ -1488,7 +1490,7 @@ fn negative_standalone_samples_fail_closed_soundness_audit() {
 
     // Valid `crashes? Trap` runtime-trap sample (must compile cleanly; traps at runtime).
     let runtime_trap_sample = "samples/spec/language/float_comparison_route/invalid_local/main.omg";
-    let (trap_psi, _) = publish_sample_files_via_side_tables(
+    let trap_psi = publish_sample_files_via_side_tables(
         &root,
         &[runtime_trap_sample.to_owned()],
         &product_inputs,
@@ -1500,7 +1502,7 @@ fn negative_standalone_samples_fail_closed_soundness_audit() {
 }
 
 #[test]
-fn standalone_side_table_fast_path_observes_declaration_usage_and_import_advisories() {
+fn standalone_publication_observes_declaration_usage_and_import_advisories() {
     let source_text = "\
 machine used_helper(value: u64) -> u64 {
     value +% 1
@@ -1542,11 +1544,11 @@ machine main() -> u64 {
         &mut crate::CompileTimings::default(),
         None,
     )
-    .expect("standalone source with declaration_usage should publish via side-table fast path");
+    .expect("standalone source with declaration_usage should publish");
     assert_sealed_psi_artifact(&psi);
-    assert!(
-        completed.terminal_publication.side_table_stats().is_some(),
-        "declaration_usage request on standalone source must take side-table fast path"
+    assert_eq!(
+        terminal_codec::terminal_psi_identity(completed.summary.module()).unwrap(),
+        psi.view().identity(),
     );
     let diagnostics = usage.warnings();
     assert!(
@@ -2581,7 +2583,7 @@ fn full_samples_standalone_side_table_sweep() {
                 .map(|artifact| artifact.semantic_bytes().starts_with(b"PSITERM\0"))
         } else {
             publish_sample_files_via_side_tables(&root, files, &product_inputs)
-                .map(|(psi, _)| psi.semantic_bytes().starts_with(b"PSITERM\0"))
+                .map(|psi| psi.semantic_bytes().starts_with(b"PSITERM\0"))
         };
 
         if is_negative {
@@ -3256,7 +3258,7 @@ fn tail_bucket_dispatch_domain_const_float_and_alias_fixes_and_negative_twins() 
     let product_inputs = standalone_product_inputs();
 
     // 1. Non-place sum-record dispatch subjects + qualified case owner soundness:
-    let (generic_psi, _) = publish_sample_files_via_side_tables(
+    let generic_psi = publish_sample_files_via_side_tables(
         &root,
         &["samples/spec/language/generic_case_subject/local/main.omg".to_owned()],
         &product_inputs,
@@ -3274,7 +3276,7 @@ fn tail_bucket_dispatch_domain_const_float_and_alias_fixes_and_negative_twins() 
     );
 
     // 2. Sum case payload domain constraints (`value: u64 in PayloadValue`) + negative twin:
-    let (prefix_psi, _) = publish_sample_files_via_side_tables(
+    let prefix_psi = publish_sample_files_via_side_tables(
         &root,
         &["samples/spec/language/prefix_case_identity/local/main.omg".to_owned()],
         &product_inputs,

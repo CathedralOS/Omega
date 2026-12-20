@@ -19,7 +19,6 @@
 // native bindings. Target-specific native ABI lowering and executable emission
 // live in `psi-to-code`.
 
-use crate::driver::judge_lowered_source;
 use artifacts::compile_timings::source as stages;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
@@ -226,7 +225,6 @@ pub struct SideTableCompiledProduct {
     pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     pub unsafe_services: semantic_vocabulary::dependency_reach::UnsafeServices,
     pub summary: checked_program_to_psi::AcceptedTerminalSummary,
-    pub publication: crate::driver::judge_lowered_source::SourcePublication,
     pub psi: crate::PublishedPsi,
     pub advisories: Vec<Diagnostic>,
     pub stats: crate::driver::frontend_stats::FrontendStageStats,
@@ -445,11 +443,7 @@ pub fn compile_product_for_review(
         other_target_declarations.retain(|boundary| active.binary_search(boundary).is_err());
         completed.retain_package_review_bindings(subject, &target.clone())?;
     }
-    let summary = completed.summary.clone().ok_or_else(|| {
-        vec![Diagnostic::error(
-            "package review lost its accepted program",
-        )]
-    })?;
+    let summary = Arc::clone(&completed.summary);
     Ok((
         ReviewedProduct {
             other_target_declarations,
@@ -494,8 +488,6 @@ pub(crate) struct CompletedProductSource {
     lowered_requirements: Vec<LoweredRequirement>,
     pub grants: Vec<symbols::root_grants::AuthoredRootGrant>,
     pub declarations: crate::compile_product::declarations::AdmittedProductDeclarations,
-    #[cfg(test)]
-    pub(crate) terminal_publication: Arc<judge_lowered_source::SourcePublication>,
     pub(crate) explicit_providers: Vec<provider_choice_inputs::ProviderSelection>,
     pub(crate) native_supplies: Vec<CompletedNativeSupply>,
     pub(crate) supplied_providers: Vec<(Option<String>, crate::SuppliedProviderDeclaration)>,
@@ -509,7 +501,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) requires_dependency_check: bool,
     pub(crate) side_table_explicit_providers: Vec<SideTableProviderSelection>,
     exports: Vec<LoweredExport>,
-    pub(crate) summary: Option<Arc<checked_program_to_psi::AcceptedTerminalSummary>>,
+    pub(crate) summary: Arc<checked_program_to_psi::AcceptedTerminalSummary>,
 }
 
 /// Selects the entry point for checking a Product.
