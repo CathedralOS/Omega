@@ -12299,16 +12299,7 @@ fn attach_side_table_closed_reach_applications(
                             return None;
                         };
                         declarations::resolve_callback_bound_signature(context, type_reference)
-                    })
-                    .ok_or_else(|| {
-                        refuse(
-                            plan.machine_id,
-                            Construct::Machine,
-                            Unserved::Machine(
-                                "selected callback has no checked requirement signature",
-                            ),
-                        )
-                    })?;
+                    });
                 let meta = metas
                     .iter()
                     .find(|entry| entry.id == selected_id)
@@ -12325,8 +12316,12 @@ fn attach_side_table_closed_reach_applications(
                     requirement_parameter_kinds: Vec::new(),
                     requirement_arguments: Vec::new(),
                     upper_bound: None,
-                    upper_bound_may_suspend: bound.suspends,
-                    upper_bound_may_block: bound.blocks,
+                    // Applied and synthesized callback types may have no standalone
+                    // source signature. Retain both effects of the exact selection then.
+                    upper_bound_may_suspend: bound
+                        .map_or(meta.may_suspend, |signature| signature.suspends),
+                    upper_bound_may_block: bound
+                        .map_or(meta.may_block, |signature| signature.blocks),
                     upper_bound_crashes: [true, true],
                     upper_bound_terminates: false,
                     selected_may_suspend: meta.may_suspend,
