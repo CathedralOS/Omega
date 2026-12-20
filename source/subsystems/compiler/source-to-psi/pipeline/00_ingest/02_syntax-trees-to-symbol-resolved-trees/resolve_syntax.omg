@@ -1967,6 +1967,7 @@ machine index_single_machine(
                             resolved.machine_overloads[(machine_sym - 1u32) as u64] = |rside|::MachineOverload {
                                 free: free,
                                 has_body: !declaration.bodyless,
+                                spelling: declaration.spelling,
                                 group: prior,
                                 parameters: declaration.parameters.start.arena_index,
                                 parameter_count: declaration.parameters.count

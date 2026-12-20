@@ -376,3 +376,140 @@ machine candidate(
         }
     }
 }
+
+// A concrete operator has an ordinary machine signature. Its argument
+// carriers alone cannot distinguish two domains on the same integer.
+data LocalPattern [copy] {
+    spelling: u8;
+    source_id: u64;
+    left: u32;
+    right: u32;
+    left_domain: u32;
+    right_domain: u32;
+}
+
+public machine select_local(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    expression: |exprs|::TableBinaryExpression,
+    span: |spans|::SyntaxSourceSpan,
+    slot: u64,
+    left: u32,
+    right: u32,
+    left_domain: u32,
+    right_domain: u32,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let op: u8 = operator_spelling(expression.operator);
+    transition {
+        left_domain == 0 || right_domain == 0 || op > |semantics|::OP_BIT_XOR || expression.policy != |numeric|::ARITH_EXACT -> 0,
+        _ -> {
+            let pattern: LocalPattern = LocalPattern {
+                spelling: op,
+                source_id: span.source_id,
+                left: left,
+                right: right,
+                left_domain: left_domain,
+                right_domain: right_domain
+            };
+            let first: u32 = |symbols|::first_child_symbol(resolved, resolved.active_module);
+            let target: u32 = local_candidate(resolved, parameters, pattern, typed, first, 0, resolved.symbol_count);
+            let index: u64 = target as u64;
+            match {
+                target == 0 -> {
+                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_TYPE_MISMATCH, span.span.start, span.span.end, left, right);
+                    0
+                },
+                target == INVALID -> {
+                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS, span.span.start, span.span.end, left, right);
+                    0
+                },
+                index > typed.sym_types.length || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length -> {
+                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_INVALID_HANDLE, span.span.start, span.span.end, target, 0);
+                    0
+                },
+                _ -> {
+                    // Preparation needs the selected application even when
+                    // there are no static arguments to substitute.
+                    let applied: u32 = |type_declarations|::finish_instance(target, typed.pool.args_count, 0, typed);
+                    match applied == |side|::TYPE_NONE {
+                        true -> 0,
+                        false -> {
+                            typed.inferred_calls[slot] = applied;
+                            typed.call_targets[slot] = target;
+                            |side|::type_data_c(@typed.pool, typed.sym_types[index - 1])
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine local_candidate(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    pattern: LocalPattern,
+    typed: @|side|::TypedSyntaxSideTable,
+    target: u32,
+    found: u32,
+    remaining: u32
+) -> u32
+    terminates by remaining {
+    let index: u64 = target as u64;
+    transition {
+        target == 0 -> found,
+        remaining == 0 || target > resolved.symbol_count || index > |symbols|::MAX_SYMBOLS || index > typed.sym_types.length -> INVALID,
+        _ -> {
+            let row: u64 = index - 1;
+            let header: |symbols|::MachineOverload = resolved.machine_overloads[row];
+            let start: u64 = header.parameters as u64;
+            let matches: bool = match {
+                !header.free || !header.has_body || !header.spelling.found || header.spelling.op != pattern.spelling -> false,
+                header.parameter_count != 2 || resolved.type_parameters[row].count != 0 || resolved.machine_name_spans[row].source_id != pattern.source_id ->
+                    false,
+                start == 0 || start >= parameters.length -> false,
+                _ -> {
+                    let signature: u32 = typed.sym_types[row];
+                    let first: u64 = |side|::type_data_a(@typed.pool, signature) as u64;
+                    match {
+                        |side|::type_kind(@typed.pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(@typed.pool, signature) != 2 -> false,
+                        first >= typed.pool.args.length || first + 1 >= typed.pool.args.length || first + 1 >= (typed.pool.args_count as u64) -> false,
+                        _ ->
+                            typed.pool.args[first] == pattern.left && typed.pool.args[first + 1] == pattern.right && matches_domain(
+                                resolved,
+                                parameters[start - 1],
+                                pattern.left_domain
+                            ) && matches_domain(resolved, parameters[start], pattern.right_domain)
+                    }
+                }
+            };
+            transition matches && found != 0 {
+                true -> INVALID,
+                false -> {
+                    let selected: u32 = match matches {
+                        true -> target,
+                        false -> found
+                    };
+                    let next: u32 = |symbols|::next_sibling_symbol(resolved, target);
+                    local_candidate(resolved, parameters, pattern, typed, next, selected, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+// Stage 02 gives only single, closed constraints a domain symbol. A
+// conjunction or an indexed family cannot match on its first name alone.
+machine matches_domain(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    parameter: |machines|::StateParameterNode,
+    domain: u32
+) -> bool {
+    let index: u64 = parameter.type_reference.arena_index as u64;
+    transition {
+        parameter.is_const || parameter.is_mutable || parameter.is_erased -> false,
+        index == 0 || index > resolved.type_syms.length -> false,
+        _ -> resolved.type_syms[index - 1] == domain
+    }
+}
