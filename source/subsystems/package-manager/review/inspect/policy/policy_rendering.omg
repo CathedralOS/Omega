@@ -123,7 +123,77 @@ machine push_span(
     }
 }
 
-machine push_quoted_span(
+machine span_in_bounds(
+    sp: |ren|::TextSpan,
+    pool_len: u64
+) -> bool {
+    sp.start <= pool_len && sp.len <= pool_len - sp.start
+}
+
+machine all_spans_in_bounds(
+    items: @[|ren|::TextSpan],
+    pool_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx {
+    transition idx < items.length {
+        true ->
+            match span_in_bounds(items[idx], pool_len) {
+                true -> all_spans_in_bounds(items, pool_len, idx + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine hex_nibble(
+    nibble: u8
+) -> u8 {
+    let low: u8 = nibble & 15u8;
+    transition low < 10u8 {
+        true -> 48u8 + low,
+        _ -> 87u8 + low
+    }
+}
+
+// Mirrors Rust `[u8]::escape_ascii()` used by `report/policy/native.rs`.
+machine push_escape_ascii_byte(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    byte: u8
+) -> u8 {
+    let st: u8 = match byte {
+        9u8 -> |prep|::bounded_push(bo, buf, "\\t"),
+        10u8 -> |prep|::bounded_push(bo, buf, "\\n"),
+        13u8 -> |prep|::bounded_push(bo, buf, "\\r"),
+        34u8 -> |prep|::bounded_push(bo, buf, "\\\""),
+        39u8 -> |prep|::bounded_push(bo, buf, "\\'"),
+        92u8 -> |prep|::bounded_push(bo, buf, "\\\\"),
+        _ ->
+            match byte >= 32u8 && byte <= 126u8 {
+                true -> {
+                    mutable single: [u8; 1];
+                    single[0u64] = byte;
+                    |prep|::bounded_push(bo, buf, @single[..])
+                },
+                _ -> {
+                    mutable esc: [u8; 4];
+                    esc[0u64] = 92u8;
+                    esc[1u64] = 120u8;
+                    esc[2u64] = hex_nibble(byte >> 4u8);
+                    esc[3u64] = hex_nibble(byte & 15u8);
+                    |prep|::bounded_push(bo, buf, @esc[..])
+                }
+            }
+    };
+    match st == |prep|::REPORT_OK {
+        true -> POLICY_RENDER_OK,
+        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+    }
+}
+
+machine push_quoted_escape_ascii_span(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     sp: |ren|::TextSpan,
@@ -131,16 +201,92 @@ machine push_quoted_span(
 ) -> u8 {
     match sp.start <= pool.length && sp.len <= pool.length - sp.start {
         true ->
-            match |prep|::bounded_push_quoted(bo, buf, @pool[sp.start..sp.start + sp.len]) == |prep|::REPORT_OK {
-                true -> POLICY_RENDER_OK,
+            match |prep|::bounded_push(bo, buf, "\"") == |prep|::REPORT_OK {
+                true -> {
+                    let body_st: u8 = step(bo, buf, @pool[sp.start..sp.start + sp.len], 0u64);
+                    match body_st != POLICY_RENDER_OK {
+                        true -> body_st,
+                        _ ->
+                            match |prep|::bounded_push(bo, buf, "\"") == |prep|::REPORT_OK {
+                                true -> POLICY_RENDER_OK,
+                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                            }
+                    }
+                },
                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
             },
         _ -> POLICY_RENDER_ERR_INVALID_SPAN
     }
+
+    machine step(
+        inner_bo: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        src: @[u8],
+        byte_index: u64
+    ) -> u8
+        requires byte_index <= src.length
+        terminates by src.length - byte_index {
+        transition byte_index < src.length {
+            true -> {
+                let st: u8 = push_escape_ascii_byte(inner_bo, inner_buf, src[byte_index]);
+                match st != POLICY_RENDER_OK {
+                    true -> st,
+                    _ -> step(inner_bo, inner_buf, src, byte_index + 1u64)
+                }
+            },
+            _ -> POLICY_RENDER_OK
+        }
+    }
 }
 
-// Mirrors `report/policy/native.rs::Names::native_binding`.
-public machine render_native_binding_summary(
+machine validate_native_binding_input(
+    input: @NativeBindingRenderInput,
+    angle_items: @[|ren|::TextSpan],
+    pool_len: u64
+) -> u8 {
+    match input.app_kind > NATIVE_APP_UNUSED_GENERIC {
+        true -> POLICY_RENDER_ERR_UNRECOGNIZED_BINDING,
+        _ ->
+            match input.app_kind == NATIVE_APP_CONCRETE_APPLIED && input.calling_plan_count != 1u64 {
+                true -> POLICY_RENDER_ERR_MISSING_CALLING_PLAN,
+                _ ->
+                    match input.binding_kind < 1u8 || input.binding_kind > 7u8 {
+                        true -> POLICY_RENDER_ERR_UNRECOGNIZED_BINDING,
+                        _ ->
+                            match !input.has_producer {
+                                true -> POLICY_RENDER_ERR_MISSING_PRODUCER,
+                                _ -> {
+                                    let needs_angles: bool = input.app_kind == NATIVE_APP_UNUSED_GENERIC || input.app_kind == NATIVE_APP_CONCRETE_APPLIED;
+                                    let head_spans_ok: bool = span_in_bounds(input.requirement_name, pool_len) && (!needs_angles || all_spans_in_bounds(
+                                        angle_items,
+                                        pool_len,
+                                        0u64
+                                    )) && span_in_bounds(input.producer_name, pool_len);
+                                    let bind_spans_ok: bool = match input.binding_kind {
+                                        1u8 -> span_in_bounds(input.primary_text, pool_len) && span_in_bounds(input.secondary_text, pool_len),
+                                        2u8 -> span_in_bounds(input.primary_text, pool_len),
+                                        3u8 ->
+                                            span_in_bounds(input.primary_text, pool_len) && span_in_bounds(input.secondary_text, pool_len) && span_in_bounds(
+                                                input.tertiary_text,
+                                                pool_len
+                                            ),
+                                        4u8 -> span_in_bounds(input.primary_text, pool_len) && span_in_bounds(input.secondary_text, pool_len),
+                                        5u8 -> span_in_bounds(input.primary_text, pool_len) && span_in_bounds(input.secondary_text, pool_len),
+                                        6u8 -> true,
+                                        _ -> span_in_bounds(input.primary_text, pool_len)
+                                    };
+                                    match head_spans_ok && bind_spans_ok {
+                                        true -> POLICY_RENDER_OK,
+                                        _ -> POLICY_RENDER_ERR_INVALID_SPAN
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine emit_native_binding_summary(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     input: @NativeBindingRenderInput,
@@ -201,23 +347,19 @@ public machine render_native_binding_summary(
                         _ ->
                             match input.app_kind == NATIVE_APP_CONCRETE_APPLIED {
                                 true ->
-                                    match input.calling_plan_count != 1u64 {
-                                        true -> POLICY_RENDER_ERR_MISSING_CALLING_PLAN,
-                                        _ ->
-                                            match |prep|::bounded_push(bo, buf, @lt[..]) == |prep|::REPORT_OK {
-                                                true -> {
-                                                    let s2: u8 = push_comma_spans(bo, buf, angle_items, pool, 0u64);
-                                                    match s2 != POLICY_RENDER_OK {
-                                                        true -> s2,
-                                                        _ ->
-                                                            match |prep|::bounded_push(bo, buf, @gt[..]) == |prep|::REPORT_OK {
-                                                                true -> POLICY_RENDER_OK,
-                                                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
-                                                            }
+                                    match |prep|::bounded_push(bo, buf, @lt[..]) == |prep|::REPORT_OK {
+                                        true -> {
+                                            let s2: u8 = push_comma_spans(bo, buf, angle_items, pool, 0u64);
+                                            match s2 != POLICY_RENDER_OK {
+                                                true -> s2,
+                                                _ ->
+                                                    match |prep|::bounded_push(bo, buf, @gt[..]) == |prep|::REPORT_OK {
+                                                        true -> POLICY_RENDER_OK,
+                                                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                                                     }
-                                                },
-                                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                                             }
+                                        },
+                                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                                     },
                                 _ -> POLICY_RENDER_OK
                             }
@@ -231,38 +373,58 @@ public machine render_native_binding_summary(
         _ -> {
             let bind_st: u8 = match input.binding_kind {
                 1u8 ->
-                    match |prep|::bounded_push(bo, buf, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @export_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.secondary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buf, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @export_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buf,
+                            input.secondary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 2u8 ->
-                    match |prep|::bounded_push(bo, buf, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                    match |prep|::bounded_push(bo, buf, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
                             && |prep|::bounded_push(bo, buf, @ord_mid[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buf, input.numeric_value) == |prep|::REPORT_OK
                             && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 3u8 ->
-                    match |prep|::bounded_push(bo, buf, @elf_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.secondary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @ver_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.tertiary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buf, @elf_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buf,
+                            input.secondary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @ver_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buf,
+                            input.tertiary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 4u8 ->
-                    match |prep|::bounded_push(bo, buf, @dylib_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.secondary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buf, @dylib_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buf,
+                            input.secondary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
                 5u8 ->
-                    match |prep|::bounded_push(bo, buf, @wasm_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @imp_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.secondary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                    match |prep|::bounded_push(bo, buf, @wasm_pfx[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @imp_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buf,
+                            input.secondary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
@@ -274,8 +436,12 @@ public machine render_native_binding_summary(
                     },
                 7u8 ->
                     match |prep|::bounded_push(bo, buf, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buf, input.numeric_value) == |prep|::REPORT_OK
-                            && |prep|::bounded_push(bo, buf, @field_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
-                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                            && |prep|::bounded_push(bo, buf, @field_mid[..]) == |prep|::REPORT_OK && push_quoted_escape_ascii_span(
+                            bo,
+                            buf,
+                            input.primary_text,
+                            pool
+                        ) == POLICY_RENDER_OK && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
                         true -> POLICY_RENDER_OK,
                         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
                     },
@@ -284,14 +450,47 @@ public machine render_native_binding_summary(
             match bind_st != POLICY_RENDER_OK {
                 true -> bind_st,
                 _ ->
-                    match !input.has_producer {
-                        true -> POLICY_RENDER_ERR_MISSING_PRODUCER,
-                        _ ->
-                            match |prep|::bounded_push(bo, buf, @sup_pfx[..]) == |prep|::REPORT_OK && push_span(bo, buf, input.producer_name, pool) == POLICY_RENDER_OK
-                                    && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
-                                true -> POLICY_RENDER_OK,
-                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    match |prep|::bounded_push(bo, buf, @sup_pfx[..]) == |prep|::REPORT_OK && push_span(bo, buf, input.producer_name, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `report/policy/native.rs::Names::native_binding`.
+// Pre-validates semantic preconditions and spans and runs a dry-run capacity
+// preflight before emitting so failures leave `bo.writer.len` and `buf` untouched.
+public machine render_native_binding_summary(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    input: @NativeBindingRenderInput,
+    angle_items: @[|ren|::TextSpan],
+    pool: @[u8]
+) -> u8 {
+    match bo.failed {
+        true -> POLICY_RENDER_ERR_BYTE_LIMIT,
+        _ -> {
+            let valid_st: u8 = validate_native_binding_input(input, angle_items, pool.length);
+            match valid_st != POLICY_RENDER_OK {
+                true -> valid_st,
+                _ ->
+                    match !bo.measure_only {
+                        true -> {
+                            mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(bo);
+                            let probe_st: u8 = emit_native_binding_summary(@mutable probe, buf, input, angle_items, pool);
+                            match probe_st != POLICY_RENDER_OK {
+                                true -> {
+                                    bo.failed = true;
+                                    bo.error_code = |prep|::REPORT_ERR_BYTE_LIMIT;
+                                    probe_st
+                                },
+                                _ -> emit_native_binding_summary(bo, buf, input, angle_items, pool)
                             }
+                        },
+                        _ -> emit_native_binding_summary(bo, buf, input, angle_items, pool)
                     }
             }
         }
@@ -314,8 +513,24 @@ public data DomainFindingFlags [copy] {
     downgraded_from_restricted: bool;
 }
 
-// Mirrors `report/policy/domains.rs::Names::domain` use-site loop & findings.
-public machine render_domain_uses_and_findings(
+machine all_domain_use_spans_valid(
+    uses: @[DomainUseSiteRow],
+    pool_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= uses.length
+    terminates by uses.length - idx {
+    transition idx < uses.length {
+        true ->
+            match span_in_bounds(uses[idx].owner_name, pool_len) {
+                true -> all_domain_use_spans_valid(uses, pool_len, idx + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine emit_domain_uses_and_findings(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     is_restricted: bool,
@@ -404,6 +619,48 @@ public machine render_domain_uses_and_findings(
     }
 }
 
+// Mirrors `report/policy/domains.rs::Names::domain` use-site loop & findings.
+public machine render_domain_uses_and_findings(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    is_restricted: bool,
+    was_restricted: bool,
+    uses: @[DomainUseSiteRow],
+    pool: @[u8]
+) -> DomainFindingFlags {
+    match bo.failed {
+        true -> DomainFindingFlags {
+                status: POLICY_RENDER_ERR_BYTE_LIMIT,
+                unrestricted_at_boundary: false,
+                downgraded_from_restricted: false
+            },
+        _ ->
+            match !all_domain_use_spans_valid(uses, pool.length, 0u64) {
+                true -> DomainFindingFlags {
+                        status: POLICY_RENDER_ERR_INVALID_SPAN,
+                        unrestricted_at_boundary: false,
+                        downgraded_from_restricted: false
+                    },
+                _ ->
+                    match !bo.measure_only {
+                        true -> {
+                            mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(bo);
+                            let probe_res: DomainFindingFlags = emit_domain_uses_and_findings(@mutable probe, buf, is_restricted, was_restricted, uses, pool);
+                            match probe_res.status != POLICY_RENDER_OK {
+                                true -> {
+                                    bo.failed = true;
+                                    bo.error_code = |prep|::REPORT_ERR_BYTE_LIMIT;
+                                    probe_res
+                                },
+                                _ -> emit_domain_uses_and_findings(bo, buf, is_restricted, was_restricted, uses, pool)
+                            }
+                        },
+                        _ -> emit_domain_uses_and_findings(bo, buf, is_restricted, was_restricted, uses, pool)
+                    }
+            }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 3. Callable reach & synchronous invocation list rendering (`callables.rs`)
 // ---------------------------------------------------------------------------
@@ -414,8 +671,30 @@ public data InvocationRenderRow [copy] {
     text: |ren|::TextSpan;
 }
 
-// Mirrors `report/policy/callables.rs::Names::reach`.
-public machine render_reach_line(
+machine all_invocation_spans_valid(
+    invocations: @[InvocationRenderRow],
+    pool_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= invocations.length
+    terminates by invocations.length - idx {
+    transition idx < invocations.length {
+        true -> {
+            let inv: InvocationRenderRow = invocations[idx];
+            let ok: bool = match inv.kind {
+                1u8 -> true,
+                _ -> span_in_bounds(inv.text, pool_len)
+            };
+            match ok {
+                true -> all_invocation_spans_valid(invocations, pool_len, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine emit_reach_line(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
@@ -461,8 +740,42 @@ public machine render_reach_line(
     }
 }
 
-// Mirrors `report/policy/callables.rs::Names::invocations`.
-public machine render_invocations_line(
+// Mirrors `report/policy/callables.rs::Names::reach`.
+public machine render_reach_line(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    label: @[u8],
+    present: bool,
+    services: @[|ren|::TextSpan],
+    absent: @[u8],
+    pool: @[u8]
+) -> u8 {
+    match bo.failed {
+        true -> POLICY_RENDER_ERR_BYTE_LIMIT,
+        _ ->
+            match present && !all_spans_in_bounds(services, pool.length, 0u64) {
+                true -> POLICY_RENDER_ERR_INVALID_SPAN,
+                _ ->
+                    match !bo.measure_only {
+                        true -> {
+                            mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(bo);
+                            let probe_st: u8 = emit_reach_line(@mutable probe, buf, label, present, services, absent, pool);
+                            match probe_st != POLICY_RENDER_OK {
+                                true -> {
+                                    bo.failed = true;
+                                    bo.error_code = |prep|::REPORT_ERR_BYTE_LIMIT;
+                                    probe_st
+                                },
+                                _ -> emit_reach_line(bo, buf, label, present, services, absent, pool)
+                            }
+                        },
+                        _ -> emit_reach_line(bo, buf, label, present, services, absent, pool)
+                    }
+            }
+    }
+}
+
+machine emit_invocations_line(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
@@ -545,5 +858,40 @@ public machine render_invocations_line(
             },
             _ -> POLICY_RENDER_OK
         }
+    }
+}
+
+// Mirrors `report/policy/callables.rs::Names::invocations`.
+public machine render_invocations_line(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    label: @[u8],
+    present: bool,
+    invocations: @[InvocationRenderRow],
+    absent: @[u8],
+    pool: @[u8]
+) -> u8 {
+    match bo.failed {
+        true -> POLICY_RENDER_ERR_BYTE_LIMIT,
+        _ ->
+            match present && !all_invocation_spans_valid(invocations, pool.length, 0u64) {
+                true -> POLICY_RENDER_ERR_INVALID_SPAN,
+                _ ->
+                    match !bo.measure_only {
+                        true -> {
+                            mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(bo);
+                            let probe_st: u8 = emit_invocations_line(@mutable probe, buf, label, present, invocations, absent, pool);
+                            match probe_st != POLICY_RENDER_OK {
+                                true -> {
+                                    bo.failed = true;
+                                    bo.error_code = |prep|::REPORT_ERR_BYTE_LIMIT;
+                                    probe_st
+                                },
+                                _ -> emit_invocations_line(bo, buf, label, present, invocations, absent, pool)
+                            }
+                        },
+                        _ -> emit_invocations_line(bo, buf, label, present, invocations, absent, pool)
+                    }
+            }
     }
 }
