@@ -1241,11 +1241,11 @@ CLI_DEPENDENCIES = {
     'compiler_compile_time_fixed_layouts_recasts': (),
     'compiler_compile_time_fixed_layouts_tagged': ('psi_layouts_geometry',),
     'compiler_compile_time_fixed_layouts_validation': (
-        'compiler_compile_time_fixed_layouts_schema', 'psi_layouts_geometry',
+        'compiler_foundation', 'compiler_compile_time_fixed_layouts_schema', 'psi_layouts_geometry',
     ),
     'checked_program': (),
     'lowered_program_names': (
-        'compiler_compile_time_fixed_layouts_schema',
+        'compiler_foundation',
         'lowered_program_contracts_and_math', 'lowered_program_call_closure_and_providers',
         'lowered_program_width_inventory',
     ),
@@ -1539,9 +1539,7 @@ CLI_DEPENDENCIES = {
         'wire', 'compiler_foundation', 'backend_selected_analysis_facts',
     ),
     'native_selected_instructions': (
-        'target_vocabulary', 'selected_instruction_compaction', 'selected_instruction_effects',
-        'normalized_foreign_call_plan', 'selected_instruction_operations', 'selected_instruction_program',
-        'selected_analyses_dataflow', 'physical_recipes', 'backend_selected_body',
+        'target_vocabulary', 'selected_instruction_operations',
     ),
     'physical_recipes': ('backend_target', 'post_allocation_machine',),
     'selected_instruction_program': (),
@@ -1960,6 +1958,7 @@ CLI_DEPENDENCIES = {
         'psi_semantics_logical_providers',
         'psi_semantics_structural_projections',
         'psi_wire_block_wire',
+        'psi_wire_call_operations',
         'psi_wire_machine_wire',
         'psi_wire_storage_operations',
         'psi_wire_structural_field_wire',
