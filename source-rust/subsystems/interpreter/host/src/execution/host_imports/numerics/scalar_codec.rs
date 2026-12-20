@@ -109,11 +109,11 @@ pub(in crate::execution::host_imports) fn decode(
         return Err(invalid_operands());
     }
     match (storage, logical) {
-        (ScalarType::Boolean, ScalarType::Boolean) => match bytes {
-            [0] => Ok(TerminalScalarValue::Boolean(false)),
-            [1] => Ok(TerminalScalarValue::Boolean(true)),
-            _ => Err(invalid_operands()),
-        },
+        // This carrier has one byte of value bits. Observe truth without
+        // rewriting the native home. Encoding a new assignment writes 0 or 1.
+        (ScalarType::Boolean, ScalarType::Boolean) => {
+            Ok(TerminalScalarValue::Boolean(bytes[0] != 0))
+        }
         (
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
@@ -265,6 +265,23 @@ mod tests {
             assert!(decode(&[0], storage, ScalarType::Integer(integer(64))).is_err());
         }
         assert_eq!(boundary_scalar_extent(address), Ok(8));
-        assert!(decode(&[2], ScalarType::Boolean, ScalarType::Boolean).is_err());
+    }
+
+    #[test]
+    fn boolean_byte_reads_use_all_bits_and_assignments_write_zero_or_one() {
+        let flag = ScalarType::Boolean;
+        for byte in u8::MIN..=u8::MAX {
+            let original = [byte];
+            let value = decode(&original, flag, flag).unwrap();
+            assert_eq!(value, TerminalScalarValue::Boolean(byte != 0));
+            let assigned = encode(value, flag).unwrap();
+            assert_eq!(assigned[0], u8::from(byte != 0));
+            assert_eq!(original, [byte]);
+        }
+        assert!(decode(&[], flag, flag).is_err());
+        assert!(decode(&[0, 1], flag, flag).is_err());
+        let signed = ScalarType::Integer(integer(8));
+        assert!(decode(&[1], flag, signed).is_err());
+        assert!(decode(&[1], signed, flag).is_err());
     }
 }

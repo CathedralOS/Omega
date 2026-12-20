@@ -103,32 +103,34 @@ public machine is_host_address_carrier(
     spec.kind == CODEC_SCALAR_INT && spec.is_closed && spec.is_address && (spec.bit_width == 32u16 || spec.bit_width == 64u16)
 }
 
+// Storage has already passed closed_scalar_extent. Its logical type must
+// name the same Boolean carrier, even when two widths occupy one byte.
+machine boolean_carriers_match(
+    storage: ScalarCarrierSpec,
+    logical: ScalarCarrierSpec
+) -> bool
+    reaches none {
+    storage.kind == CODEC_SCALAR_BOOL && logical.kind == CODEC_SCALAR_BOOL && logical.is_closed && !logical.is_address && !logical.is_signed && logical.bit_width == storage.bit_width
+}
+
 // Mirrors `scalar_codec.rs::scalar_extent` / `closed_scalar_extent`.
 public machine closed_scalar_extent(
     spec: ScalarCarrierSpec
 ) -> CodecExtentResult
     ensures !result.ok || (result.byte_extent >= 1u64 && result.byte_extent <= 16u64)
     reaches none {
-    match spec.is_closed {
-        false -> CodecExtentResult { ok: false, byte_extent: 0u64 },
-        true ->
-            match spec.kind == CODEC_SCALAR_BOOL {
-                true -> CodecExtentResult { ok: true, byte_extent: 1u64 },
-                false ->
-                    match spec.kind == CODEC_SCALAR_F32 {
-                        true -> CodecExtentResult { ok: true, byte_extent: 4u64 },
-                        false ->
-                            match spec.kind == CODEC_SCALAR_F64 {
-                                true -> CodecExtentResult { ok: true, byte_extent: 8u64 },
-                                false ->
-                                    match spec.kind == CODEC_SCALAR_INT && !spec.is_address && spec.bit_width >= 8u16 && spec.bit_width <= 128u16
-                                            && (spec.bit_width % 8u16) == 0u16 {
-                                        true -> CodecExtentResult { ok: true, byte_extent: (spec.bit_width / 8u16) as u64 },
-                                        false -> CodecExtentResult { ok: false, byte_extent: 0u64 }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        !spec.is_closed -> CodecExtentResult { ok: false, byte_extent: 0u64 },
+        spec.kind == CODEC_SCALAR_BOOL && !spec.is_address && !spec.is_signed && spec.bit_width >= 1u16 && spec.bit_width <= 128u16 ->
+            CodecExtentResult {
+                ok: true,
+                byte_extent: ((spec.bit_width as u64) + 7u64) / 8u64
+            },
+        spec.kind == CODEC_SCALAR_F32 -> CodecExtentResult { ok: true, byte_extent: 4u64 },
+        spec.kind == CODEC_SCALAR_F64 -> CodecExtentResult { ok: true, byte_extent: 8u64 },
+        spec.kind == CODEC_SCALAR_INT && !spec.is_address && spec.bit_width >= 8u16 && spec.bit_width <= 128u16 && (spec.bit_width % 8u16) == 0u16 ->
+            CodecExtentResult { ok: true, byte_extent: (spec.bit_width / 8u16) as u64 },
+        _ -> CodecExtentResult { ok: false, byte_extent: 0u64 }
     }
 }
 
@@ -359,13 +361,13 @@ public machine encode_scalar_bytes(
     match ext.ok {
         false -> CodecEncodeResult { ok: false, byte_extent: 0u64 },
         true ->
-            match value.kind == CODEC_SCALAR_BOOL && storage.kind == CODEC_SCALAR_BOOL && logical.kind == CODEC_SCALAR_BOOL && logical.is_closed {
+            match value.kind == CODEC_SCALAR_BOOL && boolean_carriers_match(storage, logical) {
                 true -> {
                     out_bytes[0u64] = match value.bool_value {
                         true -> 1u8,
                         false -> 0u8
                     };
-                    CodecEncodeResult { ok: true, byte_extent: 1u64 }
+                    CodecEncodeResult { ok: true, byte_extent: ext.byte_extent }
                 },
                 false ->
                     match value.kind == CODEC_SCALAR_F32 && storage.kind == CODEC_SCALAR_F32 && logical.kind == CODEC_SCALAR_F32 && logical.is_closed {
@@ -470,6 +472,24 @@ machine invalid_decode_result(
     CodecDecodeResult { ok: false, value: zero_value::<CodecScalarValue>() }
 }
 
+// The last little-endian byte may contain padding above the value bits.
+machine boolean_value(
+    bytes: @[u8],
+    index: u64,
+    width: u16
+) -> bool
+    requires index <= bytes.length
+    terminates by bytes.length - index
+    reaches none {
+    let tail: u64 = (width % 8u16) as u64;
+    transition {
+        index >= bytes.length -> false,
+        index + 1u64 == bytes.length && tail != 0u64 -> ((bytes[index] as u64) & ((1u64 << tail) - 1u64)) != 0u64,
+        bytes[index] != 0u8 -> true,
+        _ -> boolean_value(bytes, index + 1u64, width)
+    }
+}
+
 // Mirrors `scalar_codec.rs::decode`.
 public machine decode_scalar_bytes(
     bytes: @[u8],
@@ -481,18 +501,12 @@ public machine decode_scalar_bytes(
     match !ext.ok || !logical.is_closed || bytes.length != ext.byte_extent || bytes.length == 0u64 || bytes.length > 16u64 {
         true -> invalid_decode_result(),
         false ->
-            match storage.kind == CODEC_SCALAR_BOOL && logical.kind == CODEC_SCALAR_BOOL && bytes.length >= 1u64 {
+            match boolean_carriers_match(storage, logical) {
                 true -> {
-                    let b: u8 = bytes[0u64];
-                    match b == 0u8 || b == 1u8 {
-                        false -> invalid_decode_result(),
-                        true -> {
-                            mutable v: CodecScalarValue = zero_value::<CodecScalarValue>();
-                            v.kind = CODEC_SCALAR_BOOL;
-                            v.bool_value = b == 1u8;
-                            CodecDecodeResult { ok: true, value: v }
-                        }
-                    }
+                    mutable v: CodecScalarValue = zero_value::<CodecScalarValue>();
+                    v.kind = CODEC_SCALAR_BOOL;
+                    v.bool_value = boolean_value(bytes, 0u64, storage.bit_width);
+                    CodecDecodeResult { ok: true, value: v }
                 },
                 false ->
                     match storage.kind == CODEC_SCALAR_F32 && logical.kind == CODEC_SCALAR_F32 && bytes.length == 4u64 {

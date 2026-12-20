@@ -484,6 +484,88 @@ public machine test_integer_division_lldiv_admission_and_semantics()
     require_true(effect_div_zero.status == |idiv|::LLDIV_ERR_HOST_OR_QUOTIENT_UNDEFINED);
 }
 
+machine check_boolean_bytes(
+    spec: |scnw|::ScalarCarrierSpec,
+    next: u16
+)
+    requires next <= 256u16
+    terminates by 256u16 - next
+    crashes? Trap {
+    transition next < 256u16 {
+        false -> {},
+        true -> {
+            let original: [u8; 1] = [next as u8];
+            let decoded: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@original[..], spec, spec);
+            require_true(decoded.ok && decoded.value.bool_value == (next != 0u16));
+            mutable output: [u8; 16];
+            let assigned: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(decoded.value, spec, spec, @mutable output[..]);
+            let expected: u8 = match next == 0u16 {
+                true -> 0u8,
+                false -> 1u8
+            };
+            require_true(assigned.ok && assigned.byte_extent == 1u64 && output[0] == expected && original[0] == next as u8);
+            check_boolean_bytes(spec, next + 1u16)
+        }
+    }
+}
+
+public machine test_boolean_codec_reads_value_bits_and_writes_truth()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap {
+    let bit: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_BOOL,
+        is_closed: true,
+        bit_width: 1u16,
+        ..
+    };
+    mutable byte: |scnw|::ScalarCarrierSpec = bit;
+    byte.bit_width = 8u16;
+    let original: [u8; 1] = [128u8];
+    let flag: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@original[..], byte, byte);
+    require_true(flag.ok && flag.value.bool_value);
+    let padding: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@original[..], bit, bit);
+    require_true(padding.ok && !padding.value.bool_value);
+    mutable out: [u8; 16];
+    require_true(|scnw|::encode_scalar_bytes(flag.value, byte, byte, @mutable out[..]).ok);
+    require_true(out[0] == 1u8 && original[0] == 128u8);
+    check_boolean_bytes(byte, 0u16);
+
+    mutable partial: |scnw|::ScalarCarrierSpec = bit;
+    partial.bit_width = 13u16;
+    let high_padding: [u8; 2] = [0u8, 224u8];
+    let clear: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@high_padding[..], partial, partial);
+    require_true(clear.ok && !clear.value.bool_value);
+    let high_value: [u8; 2] = [0u8, 16u8];
+    let set: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@high_value[..], partial, partial);
+    require_true(set.ok && set.value.bool_value);
+    let encoded: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(set.value, partial, partial, @mutable out[..]);
+    require_true(encoded.ok && encoded.byte_extent == 2u64 && out[0] == 1u8 && out[1] == 0u8);
+    require_true(|scnw|::encode_scalar_bytes(clear.value, partial, partial, @mutable out[..]).ok && out[0] == 0u8 && out[1] == 0u8);
+
+    mutable wide: |scnw|::ScalarCarrierSpec = bit;
+    wide.bit_width = 128u16;
+    out[15] = 128u8;
+    let top: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@out[..], wide, wide);
+    require_true(top.ok && top.value.bool_value);
+    require_true(!|scnw|::decode_scalar_bytes(@original[..], partial, partial).ok);
+    require_true(!|scnw|::decode_scalar_bytes(@high_value[..], byte, byte).ok);
+    require_true(!|scnw|::decode_scalar_bytes(@original[..], byte, bit).ok);
+    require_true(!|scnw|::encode_scalar_bytes(flag.value, byte, bit, @mutable out[..]).ok);
+    mutable invalid: |scnw|::ScalarCarrierSpec = byte;
+    invalid.is_signed = true;
+    require_true(!|scnw|::decode_scalar_bytes(@original[..], byte, invalid).ok);
+    invalid = byte;
+    invalid.is_address = true;
+    require_true(!|scnw|::closed_scalar_extent(invalid).ok);
+    invalid = byte;
+    invalid.is_closed = false;
+    require_true(!|scnw|::decode_scalar_bytes(@original[..], invalid, byte).ok);
+    wide.bit_width = 129u16;
+    require_true(!|scnw|::closed_scalar_extent(wide).ok);
+    wide.bit_width = 0u16;
+    require_true(!|scnw|::closed_scalar_extent(wide).ok);
+}
+
 public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
     satisfies InterpreterHostNumericsTests::run
     crashes? Trap {
@@ -644,9 +726,7 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
     require_true(!|scnw|::encode_scalar_bytes(pos128_val, i64_spec, addr64, @mutable out[..]).ok);
     require_true(!|scnw|::decode_scalar_bytes(@ff_one[..], addr64, i64_spec).ok);
 
-    // Boolean `[0]`/`[1]` ok, `[2]` rejected; f32/f64 LE roundtrip.
-    let bad_bool: [u8; 1] = [2u8];
-    require_true(!|scnw|::decode_scalar_bytes(@bad_bool[..], bool_spec, bool_spec).ok);
+    // Boolean and IEEE scalar round trips.
     let true_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
         kind: |scnw|::CODEC_SCALAR_BOOL,
         bool_value: true,
