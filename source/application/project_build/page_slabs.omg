@@ -263,14 +263,13 @@ machine populate_parsed(
         },
         false -> {
             let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
-            let { taken, rest } = move parts;
-            let cell: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = |run|::Run::initialize_zeroed::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(move taken);
+            let cell: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = |run|::Run::initialize_zeroed::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(move parts.taken);
             let joined: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = |run|::merge::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(
                 live,
                 cell
             );
             transition joined.count <= joined.storage.length {
-                true -> populate_parsed(ParsedBuilder { live: joined, spare: rest }, stride, remaining - 1),
+                true -> populate_parsed(ParsedBuilder { live: joined, spare: move parts.rest }, stride, remaining - 1),
                 false -> {
                     crash Trap;
                 }
@@ -304,10 +303,9 @@ machine allocate_parsed(
                                 },
                                 false -> {
                                     let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
-                                    let { taken, rest } = move parts;
-                                    let empty: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = |run|::empty::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(taken);
+                                    let empty: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = |run|::empty::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(move parts.taken);
                                     let run: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = populate_parsed(
-                                        ParsedBuilder { live: empty, spare: rest },
+                                        ParsedBuilder { live: empty, spare: move parts.rest },
                                         stride,
                                         needed
                                     );
@@ -367,14 +365,13 @@ machine populate_resolved(
         },
         false -> {
             let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
-            let { taken, rest } = move parts;
-            let cell: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = |run|::Run::initialize_zeroed::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(move taken);
+            let cell: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = |run|::Run::initialize_zeroed::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(move parts.taken);
             let joined: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = |run|::merge::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(
                 live,
                 cell
             );
             transition joined.count <= joined.storage.length {
-                true -> populate_resolved(ResolvedBuilder { live: joined, spare: rest }, stride, remaining - 1),
+                true -> populate_resolved(ResolvedBuilder { live: joined, spare: move parts.rest }, stride, remaining - 1),
                 false -> {
                     crash Trap;
                 }
@@ -408,10 +405,9 @@ machine allocate_resolved(
                                 },
                                 false -> {
                                     let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
-                                    let { taken, rest } = move parts;
-                                    let empty: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = |run|::empty::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(taken);
+                                    let empty: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = |run|::empty::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(move parts.taken);
                                     let run: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = populate_resolved(
-                                        ResolvedBuilder { live: empty, spare: rest },
+                                        ResolvedBuilder { live: empty, spare: move parts.rest },
                                         stride,
                                         needed
                                     );
@@ -471,14 +467,13 @@ machine populate_typed(
         },
         false -> {
             let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
-            let { taken, rest } = move parts;
-            let cell: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = |run|::Run::initialize_zeroed::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(move taken);
+            let cell: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = |run|::Run::initialize_zeroed::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(move parts.taken);
             let joined: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = |run|::merge::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(
                 live,
                 cell
             );
             transition joined.count <= joined.storage.length {
-                true -> populate_typed(TypedBuilder { live: joined, spare: rest }, stride, remaining - 1),
+                true -> populate_typed(TypedBuilder { live: joined, spare: move parts.rest }, stride, remaining - 1),
                 false -> {
                     crash Trap;
                 }
@@ -512,10 +507,9 @@ machine allocate_typed(
                                 },
                                 false -> {
                                     let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
-                                    let { taken, rest } = move parts;
-                                    let empty: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = |run|::empty::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(taken);
+                                    let empty: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = |run|::empty::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(move parts.taken);
                                     let run: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = populate_typed(
-                                        TypedBuilder { live: empty, spare: rest },
+                                        TypedBuilder { live: empty, spare: move parts.rest },
                                         stride,
                                         needed
                                     );
@@ -575,14 +569,13 @@ machine populate_prepared(
         },
         false -> {
             let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
-            let { taken, rest } = move parts;
-            let cell: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = |run|::Run::initialize_zeroed::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(move taken);
+            let cell: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = |run|::Run::initialize_zeroed::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(move parts.taken);
             let joined: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = |run|::merge::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(
                 live,
                 cell
             );
             transition joined.count <= joined.storage.length {
-                true -> populate_prepared(PreparedBuilder { live: joined, spare: rest }, stride, remaining - 1),
+                true -> populate_prepared(PreparedBuilder { live: joined, spare: move parts.rest }, stride, remaining - 1),
                 false -> {
                     crash Trap;
                 }
@@ -616,10 +609,9 @@ machine allocate_prepared(
                                 },
                                 false -> {
                                     let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
-                                    let { taken, rest } = move parts;
-                                    let empty: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = |run|::empty::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(taken);
+                                    let empty: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = |run|::empty::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(move parts.taken);
                                     let run: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = populate_prepared(
-                                        PreparedBuilder { live: empty, spare: rest },
+                                        PreparedBuilder { live: empty, spare: move parts.rest },
                                         stride,
                                         needed
                                     );

@@ -58,9 +58,8 @@ public machine allocate(
                         },
                         false -> {
                             let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
-                            let { taken, rest } = move parts;
-                            let empty: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> = |run|::empty::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(taken);
-                            let index: Index = populate(Builder { live: empty, spare: rest }, stride);
+                            let empty: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> = |run|::empty::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(move parts.taken);
+                            let index: Index = populate(Builder { live: empty, spare: move parts.rest }, stride);
                             transition index.storage.count < needed {
                                 true -> {
                                     release(move index);
@@ -101,14 +100,13 @@ machine populate(
         },
         false -> {
             let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
-            let { taken, rest } = move parts;
-            let cell: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> = |run|::Run::initialize_zeroed::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(move taken);
+            let cell: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> = |run|::Run::initialize_zeroed::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(move parts.taken);
             let joined: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> = |run|::merge::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(
                 live,
                 cell
             );
             transition joined.count <= joined.storage.length {
-                true -> populate(Builder { live: joined, spare: rest }, stride),
+                true -> populate(Builder { live: joined, spare: move parts.rest }, stride),
                 false -> {
                     crash Trap;
                 }
