@@ -1104,11 +1104,11 @@ public machine nf_merge_into(
                                 let ord: i8 = monomial_span_cmp(left_vars, left_exps, ls, right_vars, right_exps, rs);
                                 match ord == 0i8 {
                                     true -> {
-                                        let rc_signed: i64 = match negate {
-                                            true -> -rc0,
-                                            _ -> rc0
+                                        let combined: i64 = match negate {
+                                            true -> lc0 - rc0,
+                                            false -> lc0 + rc0
                                         };
-                                        let sum: i64 = reduce_coeff(lc0 + rc_signed, has_modulus, modulus);
+                                        let sum: i64 = reduce_coeff(combined, has_modulus, modulus);
                                         match sum < -COEFF_LIMIT || sum > COEFF_LIMIT {
                                             true -> fail,
                                             _ ->
