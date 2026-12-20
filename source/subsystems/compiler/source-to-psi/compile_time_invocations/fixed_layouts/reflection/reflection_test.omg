@@ -78,7 +78,7 @@ public machine test_integer_field_size_alignment_and_array_stride()
     crashes? Trap {
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts { pointer_size: 4, pointer_alignment: 4, .. };
     let types: [|rf|::ReflectedTypeRow; 8] = [
-        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 24, .. },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 24, .. },
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_FIXED_ARRAY,
             array_elem_type: 0,
@@ -86,10 +86,10 @@ public machine test_integer_field_size_alignment_and_array_stride()
             has_array_len: true,
             ..
         },
-        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 65, .. },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 65, .. },
         |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_ADDR, .. },
         |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_UNBOUNDED_INT, .. },
-        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 192, .. },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 192, .. },
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_FIXED_ARRAY,
             array_elem_type: 5,
@@ -138,7 +138,7 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
     };
     let z: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow {
         kind: |rf|::TYPE_KIND_UNIT,
-        int_bits: 0u16,
+        value_bits: 0,
         planned_size: 0u64,
         planned_alignment: 1u64,
         referee_checked_shape_data: false,
@@ -157,7 +157,7 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
     let types: [|rf|::ReflectedTypeRow; 6] = [
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_PRIMITIVE_INT,
-            int_bits: 8u16,
+            value_bits: 8,
             planned_size: z.planned_size,
             planned_alignment: z.planned_alignment,
             referee_checked_shape_data: false,
@@ -172,7 +172,7 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
         },
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_PRIMITIVE_INT,
-            int_bits: 64u16,
+            value_bits: 64,
             planned_size: z.planned_size,
             planned_alignment: z.planned_alignment,
             referee_checked_shape_data: false,
@@ -187,7 +187,7 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
         },
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_FIXED_ARRAY,
-            int_bits: 0u16,
+            value_bits: 0,
             planned_size: 0u64,
             planned_alignment: 1u64,
             referee_checked_shape_data: false,
@@ -202,7 +202,7 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
         },
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_DATA_DEF,
-            int_bits: 0u16,
+            value_bits: 0,
             planned_size: 0u64,
             planned_alignment: 1u64,
             referee_checked_shape_data: false,
@@ -217,7 +217,7 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
         },
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_DATA_DEF,
-            int_bits: 0u16,
+            value_bits: 0,
             planned_size: 0u64,
             planned_alignment: 1u64,
             referee_checked_shape_data: false,
@@ -232,7 +232,7 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
         },
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_UNFINISHED_LAYOUT_STORAGE,
-            int_bits: 0u16,
+            value_bits: 0,
             planned_size: 0u64,
             planned_alignment: 1u64,
             referee_checked_shape_data: false,
@@ -286,7 +286,7 @@ public machine test_rejects_wrapping_nested_spans_and_array_overflow()
     let types: [|rf|::ReflectedTypeRow; 4] = [
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_PRIMITIVE_INT,
-            int_bits: 64u16,
+            value_bits: 64,
             planned_size: 0u64,
             planned_alignment: 1u64,
             referee_checked_shape_data: false,
@@ -302,7 +302,7 @@ public machine test_rejects_wrapping_nested_spans_and_array_overflow()
         // 1: Wrapping common_fields span (u64::MAX + 1 wrapping to 0)
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_DATA_DEF,
-            int_bits: 0u16,
+            value_bits: 0,
             planned_size: 0u64,
             planned_alignment: 1u64,
             referee_checked_shape_data: false,
@@ -318,7 +318,7 @@ public machine test_rejects_wrapping_nested_spans_and_array_overflow()
         // 2: Sum whose case 0 has wrapping fields span
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_DATA_DEF,
-            int_bits: 0u16,
+            value_bits: 0,
             planned_size: 0u64,
             planned_alignment: 1u64,
             referee_checked_shape_data: false,
@@ -334,7 +334,7 @@ public machine test_rejects_wrapping_nested_spans_and_array_overflow()
         // 3: Fixed array whose byte size overflows u64 (8 * u64::MAX)
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_FIXED_ARRAY,
-            int_bits: 0u16,
+            value_bits: 0,
             planned_size: 0u64,
             planned_alignment: 1u64,
             referee_checked_shape_data: false,
@@ -524,7 +524,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
 
     // Real Rust policy DEPTH_LIMIT (64) stays enforced even with ample scratch slices.
     mutable deep_types: [|rf|::ReflectedTypeRow; 66];
-    deep_types[0u64] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 8u16, .. };
+    deep_types[0u64] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 8, .. };
     init_array_chain(@mutable deep_types[..], 1u64, 66u64);
     let deep_res: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry_slice(
         @deep_types[..],
@@ -553,7 +553,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         terminates by end_excl - idx {
         transition idx < end_excl {
             true -> {
-                buf[idx] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 64u16, .. };
+                buf[idx] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 64, .. };
                 init_u64_types(buf, idx + 1u64, end_excl)
             },
             _ -> {}
@@ -643,4 +643,45 @@ public machine test_unbounded_resolve_field_geometry_slice()
             _ -> {}
         }
     }
+}
+
+public machine test_boolean_width_survives_field_and_array_reflection()
+    satisfies CompileTimeFixedLayoutsReflectionTests::run
+    crashes? Trap {
+    let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts { pointer_size: 4, pointer_alignment: 4, .. };
+    let types: [|rf|::ReflectedTypeRow; 8] = [
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: 1, .. },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: 8, .. },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: 24, .. },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: 128, .. },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_FIXED_ARRAY,
+            array_elem_type: 3,
+            array_len: 2,
+            has_array_len: true,
+            ..
+        },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: 4097, .. },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_PRIMITIVE_BOOL,
+            value_bits: 4294967304,
+            ..
+        },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: 0, .. }
+    ];
+    let fields: [|rf|::NestedFieldRef; 0] = [];
+    let cases: [|rf|::NestedCaseRef; 0] = [];
+    let bit: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 0, target);
+    let byte: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 1, target);
+    require_true(bit.error == |rf|::REFL_OK && bit.geometry.byte_size == 1 && bit.geometry.byte_alignment == 1);
+    require_true(byte.error == |rf|::REFL_OK && byte.geometry.byte_size == 1 && byte.geometry.byte_alignment == 1);
+    let flag: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 2, target);
+    require_true(flag.error == |rf|::REFL_OK && flag.geometry.byte_size == 3 && flag.geometry.byte_alignment == 4);
+    let field: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 3, target);
+    require_true(field.error == |rf|::REFL_OK && field.geometry.byte_size == 16 && field.geometry.byte_alignment == 16);
+    let array: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 4, target);
+    require_true(array.error == |rf|::REFL_OK && array.geometry.byte_size == 32 && array.geometry.byte_alignment == 8);
+    require_true(|rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 5, target).error == |rf|::REFL_ERR_UNSUPPORTED_TYPE);
+    require_true(|rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 6, target).error == |rf|::REFL_ERR_UNSUPPORTED_TYPE);
+    require_true(|rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 7, target).error == |rf|::REFL_ERR_UNSUPPORTED_TYPE);
 }

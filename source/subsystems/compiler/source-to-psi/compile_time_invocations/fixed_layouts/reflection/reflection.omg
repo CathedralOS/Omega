@@ -53,7 +53,8 @@ public data LayoutTargetFacts [copy] {
 
 public data ReflectedTypeRow [copy] {
     kind: u8;
-    int_bits: u16;
+    // Declared integer or Boolean value bits, independent of byte padding.
+    value_bits: u64;
     planned_size: u64;
     planned_alignment: u64;
     referee_checked_shape_data: bool;
@@ -97,10 +98,26 @@ public data RetirementsOutcome [copy] {
     count: u64;
 }
 
-// --- Field integer geometry (`layout_planning::field_integer_geometry`) ---
+// Retain the source width until the layout request. Zero is the layout
+// service's invalid width, including for a value with unsupported high bits.
+machine layout_width(
+    bits: u64
+) -> u16 {
+    match bits <= (|integers|::MAX_INTEGER_BITS as u64) {
+        true -> bits as u16,
+        false -> 0
+    }
+}
 
 public machine field_integer_geometry(
     bits: u16
+) -> FieldGeometryOutcome {
+    fixed_width_field(bits, REFL_ERR_UNSUPPORTED_INT)
+}
+
+machine fixed_width_field(
+    bits: u16,
+    width_error: u8
 ) -> FieldGeometryOutcome {
     let layout: |integers|::OptionalGeometry = |integers|::field_integer_geometry(bits);
     match layout.present {
@@ -109,7 +126,7 @@ public machine field_integer_geometry(
                 geometry: |geom|::storage_geometry(layout.geometry.byte_size, layout.geometry.byte_alignment)
             },
         _ -> FieldGeometryOutcome {
-                error: REFL_ERR_UNSUPPORTED_INT,
+                error: width_error,
                 geometry: |geom|::storage_geometry(0u64, 1u64)
             }
     }
@@ -886,9 +903,9 @@ machine array_layout(
     cached: |geom|::StorageGeometry,
     count: u64
 ) -> |geom|::LayoutPropertyResult {
-    let storage: |geom|::StorageGeometry = match element.kind == TYPE_KIND_PRIMITIVE_INT {
+    let storage: |geom|::StorageGeometry = match element.kind == TYPE_KIND_PRIMITIVE_INT || element.kind == TYPE_KIND_PRIMITIVE_BOOL {
         true -> {
-            let scalar: |integers|::OptionalGeometry = |integers|::standalone_integer_geometry(element.int_bits);
+            let scalar: |integers|::OptionalGeometry = |integers|::standalone_integer_geometry(layout_width(element.value_bits));
             |geom|::storage_geometry(scalar.geometry.byte_size, scalar.geometry.byte_alignment)
         },
         false -> cached
@@ -902,15 +919,12 @@ machine leaf_type_geometry(
     target: LayoutTargetFacts
 ) -> FieldGeometryOutcome {
     match row.kind {
-        0u8 -> field_integer_geometry(row.int_bits),
+        0u8 -> field_integer_geometry(layout_width(row.value_bits)),
         1u8 -> FieldGeometryOutcome {
                 error: REFL_ERR_UNBOUNDED_INT,
                 geometry: |geom|::storage_geometry(0u64, 1u64)
             },
-        2u8 -> FieldGeometryOutcome {
-                error: REFL_OK,
-                geometry: |geom|::storage_geometry(1u64, 1u64)
-            },
+        2u8 -> fixed_width_field(layout_width(row.value_bits), REFL_ERR_UNSUPPORTED_TYPE),
         3u8 -> FieldGeometryOutcome {
                 error: REFL_OK,
                 geometry: |geom|::storage_geometry(4u64, 4u64)
