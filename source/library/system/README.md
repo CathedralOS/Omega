@@ -6,7 +6,7 @@ Use the platform directory directly when you need a native API.
 
 | Service | Public interface | Native implementation |
 | --- | --- | --- |
-| Files and directories | [Filesystem](filesystem/filesystem.omg) and [paths](filesystem/filesystem_host.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
+| Files and directories | [Filesystem](filesystem/filesystem.omg), [paths](filesystem/filesystem_host.omg) and [directory changes](filesystem/watch.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
 | Random bytes | [Random](random/random.omg) | [Linux](random/platforms/linux/random.omg), [macOS](random/platforms/darwin/random.omg), [Windows](random/platforms/windows/random.omg) |
 | Network | [Streams and datagrams](network/network.omg), [socket readiness](network/readiness.omg) | [Linux bindings](network/platforms/linux/bindings.omg), [Winsock bindings](network/platforms/windows/bindings.omg) |
 | Child processes | [Spawn, pipes and wait](console_process/console_process.omg) | [POSIX](console_process/platforms/posix/console_process_adapter.omg), [Windows](console_process/platforms/windows/console_process_native.omg) |
@@ -57,3 +57,17 @@ without starting a child or requiring `ProgramLaunch`. Use `write_pipe` and
 after draining the remaining bytes, then close the reader. Pipe capacity is
 finite: arrange a concurrent reader before making a potentially blocking write
 that might fill the pipe.
+
+### Watching a directory
+
+Arm `DirectoryChanges` before scanning the directory. Its one-shot watch
+reports `Rescan` when names directly inside the directory may have changed.
+It doesn't report individual filenames, file contents or changes deeper in
+the tree. A timeout in milliseconds leaves the watch armed; zero probes.
+After `Rescan` or an error, close the watch and arm a new one before scanning
+again. Close the watch when stopping, too. A watch isn't a durable history.
+
+The caller needs `DirectoryEnumeration` and `FilesystemMetadataQuery`.
+See the [working example](../../../source-rust/application/tests/fixtures/filesystem/run/directory_changes/main.omg) for the
+wait and close sequence. The example also requests permission to create
+and remove its test directory.
