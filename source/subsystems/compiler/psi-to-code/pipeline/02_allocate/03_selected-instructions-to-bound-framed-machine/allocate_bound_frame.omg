@@ -1,5 +1,4 @@
-// Real canonical Stage 03 (`02_allocate/03_selected-instructions-to-bound-framed-machine`)
-// allocation and frame-binding pipeline.
+// Allocation and frame binding for one selected function.
 //
 // Composes the ported Stage 03 subpackages in linear data-flow order:
 //   1. Target ABI frame contract selection & call-plan custody checks (`call-plans`)
@@ -47,12 +46,6 @@ public const ALLOC_ERR_IMPORT_RECIPE: u32 = 15u32;
 public const ALLOC_ERR_BOUND_SEAL: u32 = 16u32;
 public const ALLOC_ERR_CAPACITY: u32 = 17u32;
 
-public const MAX_ALLOC_DOMAINS: u64 = 32u64;
-public const MAX_ALLOC_LOCALS: u64 = 32u64;
-public const MAX_ALLOC_SAVED_SLOTS: u64 = 32u64;
-public const MAX_ALLOC_WITNESSES: u64 = 64u64;
-public const MAX_ALLOC_HIGH_UNITS: u64 = 32u64;
-
 public data Stage03AllocationRequest [copy] {
     machine_id: u32;
     target_architecture: u8;
@@ -73,25 +66,6 @@ public data Stage03AllocationRequest [copy] {
     descriptor_guard: |call_plan_guard|::DescriptorGuardSpec;
     manifest_roots: |alloc_manifest|::ManifestRoots;
     publication_digest: [u8; 32];
-}
-
-public data Stage03AllocationWorkspace {
-    solver: |home_solver|::ExactSolverWorkspace;
-    invariant_homes: [|invariants_check|::HomeAssignmentRow; 32];
-    invariant_assigned_slots: [|invariants_check|::AssignedSlot; 32];
-    preservation_homes: [|preservation|::HomeRow; 32];
-    preservation_home_scratch: [|preservation|::HomeRow; 32];
-    preservation_high_units: [u16; 32];
-    preservation_witnesses: [|preservation|::WitnessRow; 64];
-    modified_callee_units: [u16; 32];
-    assigned_physical_views: [u16; 32];
-    callee_save_storage_slots: [|callee_save_storage|::CalleeSaveSlotOut; 32];
-    callee_save_frame_slots: [|frame_layout|::CalleeSaveFrameSlot; 32];
-    placed_local_slots: [|frame_layout|::PlacedLocalSlot; 32];
-    unwind_restore_rows: [|frame_protocol|::UnwindRestoreRow; 32];
-    planned_protocol_functions: [|frame_protocol|::PlannedFrameFunction; 1];
-    planned_frame_slots: [|frame_protocol|::PlannedFrameSlot; 32];
-    manifest_overflow_scratch: [u16; 32];
 }
 
 public data Stage03AllocatedBoundFunction [copy] {
@@ -469,7 +443,7 @@ public machine allocate_and_bind_function_into(
                         true -> fail_allocation(ALLOC_ERR_CALL_PLAN_TARGET, 1u32, request),
                         false -> {
                             let domain_count: u64 = solver_problem.domain_count;
-                            match domain_count > MAX_ALLOC_DOMAINS || domain_count > domain_register_classes.length || domain_count > invariant_homes.length
+                            match domain_count > solver_problem.domain_masks.length || domain_count > domain_register_classes.length || domain_count > invariant_homes.length
                                     || domain_count > preservation_homes.length || domain_count > assigned_physical_views.length || local_slots.length > placed_local_slots.length
                                     || planned_protocol_functions.length == 0u64 {
                                 true -> fail_allocation(ALLOC_ERR_CAPACITY, 1u32, request),
@@ -845,78 +819,4 @@ public machine allocate_and_bind_function_into(
             }
         }
     }
-}
-
-// Legacy fixed-workspace facade delegating to `allocate_and_bind_function_into`.
-public machine allocate_and_bind_function(
-    request: Stage03AllocationRequest,
-    solver_problem: @|home_solver|::SolverProblem,
-    solver_view_to_physical_view: @[u16],
-    domain_register_classes: @[u16],
-    view_footprint_masks: @[u64],
-    live_ranges: @[|invariants_check|::LiveRangeRow],
-    interferences: @[|invariants_check|::InterferenceEdge],
-    instructions: @[|preservation|::InstructionRow],
-    operands: @[|preservation|::OperandRow],
-    implicit_units: @[u16],
-    physical_views: @[|preservation|::PhysicalViewRow],
-    view_write_units: @[u16],
-    callee_saved_units: @[u16],
-    storage_groups: @[|callee_save_storage|::StorageGroupSpec],
-    storage_group_units: @[u16],
-    protocol_views: @[|frame_protocol|::RegisterViewInfo],
-    machine_index_rows: @[|internal_calls|::MachineIndexRow],
-    descriptor_scalar_args: @[u64],
-    descriptor_block_instructions: @[|call_plan_guard|::DescriptorBlockInst],
-    descriptor_vregs: @[|call_plan_guard|::DescriptorVreg],
-    outgoing_args: @[|frame_layout|::OutgoingArgSlotIn],
-    local_slots: @[|frame_layout|::LocalSlotIn],
-    stable_loans: @[u64],
-    transformations: @[u8],
-    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
-    workspace: @mutable Stage03AllocationWorkspace
-) -> Stage03AllocatedBoundFunction {
-    allocate_and_bind_function_into(
-        request,
-        solver_problem,
-        solver_view_to_physical_view,
-        domain_register_classes,
-        view_footprint_masks,
-        live_ranges,
-        interferences,
-        instructions,
-        operands,
-        implicit_units,
-        physical_views,
-        view_write_units,
-        callee_saved_units,
-        storage_groups,
-        storage_group_units,
-        protocol_views,
-        machine_index_rows,
-        descriptor_scalar_args,
-        descriptor_block_instructions,
-        descriptor_vregs,
-        outgoing_args,
-        local_slots,
-        stable_loans,
-        transformations,
-        fixed_activations,
-        @mutable workspace.solver,
-        @mutable workspace.invariant_homes[..],
-        @mutable workspace.invariant_assigned_slots[..],
-        @mutable workspace.preservation_homes[..],
-        @mutable workspace.preservation_home_scratch[..],
-        @mutable workspace.preservation_high_units[..],
-        @mutable workspace.preservation_witnesses[..],
-        @mutable workspace.modified_callee_units[..],
-        @mutable workspace.assigned_physical_views[..],
-        @mutable workspace.callee_save_storage_slots[..],
-        @mutable workspace.callee_save_frame_slots[..],
-        @mutable workspace.placed_local_slots[..],
-        @mutable workspace.unwind_restore_rows[..],
-        @mutable workspace.planned_protocol_functions[..],
-        @mutable workspace.planned_frame_slots[..],
-        @mutable workspace.manifest_overflow_scratch[..]
-    )
 }

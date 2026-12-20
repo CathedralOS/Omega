@@ -11,27 +11,15 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocate_pipeline" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame_planning/call-plans" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/cold-call-split" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "entry-planning" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/fixed-occurrences" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/fixed-view-copy-recovery" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame_planning/frame-layout" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame_planning/frame-protocol" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/home-assignment" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/ipra" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame_planning/origins-and-returns" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/post-allocation-manifest" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "post_allocation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/preservation-compute" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/pressure-rematerialization" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/runtime-rematerialization" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/runtime-spill-recovery" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/runtime-spill-selection" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/runtime-spill-slots" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/runtime-spill-spans" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/runtime-spill-uses" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/runtime-split" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "traffic" }));
     _ = builder.tests.group::<|test|::AllocateRegistersTests::run, |test|::run_allocate_registers_test>();
     _ = builder.tests.group::<|test|::Stage03AllocatePipelineBridgeTests::run, |test|::with_stage03_allocate_bufs>();
 }
