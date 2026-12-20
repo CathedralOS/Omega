@@ -253,3 +253,40 @@ pub fn scalar_reference_view_value(
     }
     pair.view(value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boolean_views_read_every_signed_and_unsigned_byte() {
+        for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
+            let integer = IntegerType::new(sign, 8).unwrap();
+            let byte = ScalarType::Integer(integer);
+            let boolean = ScalarType::Boolean;
+            let read = ScalarRepresentationViewPair::classify(byte, boolean).unwrap();
+            let write = ScalarRepresentationViewPair::classify(boolean, byte).unwrap();
+            for bits in u8::MIN..=u8::MAX {
+                let input = match sign {
+                    IntegerSign::Unsigned => IntegerValue::Unsigned(u128::from(bits)),
+                    IntegerSign::Signed => IntegerValue::Signed(i128::from(bits as i8)),
+                };
+                let value = ScalarViewValue::Integer(input);
+                let observed = read.view(value).expect("valid byte");
+                assert_eq!(observed, ScalarViewValue::Boolean(bits != 0));
+                let assigned = IntegerValue::for_sign(sign, i128::from(bits != 0)).unwrap();
+                assert_eq!(
+                    write.view(observed),
+                    Some(ScalarViewValue::Integer(assigned))
+                );
+            }
+            let invalid = match sign {
+                IntegerSign::Unsigned => IntegerValue::Unsigned(256),
+                IntegerSign::Signed => IntegerValue::Signed(-129),
+            };
+            assert_eq!(read.view(ScalarViewValue::Integer(invalid)), None);
+            assert!(read.requires_landing());
+            assert!(!scalar_reference_view_is_total(byte, boolean));
+        }
+    }
+}
