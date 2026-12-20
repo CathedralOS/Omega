@@ -1967,3 +1967,7 @@ pr314_let_bool_guard_wrong_arm_bad	refuse	2	0	+ extra;
 pr315_slice_diff_order_strict_ok	exit	42
 pr315_slice_diff_order_nonstrict_bad	refuse	2	0	insts[start + insert_pos]
 pr315_slice_diff_order_missing_cap_bad	refuse	2	0	+ insert_pos
+pr316_nested_const_and_mut_field_ok	exit	42
+pr316_nested_const_nonzero_bad	refuse	2	0	ensures result.reach.count <= out.length
+pr316_mut_field_wrong_slice_bad	refuse	2	0	ensures result.entry_count == items.length
+pr316_mut_field_clobbered_bad	refuse	2	0	ensures result.entry_count == items.length

@@ -1,0 +1,73 @@
+data Inner [copy] {
+    count: u64;
+}
+
+data Outer [copy] {
+    reach: Inner;
+    ok: bool;
+}
+
+data Index [copy] {
+    entry_count: u64;
+    entries: [u64; 4];
+}
+
+machine nested_err() -> Outer
+    ensures result.reach.count == 0u64 {
+    Outer {
+        reach: Inner { count: 0u64 },
+        ok: false
+    }
+}
+
+machine finish_inner(items: @mutable [u64]) -> Inner
+    ensures result.count == items.length {
+    Inner { count: items.length }
+}
+
+machine nested_loop(out: @mutable [u64], len: u64, flag: bool, rem: u64) -> Outer
+    requires len <= out.length
+    ensures result.reach.count <= out.length
+    terminates by rem {
+    match rem == 0u64 {
+        true -> nested_err(),
+        _ ->
+            match flag {
+                false -> nested_err(),
+                _ ->
+                    match len == 0u64 {
+                        true -> nested_loop(out, len, flag, rem - 1u64),
+                        _ -> {
+                            let r: Inner = finish_inner(@mutable out[0u64..len]);
+                            Outer { reach: r, ok: true }
+                        }
+                    }
+            }
+    }
+}
+
+machine count_into(items: @[u64], buf: @mutable [u64]) -> u64
+    requires items.length <= buf.length
+    ensures result == items.length {
+    let n: u64 = items.length;
+    n
+}
+
+machine build_index(items: @[u64]) -> Index
+    requires items.length <= 4u64
+    ensures result.entry_count == items.length {
+    mutable idx: Index;
+    idx.entry_count = count_into(items, @mutable idx.entries[..]);
+    idx
+}
+
+public machine main() -> u8 {
+    mutable out: [u64; 4];
+    let o: Outer = nested_loop(@mutable out[..], 3u64, true, 2u64);
+    let src: [u64; 2] = [10u64, 20u64];
+    let idx: Index = build_index(@src[..]);
+    match o.ok && o.reach.count == 3u64 && idx.entry_count == 2u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
