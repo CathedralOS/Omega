@@ -375,7 +375,7 @@ machine type_signatures(
                             let id: u64 = owner as u64;
                             match headers_only && id > 0 && id <= resolved.expression_references.length && !resolved.expression_references[id - 1] {
                                 true -> {},
-                                false -> |type_declarations|::type_mathematical_definition(@roots.tables, resolved, declaration, owner, typed)
+                                false -> |type_declarations|::type_mathematical_definition(source, @roots.tables, resolved, declaration, owner, typed)
                             };
                         },
                         |parser|::Root::Constant { declaration } -> {

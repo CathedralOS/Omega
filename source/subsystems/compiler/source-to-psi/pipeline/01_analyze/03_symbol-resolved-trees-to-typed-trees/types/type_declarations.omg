@@ -2471,6 +2471,7 @@ public machine binder_of(
 // signature. Keep binder and result identities on their source symbols and
 // the term type on its expression. Other named terms need kernel formation.
 public machine type_mathematical_definition(
+    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     definition: |math|::Definition,
@@ -2488,13 +2489,17 @@ public machine type_mathematical_definition(
             parameters(tables, resolved, definition.parameters, owner, 0, span, typed);
             match |tside|::is_ok(typed) {
                 true -> {
-                    let sort: u32 = |predicates|::strict_sort(tables, resolved, definition.result, typed);
+                    let strict: u32 = |predicates|::strict_sort(tables, resolved, definition.result, typed);
+                    let sort: u32 = match strict == |tside|::TYPE_NONE {
+                        true -> |predicates|::type_zero_sort(tables, resolved, definition.result, typed),
+                        false -> strict
+                    };
                     let result: u32 = match sort == |tside|::TYPE_NONE {
                         true -> annotation(tables, resolved, owner, definition.result, span, typed),
                         false -> sort
                     };
                     match definition.body {
-                        |math|::Body::Definition { term } -> check_term(tables, resolved, term, owner, result, span, typed),
+                        |math|::Body::Definition { term } -> check_term(source, tables, resolved, term, owner, result, span, typed),
                         _ -> unsupported(typed, span)
                     };
                 },
@@ -2603,10 +2608,14 @@ public machine type_mathematical_definition(
                                 |tside|::TYPE_NONE
                             },
                             tables.type_references.nodes[slot] in |types|::TypeReferenceNode::Named -> {
-                                let kind: u8 = lookup_symbol_kind(resolved, resolved.type_syms[slot]);
-                                match kind == |rside|::KIND_BUILTIN_TYPE || (kind == |rside|::KIND_GENERIC_PARAM && |tside|::type_kind(
+                                let target_sym: u32 = resolved.type_syms[slot];
+                                let target_slot: u64 = target_sym as u64;
+                                let kind: u8 = lookup_symbol_kind(resolved, target_sym);
+                                let plain_data: bool = kind == |rside|::KIND_DATA && target_slot > 0 && target_slot <= resolved.data_lifetime_count.length
+                                    && target_slot <= resolved.type_parameters.length && resolved.data_lifetime_count[target_slot - 1] == 0 && resolved.type_parameters[target_slot - 1].count == 0;
+                                match kind == |rside|::KIND_BUILTIN_TYPE || plain_data || (kind == |rside|::KIND_GENERIC_PARAM && |tside|::type_kind(
                                         @typed.pool,
-                                        get_sym_type(typed, resolved.type_syms[slot])
+                                        get_sym_type(typed, target_sym)
                                     ) == |tside|::TY_KIND_GENERIC_PARAM) {
                                     true -> lower_type_reference(tables, resolved, reference, typed),
                                     false -> |tside|::TYPE_NONE
@@ -2635,7 +2644,8 @@ public machine type_mathematical_definition(
                     _ -> |tside|::TYPE_NONE
                 };
                 let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-                transition ty == |tside|::TYPE_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_GENERIC_PARAM || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
+                transition ty == |tside|::TYPE_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_PARAM
+                        || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
                     true -> ty,
                     false -> {
                         unsupported(typed, span);
@@ -2679,6 +2689,7 @@ public machine type_mathematical_definition(
     }
 
     machine check_term(
+        source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         term: |rel|::PageHandle,
@@ -2693,9 +2704,18 @@ public machine type_mathematical_definition(
             index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
             |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_MATHEMATICAL_SORT ->
-                match |predicates|::check_predicate(tables, resolved, owner, term, result, typed) {
-                    true -> set_sym_type(typed, owner, result),
-                    false -> unsupported(typed, span)
+                match {
+                    |predicates|::is_strict_sort(resolved, typed, result) ->
+                        match |predicates|::check_predicate(tables, resolved, owner, term, result, typed) {
+                            true -> set_sym_type(typed, owner, result),
+                            false -> unsupported(typed, span)
+                        },
+                    |predicates|::is_type_sort(resolved, typed, result) ->
+                        match |predicates|::check_identity_term(source, tables, resolved, owner, term, result, typed) {
+                            true -> set_sym_type(typed, owner, result),
+                            false -> unsupported(typed, span)
+                        },
+                    _ -> unsupported(typed, span)
                 },
             _ -> {
                 let actual: u32 = match tables.expressions.nodes[index - 1] {
