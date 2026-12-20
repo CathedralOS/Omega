@@ -10,13 +10,20 @@ data Timeout [copy] {
     nanoseconds: i64;
 }
 
-// IN_ONLYDIR | IN_ONESHOT | MOVED_FROM | MOVED_TO | CREATE | DELETE | DELETE_SELF | MOVE_SELF.
+// IN_ONLYDIR | MOVED_FROM | MOVED_TO | CREATE | DELETE | DELETE_SELF | MOVE_SELF.
 data Descriptor [copy] {
     fd: i32;
     events: i16;
     returned: i16;
 }
 boundary trait Events {
+    machine drain(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
     machine create(
     ) -> i32
         blocks?
@@ -37,6 +44,13 @@ boundary trait Events {
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
 }
 boundary trait X86Io: |abi|::Calling<|calls|::LinuxX86ByteViewCalling> {
+    machine drain(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
     machine create(
         flags: i32
     ) -> i32
@@ -49,7 +63,7 @@ boundary trait X86Io: |abi|::Calling<|calls|::LinuxX86ByteViewCalling> {
         path: @[u8; 4096] in Terminated,
         mask: u32
     ) -> i32
-        requires mask == 2164264896u32
+        requires mask == 16781248u32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
 
@@ -66,6 +80,15 @@ boundary trait X86Io: |abi|::Calling<|calls|::LinuxX86ByteViewCalling> {
 }
 
 X86Events satisfies Events {
+    machine drain(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? X86Io::drain(fd, buffer)
+    }
+
     machine create(
     ) -> i32
         blocks?
@@ -79,7 +102,7 @@ X86Events satisfies Events {
     ) -> i32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? X86Io::arm(fd, path, 2164264896u32)
+        blocks? X86Io::arm(fd, path, 16781248u32)
     }
 
     machine wait(
@@ -93,6 +116,13 @@ X86Events satisfies Events {
 }
 
 boundary trait Arm64Io: |abi|::Calling<|calls|::LinuxArm64ByteViewCalling> {
+    machine drain(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
     machine create(
         flags: i32
     ) -> i32
@@ -105,7 +135,7 @@ boundary trait Arm64Io: |abi|::Calling<|calls|::LinuxArm64ByteViewCalling> {
         path: @[u8; 4096] in Terminated,
         mask: u32
     ) -> i32
-        requires mask == 2164264896u32
+        requires mask == 16781248u32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
 
@@ -122,6 +152,15 @@ boundary trait Arm64Io: |abi|::Calling<|calls|::LinuxArm64ByteViewCalling> {
 }
 
 Arm64Events satisfies Events {
+    machine drain(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? Arm64Io::drain(fd, buffer)
+    }
+
     machine create(
     ) -> i32
         blocks?
@@ -135,7 +174,7 @@ Arm64Events satisfies Events {
     ) -> i32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? Arm64Io::arm(fd, path, 2164264896u32)
+        blocks? Arm64Io::arm(fd, path, 16781248u32)
     }
 
     machine wait(
@@ -214,6 +253,27 @@ public Notifications satisfies |watch|::DirectoryChanges {
                 }
             },
             _ -> |watch|::Change::Error
+        }
+    }
+
+    machine advance(
+        watch: @mutable |watch|::Watch,
+        buffer: @mutable [u8]
+    ) -> |watch|::Batch
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        transition watch.subscription.signalled && buffer.length >= 272 {
+            true -> {
+                let count: i64 = blocks? Events::drain(watch.subscription.notification, buffer);
+                match count > 0 && (count as u64) <= buffer.length {
+                    true -> {
+                        watch.subscription.signalled = false;
+                        |watch|::Batch::Entries { count: count as u64 }
+                    },
+                    false -> |watch|::Batch::Error
+                }
+            },
+            false -> |watch|::Batch::Error
         }
     }
 

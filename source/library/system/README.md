@@ -170,12 +170,18 @@ the mapping, plus the permissions needed to create and remove its test file.
 
 ### Watching a directory
 
-Arm `DirectoryChanges` before scanning the directory. Its one-shot watch
-reports `Rescan` when names directly inside the directory may have changed.
-It doesn't report individual filenames, file contents or changes deeper in
-the tree. A timeout in milliseconds leaves the watch armed; zero probes.
-After `Rescan` or an error, close the watch and arm a new one before scanning
-again. Close the watch when stopping, too. A watch isn't a durable history.
+Arm `DirectoryChanges` before scanning the directory. `wait` latches
+`Rescan` for immediate entry changes. A timeout in milliseconds leaves the
+watch armed; zero probes. Call `advance` after a notification and **before**
+rescanning. Continue waiting on the same watch. Close it when done or on
+error. These are namespace notifications, not content tracking or a journal.
+
+Windows and macOS return `Batch::Rescan`. Linux needs at least 272 bytes
+of caller scratch and returns `Entries { count }`. Parse the initialized
+prefix with `entry` starting at zero, passing each `next` offset until
+`count`. Names are byte ranges, not necessarily UTF-8. Rename cookies can
+cross batches. Rescan on overflow; close and rearm on invalidation or bad
+records.
 
 The caller needs `DirectoryEnumeration` and `FilesystemMetadataQuery`.
 See the [working example](../../../source-rust/application/tests/fixtures/filesystem/run/directory_changes/main.omg) for the

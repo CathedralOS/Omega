@@ -5,6 +5,12 @@ use text/platforms/windows/utf8.omg;
 use filesystem/platforms/windows/raw/native.omg as win_io;
 
 boundary trait Events {
+    machine rearm(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
     machine open(
         path: @[u16; 32768] in |win_io|::WindowsNativePath,
         subtree: i32,
@@ -86,6 +92,27 @@ public Notifications satisfies |watch|::DirectoryChanges {
                 }
             },
             _ -> |watch|::Change::Error
+        }
+    }
+
+    machine advance(
+        watch: @mutable |watch|::Watch,
+        buffer: @mutable [u8]
+    ) -> |watch|::Batch
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        transition watch.subscription.signalled {
+            true -> {
+                let result: i32 = blocks? Events::rearm(watch.subscription.handle);
+                match result != 0 {
+                    true -> {
+                        watch.subscription.signalled = false;
+                        |watch|::Batch::Rescan
+                    },
+                    false -> |watch|::Batch::Error
+                }
+            },
+            false -> |watch|::Batch::Error
         }
     }
 
