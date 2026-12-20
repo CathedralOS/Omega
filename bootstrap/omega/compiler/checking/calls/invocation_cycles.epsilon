@@ -137,7 +137,7 @@ machine OmegaScalarCompiler::check_invocation_cycles(@mutable self) -> i32 {
         }
     }
     machine ranked(index: i32, row: OmegaStateInvocation) {
-        transition (row.ordinary_call == 0) && (row.retains_caller == 0) &&
+        transition (row.retains_caller == 0) &&
             (self.same_rank_package(row.caller, row.target) == 1) {
             true -> compare(index, row)
             _ -> unproved(row.coordinate)
