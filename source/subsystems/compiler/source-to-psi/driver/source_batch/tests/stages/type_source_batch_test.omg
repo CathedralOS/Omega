@@ -927,6 +927,46 @@ public machine test_declared_comparison_requires_the_written_operator()
     check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 
+machine check_truth_argument(
+    source: @[u8],
+    width: u64
+)
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let end: u64 = work.parsed.roots.tables.expressions.count;
+    check(end > 0 && end <= work.parsed.roots.tables.expressions.nodes.length && end <= work.typed.call_targets.length);
+    check(work.typed.call_targets[end - 1] != 0);
+    match work.parsed.roots.tables.expressions.nodes[end - 1] {
+        |expressions|::ExpressionNode::Call { value } -> {
+            let first: u64 = value.arguments.start.arena_index as u64;
+            check(value.arguments.count > 0 && first > 0 && first <= work.parsed.roots.tables.expressions.expression_handles.length);
+            let argument: u64 = work.parsed.roots.tables.expressions.expression_handles[first - 1].arena_index as u64;
+            check(argument > 0 && argument <= work.typed.expr_types.length);
+            check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[argument - 1]) == width);
+        },
+        _ -> check(false)
+    };
+}
+
+public machine test_overloaded_truth_uses_the_selected_parameter()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    check_truth_argument(
+        "machine pick(x: bool1, tag: u8) -> u8 { 1u8 } machine pick(x: bool8, tag: u32) -> u8 { 2u8 } machine read(n: u32) -> u8 { pick(false, n) }",
+        8
+    );
+}
+
+public machine test_overloaded_truth_refuses_a_width_tie()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let source: @[u8] = "machine pick(x: bool1) -> u8 { 1u8 } machine pick(x: bool8) -> u8 { 2u8 } machine read() -> u8 { pick(true) }";
+    check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+}
+
 public machine test_boolean_literals_take_their_destination_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
