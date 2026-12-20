@@ -570,7 +570,7 @@ public machine test_boundary_member_uses_follow_resolved_identity_across_pages()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
     let entry: @[u8] = "use service.omg as api; machine start() -> u64 { |api|::forward(|api|::Value ::get()) }";
-    let bytes: @[u8] = "use service.omg as api; machine start() -> u64 { |api|::forward(|api|::Value ::get()) }public boundary trait Value { machine get() -> u64 reaches none; } public boundary trait Other { machine get() -> u64 reaches none; } public boundary trait Later { machine get() -> u64 reaches none; } public machine forward(input: u64) -> u64 { Later ::get() } // Other::get()";
+    let bytes: @[u8] = "use service.omg as api; machine start() -> u64 { |api|::forward(|api|::Value ::get()) }public boundary trait Value { machine get() -> u64 reaches none; } public boundary trait Other { machine get() -> u64 reaches none; } public boundary trait Later { machine get() -> u64 reaches none; } public machine forward(input: u64) -> u64 { let reference: u64 = Other::get; Later ::get() }";
     let files: [|custody|::SourceFile; 2] = [
         file(0, 0, entry.length),
         file(1, entry.length, bytes.length -| entry.length)
@@ -599,7 +599,10 @@ public machine test_boundary_member_uses_follow_resolved_identity_across_pages()
     let resumed: u64 = |side|::first_child_symbol(@symbols, bindings[0].root_syms[2]) as u64;
     check(resumed > 0 && resumed <= symbols.expression_references.length && symbols.expression_references[resumed - 1]);
     check(used > 0 && used <= symbols.expression_references.length && symbols.expression_references[used - 1]);
-    check(unused > 0 && unused <= symbols.expression_references.length && !symbols.expression_references[unused - 1]);
+    check(unused > 0 && unused <= symbols.expression_references.length && symbols.expression_references[unused - 1]);
+    check(used > 0 && used <= symbols.invoked_requirements.length && symbols.invoked_requirements[used - 1]);
+    check(resumed > 0 && resumed <= symbols.invoked_requirements.length && symbols.invoked_requirements[resumed - 1]);
+    check(unused > 0 && unused <= symbols.invoked_requirements.length && !symbols.invoked_requirements[unused - 1]);
 }
 
 public machine test_private_roots_select_declarations_without_import_aliases()

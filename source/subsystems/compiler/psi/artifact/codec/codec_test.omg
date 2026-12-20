@@ -5884,29 +5884,29 @@ public machine test_canonical_publish_boundary_machines(
 public machine test_structural_declaration_limits(
     bufs: @mutable PublishTestBufs
 )
-    satisfies PublishTests::run
+    satisfies PublishTests::constructor_limits
     crashes? Trap {
     unit_program(bufs);
     let names: u64 = |canon|::push_name_bytes(@mutable bufs.input, "ABxy");
     require_ok(names < |canon|::CANONICAL_MAX_NAMES);
     fill(@mutable bufs.input, names, 0);
-    bufs.input.structural_type_count = 512;
-    bufs.input.structural_case_count = 1024;
-    bufs.input.structural_field_count = 2048;
+    bufs.input.structural_type_count = 768;
+    bufs.input.structural_case_count = 1536;
+    bufs.input.structural_field_count = 3072;
     // Use the last two case pairs on the penultimate type so the last
     // declaration can exercise a reference beyond the referent table.
-    bufs.input.structural_types[510].case_count = 4;
-    bufs.input.structural_cases[1022].id = 3;
-    bufs.input.structural_cases[1022].name_start = bufs.input.structural_fields[0].name_start;
-    bufs.input.structural_cases[1023].id = 4;
-    bufs.input.structural_cases[1023].name_start = bufs.input.structural_fields[1].name_start;
-    bufs.input.structural_types[511].shape_tag = |stype|::TAG_REFERENCE;
-    bufs.input.structural_types[511].case_count = 0;
-    bufs.input.structural_types[511].first_case = 0;
-    bufs.input.structural_types[511].target_type = 511;
-    bufs.input.structural_types[511].target_access = |sfield|::TAG_ACCESS_SHARED_BORROW;
-    bufs.input.structural_types[511].has_target_access = true;
-    mutable artifact: [u8; 196608];
+    bufs.input.structural_types[766].case_count = 4;
+    bufs.input.structural_cases[1534].id = 3;
+    bufs.input.structural_cases[1534].name_start = bufs.input.structural_fields[0].name_start;
+    bufs.input.structural_cases[1535].id = 4;
+    bufs.input.structural_cases[1535].name_start = bufs.input.structural_fields[1].name_start;
+    bufs.input.structural_types[767].shape_tag = |stype|::TAG_REFERENCE;
+    bufs.input.structural_types[767].case_count = 0;
+    bufs.input.structural_types[767].first_case = 0;
+    bufs.input.structural_types[767].target_type = 767;
+    bufs.input.structural_types[767].target_access = |sfield|::TAG_ACCESS_SHARED_BORROW;
+    bufs.input.structural_types[767].has_target_access = true;
+    mutable artifact: [u8; 294912];
     let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]);
     require_ok(result.ok && result.written > 0 && result.written <= artifact.length);
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..result.written], |cm|::default_load_limits());
@@ -5917,17 +5917,17 @@ public machine test_structural_declaration_limits(
     mutable slots: [|prefix|::IdentitySlot; 2 * |canon|::CANONICAL_MAX_IDENTITIES];
     mutable tables: |catalog|::ModuleCatalogTables;
     let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(@artifact[start..start + size], @mutable slots[..], @mutable tables);
-    require_ok(module.status == 0 && module.next == size && module.counts.structural_type_count == 512);
-    require_ok(tables.structural_types[510].case_count == 4);
-    require_ok(tables.structural_types[511].header.type_id == 512 && tables.structural_types[511].target_type == 511);
+    require_ok(module.status == 0 && module.next == size && module.counts.structural_type_count == 768);
+    require_ok(tables.structural_types[766].case_count == 4);
+    require_ok(tables.structural_types[767].header.type_id == 768 && tables.structural_types[767].target_type == 767);
 
     bufs.input.structural_case_count = |canon|::CANONICAL_MAX_STRUCTURAL_CASES + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
-    bufs.input.structural_case_count = 1024;
+    bufs.input.structural_case_count = 1536;
     bufs.input.structural_field_count = |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
 
-    bufs.input.structural_field_count = 2048;
+    bufs.input.structural_field_count = 3072;
     bufs.input.structural_type_count = |canon|::CANONICAL_MAX_STRUCTURAL_TYPES + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
 
@@ -5947,9 +5947,9 @@ public machine test_structural_declaration_limits(
         names: u64,
         i: u64
     )
-        requires i <= 512
-        terminates by 512 - i {
-        transition i < 512 && names < |canon|::CANONICAL_MAX_NAMES {
+        requires i <= 768
+        terminates by 768 - i {
+        transition i < 768 && names < |canon|::CANONICAL_MAX_NAMES {
             false -> {},
             true -> {
                 let name: [u8; 4] = [
