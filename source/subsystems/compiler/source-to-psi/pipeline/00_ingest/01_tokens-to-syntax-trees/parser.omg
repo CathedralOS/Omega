@@ -49,7 +49,9 @@ public data Root [copy] {
 
 // Constant-heavy files can have many more declarations than import paths.
 // Keep the root page independent of the import and path-member pages.
-public const ROOT_ITEM_CAPACITY: u64 = 640u64;
+public const ROOT_ITEM_CAPACITY: u64 = 768u64;
+public const ROOT_MEMBER_CAPACITY: u64 = 1024u64;
+public const ROOT_IMPORT_CAPACITY: u64 = 192u64;
 
 public data ParsedRootItems {
     items: [Root; ROOT_ITEM_CAPACITY];
@@ -59,9 +61,9 @@ public data ParsedRootItems {
     parameters: |machine_declarations|::ParameterPage;
     count: u64;
     // Each import and declaration can own multiple path components.
-    members: [|ids|::Identifier; 512];
+    members: [|ids|::Identifier; ROOT_MEMBER_CAPACITY];
     used: u32;
-    imports: [|imports|::UseItem; 128];
+    imports: [|imports|::UseItem; ROOT_IMPORT_CAPACITY];
     import_count: u64;
     tables: |trees|::SyntaxTreeTables;
     qualifiers: |qualifiers|::QualifierPage;
@@ -143,8 +145,8 @@ machine finish(
 ) -> ParseResult {
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
-    mutable starts: [u64; 128];
-    mutable lengths: [u64; 128];
+    mutable starts: [u64; ROOT_IMPORT_CAPACITY];
+    mutable lengths: [u64; ROOT_IMPORT_CAPACITY];
     transition count <= roots.imports.length && used <= roots.members.length && count <= starts.length && count <= lengths.length {
         false -> ParseResult::Incomplete,
         true -> {

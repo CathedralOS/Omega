@@ -39,17 +39,19 @@ const FILE_CAPACITY: u64 = 1 + |prelude|::FILE_CAPACITY;
 
 public data Reservations {
     requests: |authored|::EntryImports;
-    entries: [bool; |authored|::IMPORT_CAPACITY];
+    entries: [bool; |authored|::LOCAL_PATH_CAPACITY];
 }
 
 // The frozen snapshot spans the successor and all its local imports.
 // The hosted compiler alone exceeds 2 MiB including relative paths.
 // This storage is independent of the currently active parse batch.
 const SUCCESSOR_BYTES: u64 = 8388608;
+// Active Product workspaces can span 2,200+ source files (~70+ MiB).
+const PRODUCT_POOL_BYTES: u64 = 134217728;
 
 public data Successors {
     reservations: Reservations;
-    absent: [u64; |authored|::IMPORT_CAPACITY];
+    absent: [u64; |authored|::LOCAL_PATH_CAPACITY];
     pool: [u8; SUCCESSOR_BYTES];
     captured: |local|::Captured;
 }
@@ -78,7 +80,7 @@ public data Workspace {
     successors: Successors;
     successor_name: |custody|::TextSpan;
     successor_page: |syntax|::ParsedText;
-    pool: [u8; 8388608];
+    pool: [u8; PRODUCT_POOL_BYTES];
     requests: |authored|::EntryImports;
     captured: |local|::Captured;
     source_length: u64;
@@ -321,8 +323,8 @@ public machine retain_with_extra<'stage, 'library>(
                                         false -> |batch|::BatchResult::PageCapacity,
                                         true -> {
                                             workspace.retained = count;
-                                            transition product && !prepare_product(origin, logical_path, private_count, workspace, slabs) {
-                                                true -> |batch|::BatchResult::InvalidSource,
+                                            match product {
+                                                true -> prepare_product(origin, logical_path, private_count, workspace, slabs, result),
                                                 false -> result
                                             }
                                         }
@@ -1406,9 +1408,10 @@ public machine parse_range(
     mutable pending: |sources|::SourceSelection;
     let additional: @mutable [|batch|::ParsedSource] = |run|::Run::as_mut_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@mutable slabs.additional);
     transition {
-        first == 0 || first > end || first - 1 > additional.length || end > workspace.files.length || used > workspace.pool.length || end > pending.flags.length ->
+        first == 0 || first > end || end > workspace.files.length || used > workspace.pool.length || end > pending.flags.length ->
             |batch|::BatchResult::InvalidSource,
         first == end -> |batch|::BatchResult::Complete { count: 0 },
+        end > 1 && end - 1 > additional.length -> |batch|::BatchResult::PageCapacity,
         _ -> {
             pending.kind = |sources|::SEL_EXPLICIT;
             pending.flag_len = end;
@@ -1439,16 +1442,17 @@ machine prepare_product<'stage, 'library>(
     logical_path: @[u8],
     private_count: u64,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
-) -> bool
+    slabs: @mutable |page_slabs|::PageSlabs,
+    complete: |batch|::BatchResult
+) -> |batch|::BatchResult
     crashes? Trap
 {
     let count: u64 = workspace.retained;
     let offset: u64 = workspace.captured.used;
     transition {
-        !workspace.captured.product || count == 0 || count > workspace.files.length -> false,
+        !workspace.captured.product || count == 0 || count > workspace.files.length -> |batch|::BatchResult::InvalidSource,
         offset > workspace.pool.length || offset < workspace.source_length || logical_path.length == 0 || logical_path.length > workspace.pool.length - offset ->
-            false,
+            |batch|::BatchResult::InvalidSource,
         _ -> {
             let used: u64 = offset + logical_path.length;
             copy_into(@mutable workspace.pool[offset..used], logical_path, 0);
@@ -1509,14 +1513,19 @@ machine prepare_product<'stage, 'library>(
                     )
             };
             transition {
-                !assembled || private_count >= count || prepared.roots.shared_count != 0 -> false,
-                !(parse_range(workspace, slabs, count, prepared.file_count, prepared.byte_count) in |batch|::BatchResult::Complete) -> false,
+                !assembled || private_count >= count || prepared.roots.shared_count != 0 -> |batch|::BatchResult::InvalidSource,
                 _ -> {
-                    // Authored entry modules require signatures even without
-                    // an import from the selected machine's file.
-                    prepared.roots.implementations = workspace.prepared.roots.implementations;
-                    workspace.prepared = prepared;
-                    true
+                    let parsed: |batch|::BatchResult = parse_range(workspace, slabs, count, prepared.file_count, prepared.byte_count);
+                    transition parsed in |batch|::BatchResult::Complete {
+                        false -> parsed,
+                        true -> {
+                            // Authored entry modules require signatures even without
+                            // an import from the selected machine's file.
+                            prepared.roots.implementations = workspace.prepared.roots.implementations;
+                            workspace.prepared = prepared;
+                            complete
+                        }
+                    }
                 }
             }
         }

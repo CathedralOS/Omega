@@ -583,8 +583,8 @@ machine prepare_targets(
         },
         true -> {
             transition |page_slabs|::allocate_project(
-                    |page_slabs|::HOSTED_PAGE_CAPACITY,
-                    |page_slabs|::HOSTED_PAGE_CAPACITY,
+                    |page_slabs|::DEFAULT_PAGE_CAPACITY,
+                    |page_slabs|::DEFAULT_PAGE_CAPACITY,
                     |page_slabs|::DEFAULT_PAGE_CAPACITY
                 ) {
                 |page_slabs|::ProjectAllocation::Failed -> {

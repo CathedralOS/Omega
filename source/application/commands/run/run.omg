@@ -615,8 +615,8 @@ machine compile_and_run(
                 plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(plan.status)),
                 plan.stage_selection.has_build_root -> {
                     transition |page_slabs|::allocate_project(
-                            |page_slabs|::HOSTED_PAGE_CAPACITY,
-                            |page_slabs|::HOSTED_PAGE_CAPACITY,
+                            |page_slabs|::DEFAULT_PAGE_CAPACITY,
+                            |page_slabs|::DEFAULT_PAGE_CAPACITY,
                             |page_slabs|::DEFAULT_PAGE_CAPACITY
                         ) {
                         |page_slabs|::ProjectAllocation::Failed -> source_failure("virtual memory allocation failed"),

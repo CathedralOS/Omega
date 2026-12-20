@@ -20,8 +20,8 @@ use {omega_source}/source.omg as src;
 
 public data Captured {
     product: bool;
-    files: [|custody|::SourceFile; |authored|::IMPORT_CAPACITY];
-    executable: [bool; |authored|::IMPORT_CAPACITY];
+    files: [|custody|::SourceFile; |authored|::LOCAL_PATH_CAPACITY];
+    executable: [bool; |authored|::LOCAL_PATH_CAPACITY];
     used: u64;
 }
 

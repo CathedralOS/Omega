@@ -3,8 +3,8 @@ use storage/relocation.omg as rel;
 
 // A file can use an alias at every path head. Keep the expression
 // checkpoint, declaration collector and grouped import page in step.
-// The installed rational proofs use 2,865 qualified names on one page.
-public const FILE_QUALIFIER_CAPACITY: u64 = 3072u64;
+// The Alpha instruction selector uses over 5,300 qualified names on one page.
+public const FILE_QUALIFIER_CAPACITY: u64 = 6144u64;
 
 public data FileQualifierRole [copy] {
     case Code;

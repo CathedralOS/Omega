@@ -946,14 +946,15 @@ public machine test_import_components_fill_independently_of_root_count()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    mutable source: [u8; 4096];
-    let full: u64 = imports_source(@mutable source[..], 0, 64);
+    mutable source: [u8; 8192];
+    let import_count: u64 = file.roots.members.length / 8;
+    let full: u64 = imports_source(@mutable source[..], 0, import_count);
     let extra: u64 = |src|::append_bytes(@mutable source[..], full, "use extra.omg;");
     check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.used == 0 && file.roots.import_count == 0 && file.roots.count == 0);
     check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.used == 512 && file.roots.import_count == 64 && file.roots.count == 64);
-    check(file.roots.imports[63].components.start.arena_index == 505 && file.roots.imports[63].components.count == 8);
+    check((file.roots.used as u64) == file.roots.members.length && file.roots.import_count == import_count && file.roots.count == import_count);
+    check((file.roots.imports[import_count - 1].components.start.arena_index as u64) == file.roots.members.length - 7 && file.roots.imports[import_count - 1].components.count == 8);
 
     machine imports_source(
         out: @mutable [u8],

@@ -100,6 +100,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data SourceCheck [copy] {
     case Pending;
+    case PageCapacity;
     case InvalidImports;
     case Finished(outcome: |frontend|::ParseThroughCheckResult, position: |diagnostics|::Position);
 }
@@ -528,7 +529,81 @@ public machine check_product<'stage, 'library>(
 {
     mutable empty_children: |child_selections|::Retained;
     let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, @empty_children, inputs, slabs, workspace);
-    check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace)
+    transition loaded in SourceCheck::PageCapacity {
+        false -> check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace),
+        true ->
+            blocks? retry_check_product(
+                |page_slabs|::next_product_capacity(slabs.additional.count),
+                origin,
+                source,
+                logical_path,
+                prefix,
+                inventory,
+                inputs,
+                workspace
+            )
+    }
+}
+
+machine retry_check_product<'stage, 'library>(
+    capacity: u64,
+    origin: |build_sources|::Origin<'stage, 'library>,
+    source: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    inputs: @mutable |build_sources|::Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> SourceCheck
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition capacity == 0u64 {
+        true -> SourceCheck::InvalidImports,
+        false -> {
+            transition |page_slabs|::allocate(capacity) {
+                |page_slabs|::Allocation::Failed -> SourceCheck::InvalidImports,
+                |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
+                    mutable scaled: |page_slabs|::PageSlabs = move owned_slabs;
+                    mutable empty_children: |child_selections|::Retained;
+                    let loaded: SourceCheck = blocks? lower_product(
+                        origin,
+                        source,
+                        logical_path,
+                        prefix,
+                        inventory,
+                        @empty_children,
+                        inputs,
+                        @mutable scaled,
+                        workspace
+                    );
+                    transition loaded in SourceCheck::PageCapacity {
+                        true -> {
+                            |page_slabs|::release(move scaled);
+                            blocks? retry_check_product(
+                                |page_slabs|::next_product_capacity(capacity),
+                                origin,
+                                source,
+                                logical_path,
+                                prefix,
+                                inventory,
+                                inputs,
+                                workspace
+                            )
+                        },
+                        false -> {
+                            let outcome: SourceCheck = check_lowered_product(loaded, source, logical_path, inputs, @scaled, workspace);
+                            |page_slabs|::release(move scaled);
+                            outcome
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Pending means the entry and its pages have been lowered. A bound
@@ -544,7 +619,7 @@ machine retain_product_with_providers<'stage, 'library>(
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
     parsed: @|syntax|::ParsedText
-) -> bool
+) -> |batch|::BatchResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -564,10 +639,10 @@ machine retain_product_with_providers<'stage, 'library>(
         @extras
     );
     transition first in |batch|::BatchResult::Complete {
-        false -> false,
+        false -> first,
         true ->
             match retained_children.provider_count == 0u64 {
-                true -> true,
+                true -> first,
                 false ->
                     blocks? expand_providers(
                         origin,
@@ -580,7 +655,8 @@ machine retain_product_with_providers<'stage, 'library>(
                         slabs,
                         parsed,
                         @mutable extras,
-                        |child_selections|::MAX_CHILD_PROVIDERS
+                        |child_selections|::MAX_CHILD_PROVIDERS,
+                        first
                     )
             }
     }
@@ -596,8 +672,9 @@ machine retain_product_with_providers<'stage, 'library>(
         slabs: @mutable |page_slabs|::PageSlabs,
         parsed: @|syntax|::ParsedText,
         extras: @mutable |build_sources|::ExtraMembers,
-        remaining: u64
-    ) -> bool
+        remaining: u64,
+        last_complete: |batch|::BatchResult
+    ) -> |batch|::BatchResult
         reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         blocks?
         terminates?
@@ -605,8 +682,8 @@ machine retain_product_with_providers<'stage, 'library>(
         crashes? Abort
     {
         transition {
-            remaining == 0u64 -> true,
-            !|child_selections|::collect_missing_providers(retained_children, inputs, extras) -> true,
+            remaining == 0u64 -> last_complete,
+            !|child_selections|::collect_missing_providers(retained_children, inputs, extras) -> last_complete,
             _ -> {
                 let next: |batch|::BatchResult = blocks? |build_sources|::retain_with_extra(
                     source,
@@ -620,7 +697,7 @@ machine retain_product_with_providers<'stage, 'library>(
                     extras
                 );
                 transition next in |batch|::BatchResult::Complete {
-                    false -> false,
+                    false -> next,
                     true ->
                         blocks? expand_providers(
                             origin,
@@ -633,7 +710,8 @@ machine retain_product_with_providers<'stage, 'library>(
                             slabs,
                             parsed,
                             extras,
-                            remaining - 1u64
+                            remaining - 1u64,
+                            next
                         )
                 }
             }
@@ -659,43 +737,66 @@ machine lower_product<'stage, 'library>(
     crashes? Abort
 {
     workspace.verdict.admitted = false;
-    transition {
-        logical_path.length == 0 -> SourceCheck::InvalidImports,
-        !blocks? retain_product_with_providers(origin, source, logical_path, prefix, inventory, retained_children, inputs, slabs, @workspace.parsed) ->
-            SourceCheck::InvalidImports,
-        _ -> {
-            let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(@workspace.parsed.roots, inputs, slabs, @mutable workspace.resolved);
-            transition {
-                !(resolved in |resolver|::ModuleResult::Complete) ->
-                    match resolved {
-                        |resolver|::ModuleResult::Refused { source_id, refusal } ->
-                            match source_id == inputs.files[0].source_id.index {
-                                true -> finished(source, |frontend|::ParseThroughCheckResult::ResolveRefused { refusal: refusal }, @workspace.lowered),
-                                false -> SourceCheck::InvalidImports
+    transition logical_path.length == 0 {
+        true -> SourceCheck::InvalidImports,
+        false -> {
+            let retained: |batch|::BatchResult = blocks? retain_product_with_providers(
+                origin,
+                source,
+                logical_path,
+                prefix,
+                inventory,
+                retained_children,
+                inputs,
+                slabs,
+                @workspace.parsed
+            );
+            transition retained {
+                |batch|::BatchResult::PageCapacity -> SourceCheck::PageCapacity,
+                |batch|::BatchResult::Complete { .. } -> {
+                    let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(@workspace.parsed.roots, inputs, slabs, @mutable workspace.resolved);
+                    transition {
+                        !(resolved in |resolver|::ModuleResult::Complete) ->
+                            match resolved {
+                                |resolver|::ModuleResult::Refused { source_id, refusal } ->
+                                    match source_id == inputs.files[0].source_id.index || refusal.kind == |symbols|::REFUSAL_CAPACITY {
+                                        true -> finished(source, |frontend|::ParseThroughCheckResult::ResolveRefused { refusal: refusal }, @workspace.lowered),
+                                        false -> SourceCheck::InvalidImports
+                                    },
+                                |resolver|::ModuleResult::Capacity ->
+                                    finished(
+                                        source,
+                                        |frontend|::ParseThroughCheckResult::ResolveRefused {
+                                            refusal: |symbols|::ResolveRefusal { kind: |symbols|::REFUSAL_CAPACITY, .. }
+                                        },
+                                        @workspace.lowered
+                                    ),
+                                _ -> SourceCheck::InvalidImports
                             },
-                        _ -> SourceCheck::InvalidImports
-                    },
-                !(|build_sources|::type_entry(@workspace.parsed.roots, inputs, slabs, @mutable workspace.resolved, @mutable workspace.typed) in |typing|::ModuleResult::Complete) ->
-                    finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered),
-                _ -> {
-                    match lower_batch(inputs, slabs, workspace) {
-                        BatchStep::Failed { reason } -> {
-                            let problem: |frontend|::ParseThroughCheckResult = match reason {
-                                BuildInputResult::Preparation { .. } ->
-                                    |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
-                                _ -> |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
-                            };
-                            finished(source, problem, @workspace.lowered)
-                        },
-                        BatchStep::Ready ->
-                            load_entry_from_slabs(
-                                @inputs.entry_binding,
-                                |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages),
-                                |run|::Run::as_slice::<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage>(@slabs.prepared_pages),
-                                workspace
-                            )
+                        !(|build_sources|::type_entry(@workspace.parsed.roots, inputs, slabs, @mutable workspace.resolved, @mutable workspace.typed) in |typing|::ModuleResult::Complete) ->
+                            finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered),
+                        _ -> {
+                            match lower_batch(inputs, slabs, workspace) {
+                                BatchStep::Failed { reason } -> {
+                                    let problem: |frontend|::ParseThroughCheckResult = match reason {
+                                        BuildInputResult::Preparation { .. } ->
+                                            |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
+                                        _ -> |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
+                                    };
+                                    finished(source, problem, @workspace.lowered)
+                                },
+                                BatchStep::Ready ->
+                                    load_entry_from_slabs(
+                                        @inputs.entry_binding,
+                                        |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages),
+                                        |run|::Run::as_slice::<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage>(@slabs.prepared_pages),
+                                        workspace
+                                    )
+                            }
+                        }
                     }
-                }
+                },
+                _ -> SourceCheck::InvalidImports
             }
         }
     }
@@ -2908,10 +3009,7 @@ machine visit_children(
                 _ -> {
                     match selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
                         false -> false,
-                        true -> {
-                            let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child, child_slabs, query_slabs);
-                            accept_child(command, path, target, host, outcome, child, child_slabs)
-                        }
+                        true -> evaluate_and_accept_child(command, path, target, host, selected, slot, library, child, child_slabs, query_slabs)
                     }
                 }
             };
@@ -2984,6 +3082,98 @@ machine select_child(
                 }
             };
             selected
+        }
+    }
+}
+
+machine evaluate_and_accept_child(
+    command: SourceCommand,
+    path: @[u8],
+    target: u8,
+    host: @|requests|::Host,
+    selected: |acquisition|::Result,
+    slot: u64,
+    library: @|bundled|::Workspace,
+    child: @mutable ChildWorkspace,
+    child_slabs: @mutable |page_slabs|::PageSlabs,
+    query_slabs: @mutable |page_slabs|::PageSlabs
+) -> bool
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child, child_slabs, query_slabs);
+    transition outcome in BuildInputResult::Capacity && selected in |acquisition|::Result::Bundled {
+        false -> accept_child(command, path, target, host, outcome, child, child_slabs),
+        true ->
+            retry_bundled_child_with_capacity(
+                |page_slabs|::next_product_capacity(child_slabs.additional.count),
+                command,
+                path,
+                target,
+                host,
+                selected,
+                slot,
+                library,
+                child,
+                child_slabs,
+                query_slabs
+            )
+    }
+}
+
+machine retry_bundled_child_with_capacity(
+    capacity: u64,
+    command: SourceCommand,
+    path: @[u8],
+    target: u8,
+    host: @|requests|::Host,
+    selected: |acquisition|::Result,
+    slot: u64,
+    library: @|bundled|::Workspace,
+    child: @mutable ChildWorkspace,
+    fallback_slabs: @|page_slabs|::PageSlabs,
+    query_slabs: @mutable |page_slabs|::PageSlabs
+) -> bool
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition capacity == 0u64 {
+        true -> accept_child(command, path, target, host, BuildInputResult::Capacity, child, fallback_slabs),
+        false -> {
+            transition |page_slabs|::allocate(capacity) {
+                |page_slabs|::Allocation::Failed -> accept_child(command, path, target, host, BuildInputResult::Capacity, child, fallback_slabs),
+                |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
+                    mutable scaled: |page_slabs|::PageSlabs = move owned_slabs;
+                    let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child, @mutable scaled, query_slabs);
+                    transition outcome in BuildInputResult::Capacity {
+                        true -> {
+                            |page_slabs|::release(move scaled);
+                            retry_bundled_child_with_capacity(
+                                |page_slabs|::next_product_capacity(capacity),
+                                command,
+                                path,
+                                target,
+                                host,
+                                selected,
+                                slot,
+                                library,
+                                child,
+                                fallback_slabs,
+                                query_slabs
+                            )
+                        },
+                        false -> {
+                            let accepted: bool = accept_child(command, path, target, host, outcome, child, @scaled);
+                            |page_slabs|::release(move scaled);
+                            accepted
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -3386,6 +3576,7 @@ machine check_named_product(
                                 }
                             }
                         },
+                        SourceCheck::PageCapacity -> failure("omega: Product sources exceed hosted storage"),
                         SourceCheck::InvalidImports -> failure("omega: cannot resolve the selected local Product sources"),
                         _ -> failure("omega: could not check the selected source")
                     }
@@ -4059,70 +4250,259 @@ machine prepare_bound_member<'stage, 'library>(
                         !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> |bound|::Preparation::InvalidEncoding,
                         !(|syntax|::parse_page(source, 0, 1, false, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
                             |bound|::Preparation::ParseFailed,
-                        _ -> {
-                            let logical_path: @[u8] = @product.pool[path.start..body.start];
-                            let bound_origin: |build_sources|::Origin = |build_sources|::with_entries(
-                                origin,
-                                @product.files.files[..product.file_count],
-                                @product.pool[..used],
-                                product.primary
-                            );
-                            let loaded: SourceCheck = blocks? lower_product(
-                                bound_origin,
-                                source,
-                                logical_path,
-                                prefix,
+                        _ -> |bound|::Preparation::InvalidSources
+                    };
+                    transition {
+                        prepared in |bound|::Preparation::Ready -> |bound|::select_entry(inputs, roots, pages, page_slabs, target, product),
+                        !(prepared in |bound|::Preparation::InvalidSources) -> prepared,
+                        _ ->
+                            blocks? prepare_bound_member_with_slabs(
+                                inputs,
+                                roots,
                                 inventory,
+                                prefix,
+                                target,
                                 retained_children,
                                 pages,
                                 page_slabs,
-                                @mutable product.checked
-                            );
-                            let count: u64 = pages.packages.ceilings.count;
-                            let index: u64 = match loaded in SourceCheck::Pending {
-                                true -> bind_services(pages, page_slabs, @product.checked.resolved, 0, count),
-                                false -> count
-                            };
-                            match index < count {
-                                true -> |bound|::Preparation::InvalidService { index: index },
-                                false -> {
-                                    match loaded in SourceCheck::Pending && (!|providers|::bind(
-                                            inputs,
-                                            roots,
-                                            @product.planning,
-                                            pages,
-                                            page_slabs,
-                                            @product.checked.resolved,
-                                            @product.checked.typed,
-                                            @mutable product.checked.lowered
-                                        ) || !|child_selections|::bind(
-                                            retained_children,
-                                            pages,
-                                            page_slabs,
-                                            @product.checked.resolved,
-                                            @product.checked.typed,
-                                            @mutable product.checked.lowered
-                                        )) {
-                                        true -> |ir|::record_refusal(@mutable product.checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
-                                        false -> {}
-                                    };
-                                    match check_lowered_product(loaded, source, logical_path, pages, page_slabs, @mutable product.checked) {
-                                        SourceCheck::Finished { outcome,.. } -> {
-                                            match {
-                                                !(outcome in |frontend|::ParseThroughCheckResult::Complete) ->
-                                                    |bound|::Preparation::CheckFailed { outcome: outcome },
-                                                _ -> |bound|::Preparation::Ready
-                                            }
-                                        },
-                                        _ -> |bound|::Preparation::InvalidSources
-                                    }
-                                }
-                            }
-                        }
+                                origin,
+                                path,
+                                body,
+                                used,
+                                product
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_bound_member<'stage, 'library>(
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    retained_children: @|child_selections|::Retained,
+    pages: @mutable |build_sources|::Workspace,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
+    origin: |build_sources|::Origin<'stage, 'library>,
+    path: |custody|::TextSpan,
+    body: |custody|::TextSpan,
+    used: u64,
+    product: @mutable |bound|::Workspace
+) -> SourceCheck
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition used > product.pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start
+            || product.file_count > product.files.files.length {
+        true -> SourceCheck::InvalidImports,
+        false -> {
+            let source: @[u8] = @product.pool[body.start..body.start + body.len];
+            let logical_path: @[u8] = @product.pool[path.start..body.start];
+            let bound_origin: |build_sources|::Origin = |build_sources|::with_entries(
+                origin,
+                @product.files.files[..product.file_count],
+                @product.pool[..used],
+                product.primary
+            );
+            blocks? lower_product(bound_origin, source, logical_path, prefix, inventory, retained_children, pages, page_slabs, @mutable product.checked)
+        }
+    }
+}
+
+machine finish_bound_member(
+    loaded: SourceCheck,
+    inputs: @|build_sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    retained_children: @|child_selections|::Retained,
+    pages: @mutable |build_sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
+    path: |custody|::TextSpan,
+    body: |custody|::TextSpan,
+    used: u64,
+    product: @mutable |bound|::Workspace
+) -> |bound|::Preparation
+    reaches |process|::StandardError
+{
+    transition used > product.pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start {
+        true -> |bound|::Preparation::InvalidSource,
+        false -> {
+            let source: @[u8] = @product.pool[body.start..body.start + body.len];
+            let logical_path: @[u8] = @product.pool[path.start..body.start];
+            let count: u64 = pages.packages.ceilings.count;
+            let index: u64 = match loaded in SourceCheck::Pending {
+                true -> bind_services(pages, page_slabs, @product.checked.resolved, 0, count),
+                false -> count
+            };
+            match index < count {
+                true -> |bound|::Preparation::InvalidService { index: index },
+                false -> {
+                    match loaded in SourceCheck::Pending && (!|providers|::bind(
+                            inputs,
+                            roots,
+                            @product.planning,
+                            pages,
+                            page_slabs,
+                            @product.checked.resolved,
+                            @product.checked.typed,
+                            @mutable product.checked.lowered
+                        ) || !|child_selections|::bind(
+                            retained_children,
+                            pages,
+                            page_slabs,
+                            @product.checked.resolved,
+                            @product.checked.typed,
+                            @mutable product.checked.lowered
+                        )) {
+                        true -> |ir|::record_refusal(@mutable product.checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
+                        false -> {}
                     };
-                    transition prepared in |bound|::Preparation::Ready {
-                        false -> prepared,
-                        true -> |bound|::select_entry(inputs, roots, pages, page_slabs, target, product)
+                    match check_lowered_product(loaded, source, logical_path, pages, page_slabs, @mutable product.checked) {
+                        SourceCheck::Finished { outcome,.. } -> {
+                            match {
+                                !(outcome in |frontend|::ParseThroughCheckResult::Complete) -> |bound|::Preparation::CheckFailed { outcome: outcome },
+                                _ -> |bound|::Preparation::Ready
+                            }
+                        },
+                        _ -> |bound|::Preparation::InvalidSources
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prepare_bound_member_with_slabs<'stage, 'library>(
+    inputs: @|build_sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    target: u8,
+    retained_children: @|child_selections|::Retained,
+    pages: @mutable |build_sources|::Workspace,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
+    origin: |build_sources|::Origin<'stage, 'library>,
+    path: |custody|::TextSpan,
+    body: |custody|::TextSpan,
+    used: u64,
+    product: @mutable |bound|::Workspace
+) -> |bound|::Preparation
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let loaded: SourceCheck = blocks? lower_bound_member(inventory, prefix, retained_children, pages, page_slabs, origin, path, body, used, product);
+    transition loaded in SourceCheck::PageCapacity {
+        true ->
+            blocks? retry_bound_member_with_capacity(
+                |page_slabs|::next_product_capacity(page_slabs.additional.count),
+                inputs,
+                roots,
+                inventory,
+                prefix,
+                target,
+                retained_children,
+                pages,
+                origin,
+                path,
+                body,
+                used,
+                product
+            ),
+        false -> {
+            let prepared: |bound|::Preparation = finish_bound_member(loaded, inputs, roots, retained_children, pages, page_slabs, path, body, used, product);
+            transition prepared in |bound|::Preparation::Ready {
+                false -> prepared,
+                true -> |bound|::select_entry(inputs, roots, pages, page_slabs, target, product)
+            }
+        }
+    }
+}
+
+machine retry_bound_member_with_capacity<'stage, 'library>(
+    capacity: u64,
+    inputs: @|build_sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    target: u8,
+    retained_children: @|child_selections|::Retained,
+    pages: @mutable |build_sources|::Workspace,
+    origin: |build_sources|::Origin<'stage, 'library>,
+    path: |custody|::TextSpan,
+    body: |custody|::TextSpan,
+    used: u64,
+    product: @mutable |bound|::Workspace
+) -> |bound|::Preparation
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition capacity == 0u64 {
+        true -> |bound|::Preparation::InvalidSources,
+        false -> {
+            transition |page_slabs|::allocate(capacity) {
+                |page_slabs|::Allocation::Failed -> |bound|::Preparation::InvalidSources,
+                |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
+                    mutable scaled: |page_slabs|::PageSlabs = move owned_slabs;
+                    let loaded: SourceCheck = blocks? lower_bound_member(
+                        inventory,
+                        prefix,
+                        retained_children,
+                        pages,
+                        @mutable scaled,
+                        origin,
+                        path,
+                        body,
+                        used,
+                        product
+                    );
+                    transition loaded in SourceCheck::PageCapacity {
+                        true -> {
+                            |page_slabs|::release(move scaled);
+                            blocks? retry_bound_member_with_capacity(
+                                |page_slabs|::next_product_capacity(capacity),
+                                inputs,
+                                roots,
+                                inventory,
+                                prefix,
+                                target,
+                                retained_children,
+                                pages,
+                                origin,
+                                path,
+                                body,
+                                used,
+                                product
+                            )
+                        },
+                        false -> {
+                            let prepared: |bound|::Preparation = finish_bound_member(
+                                loaded,
+                                inputs,
+                                roots,
+                                retained_children,
+                                pages,
+                                @scaled,
+                                path,
+                                body,
+                                used,
+                                product
+                            );
+                            let outcome: |bound|::Preparation = match prepared in |bound|::Preparation::Ready {
+                                false -> prepared,
+                                true -> |bound|::select_entry(inputs, roots, pages, @scaled, target, product)
+                            };
+                            |page_slabs|::release(move scaled);
+                            outcome
+                        }
                     }
                 }
             }
@@ -4796,6 +5176,7 @@ public machine plan_target(
     let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
     let check_error: @[u8] = match project.source_check {
         SourceCheck::Pending -> "omega: could not check the selected source",
+        SourceCheck::PageCapacity -> "omega: Product sources exceed hosted storage",
         SourceCheck::InvalidImports -> "omega: cannot resolve the selected local Product sources",
         SourceCheck::Finished { outcome,.. } -> source_check_error(outcome)
     };
