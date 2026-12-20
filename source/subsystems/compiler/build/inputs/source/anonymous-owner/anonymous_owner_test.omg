@@ -12,8 +12,7 @@ public trait AnonymousOwnerTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> ok_branch(),
         _ -> fail_branch()
@@ -23,8 +22,7 @@ machine require_true(
     }
 
     machine fail_branch()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -44,8 +42,7 @@ machine bytes_eq(
         idx: u64
     ) -> bool
         requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx
-    {
+        terminates by x.length - idx {
         transition idx < x.length {
             true ->
                 match x[idx] == y[idx] {
@@ -59,8 +56,7 @@ machine bytes_eq(
 
 public machine test_revisions_are_an_ordered_set()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable inputs: |ao|::SemanticInputs;
     inputs.count = 0;
     let first: [u8; 32] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -73,8 +69,7 @@ public machine test_revisions_are_an_ordered_set()
 
 public machine test_anonymous_owner_domains_and_edge_binding()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |dde|::DomainDigestEncoder;
     let pool: @[u8] = "build.omgmachine build() {}kittool";
     let entries: [|tree|::TreeEntryRef; 1] = [|tree|::TreeEntryRef { path_start: 0u64, path_len: 9u64, // "build.omg"
@@ -145,18 +140,26 @@ public machine test_anonymous_owner_domains_and_edge_binding()
 
 public machine test_canonical_fs_and_build_source_selection()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap
-{
-    // Exact Unix modes (0o100444 -> 0o444 non-exec, 0o100555 -> 0o555 exec, 0o100644 -> rejected).
+    crashes? Trap {
+    // Exact Unix modes (0o100444 -> 0o444 non-exec, 0o100555 -> 0o555 exec, 0o100644 -> rejected;
+    // special mode bits setuid/setgid/sticky are also rejected).
     require_true(|cfs|::require_canonical_mode(16749u32, |cfs|::CANONICAL_DIR_MODE)); // 0o040555
     require_true(!|cfs|::require_canonical_mode(16877u32, |cfs|::CANONICAL_DIR_MODE)); // 0o040755
+    require_true(!|cfs|::require_canonical_mode(17261u32, |cfs|::CANONICAL_DIR_MODE)); // 0o041555
+    require_true(!|cfs|::require_canonical_mode(17773u32, |cfs|::CANONICAL_DIR_MODE)); // 0o042555
 
     let f_ro: |cfs|::CanonicalFileModeResult = |cfs|::canonical_file_executable(33060u32); // 0o100444
     let f_exec: |cfs|::CanonicalFileModeResult = |cfs|::canonical_file_executable(33133u32); // 0o100555
     let f_rw: |cfs|::CanonicalFileModeResult = |cfs|::canonical_file_executable(33188u32); // 0o100644
+    let f_sticky_ro: |cfs|::CanonicalFileModeResult = |cfs|::canonical_file_executable(33572u32); // 0o101444
+    let f_setgid_ro: |cfs|::CanonicalFileModeResult = |cfs|::canonical_file_executable(34084u32); // 0o102444
+    let f_setuid_exec: |cfs|::CanonicalFileModeResult = |cfs|::canonical_file_executable(35181u32); // 0o104555
     require_true(f_ro.ok && !f_ro.executable);
     require_true(f_exec.ok && f_exec.executable);
     require_true(!f_rw.ok);
+    require_true(!f_sticky_ro.ok);
+    require_true(!f_setgid_ro.ok);
+    require_true(!f_setuid_exec.ok);
 
     // Symlink byte accounting & row ceiling.
     let s1: |cfs|::SymlinkByteAccountResult = |cfs|::account_symlink_target_bytes(100u64, 50u64, 150u64);
@@ -179,8 +182,7 @@ public machine test_canonical_fs_and_build_source_selection()
 
 public machine test_selected_files_share_parents_and_keep_source_modes()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable capture: |selected|::Selection;
     capture.count = 0;
     let pool: @[u8] = "lib/z.omgZlib/a.omgA";
@@ -216,8 +218,7 @@ public machine test_selected_files_share_parents_and_keep_source_modes()
 
 public machine test_wired_anonymous_owner_entrypoints()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable inputs: |ao|::SemanticInputs;
     mutable rev: [u8; 32];
     rev[0u64] = 7u8;
@@ -246,8 +247,7 @@ machine insert_revs_reverse(
     rem: u64
 ) -> bool
     requires rem <= 1000u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> true,
         false -> {
@@ -269,8 +269,7 @@ machine verify_revs_sorted(
     idx: u64
 ) -> bool
     requires count <= rows.length && idx <= count && count <= 1000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
@@ -286,8 +285,7 @@ machine verify_revs_sorted(
 
 public machine test_retain_revision_in_slice_above_256()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 300 distinct revisions (> MAX_SEMANTIC_INPUTS = 256) inserted in reverse order.
     mutable rows: [[u8; 32]; 300];
     mutable count: u64 = 0u64;
@@ -314,8 +312,7 @@ public machine test_retain_revision_in_slice_above_256()
 // toolchain revision, never a build.omg inserted into the captured tree.
 public machine test_request_owner_provenance()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoder: |dde|::DomainDigestEncoder;
     let admitted: |ao|::BuildProvenance = |ao|::BuildProvenance {
         core: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
