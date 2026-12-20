@@ -484,17 +484,11 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         self.construction.aliases[slot].is_public = row.is_public;
         transition true { true -> alias_item(unit, index + 1) }
     }
-    // Each retained declaration has scalar or named fields. Keep its name even
-    // when an earlier file's import is checked before these fields are loaded.
+    // Data headers retain their owning syntax. Resolve direct and case
+    // fields after all suppliers have names and lifetime counts.
     machine data_item(unit: i32, index: i32) {
         transition index < self.parser.data_count {
             true -> data_shape(unit, index, self.parser.data_items[index])
-            _ -> after_data(unit)
-        }
-    }
-    machine after_data(unit: i32) {
-        transition self.is_subject_unit(unit) {
-            1 -> parameter(unit, 0)
             _ -> state_item(unit, 0)
         }
     }
@@ -515,79 +509,8 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         self.construction.data_lifetime_counts[global] = row.lifetime_count;
         transition true { true -> data_item(unit, index + 1) }
     }
-    // Data headers retain the owning syntax. Resolve direct and case
-    // fields together after all suppliers have names and lifetime counts.
-    // A shape test here used to hide invalid bindings behind Incomplete.
-    machine parameter(unit: i32, index: i32) {
-        transition index < self.parser.machine_parameter_count {
-            true -> parameter_type(unit, index)
-            _ -> state_item(unit, 0)
-        }
-    }
-    machine parameter_type(unit: i32, index: i32) {
-        let type_index: i32 = self.parser.machine_parameters[index].type_reference;
-        transition self.construction_value_type(source, type_index) {
-            1 -> parameter(unit, index + 1)
-            _ -> parameter_shape(unit, index, type_index, self.parser.type_references[type_index])
-        }
-    }
-    // A later supplier can declare the referent. Resolve its name when
-    // checking the signature with this unit's imports and visibility.
-    machine parameter_shape(unit: i32, index: i32, type_index: i32, row: OmegaTypeReferenceSyntax) {
-        transition row.kind {
-            OmegaTypeReferenceKind::Reference -> referent(unit, index, type_index, row)
-            OmegaTypeReferenceKind::FixedArray -> array_shape(unit, index, row)
-            _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
-        }
-    }
-    machine referent(unit: i32, index: i32, type_index: i32, row: OmegaTypeReferenceSyntax) {
-        transition row.payload1 <= 2 {
-            true -> referent_kind(unit, index, type_index, self.parser.type_references[row.payload0])
-            _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
-        }
-    }
-    machine referent_kind(unit: i32, index: i32, type_index: i32, inner: OmegaTypeReferenceSyntax) {
-        transition inner.kind {
-            OmegaTypeReferenceKind::Named -> parameter(unit, index + 1)
-            OmegaTypeReferenceKind::Applied -> parameter(unit, index + 1)
-            OmegaTypeReferenceKind::AppliedValue -> parameter(unit, index + 1)
-            OmegaTypeReferenceKind::FixedArray -> array_shape(unit, index, inner)
-            OmegaTypeReferenceKind::Slice -> slice(unit, index, type_index)
-            OmegaTypeReferenceKind::Constrained -> qualified_reference(unit, index, type_index, inner)
-            _ -> reference_parameter(unit, index, self.signature_type(source, type_index))
-        }
-    }
-    machine qualified_reference(unit: i32, index: i32, type_index: i32, inner: OmegaTypeReferenceSyntax) {
-        transition self.parser.type_references[inner.payload0].kind {
-            OmegaTypeReferenceKind::Named -> parameter(unit, index + 1)
-            _ -> qualified_slice(unit, index, type_index, inner)
-        }
-    }
-    machine qualified_slice(unit: i32, index: i32, type_index: i32, inner: OmegaTypeReferenceSyntax) {
-        transition (self.parser.type_references[type_index].payload1 == 0) &&
-            (self.simple_type_domain(inner) >= 0) && (self.plain_byte_slice(source, inner.payload0) == 1) {
-            true -> parameter(unit, index + 1)
-            _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
-        }
-    }
-    machine slice(unit: i32, index: i32, type_index: i32) {
-        transition self.construction_slice(source, type_index) {
-            1 -> parameter(unit, index + 1)
-            _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
-        }
-    }
-    machine array_shape(unit: i32, index: i32, array: OmegaTypeReferenceSyntax) {
-        transition self.construction_element_supported(source, array.payload0) {
-            1 -> parameter(unit, index + 1)
-            _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
-        }
-    }
-    machine reference_parameter(unit: i32, index: i32, kind: i32) {
-        transition (omega_slice_element(kind) > 0) || (omega_array_reference_row(kind) >= 0) {
-            true -> parameter(unit, index + 1)
-            _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
-        }
-    }
+    // Retain the signature in its declaring file. Check lifetimes before
+    // resolving parameter and result storage, as in the pooled parser.
     machine state_item(unit: i32, index: i32) {
         transition index < self.parser.machine_state_count {
             true -> signature(unit, index, self.parser.machine_states[index])
@@ -603,15 +526,8 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
     machine subject_signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
         let remaining: i32 = self.first_specialization_parameter(row);
         transition (remaining < 0) || (self.static_callable_header(row) == 1) {
-            true -> result_signature(unit, index, row)
-            _ -> mark_ineligible(unit, self.parser.static_parameters[remaining].name.start)
-        }
-    }
-    machine result_signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
-        transition (row.has_return_type == 0) || (self.construction_stored_type_supported(source, row.return_type) == 1) ||
-            (self.construction_slice(source, row.return_type) == 1) {
             true -> retain_state(unit, index, self.construction.total.state_count + index, row)
-            _ -> mark_ineligible(unit, row.name.start)
+            _ -> mark_ineligible(unit, self.parser.static_parameters[remaining].name.start)
         }
     }
     machine retain_state(unit: i32, index: i32, global: i32, row: OmegaMachineStateSyntax) {
@@ -1193,14 +1109,6 @@ machine OmegaScalarCompiler::construction_field_array(@mutable self, source: @[u
     }
 }
 
-machine OmegaScalarCompiler::construction_stored_type_supported(@mutable self, source: @[u8], index: i32) -> i32 {
-    let array: i32 = self.construction_field_array(source, index);
-    transition array >= 0 {
-        true -> self.construction_element_supported(source, self.parser.type_references[array].payload0)
-        _ -> self.construction_value_type(source, index)
-    }
-}
-
 // A signature or field that outlives its file retains the resolved element and extent.
 machine OmegaScalarCompiler::retain_array_shape(@mutable self, source: @[u8], slot: i32, array: i32) -> i32 {
     self.construction.arrays[slot].element = self.array_element_kind(source, array);
@@ -1219,24 +1127,6 @@ machine OmegaScalarCompiler::retain_construction_field(@mutable self, source: @[
         self.field_types[slot] = omega_fixed_array_type(retained, index != array);
     }
     machine ordinary() { self.field_types[slot] = self.stored_field_type(source, index); }
-}
-
-// Named data types are resolved by their declaring package and imports during
-// signature checking. An unresolved spelling still receives the normal error.
-// Resolve nominal element names once all suppliers have been indexed.
-machine OmegaScalarCompiler::construction_slice(@mutable self, source: @[u8], index: i32) -> i32 {
-    let view: OmegaTypeReferenceSyntax = self.parser.type_references[index];
-    transition view.kind {
-        OmegaTypeReferenceKind::Reference -> referent(view)
-        _ -> 0
-    }
-    machine referent(view: OmegaTypeReferenceSyntax) {
-        let target: OmegaTypeReferenceSyntax = self.parser.type_references[view.payload0];
-        transition target.kind {
-            OmegaTypeReferenceKind::Slice -> (view.payload1 <= 2) && (self.construction_element_supported(source, target.payload0) == 1)
-            _ -> 0
-        }
-    }
 }
 
 machine OmegaScalarCompiler::construction_element_supported(@mutable self, source: @[u8], index: i32) -> i32 {
