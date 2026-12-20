@@ -16,6 +16,7 @@
 use super::aarch64_decode::{MemAccess, REG_FLAGS};
 use super::x86_decode::decode_x86_64;
 use machine_code::FunctionFragmentInstructionSpan;
+use selected_instructions::MachineAlternativeFamily;
 
 /// Fixed-capacity stack buffer for rewritten x86-64 instructions (at most 15 bytes,
 /// including two-instruction split lane reloads). Reuses the target span's existing
@@ -283,6 +284,26 @@ pub(super) fn optimize_x86_64_region(
     let mut known_imm: [Option<u64>; 16] = [None; 16];
     for i in 0..len {
         if region[i].bytes.is_empty() {
+            continue;
+        }
+        // The loop remains a scheduling barrier. Only carry its verified
+        // count forward for consecutive copies or fills of the same size.
+        let alternative = region[i].alternative;
+        if matches!(
+            alternative.family,
+            MachineAlternativeFamily::VectorCopyBytes | MachineAlternativeFamily::VectorZeroBytes
+        ) {
+            let preserved = isa_x86_64::specialize_x86_64_vector_byte_loop(
+                alternative,
+                &mut region[i].bytes,
+                &known_imm,
+            )
+            .map(|register| (register, known_imm[register]));
+            known_imm = [None; 16];
+            if let Some((register, count)) = preserved {
+                known_imm[register] = count;
+                changed = true;
+            }
             continue;
         }
         if let Some((dst, val)) = match_mov_imm_to_gpr(&region[i].bytes) {

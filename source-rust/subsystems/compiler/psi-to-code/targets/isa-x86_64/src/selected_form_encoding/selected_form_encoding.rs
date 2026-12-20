@@ -36,6 +36,7 @@ pub(crate) use hosted::{hosted_exit_process, hosted_write_byte};
 pub(crate) use system::register_access;
 use system::{atomic, installed_interrupt, memory_fence, port_write};
 
+pub use byte_loops::specialize_x86_64_vector_byte_loop;
 use byte_loops::{
     compare_byte_sequences, copy_bytes, encoded_scalar, scan_byte_sequence, zero_bytes,
 };

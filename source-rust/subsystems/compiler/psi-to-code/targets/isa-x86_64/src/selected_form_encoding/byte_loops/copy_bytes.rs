@@ -11,7 +11,7 @@ fn vex3_ymm0_sib(index: u8, base: u8) -> [u8; 3] {
     [0xc4, 0x81 | (x_inv << 6) | (b_inv << 5), 0x7e]
 }
 
-fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 94] {
+pub(super) fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 94] {
     let src_sib = ((cursor & 7) << 3) | (src & 7);
     let dst_sib = ((cursor & 7) << 3) | (dst & 7);
     let cmp_cc = [rex64(count, 0, cursor), 0x39, modrm(3, count, cursor)];
