@@ -1740,7 +1740,7 @@ data OmegaParser {
     data_items: [OmegaDataSyntax; 16384];
     type_alias_count: i32;
     type_aliases: [OmegaTypeAliasSyntax; 16384];
-    requirements: [OmegaRequirementSyntax; 16384];
+    requirements: [OmegaRequirementSyntax; 65536];
     // Build lookup retains signatures from earlier files. Each free
     // machine has at least one state, even with its body deferred.
     machine_items: [OmegaMachineSyntax; 65536];
@@ -1859,6 +1859,7 @@ data OmegaParser {
     build_file_count: i32;
     build_file_starts: [OmegaBuildFileStart; 16385];
     unit_first_type_reference: i32;
+    unit_first_requirement: i32;
     unit_first_path_member: i32;
     unit_first_machine_state: i32;
     unit_first_data_declaration: i32;
