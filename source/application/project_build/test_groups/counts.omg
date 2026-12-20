@@ -6,6 +6,7 @@ public data Totals [copy] {
     failed: u64;
     // Valid only when failed > 0. Tracks the same registration as last_failure.
     last_failed_group: u64;
+    last_failed_symbol: u32;
     skipped: u64;
     unmatched: [bool; 512];
 }
@@ -18,22 +19,47 @@ public machine skip(
     next
 }
 
+// Each runner supplies its own verdict. Keep the identity and counts
+// together so a later pass cannot overwrite the last failure.
+public data Group [copy] {
+    executed: u64;
+    failed: u64;
+    last_failed_symbol: u32;
+}
+
+public machine record(
+    previous: Group,
+    symbol: u32,
+    passed: bool
+) -> Group {
+    mutable next: Group = previous;
+    next.executed = previous.executed +| 1;
+    match passed {
+        true -> {},
+        false -> {
+            next.failed = previous.failed +| 1;
+            next.last_failed_symbol = symbol;
+        }
+    };
+    next
+}
+
 public machine completed(
     previous: Totals,
     ordinal: u64,
-    executed: u64,
-    failed: u64
+    group: Group
 ) -> Totals
     requires ordinal < previous.unmatched.length {
     mutable next: Totals = previous;
-    next.executed = previous.executed +| executed;
-    next.failed = previous.failed +| failed;
-    match failed > 0 {
+    next.executed = previous.executed +| group.executed;
+    next.failed = previous.failed +| group.failed;
+    match group.failed > 0 {
         true -> {
             next.last_failed_group = ordinal;
+            next.last_failed_symbol = group.last_failed_symbol;
         },
         false -> {}
     };
-    next.unmatched[ordinal] = executed == 0;
+    next.unmatched[ordinal] = group.executed == 0;
     next
 }

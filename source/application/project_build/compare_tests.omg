@@ -61,8 +61,7 @@ data NativeRunResult [copy] {
 }
 
 data CompareStep [copy] {
-    executed: u64;
-    failed: u64;
+    group: |counts|::Group;
     last_failure: |diagnostic|::Failure;
 }
 
@@ -521,11 +520,10 @@ machine compare_groups_loop(
                 @mutable slots[0u64],
                 0u64,
                 root_count,
-                0u64,
-                0u64,
+                |counts|::Group { .. },
                 |diagnostic|::Failure::None
             );
-            let next_failure: |diagnostic|::Failure = match step.failed > 0 {
+            let next_failure: |diagnostic|::Failure = match step.group.failed > 0 {
                 true -> step.last_failure,
                 false -> last_failure
             };
@@ -548,7 +546,7 @@ machine compare_groups_loop(
                 vm_state,
                 slots,
                 group_index + 1u64,
-                |counts|::completed(totals, group_index, step.executed, step.failed),
+                |counts|::completed(totals, group_index, step.group),
                 next_failure
             )
         }
@@ -573,8 +571,7 @@ machine compare_group_entries(
     buffers: @mutable StreamBuffers,
     root_index: u64,
     root_count: u64,
-    executed: u64,
-    failed: u64,
+    group: |counts|::Group,
     last_failure: |diagnostic|::Failure
 ) -> CompareStep
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -583,11 +580,7 @@ machine compare_group_entries(
     crashes? Trap
     crashes? Abort {
     transition {
-        root_index >= root_count || root_index >= discovered.length -> CompareStep {
-                executed: executed,
-                failed: failed,
-                last_failure: last_failure
-            },
+        root_index >= root_count || root_index >= discovered.length -> CompareStep { group: group, last_failure: last_failure },
         discovered[root_index].symbol == 0 || discovered[root_index].requirement != requirement ->
             blocks? compare_group_entries(
                 source,
@@ -607,8 +600,7 @@ machine compare_group_entries(
                 buffers,
                 root_index + 1u64,
                 root_count,
-                executed,
-                failed,
+                group,
                 last_failure
             ),
         _ -> {
@@ -634,10 +626,6 @@ machine compare_group_entries(
                 @mutable buffers.native_stderr[..]
             );
             let passed: bool = failure in |diagnostic|::Failure::None;
-            let next_failed: u64 = match passed {
-                true -> failed,
-                false -> failed +| 1u64
-            };
             let next_failure: |diagnostic|::Failure = match passed {
                 true -> last_failure,
                 false -> failure
@@ -660,8 +648,7 @@ machine compare_group_entries(
                 buffers,
                 root_index + 1u64,
                 root_count,
-                executed +| 1u64,
-                next_failed,
+                |counts|::record(group, symbol, passed),
                 next_failure
             )
         }
