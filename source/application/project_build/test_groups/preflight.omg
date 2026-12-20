@@ -13,6 +13,8 @@ public data Route [copy] {
 }
 
 public data Reason [copy] {
+    case Adapter;
+    case PrivateFilesystem;
     case PsiDisabled;
     case NativeDisabled;
     case NativeRequired;
@@ -28,6 +30,8 @@ public machine message(
     reason: Reason
 ) -> @[u8] {
     match reason {
+        Reason::Adapter -> "registered test group requires an unsupported fixture adapter",
+        Reason::PrivateFilesystem -> "registered test group requires an unsupported private filesystem",
         Reason::PsiDisabled -> "test execution incomplete because the Build group explicitly disabled Psi",
         Reason::NativeDisabled -> "test comparison incomplete because the Build group explicitly disabled native execution",
         Reason::NativeRequired -> "test execution incomplete because the Build group requires native execution on a Psi-only path"
@@ -62,15 +66,53 @@ machine visit(
     terminates by admitted.length - index {
     transition {
         index == admitted.length -> Result::Ready,
-        admitted[index].event_ordinal != index -> Result::Invalid,
         _ -> {
-            let decision: Result = evaluate(@registrations[index], target, route, index);
+            let decision: Result = for_group(@registrations[index], @admitted[index], selected[index], discovered, target, route, index);
             transition {
-                decision in Result::Incomplete && selected[index] && !registrations[index].disabled && has_entry(discovered, admitted[index].requirement_symbol_id, 0) ->
-                    decision,
-                _ -> visit(registrations, admitted, selected, discovered, target, route, index + 1)
+                decision in Result::Ready -> visit(registrations, admitted, selected, discovered, target, route, index + 1),
+                _ -> decision
             }
         }
+    }
+}
+
+machine for_group(
+    registration: @|returned|::Registration,
+    row: @|policy|::AdmittedTestGroupRow,
+    selected: bool,
+    discovered: @[|tests|::Entry],
+    target: u8,
+    route: Route,
+    index: u64
+) -> Result {
+    transition {
+        row.event_ordinal != index -> Result::Invalid,
+        !selected || registration.disabled -> Result::Ready,
+        _ -> {
+            let input: Result = direct_input(registration, row, index);
+            let decision: Result = evaluate(registration, target, route, index);
+            transition {
+                !(input in Result::Ready) -> input,
+                decision in Result::Incomplete && has_entry(discovered, row.requirement_symbol_id, 0) -> decision,
+                _ -> Result::Ready
+            }
+        }
+    }
+}
+
+// Publication and both runners accept only a direct requirement whose
+// symbol fits the discovery table. An adapter changes the entry to invoke,
+// so its absence from that table cannot establish an empty group.
+public machine direct_input(
+    registration: @|returned|::Registration,
+    row: @|policy|::AdmittedTestGroupRow,
+    index: u64
+) -> Result {
+    transition {
+        row.event_ordinal != index || row.requirement_symbol_id > 4294967295 -> Result::Invalid,
+        row.adapter_symbol_id != 0 || row.closed_requirement_symbol_id != 0 -> Result::Incomplete { group: index, reason: Reason::Adapter },
+        registration.private_filesystem -> Result::Incomplete { group: index, reason: Reason::PrivateFilesystem },
+        _ -> Result::Ready
     }
 }
 

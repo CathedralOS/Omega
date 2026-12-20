@@ -1,5 +1,5 @@
 use counts.omg;
-use engine_policy.omg;
+use preflight.omg;
 // Single-page Product tests. Use the same parse and symbol tables for
 // admission, specialization, checking and executable publication.
 use admission.omg;
@@ -111,8 +111,8 @@ public machine publish_pools(
     let refused: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { ok: false, .. };
     transition {
         accepted.status != |policy|::DECL_OK || group >= accepted.count || group >= rows.length || group >= session.groups.rows.length -> refused,
-        rows[group].event_ordinal != group || rows[group].adapter_symbol_id != 0 || rows[group].closed_requirement_symbol_id != 0 -> refused,
-        session.groups.rows[group].disabled || session.groups.rows[group].private_filesystem -> refused,
+        session.groups.rows[group].disabled -> refused,
+        !(|preflight|::direct_input(@session.groups.rows[group], @rows[group], group) in |preflight|::Result::Ready) -> refused,
         rows[group].requirement_symbol_id > 4294967295 || start > product_pool.length || len > product_pool.length - start -> refused,
         _ ->
             |frontend|::publish_checked_test(
@@ -228,7 +228,7 @@ public machine interpret_pools(
     );
     transition {
         !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 -> |engine|::RunEvent::NoTargetEntry,
-        group >= session.groups.rows.length || !(|engine_policy|::evaluate(@session.groups.rows[group], target, |engine_policy|::Route::Psi, group) in |engine_policy|::Result::Ready) ->
+        group >= session.groups.rows.length || !(|preflight|::evaluate(@session.groups.rows[group], target, |preflight|::Route::Psi, group) in |preflight|::Result::Ready) ->
             |engine|::RunEvent::Unavailable,
         _ -> {
             vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
@@ -251,15 +251,14 @@ public machine interpret_pools(
 public data GroupRunResult [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
-    case Incomplete(group: u64, reason: |engine_policy|::Reason);
-    case UnsupportedGroup(group: u64);
+    case Incomplete(group: u64, reason: |preflight|::Reason);
     case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |engine|::RunEvent, last_failed_symbol: u32);
 }
 
 public data DiscoveryOutcome [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
-    case Incomplete(group: u64, reason: |engine_policy|::Reason);
+    case Incomplete(group: u64, reason: |preflight|::Reason);
     case Ready(admitted_count: u64);
 }
 
@@ -268,7 +267,7 @@ public data DiscoveryOutcome [copy] {
 public machine admit_and_discover(
     selected: @[bool],
     target: u8,
-    route: |engine_policy|::Route,
+    route: |preflight|::Route,
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -323,7 +322,7 @@ public machine admit_and_discover(
                     transition {
                         roots_count > discovered.length || accepted.count != session.groups.count -> DiscoveryOutcome::DiscoveryFailed,
                         _ ->
-                            match |engine_policy|::check(
+                            match |preflight|::check(
                                     @session.groups.rows[..accepted.count],
                                     @rows[..accepted.count],
                                     selected,
@@ -331,9 +330,9 @@ public machine admit_and_discover(
                                     target,
                                     route
                                 ) {
-                                |engine_policy|::Result::Invalid -> DiscoveryOutcome::DiscoveryFailed,
-                                |engine_policy|::Result::Incomplete { group, reason } -> DiscoveryOutcome::Incomplete { group: group, reason: reason },
-                                |engine_policy|::Result::Ready -> DiscoveryOutcome::Ready { admitted_count: accepted.count }
+                                |preflight|::Result::Invalid -> DiscoveryOutcome::DiscoveryFailed,
+                                |preflight|::Result::Incomplete { group, reason } -> DiscoveryOutcome::Incomplete { group: group, reason: reason },
+                                |preflight|::Result::Ready -> DiscoveryOutcome::Ready { admitted_count: accepted.count }
                             }
                     }
                 }
@@ -375,7 +374,7 @@ public machine execute_page_groups(
     transition admit_and_discover(
             selected,
             target,
-            |engine_policy|::Route::Psi,
+            |preflight|::Route::Psi,
             session,
             build_pool,
             build,
@@ -459,7 +458,7 @@ machine run_groups_loop(
                 last_failure: last_failure,
                 last_failed_symbol: last_failed_symbol
             },
-        group_index >= session.groups.rows.length || group_index >= selected.length -> GroupRunResult::UnsupportedGroup { group: group_index },
+        group_index >= session.groups.rows.length || group_index >= selected.length -> GroupRunResult::DiscoveryFailed,
         !selected[group_index] || session.groups.rows[group_index].disabled ->
             run_groups_loop(
                 session,
@@ -483,8 +482,9 @@ machine run_groups_loop(
                 last_failure,
                 last_failed_symbol
             ),
-        rows[group_index].event_ordinal != group_index || rows[group_index].adapter_symbol_id != 0 || rows[group_index].closed_requirement_symbol_id != 0 || session.groups.rows[group_index].private_filesystem || rows[group_index].requirement_symbol_id > 4294967295 ->
-            GroupRunResult::UnsupportedGroup { group: group_index },
+        // Preflight rejects the whole run before execution. Keep the
+        // representability proof local to the exact cast as well.
+        rows[group_index].requirement_symbol_id > 4294967295 -> GroupRunResult::DiscoveryFailed,
         _ -> {
             let requirement: u32 = rows[group_index].requirement_symbol_id as u32;
             let root_count: u64 = product.parsed.roots.count;
