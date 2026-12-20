@@ -19,7 +19,9 @@ from conformance.vectors import epsilon_program_cases, epsilon_request
 from independent.epsilon.composition import CompileRefusal, compiler_source, linked_program
 from independent.epsilon.enum_test import byte_class_case, byte_class_wrong_base_case
 from independent.epsilon.lexer_scan_test import public_scan_case, public_scan_wrong_offset_case, punctuation_case
-from independent.native.linux_image_compiler import image_compiler_source, publisher_source
+from independent.epsilon.deployment_evaluator import deployment_input_gamma
+from independent.native.linux_image_compiler import (DEPLOYMENT_INPUT_LIMIT, deployment_source,
+                                                     image_compiler_source, publisher_source)
 from independent.product.product_wire import check_tape
 from independent.whole_request import small_constructor_case
 from interpreted.delta.interpreter import materialize
@@ -67,6 +69,7 @@ class Route:
     def __init__(self, args, work, shared=None, *, expect_rejection=False):
         self.args = args
         self.live_pairs = getattr(args, "live_pairs", False)
+        self.full_input = getattr(args, "full_input", False)
         self.work = work
         self.steps = []
         self.backends = {}
@@ -178,13 +181,17 @@ class Route:
         return self.backends[target]
 
     def native_image_compiler(self):
-        # The builder gives the publisher a 256 MiB output buffer. Only the
-        # publisher raises its image limit. The subject keeps ordinary I/O.
+        # The builder gives the publisher a 256 MiB output buffer. Each
+        # compiler emits the input guard for the following generation.
+        def selected(transform):
+            source = transform(self.gamma_source("native"))
+            return deployment_source(source) if self.full_input else source
+
         builder_source = self.file("publisher-builder.gamma", "select the Linux publisher buffer",
-                                   lambda: publisher_source(self.gamma_source("native")))
+                                   lambda: selected(publisher_source))
         builder = self.image("publisher-builder", "native", self.host, builder_source)
         source = self.file("gamma-image-compiler.gamma", "select the 256 MiB Linux image limit",
-                           lambda: image_compiler_source(self.gamma_source("native")))
+                           lambda: selected(image_compiler_source))
         return self.image("gamma-image-compiler", "native", builder, source)
 
     @cached_property
@@ -216,9 +223,13 @@ class Route:
                          lambda: delta_request(source.read_bytes(), support.read_bytes(), profile))
         if mode == "interpret":
             return self.gamma_interpreter.bind(gamma)
-        if (name == "subject" and self.omega_exit is not None and self.args.profile == "construction"
-                and self.args.gamma == "native" and mode == "native"):
-            return self.image(name, mode, self.native_image_compiler(), gamma)
+        if (name == "subject" and (self.full_input or self.omega_exit is not None)
+                and self.args.profile == "construction" and self.args.gamma == "native" and mode == "native"):
+            application = gamma
+            if self.full_input:
+                application = self.file("deployment.gamma", "select the 192 MiB construction input guard",
+                                        lambda: deployment_input_gamma(gamma.read_bytes(), DEPLOYMENT_INPUT_LIMIT))
+            return self.image(name, mode, self.native_image_compiler(), application)
         return self.image(name, mode, self.backend(mode), gamma)
 
     @property
@@ -340,6 +351,8 @@ def execute_route(route, guest, stdin, expected, verbose):
               "epsilon_interpreter": route.epsilon_interpreter if args.epsilon == "interpret" else None,
               "source_sha256": sha256(guest).hexdigest(), "stdin_sha256": sha256(stdin).hexdigest(),
               "seconds_per_invocation": args.seconds, "stages": [], "artifacts": route.artifacts, "result": "running"}
+    if route.full_input:
+        report["deployment_input_limit"] = DEPLOYMENT_INPUT_LIMIT
     if expected is not None:
         report["expected_observation_sha256"] = sha256(expected).hexdigest()
     if route.omega_exit is not None:
@@ -405,6 +418,8 @@ def main():
                         help="share intermediate outputs of identical invocations within this matrix")
     parser.add_argument("--reuse-from", action="append", default=[], type=Path, metavar="DIR",
                         help="reuse intermediate invocations recorded in an earlier route or matrix directory")
+    parser.add_argument("--full-input", action="store_true",
+                        help="use the 192 MiB Linux deployment input for the compiled construction subject")
     parser.add_argument("--profile", choices=("conformance", "construction"),
                         help="Delta limits (default: construction for emitted Omega programs, otherwise conformance)")
     add_invocation_budget(parser)
@@ -415,7 +430,9 @@ def main():
             parser.error("--expect-omega-exit requires --source and a host exit status from 0 to 255")
     if args.profile is None:
         checks_omega_program = args.case == "omega-constructor" or args.expect_omega_exit is not None
-        args.profile = "construction" if checks_omega_program else "conformance"
+        args.profile = "construction" if checks_omega_program or args.full_input else "conformance"
+    if args.full_input and (args.profile != "construction" or args.gamma != "native" or args.epsilon != "native"):
+        parser.error("--full-input requires --gamma native --epsilon native --profile construction")
     if args.live_pairs is None:
         args.live_pairs = args.case == "omega-constructor"
     if not args.output and not args.plan:
