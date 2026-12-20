@@ -1900,3 +1900,9 @@ pr302_signed_sub_const_and_lt_max_ok	exit	42
 pr302_signed_sub_const_below_bad	refuse	2	0	clamp_symmetric(-1073741825i64)
 pr302_signed_inc_unguarded_bad	refuse	2	0	+ 1i64
 pr302_signed_inc_le_max_bad	refuse	2	0	+ 1i64
+pr320_transition_field_call_bad	refuse	2	0	machine fill(
+pr320_transition_field_disjoint_ok	exit	42
+pr320_transition_field_guard_bad	refuse	2	0	machine fill(
+pr320_transition_field_ok	exit	42
+pr320_transition_field_overwrite_bad	refuse	2	0	machine fill(
+pr320_transition_field_sibling_bad	refuse	2	0	machine fill(

@@ -4516,8 +4516,17 @@ machine OmegaScalarCompiler::latest_assigned_place_upper(
             _ -> OmegaWordUpper::Unbounded
         }
     }
+    machine transition_arm(base: i32, start: i32, active_edge: i32) {
+        transition (start > 0) && (self.enclosing_match_edges[base + start] == active_edge) &&
+            (self.call_effects.preserves_range_since(state_index, start, before, root, off, ext) == 1) {
+            true -> next(base, start - 1, active_edge)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
     machine stmt(base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
         transition row.kind {
+            OmegaStatementKind::Transition -> transition_arm(base,
+                self.transition_prefix(base, cursor, before, row.item_index), active_edge)
             OmegaStatementKind::LocalData -> local_stmt(base, cursor, active_edge, row.item_index)
             OmegaStatementKind::Call -> check_call(base, cursor, active_edge)
             OmegaStatementKind::UnitExpression -> check_call(base, cursor, active_edge)

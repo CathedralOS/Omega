@@ -1,0 +1,40 @@
+data Work [copy] {
+    length: u64;
+    cells: [u8; 4];
+}
+
+machine reset(work: @mutable Work) -> bool {
+    work.length = 4u64;
+    false
+}
+
+machine fill(
+    work: @mutable Work,
+    count: u64
+) -> u8
+    requires count <= 4u64
+    reaches none {
+    transition count == 0u64 {
+        true -> 0u8,
+        _ -> {
+            let top: u64 = count - 1u64;
+            work.length = top;
+            transition reset(work) {
+                true -> {
+                    work.length = 4u64;
+                    0u8
+                },
+                _ -> {
+                    let index: u64 = work.length;
+                    work.cells[index] = 42u8;
+                    work.cells[index]
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable work: Work;
+    fill(@mutable work, 4u64)
+}

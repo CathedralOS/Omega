@@ -367,6 +367,8 @@ data OmegaScalarCompiler {
     result_field_bound_total: i32;
     parameter_types: [i32; 65536];
     transition_targets: [i32; 16384];
+    // One past the first statement offset of each active transition run.
+    active_transition_starts: [i32; 16384];
     terminal_loans: OmegaTerminalLoanUses;
     transition_retains_caller: [i32; 16384];
     // Case lookup and duplicate checking share a declaration-scoped name census.
@@ -5017,7 +5019,9 @@ machine OmegaScalarCompiler::check_transition_target(
     // Guards run before target selection. Only the selected terminal target
     // executes, so its moves never reach a sibling or the next predicate.
     let floor: i32 = self.moved_count;
+    self.active_transition_starts[row_index] = before + 1;
     let checked: i32 = self.check_terminal_target(source, owner, state_index, before, row_index);
+    self.active_transition_starts[row_index] = 0;
     self.moved_count = floor;
     return checked;
 }
@@ -14013,6 +14017,31 @@ machine OmegaScalarCompiler::prove_slice_floor_local_init(
     }
 }
 
+// A selected block inherits the prefix before its entire transition run.
+// Sibling targets never execute on this path. Only cross a currently checked
+// block containing the use. The caller still checks effects of the guards.
+machine OmegaScalarCompiler::transition_prefix(
+    @mutable self, base: i32, cursor: i32, before: i32, item: i32
+) -> i32 {
+    let start: i32 = self.active_transition_starts[item] - 1;
+    transition (start >= 0) && (start <= cursor) {
+        true -> block_start(start, self.parser.transition_statements[item])
+        _ -> -1
+    }
+    machine block_start(start: i32, row: OmegaTransitionStatementSyntax) {
+        transition row.target_kind {
+            OmegaTransitionTargetKind::Block{first, end} -> contains(start, first, end)
+            _ -> -1
+        }
+    }
+    machine contains(start: i32, first: i32, end: i32) {
+        transition (first == base + cursor + 1) && (first <= base + before) && (base + before < end) {
+            true -> start
+            _ -> -1
+        }
+    }
+}
+
 // Walk backward along the strictly dominating statement prefix from `before - 1`
 // to find the most recent exact assignment to `(root, offset, field)` with no
 // intervening overlapping call effect or control-flow merge, and prove the
@@ -14033,8 +14062,16 @@ machine OmegaScalarCompiler::prove_assigned_place_bound(
             _ -> 0
         }
     }
+    machine transition_arm(base: i32, start: i32) {
+        transition (start > 0) &&
+            (self.call_effects.preserves_range_since(state_index, start, before, root, offset, 8) == 1) {
+            true -> step(base, start - 1)
+            _ -> 0
+        }
+    }
     machine inspect(base: i32, cursor: i32, row: OmegaStatementSyntax) {
         transition row.kind {
+            OmegaStatementKind::Transition -> transition_arm(base, self.transition_prefix(base, cursor, before, row.item_index))
             OmegaStatementKind::LocalData -> check_local_decl(base, cursor, row.item_index, self.parser.local_data_statements[row.item_index])
             OmegaStatementKind::Call -> check_stmt_call(base, cursor, self.call_targets[base + cursor],
                 self.parser.call_statements[row.item_index])
