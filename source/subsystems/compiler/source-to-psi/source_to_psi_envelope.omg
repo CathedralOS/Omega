@@ -33,6 +33,10 @@ use {checked_program_to_psi}/production/build_requests.omg;
 use {checked_program_to_psi}/production/storage_types.omg as field_storage;
 use {checked_program_to_psi}/production/stored_views.omg as views;
 
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
+use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
+use {compiler_compile_time_fixed_layouts_validation}/record_plans.omg;
+
 public data ParseAndResolveResult [copy] {
     case Complete;
     case ParseFailed(result: |syntax|::ParseResult);
@@ -214,6 +218,156 @@ public machine parse_through_prepare_text(
             }
         },
         _ -> ParseThroughPrepareResult::ParseFailed { result: parse_result }
+    }
+}
+
+// Scalar record policy input. Declaration handles live on the active
+// syntax page. The resulting schema owns only values and module handles.
+public data ScalarRecordSchema = |record_plans|::ScalarRecordSchema;
+
+public machine reflect_scalar_record(
+    roots: @|parser|::ParsedRootItems,
+    symbols: @[u32],
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    subject: u32,
+    target: |record_layouts|::Target,
+    output: @mutable ScalarRecordSchema
+) -> bool {
+    |record_plans|::begin_schema(output);
+    let owner: u64 = |tside|::type_data_a(@typed.pool, subject) as u64;
+    let kind: u8 = |tside|::type_kind(@typed.pool, subject);
+    transition {
+        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_decl_index.length ->
+            false,
+        kind != |tside|::TY_KIND_DATA && !|tside|::valid_data_application(typed, subject) -> false,
+        target.name == 0 || target.name > resolved.names.count || target.pointer_size == 0 || target.pointer_alignment == 0 -> false,
+        _ -> {
+            let root: u64 = resolved.symbol_decl_index[owner - 1] as u64;
+            transition {
+                root >= roots.count || root >= roots.items.length || root >= |parser|::ROOT_ITEM_CAPACITY -> false,
+                |type_batch|::lookup_root(resolved, symbols, root, |rside|::KIND_DATA) != owner as u32 -> false,
+                _ ->
+                    match roots.items[root] {
+                        |parser|::Root::Data { item } ->
+                            match item {
+                                |records|::DataItem::Definition { definition } -> reflect_fields(roots, definition, resolved, typed, subject, target, output),
+                                _ -> false
+                            },
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine reflect_fields(
+    roots: @|parser|::ParsedRootItems,
+    definition: |syntax_decl|::DataDefinition,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    subject: u32,
+    target: |record_layouts|::Target,
+    output: @mutable ScalarRecordSchema
+) -> bool {
+    let start: u64 = definition.members.start.arena_index as u64;
+    let first: u64 = start -| 1;
+    let count: u64 = definition.members.count as u64;
+    let old: u64 = definition.retired.start.arena_index as u64;
+    let offset: u64 = old -| 1;
+    let removed: u64 = definition.retired.count as u64;
+    let end: u64 = first +| count;
+    let retired_end: u64 = offset +| removed;
+    mutable members: |record_plans|::ScalarMembers;
+    transition {
+        definition.quotient.carrier.arena_index != 0 || (start == 0 && count != 0) || (old == 0 && removed != 0) -> false,
+        first > end || end > roots.tables.data_members.length || end > roots.tables.data_member_count -> false,
+        offset > retired_end || retired_end > roots.tables.retired_members.values.length || retired_end > roots.tables.retired_members.count -> false,
+        !collect(roots, resolved, typed, subject, target, first, end, @mutable members, output) -> false,
+        members.count > members.rows.length -> false,
+        _ ->
+            |record_plans|::finish_schema(
+                subject,
+                target,
+                @mutable members.rows[..members.count],
+                @roots.tables.retired_members.values[offset..retired_end],
+                output
+            )
+    }
+
+    machine collect(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        subject: u32,
+        target: |record_layouts|::Target,
+        index: u64,
+        end: u64,
+        members: @mutable |record_plans|::ScalarMembers,
+        output: @mutable ScalarRecordSchema
+    ) -> bool
+        requires index <= end && end <= roots.tables.data_members.length
+        terminates by end - index {
+        transition index == end {
+            true -> true,
+            false ->
+                match roots.tables.data_members[index] {
+                    |syntax_decl|::DataMember::Field { value } -> {
+                        let owner: u32 = |tside|::type_data_a(@typed.pool, subject);
+                        let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, index as u32, |rside|::KIND_FIELD);
+                        let field: u32 = |tside|::applied_field_type(typed, subject, symbol);
+                        let accepted: bool = value.is_erased || (symbol != 0 && |record_plans|::append_scalar(
+                            target,
+                            scalar_row(@typed.pool, field),
+                            value.identity.some,
+                            value.identity.value,
+                            members,
+                            output
+                        ));
+                        transition accepted {
+                            true -> collect(roots, resolved, typed, subject, target, index + 1, end, members, output),
+                            false -> false
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+}
+
+machine scalar_row(
+    pool: @|tside|::TypePool,
+    field: u32
+) -> |reflection|::ReflectedTypeRow {
+    let kind: u8 = |tside|::type_kind(pool, field);
+    let carrier: u32 = match kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_POLICY_INTEGER {
+        true -> |tside|::type_data_a(pool, field),
+        false -> field
+    };
+    let bits: u64 = |tside|::type_data_b(pool, carrier) as u64;
+    transition {
+        field == |tside|::TYPE_BOOL -> |reflection|::ReflectedTypeRow {
+                kind: |reflection|::TYPE_KIND_PRIMITIVE_BOOL,
+                value_bits: 1,
+                ..
+            },
+        kind == |tside|::TY_KIND_BOOL ->
+            |reflection|::ReflectedTypeRow {
+                kind: |reflection|::TYPE_KIND_PRIMITIVE_BOOL,
+                value_bits: |tside|::boolean_width(pool, field),
+                ..
+            },
+        field == |tside|::TYPE_F32 -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_PRIMITIVE_F32, .. },
+        field == |tside|::TYPE_F64 -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_PRIMITIVE_F64, .. },
+        field == |tside|::TYPE_UNIT || field == |tside|::TYPE_NEVER -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_UNIT, .. },
+        carrier == |tside|::TYPE_ADDRESS || carrier == |tside|::TYPE_ISIZE -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_PRIMITIVE_ADDR, .. },
+        |tside|::type_kind(pool, carrier) == |tside|::TY_KIND_INT ->
+            |reflection|::ReflectedTypeRow {
+                kind: |reflection|::TYPE_KIND_PRIMITIVE_INT,
+                value_bits: bits,
+                ..
+            },
+        _ -> |reflection|::ReflectedTypeRow { kind: |reflection|::TYPE_KIND_OTHER, .. }
     }
 }
 
