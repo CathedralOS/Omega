@@ -5,6 +5,10 @@
 use frame_layout.omg as fl;
 
 public const WORD_BYTES: u64 = 8u64;
+// Match isa-alpha/tape.omg. Frames grow up from the return stack origin
+// to the heap boundary halfway through AlphaBootstrapV5 memory.
+public const ALPHA_STACK_ORIGIN: u64 = 268435456u64;
+public const ALPHA_FRAME_LIMIT: u64 = 137438953472u64 / 2u64 - ALPHA_STACK_ORIGIN;
 public const SCALAR_STACK_ALIGNMENT: u64 = 16u64;
 
 public const SCALAR_OK: u8 = 0u8;
@@ -35,11 +39,29 @@ public data LocalLayoutSpec [copy] {
     alignment: u64;
 }
 
+// Word-sized homes only need their base and extent. A malformed or
+// out-of-range index cannot wrap into a neighboring area.
+public data WordSlots [copy] {
+    base: u64;
+    count: u64;
+}
+
+public machine word_offset(
+    slots: WordSlots,
+    index: u64
+) -> |fl|::CheckedU64 {
+    let bytes: |fl|::CheckedU64 = checked_word_bytes(index);
+    transition {
+        index >= slots.count || !bytes.ok || bytes.value > MAX_U64 - slots.base -> |fl|::CheckedU64 { ok: false, value: 0 },
+        _ -> |fl|::CheckedU64 { ok: true, value: slots.base + bytes.value }
+    }
+}
+
 public data ScalarFrameSummary [copy] {
     status: u8;
     size_bytes: u64;
-    local_count: u64;
-    spill_count: u64;
+    locals: WordSlots;
+    spills: WordSlots;
     saved_count: u64;
     invalid_register: u8;
 }
@@ -94,8 +116,8 @@ machine err_scalar(
     ScalarFrameSummary {
         status: status,
         size_bytes: 0u64,
-        local_count: 0u64,
-        spill_count: 0u64,
+        locals: WordSlots { .. },
+        spills: WordSlots { .. },
         saved_count: 0u64,
         invalid_register: invalid_register
     }
@@ -248,7 +270,7 @@ machine write_saved_mask_loop(
     saved_out: @mutable [SavedRegisterSlot]
 ) -> WriteSavedResult
     requires reg <= 32u32
-    requires preservation_offset <= |fl|::MAX_FRAME_BYTES
+    requires preservation_offset <= ALPHA_FRAME_LIMIT
     requires save_slots_written <= 64u64
     requires out_idx <= saved_out.length
     terminates by 32u32 - reg {
@@ -311,103 +333,52 @@ machine layout_scalar_common(
     locals: u64,
     spills: u64,
     saved_mask: u32,
+    limit: u64,
     has_frame_record: bool,
-    fp_reg: u8,
-    ra_reg: u8,
-    local_offsets_out: @mutable [u64],
-    spill_offsets_out: @mutable [u64],
     saved_out: @mutable [SavedRegisterSlot]
 ) -> ScalarFrameSummary {
     let local_bytes: |fl|::CheckedU64 = checked_word_bytes(locals);
     let spill_bytes: |fl|::CheckedU64 = checked_word_bytes(spills);
-    match !local_bytes.ok || !spill_bytes.ok {
-        true -> err_scalar(SCALAR_ERR_OVERFLOW, 0u8),
-        false -> {
-            let empty_saves: FrameArea = FrameArea { bytes: 0u64, alignment: 1u64 };
-            let saves_m: SavesMeasureResult = measure_saved_mask_loop(0u32, saved_mask, empty_saves, 0u64);
-            match saves_m.status != SCALAR_OK || saves_m.count > 32u64 {
-                true -> err_scalar(SCALAR_ERR_OVERFLOW, 0u8),
-                false -> {
-                    let total_saved: u64 = match has_frame_record {
-                        true -> saves_m.count + 2u64,
-                        false -> saves_m.count
+    let empty: FrameArea = FrameArea { bytes: 0, alignment: 1 };
+    let saves: SavesMeasureResult = measure_saved_mask_loop(0, saved_mask, empty, 0);
+    let local: AreaReserveResult = area_reserve(empty, local_bytes.value, WORD_BYTES);
+    let spill: AreaReserveResult = area_reserve(local.area, spill_bytes.value, WORD_BYTES);
+    let preserved: AreaReserveResult = reserve_above_locals_saves(spill.area, saves.area);
+    let link: AreaReserveResult = match has_frame_record {
+        true -> area_reserve(preserved.area, 2 * WORD_BYTES, 2 * WORD_BYTES),
+        false -> AreaReserveResult { status: SCALAR_OK, offset: 0, area: preserved.area }
+    };
+    let size: |fl|::CheckedU64 = |fl|::align_up_frame(link.area.bytes, SCALAR_STACK_ALIGNMENT);
+    transition {
+        !local_bytes.ok || !spill_bytes.ok || saves.status != SCALAR_OK || saves.count > 32 -> err_scalar(SCALAR_ERR_OVERFLOW, 0),
+        local.status != SCALAR_OK -> err_scalar(local.status, 0),
+        spill.status != SCALAR_OK -> err_scalar(spill.status, 0),
+        preserved.status != SCALAR_OK -> err_scalar(preserved.status, 0),
+        link.status != SCALAR_OK -> err_scalar(link.status, 0),
+        !size.ok || size.value > limit || preserved.offset > ALPHA_FRAME_LIMIT || link.offset > |fl|::MAX_FRAME_BYTES -> err_scalar(SCALAR_ERR_OVERFLOW, 0),
+        _ -> {
+            let total: u64 = match has_frame_record {
+                true -> saves.count + 2,
+                false -> saves.count
+            };
+            transition {
+                total > saved_out.length -> err_scalar(SCALAR_ERR_CAPACITY, 0),
+                _ -> {
+                    _ = write_saved_mask_loop(0, saved_mask, preserved.offset, 0, 0, saved_out);
+                    match has_frame_record && saves.count + 1 < saved_out.length {
+                        true -> {
+                            saved_out[saves.count] = SavedRegisterSlot { reg: 8, offset: link.offset };
+                            saved_out[saves.count + 1] = SavedRegisterSlot { reg: 1, offset: link.offset + WORD_BYTES };
+                        },
+                        false -> {}
                     };
-                    let start_area: FrameArea = FrameArea { bytes: 0u64, alignment: 1u64 };
-                    let loc_res: AreaReserveResult = area_reserve(start_area, local_bytes.value, WORD_BYTES);
-                    match loc_res.status != SCALAR_OK {
-                        true -> err_scalar(loc_res.status, 0u8),
-                        false -> {
-                            let spill_res: AreaReserveResult = area_reserve(loc_res.area, spill_bytes.value, WORD_BYTES);
-                            match spill_res.status != SCALAR_OK {
-                                true -> err_scalar(spill_res.status, 0u8),
-                                false -> {
-                                    let pres_res: AreaReserveResult = reserve_above_locals_saves(spill_res.area, saves_m.area);
-                                    match pres_res.status != SCALAR_OK {
-                                        true -> err_scalar(pres_res.status, 0u8),
-                                        false -> {
-                                            let link_bytes: u64 = 2u64 * WORD_BYTES;
-                                            let link_res: AreaReserveResult = match has_frame_record {
-                                                true -> area_reserve(pres_res.area, link_bytes, link_bytes),
-                                                false -> AreaReserveResult { status: SCALAR_OK, offset: 0u64, area: pres_res.area }
-                                            };
-                                            match link_res.status != SCALAR_OK {
-                                                true -> err_scalar(link_res.status, 0u8),
-                                                false -> {
-                                                    let size_checked: |fl|::CheckedU64 = |fl|::align_up_frame(link_res.area.bytes, SCALAR_STACK_ALIGNMENT);
-                                                    let offsets_in_bounds: bool = locals <= MAX_SCALAR_WORDS && spills <= MAX_SCALAR_WORDS && loc_res.offset <= |fl|::MAX_FRAME_BYTES
-                                                        && spill_res.offset <= |fl|::MAX_FRAME_BYTES && pres_res.offset <= |fl|::MAX_FRAME_BYTES
-                                                        && link_res.offset <= |fl|::MAX_FRAME_BYTES;
-                                                    match !size_checked.ok || size_checked.value > |fl|::MAX_FRAME_BYTES || !offsets_in_bounds {
-                                                        true -> err_scalar(SCALAR_ERR_OVERFLOW, 0u8),
-                                                        false -> {
-                                                            match locals <= local_offsets_out.length && spills <= spill_offsets_out.length && total_saved <= saved_out.length {
-                                                                false -> err_scalar(SCALAR_ERR_CAPACITY, 0u8),
-                                                                true -> {
-                                                                    fill_word_offsets_loop(0u64, locals, loc_res.offset, local_offsets_out);
-                                                                    fill_word_offsets_loop(0u64, spills, spill_res.offset, spill_offsets_out);
-                                                                    let written: WriteSavedResult = write_saved_mask_loop(
-                                                                        0u32,
-                                                                        saved_mask,
-                                                                        pres_res.offset,
-                                                                        0u64,
-                                                                        0u64,
-                                                                        saved_out
-                                                                    );
-                                                                    let final_saved: u64 = match has_frame_record && written.out_idx <= 32u64
-                                                                            && written.out_idx + 1u64 < saved_out.length {
-                                                                        true -> {
-                                                                            let ra_idx: u64 = written.out_idx + 1u64;
-                                                                            saved_out[written.out_idx] = SavedRegisterSlot {
-                                                                                reg: fp_reg,
-                                                                                offset: link_res.offset
-                                                                            };
-                                                                            saved_out[ra_idx] = SavedRegisterSlot {
-                                                                                reg: ra_reg,
-                                                                                offset: link_res.offset + WORD_BYTES
-                                                                            };
-                                                                            written.out_idx + 2u64
-                                                                        },
-                                                                        false -> written.out_idx
-                                                                    };
-                                                                    ScalarFrameSummary {
-                                                                        status: SCALAR_OK,
-                                                                        size_bytes: size_checked.value,
-                                                                        local_count: locals,
-                                                                        spill_count: spills,
-                                                                        saved_count: final_saved,
-                                                                        invalid_register: 0u8
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    ScalarFrameSummary {
+                        status: SCALAR_OK,
+                        size_bytes: size.value,
+                        locals: WordSlots { base: local.offset, count: locals },
+                        spills: WordSlots { base: spill.offset, count: spills },
+                        saved_count: total,
+                        invalid_register: 0
                     }
                 }
             }
@@ -421,8 +392,6 @@ public machine plan_scalar_frame_into(
     spills: u64,
     saved: @[u8],
     saved_len: u64,
-    local_offsets_out: @mutable [u64],
-    spill_offsets_out: @mutable [u64],
     saved_out: @mutable [SavedRegisterSlot]
 ) -> ScalarFrameSummary {
     match saved_len <= saved.length {
@@ -431,7 +400,7 @@ public machine plan_scalar_frame_into(
             let mask_res: RegisterMaskResult = build_saved_register_mask_loop(saved, saved_len, 0u64, ALPHA_CALLEE_SAVED_MASK, 0u32);
             match mask_res.ok {
                 false -> err_scalar(SCALAR_ERR_INVALID_REGISTER, mask_res.invalid_register),
-                true -> layout_scalar_common(locals, spills, mask_res.mask, false, 0u8, 0u8, local_offsets_out, spill_offsets_out, saved_out)
+                true -> layout_scalar_common(locals, spills, mask_res.mask, ALPHA_FRAME_LIMIT, false, saved_out)
             }
         }
     }
@@ -443,8 +412,6 @@ public machine plan_riscv64_frame_into(
     spills: u64,
     saved: @[u8],
     saved_len: u64,
-    local_offsets_out: @mutable [u64],
-    spill_offsets_out: @mutable [u64],
     saved_out: @mutable [SavedRegisterSlot]
 ) -> ScalarFrameSummary {
     match saved_len <= saved.length {
@@ -455,7 +422,7 @@ public machine plan_riscv64_frame_into(
                 false -> err_scalar(SCALAR_ERR_INVALID_REGISTER, mask_res.invalid_register),
                 true -> {
                     let int_mask: u32 = mask_res.mask & (ALL_U32_BITS ^ RISCV_FP_BIT);
-                    layout_scalar_common(locals, spills, int_mask, true, 8u8, 1u8, local_offsets_out, spill_offsets_out, saved_out)
+                    layout_scalar_common(locals, spills, int_mask, |fl|::MAX_FRAME_BYTES, true, saved_out)
                 }
             }
         }
