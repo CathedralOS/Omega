@@ -580,6 +580,12 @@ data OmegaScalarCompiler {
     // Tracks the currently checked tail-position value expression so CaseArmBody
     // blocks in return position may close with a terminal transition run.
     value_tail_expr: i32;
+    // Lexically scoped immutable unsigned scalar cells proved >= 1 by an
+    // enclosing strict comparison (e.g., depth > stack.base). Because the
+    // cell itself is immutable, the floor survives volatile fact expiration.
+    positive_imm_count: i32;
+    positive_imm_states: [i32; 64];
+    positive_imm_roots: [i32; 64];
     // Active expected type (during checking) and join label (during emission) for
     // a trailing transition run inside a non-tail CaseArmBody expression.
     value_transition_type: i32;
@@ -6524,6 +6530,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine record_consts() {
         self.value_tail_expr = -1;
+        self.positive_imm_count = 0;
         self.value_transition_type = -1;
         self.value_transition_done = -1;
         transition self.check_record_consts(source) {

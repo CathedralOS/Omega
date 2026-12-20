@@ -1,0 +1,15 @@
+data Applied [copy] { case Value(h: u64); case Bad; }
+data Stack [copy] { base: u64; frames: [u64; 4]; }
+machine apply(stack: @mutable Stack) -> Applied { Applied::Value { h: 1u64 } }
+machine f(stack: @mutable Stack, depth: u64, other: u64) -> u64 {
+    transition {
+        other > stack.base && depth <= stack.frames.length -> {
+            transition apply(stack) {
+                Applied::Bad -> 0u64,
+                Applied::Value { h } -> depth - 1
+            }
+        },
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 { 42u8 }

@@ -1028,6 +1028,155 @@ machine OmegaScalarCompiler::active_branch_facts_stable(@mutable self, state: i3
 // Pure preceding predicates cannot mutate storage, so their negated facts
 // remain valid until an impure predicate, impure non-block target, or
 // mutating statement in a block arm expires volatile facts.
+// Record immutable unsigned scalar cells proved >= 1 by (expr == truth).
+// Because the recorded cell is immutable, x >= 1 survives volatile expiration
+// of mutable operands on the right-hand side (e.g., depth > stack.base).
+// Strictly rejects SignedComparison and mutable cells.
+machine OmegaScalarCompiler::record_positive_imm_facts(
+    @mutable self, state: i32, expr: i32, truth: i32, depth: i32
+) {
+    transition (depth > 0) && (expr >= 0) && (expr < 65536) && (self.positive_imm_count < 64) {
+        true -> kind()
+        _ -> {}
+    }
+    machine kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::LogicalNot ->
+                self.record_positive_imm_facts(state, self.value_payloads[expr], 1 - truth, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary ->
+                bop(self.parser.binary_expressions[self.value_payloads[expr]])
+            _ -> {}
+        }
+    }
+    machine bop(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conj(row)
+            OmegaBinaryOperatorKind::Or -> disj(row)
+            _ -> cmp(row)
+        }
+    }
+    machine conj(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> both(row.left, row.right, 1)
+            _ -> {}
+        }
+    }
+    machine disj(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 0 {
+            true -> both(row.left, row.right, 0)
+            _ -> {}
+        }
+    }
+    machine both(left: i32, right: i32, want: i32) {
+        self.record_positive_imm_facts(state, left, want, depth - 1);
+        self.record_positive_imm_facts(state, right, want, depth - 1);
+        return;
+    }
+    machine cmp(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> cmp_pos(row)
+            _ -> cmp_neg(row)
+        }
+    }
+    machine cmp_pos(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Greater -> try_gt(row.left, row.right)
+            OmegaBinaryOperatorKind::Less -> try_gt(row.right, row.left)
+            _ -> {}
+        }
+    }
+    machine cmp_neg(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> try_gt(row.left, row.right)
+            OmegaBinaryOperatorKind::GreaterEqual -> try_gt(row.right, row.left)
+            _ -> {}
+        }
+    }
+    machine try_gt(lhs: i32, rhs: i32) {
+        transition (lhs >= 0) && (lhs < 65536) && (rhs >= 0) && (rhs < 65536) {
+            true -> lhs_kind(lhs, rhs)
+            _ -> {}
+        }
+    }
+    machine lhs_kind(lhs: i32, rhs: i32) {
+        transition self.value_kinds[lhs] {
+            OmegaCheckedValueKind::Place -> lhs_place(lhs, rhs)
+            _ -> {}
+        }
+    }
+    machine lhs_place(lhs: i32, rhs: i32) {
+        let root: i32 = self.place_roots[lhs];
+        let ptype: i32 = self.place_types[lhs];
+        transition (root >= 0) && (self.place_offsets[lhs] == 0) && (self.place_fields[lhs] < 0) &&
+            (self.place_indirect[lhs] == 0) && (self.index_plans[lhs].schema == 0) &&
+            (omega_unsigned_width(ptype) > 0) &&
+            (self.immutable_integer_cell(state, root, ptype) == 1) {
+            true -> rhs_unsigned(root, rhs, depth - 1)
+            _ -> {}
+        }
+    }
+    machine rhs_unsigned(root: i32, rhs: i32, rem: i32) {
+        transition (rem > 0) && (rhs >= 0) && (rhs < 65536) {
+            true -> rhs_kind(root, rhs, rem)
+            _ -> {}
+        }
+    }
+    machine rhs_kind(root: i32, rhs: i32, rem: i32) {
+        transition self.value_kinds[rhs] {
+            OmegaCheckedValueKind::Literal -> push(root)
+            OmegaCheckedValueKind::WideLiteral -> push(root)
+            OmegaCheckedValueKind::ZeroValue -> push(root)
+            OmegaCheckedValueKind::Place -> rhs_place(root, rhs)
+            OmegaCheckedValueKind::RepresentationCast -> rhs_unsigned(root, self.value_payloads[rhs], rem - 1)
+            OmegaCheckedValueKind::ExactAddition -> push(root)
+            OmegaCheckedValueKind::ExactSubtraction -> push(root)
+            OmegaCheckedValueKind::ExactWordArithmetic -> push(root)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> push(root)
+            _ -> {}
+        }
+    }
+    machine rhs_place(root: i32, rhs: i32) {
+        transition omega_unsigned_width(self.place_types[rhs]) > 0 {
+            true -> push(root)
+            _ -> {}
+        }
+    }
+    machine push(root: i32) {
+        let idx: i32 = self.positive_imm_count;
+        transition idx < 64 {
+            true -> store(idx, root)
+            _ -> {}
+        }
+    }
+    machine store(idx: i32, root: i32) {
+        self.positive_imm_states[idx] = state;
+        self.positive_imm_roots[idx] = root;
+        self.positive_imm_count = idx + 1;
+        return;
+    }
+}
+
+machine OmegaScalarCompiler::is_positive_imm_cell(
+    @mutable self, state: i32, root: i32, off: i32, field: i32
+) -> i32 {
+    transition (off == 0) && (field < 0) && (root >= 0) {
+        true -> scan(self.positive_imm_count)
+        _ -> 0
+    }
+    machine scan(idx: i32) {
+        transition idx > 0 {
+            true -> check(idx - 1)
+            _ -> 0
+        }
+    }
+    machine check(idx: i32) {
+        transition (self.positive_imm_states[idx] == state) && (self.positive_imm_roots[idx] == root) {
+            true -> 1
+            _ -> scan(idx)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], owner: i32, state: i32,
     first: i32, last: i32, stable_start: i32) -> i32 {
     transition true { true -> arm(first, 0) }
@@ -1064,7 +1213,10 @@ machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], 
     }
     machine target(offset: i32, covered: i32, index: i32, expression: i32) {
         let effects: i32 = self.call_effects.count;
+        let prev_pos: i32 = self.positive_imm_count;
+        self.record_positive_imm_facts(state, expression, 1, 8);
         let checked: i32 = self.check_guarded_transition(source, owner, state, first, index, -1, stable_start);
+        self.positive_imm_count = prev_pos;
         self.call_effects.rewind_arm(effects);
         transition checked {
             1 -> remaining(offset, covered, expression)

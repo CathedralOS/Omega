@@ -2962,6 +2962,132 @@ machine OmegaScalarCompiler::midpoint_upper_operand(
 
 // Acyclic positive-floor proof (expr >= 1) for unsigned expressions, safe to
 // call from expr_u64_upper without touching prove_bound or prove_word_ceiling.
+// Prove an unsigned place (root, off, field) is >= 1 from an enclosing
+// strict comparison against any unsigned operand (x > rhs, rhs < x,
+// !(x <= rhs), !(rhs >= x)). Once x > rhs holds at a dominating guard,
+// x >= 1 remains true even if rhs is later invalidated, as long as x itself
+// is unchanged. Rejects SignedComparison strictly.
+machine OmegaScalarCompiler::guard_strict_gt_unsigned(
+    @mutable self, root: i32, off: i32, field: i32, expr: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (expr >= 0) && (expr < 65536) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::LogicalNot ->
+                self.guard_strict_gt_unsigned(root, off, field, self.value_payloads[expr], 1 - truth, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary ->
+                bop(self.parser.binary_expressions[self.value_payloads[expr]])
+            _ -> 0
+        }
+    }
+    machine bop(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conj(row)
+            OmegaBinaryOperatorKind::Or -> disj(row)
+            _ -> cmp(row)
+        }
+    }
+    machine conj(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> either(row.left, row.right, 1)
+            _ -> 0
+        }
+    }
+    machine disj(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 0 {
+            true -> either(row.left, row.right, 0)
+            _ -> 0
+        }
+    }
+    machine either(l: i32, r: i32, want: i32) {
+        transition self.guard_strict_gt_unsigned(root, off, field, l, want, depth - 1) {
+            1 -> 1
+            _ -> self.guard_strict_gt_unsigned(root, off, field, r, want, depth - 1)
+        }
+    }
+    machine cmp(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> cmp_pos(row)
+            _ -> cmp_neg(row)
+        }
+    }
+    machine cmp_pos(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Greater -> check_gt(row.left, row.right)
+            OmegaBinaryOperatorKind::Less -> check_gt(row.right, row.left)
+            _ -> 0
+        }
+    }
+    machine cmp_neg(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> check_gt(row.left, row.right)
+            OmegaBinaryOperatorKind::GreaterEqual -> check_gt(row.right, row.left)
+            _ -> 0
+        }
+    }
+    machine check_gt(lhs: i32, rhs: i32) {
+        transition (lhs >= 0) && (lhs < 65536) && (rhs >= 0) && (rhs < 65536) {
+            true -> check_lhs(lhs, rhs)
+            _ -> 0
+        }
+    }
+    machine check_lhs(lhs: i32, rhs: i32) {
+        transition self.value_kinds[lhs] {
+            OmegaCheckedValueKind::Place -> check_lhs_place(lhs, rhs)
+            _ -> 0
+        }
+    }
+    machine check_lhs_place(lhs: i32, rhs: i32) {
+        transition (self.place_roots[lhs] == root) &&
+            (self.place_offsets[lhs] == off) &&
+            (self.place_fields[lhs] == field) &&
+            (self.index_plans[lhs].schema == 0) &&
+            (omega_unsigned_width(self.place_types[lhs]) > 0) {
+            true -> check_rhs_unsigned(rhs)
+            _ -> 0
+        }
+    }
+    machine check_rhs_unsigned(rhs: i32) {
+        transition self.value_kinds[rhs] {
+            OmegaCheckedValueKind::Literal -> 1
+            OmegaCheckedValueKind::WideLiteral -> 1
+            OmegaCheckedValueKind::ZeroValue -> 1
+            OmegaCheckedValueKind::Place -> (omega_unsigned_width(self.place_types[rhs]) > 0)
+            OmegaCheckedValueKind::RepresentationCast -> check_rhs_cast(self.value_payloads[rhs])
+            OmegaCheckedValueKind::ExactAddition -> 1
+            OmegaCheckedValueKind::ExactSubtraction -> 1
+            OmegaCheckedValueKind::ExactWordArithmetic -> 1
+            OmegaCheckedValueKind::WidthBoundArithmetic -> 1
+            _ -> 0
+        }
+    }
+    machine check_rhs_cast(inner: i32) {
+        transition (inner >= 0) && (inner < 65536) {
+            true -> check_rhs_unsigned_depth(inner, depth - 1)
+            _ -> 0
+        }
+    }
+    machine check_rhs_unsigned_depth(val: i32, rem: i32) {
+        transition rem > 0 {
+            true -> check_rhs_cast_kind(val, rem)
+            _ -> 0
+        }
+    }
+    machine check_rhs_cast_kind(val: i32, rem: i32) {
+        transition self.value_kinds[val] {
+            OmegaCheckedValueKind::Place -> (omega_unsigned_width(self.place_types[val]) > 0)
+            OmegaCheckedValueKind::Literal -> 1
+            OmegaCheckedValueKind::WideLiteral -> 1
+            OmegaCheckedValueKind::ZeroValue -> 1
+            OmegaCheckedValueKind::RepresentationCast -> check_rhs_unsigned_depth(self.value_payloads[val], rem - 1)
+            _ -> 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::expr_has_positive_floor(
     @mutable self, state_index: i32, before: i32, expression: i32, guard: i32, truth: i32
 ) -> i32 {
@@ -2999,7 +3125,10 @@ machine OmegaScalarCompiler::expr_has_positive_floor(
         let field: i32 = self.place_fields[origin];
         let ptype: i32 = self.place_types[origin];
         transition (same_point == 1) &&
-            (((guard >= 0) && (self.guard_bound(root, off, 1, -1, guard, truth) == 1)) ||
+            ((self.is_positive_imm_cell(state_index, root, off, field) == 1) ||
+             ((guard >= 0) &&
+              ((self.guard_bound(root, off, 1, -1, guard, truth) == 1) ||
+               (self.guard_strict_gt_unsigned(root, off, field, guard, truth, 8) == 1))) ||
              (self.statement_arm_goal(state_index, before, root, off, field, ptype,
                  OmegaGuardGoal::Interval(root, off, 1, -1)) == 1)) {
             true -> 1
@@ -3030,7 +3159,8 @@ machine OmegaScalarCompiler::expr_has_positive_floor(
         let cond: i32 = self.parser.statements[test].item_index;
         transition (cond >= 0) && (self.pure_value(cond) == 1) &&
             (self.place_unchanged_between(state_index, test - base, before, root, off, self.place_extent[origin]) == 1) &&
-            (self.guard_bound(root, off, 1, -1, cond, ctruth) == 1) {
+            ((self.guard_bound(root, off, 1, -1, cond, ctruth) == 1) ||
+             (self.guard_strict_gt_unsigned(root, off, field, cond, ctruth, 8) == 1)) {
             true -> 1
             _ -> enc_pos_next(origin, root, off, field, same_point, base, self.enclosing_match_edges[test])
         }
