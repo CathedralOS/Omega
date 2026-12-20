@@ -649,6 +649,10 @@ public machine test_root_constants_fill_the_file_and_rewind()
     mutable source: [u8; 12288];
     let capacity: u64 = file.roots.items.length;
     let full: u64 = write_constants(@mutable source[..], 0, capacity);
+    // Even at capacity a dangling modifier is a syntax error.
+    let dangling: u64 = |src|::append_bytes(@mutable source[..], full, "public");
+    check(|syntax|::parse_text(@source[..dangling], @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
     let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const extra:u8=0;");
     check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
