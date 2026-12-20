@@ -678,6 +678,73 @@ public machine test_match_result_uses_every_live_arm()
     }
 }
 
+public machine test_stored_applications_share_only_closed_children_and_keep_first_identity()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    resolved.symbol_count = 1;
+    resolved.symbol_kind[0] = |rside|::KIND_DATA;
+    resolved.type_parameters[0] = make_span(0, 1);
+    mutable pool: |tside|::TypePool;
+    mutable closure: |tside|::StoredArgumentClosure;
+    let parameter: u32 = |tside|::intern_type(@mutable pool, |tside|::TY_KIND_GENERIC_PARAM, 2, 0, 0);
+    let open: u32 = application(@mutable pool, parameter);
+    let width: u32 = |tside|::intern_u64_argument(@mutable pool, 17);
+    let concrete: u32 = application(@mutable pool, width);
+    check(@resolved, @pool, open, @mutable closure, false);
+    check(@resolved, @pool, concrete, @mutable closure, true);
+
+    // Substitution appends applications after the walk has already started.
+    let nested_open: u32 = application(@mutable pool, open);
+    let nested_closed: u32 = application(@mutable pool, concrete);
+    check(@resolved, @pool, nested_open, @mutable closure, false);
+    check(@resolved, @pool, nested_closed, @mutable closure, true);
+    check(@resolved, @pool, concrete, @mutable closure, true);
+
+    // A reconstructed pool can contain a duplicate at a different argument offset.
+    let slot: u64 = pool.count as u64;
+    transition slot < |tside|::MAX_TYPES {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            pool.kind[slot] = |tside|::TY_KIND_GENERIC_INSTANCE;
+            pool.data_a[slot] = 1;
+            pool.data_b[slot] = pool.args_count;
+            pool.data_c[slot] = 1;
+            require_ok(|tside|::append_type_arg(@mutable pool, width));
+            let duplicate: u32 = (slot + 1) as u32;
+            pool.count = duplicate;
+            check(@resolved, @pool, duplicate, @mutable closure, false);
+            |tside|::rebuild_type_index(@mutable pool);
+            check(@resolved, @pool, duplicate, @mutable closure, false);
+        }
+    }
+
+    machine application(
+        pool: @mutable |tside|::TypePool,
+        child: u32
+    ) -> u32
+        crashes? Trap {
+        let offset: u32 = pool.args_count;
+        require_ok(|tside|::append_type_arg(pool, child));
+        |tside|::intern_type(pool, |tside|::TY_KIND_GENERIC_INSTANCE, 1, offset, 1)
+    }
+
+    machine check(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        pool: @|tside|::TypePool,
+        receiver: u32,
+        closure: @mutable |tside|::StoredArgumentClosure,
+        expected: bool
+    )
+        crashes? Trap {
+        require_ok(receiver != |tside|::TYPE_NONE);
+        require_ok((|tside|::structured_argument(resolved, pool, receiver) == receiver) == expected);
+        require_ok(|tside|::closed_stored_application(resolved, pool, receiver, closure) == expected);
+    }
+}
+
 public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
     satisfies TypeSyntaxTests::primitive_contracts
     crashes? Trap {
@@ -3739,6 +3806,11 @@ public machine test_quotient_lift_and_define_call_typing_twins()
     require_ok(typed.expr_types[2] == |tside|::TYPE_UNIT);
 }
 
+machine addition_chain_leaf(
+) -> |exprs|::ExpressionNode {
+    |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. }
+}
+
 machine build_right_deep_add_chain_step(
     nodes: @mutable [|exprs|::ExpressionNode],
     idx: u64,
@@ -3748,7 +3820,7 @@ machine build_right_deep_add_chain_step(
     terminates by leaf_count - idx {
     transition idx == 0u64 {
         true -> {
-            nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. };
+            nodes[0] = addition_chain_leaf();
             build_right_deep_add_chain_step(nodes, 1u64, leaf_count)
         },
         false -> {
@@ -3763,7 +3835,7 @@ machine build_right_deep_add_chain_step(
             let prev_root: u64 = idx + idx - 2u64;
             let lit_slot: u64 = idx + idx - 1u64;
             let bin_slot: u64 = idx + idx;
-            nodes[lit_slot] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. };
+            nodes[lit_slot] = addition_chain_leaf();
             nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
                 expression: |exprs|::TableBinaryExpression {
                     left: make_handle(lit_slot),
@@ -3790,14 +3862,14 @@ machine build_left_deep_add_chain_step(
     terminates by leaf_count - idx {
     transition idx == 0u64 {
         true -> {
-            nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. };
+            nodes[0] = addition_chain_leaf();
             build_left_deep_add_chain_step(nodes, 1u64, leaf_count)
         },
         false -> {
             let prev_root: u64 = idx + idx - 2u64;
             let lit_slot: u64 = idx + idx - 1u64;
             let bin_slot: u64 = idx + idx;
-            nodes[lit_slot] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. };
+            nodes[lit_slot] = addition_chain_leaf();
             nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
                 expression: |exprs|::TableBinaryExpression {
                     left: make_handle(prev_root),

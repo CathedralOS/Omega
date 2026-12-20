@@ -43,8 +43,9 @@ public machine complete_stored_fields(
         _ -> {
             mutable heads: [u32; |rside|::MAX_SYMBOLS] = zero_value::<[u32; |rside|::MAX_SYMBOLS]>();
             mutable next: [u32; |rside|::MAX_SYMBOLS] = zero_value::<[u32; |rside|::MAX_SYMBOLS]>();
+            mutable closure: |tside|::StoredArgumentClosure;
             index_fields(resolved, typed, @mutable heads[..], @mutable next[..], count);
-            apply(resolved, typed, @heads[..], @next[..], 0, limit)
+            apply(resolved, typed, @heads[..], @next[..], @mutable closure, 0, limit)
         }
     }
 
@@ -89,6 +90,7 @@ public machine complete_stored_fields(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         heads: @[u32],
         next: @[u32],
+        closure: @mutable |tside|::StoredArgumentClosure,
         slot: u64,
         limit: u64
     )
@@ -102,11 +104,11 @@ public machine complete_stored_fields(
                 let eligible: bool = slot < limit || (typed.pool.kind[slot] == |tside|::TY_KIND_GENERIC_INSTANCE && typed.pool.data_c[slot] > 0
                     && constant_arguments(@typed.pool, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64));
                 match eligible && owner > 0 && owner <= heads.length && heads[owner - 1] > 0 && |tside|::valid_data_application(typed, receiver)
-                        && |tside|::structured_argument(resolved, @typed.pool, receiver) == receiver {
+                        && |tside|::closed_stored_application(resolved, @typed.pool, receiver, closure) {
                     true -> fields(resolved, typed, next, receiver, heads[owner - 1], next.length),
                     false -> {}
                 };
-                apply(resolved, typed, heads, next, slot + 1, limit)
+                apply(resolved, typed, heads, next, closure, slot + 1, limit)
             }
         }
     }

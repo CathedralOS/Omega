@@ -1494,6 +1494,50 @@ public machine portable_boundary_receiver(
     type_kind(pool, receiver) == TY_KIND_GENERIC_INSTANCE && closed_argument(resolved, pool, receiver, true) == receiver
 }
 
+// Scratch for one forward walk of the append-only type pool. Substituting
+// fields can append more applications, but never changes earlier children.
+public data StoredArgumentClosure {
+    checked: u64;
+    closed: [bool; MAX_TYPES];
+}
+
+public machine closed_stored_application(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    receiver: u32,
+    closure: @mutable StoredArgumentClosure
+) -> bool {
+    let limit: u64 = receiver as u64;
+    let used: u64 = pool.count as u64;
+    transition {
+        limit == 0 || limit > used || used > MAX_TYPES || pool.kind[limit - 1] != TY_KIND_GENERIC_INSTANCE -> false,
+        closure.checked >= limit || pool.indexed_count != pool.count -> structured_argument(resolved, pool, receiver) == receiver,
+        _ -> {
+            // The ordinary scan returns the first closed equivalent row. Only
+            // skip its prefix when the interner confirms this is the first.
+            let slot: u64 = limit - 1;
+            let canonical: TypeProbeResult = probe_type_row(
+                pool,
+                TY_KIND_GENERIC_INSTANCE,
+                pool.data_a[slot],
+                pool.data_b[slot],
+                pool.data_c[slot],
+                pool.hashes[slot],
+                used
+            );
+            transition canonical.found && canonical.type_id == receiver {
+                false -> structured_argument(resolved, pool, receiver) == receiver,
+                true -> {
+                    let start: u64 = closure.checked;
+                    let result: u32 = scan_closed_argument(resolved, pool, @mutable closure.closed[..], start, limit, false);
+                    closure.checked = limit;
+                    result == receiver
+                }
+            }
+        }
+    }
+}
+
 machine closed_argument(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @TypePool,
@@ -1507,46 +1551,46 @@ machine closed_argument(
             TYPE_NONE,
         _ -> {
             mutable closed: [bool; MAX_TYPES];
-            scan(resolved, pool, @mutable closed[..], 0, limit, boundary)
+            scan_closed_argument(resolved, pool, @mutable closed[..], 0, limit, boundary)
         }
     }
+}
 
-    machine scan(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        pool: @TypePool,
-        closed: @mutable [bool],
-        slot: u64,
-        limit: u64,
-        boundary: bool
-    ) -> u32
-        requires slot < limit && limit <= MAX_TYPES && limit <= closed.length
-        terminates by limit - slot {
-        let kind: u8 = pool.kind[slot];
-        let a: u64 = pool.data_a[slot] as u64;
-        let b: u32 = pool.data_b[slot];
-        let count: u32 = pool.data_c[slot];
-        let child: bool = a > 0 && a <= slot && closed[a - 1];
-        let owner: u8 = match boundary && slot + 1 == limit {
-            true -> |symbols|::KIND_TRAIT,
-            false -> |symbols|::KIND_DATA
-        };
-        let valid: bool = match {
-            kind == TY_KIND_REFERENCE -> !boundary && child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
-            kind == TY_KIND_SLICE -> child,
-            kind == TY_KIND_CONST_INTEGER -> a == (TYPE_U64 as u64) && slot + 1 < limit,
-            kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
-            kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->
-                a > 0 && a <= |symbols|::MAX_SYMBOLS && a <= (resolved.symbol_count as u64) && resolved.symbol_kind[a - 1] == owner && resolved.type_parameters[a - 1].count == count
-                    && arguments(pool, @closed[..slot], b as u64, count as u64),
-            _ -> kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER
-        };
-        closed[slot] = valid;
-        let target: u64 = limit - 1;
-        transition {
-            valid && same_type(pool, slot, pool.kind[target], pool.data_a[target], pool.data_b[target], pool.data_c[target]) -> (slot + 1) as u32,
-            slot + 1 >= limit -> TYPE_NONE,
-            _ -> scan(resolved, pool, closed, slot + 1, limit, boundary)
-        }
+machine scan_closed_argument(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    closed: @mutable [bool],
+    slot: u64,
+    limit: u64,
+    boundary: bool
+) -> u32
+    requires slot < limit && limit <= MAX_TYPES && limit <= closed.length
+    terminates by limit - slot {
+    let kind: u8 = pool.kind[slot];
+    let a: u64 = pool.data_a[slot] as u64;
+    let b: u32 = pool.data_b[slot];
+    let count: u32 = pool.data_c[slot];
+    let child: bool = a > 0 && a <= slot && closed[a - 1];
+    let owner: u8 = match boundary && slot + 1 == limit {
+        true -> |symbols|::KIND_TRAIT,
+        false -> |symbols|::KIND_DATA
+    };
+    let valid: bool = match {
+        kind == TY_KIND_REFERENCE -> !boundary && child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
+        kind == TY_KIND_SLICE -> child,
+        kind == TY_KIND_CONST_INTEGER -> a == (TYPE_U64 as u64) && slot + 1 < limit,
+        kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
+        kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->
+            a > 0 && a <= |symbols|::MAX_SYMBOLS && a <= (resolved.symbol_count as u64) && resolved.symbol_kind[a - 1] == owner && resolved.type_parameters[a - 1].count == count
+                && arguments(pool, @closed[..slot], b as u64, count as u64),
+        _ -> kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER
+    };
+    closed[slot] = valid;
+    let target: u64 = limit - 1;
+    transition {
+        valid && same_type(pool, slot, pool.kind[target], pool.data_a[target], pool.data_b[target], pool.data_c[target]) -> (slot + 1) as u32,
+        slot + 1 >= limit -> TYPE_NONE,
+        _ -> scan_closed_argument(resolved, pool, closed, slot + 1, limit, boundary)
     }
 
     machine arguments(

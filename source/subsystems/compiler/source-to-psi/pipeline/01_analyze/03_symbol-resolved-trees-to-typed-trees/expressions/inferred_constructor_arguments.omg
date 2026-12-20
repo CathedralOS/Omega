@@ -233,9 +233,9 @@ public machine finish(
             true -> {
                 let i: u64 = remaining - 1;
                 rows[i] = |inference|::LocatorParamRow {
+                    symbol: 0,
                     is_const_param: true,
-                    used_in_case_payload: values[i] != 0,
-                    ..
+                    used_in_case_payload: values[i] != 0
                 };
                 slots[i] = match values[i] != 0 {
                     true -> values[i],
