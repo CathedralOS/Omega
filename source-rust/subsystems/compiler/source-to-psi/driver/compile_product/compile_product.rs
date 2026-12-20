@@ -154,7 +154,6 @@ pub use providers::provider_settlement::{
     selected_supply_from_side_tables, settle_provider_work_from_side_tables,
 };
 use publication::contains_native_borrows;
-use publication::portable_source;
 
 pub(crate) use policy::declaration_lookup;
 pub(crate) use policy::layout_scopes;
@@ -255,10 +254,6 @@ impl ReviewedProduct {
                 .binary_search(&boundary)
                 .is_ok()
     }
-    pub fn ready_for_portable_source(&self, source: &crate::StageSource<'_>) -> bool {
-        portable_source(&self.psi, self.unsafe_services(), source)
-    }
-
     pub fn has_native_borrow_unsafe_operations(&self) -> bool {
         contains_native_borrows(&self.psi)
     }

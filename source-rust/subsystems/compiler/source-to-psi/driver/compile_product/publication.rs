@@ -9,14 +9,8 @@ use super::{
 };
 
 impl SideTableCompiledProduct {
-    /// External providers and cross-package unsafe calls need deployment admission.
-    pub fn ready_for_portable_source(&self, source: &crate::StageSource<'_>) -> bool {
-        portable_source(&self.psi, &self.unsafe_services, source)
-            && self.admit_dependency_uses(source, &[]).is_ok()
-    }
-
     /// Validates dependency reach ceilings across `targets` (or the portable entry
-    /// when `targets` is empty) so side-table fast paths cannot bypass `max_reach`.
+    /// when `targets` is empty) against the source policy.
     pub fn admit_dependency_uses(
         &self,
         source: &crate::StageSource<'_>,
@@ -131,18 +125,6 @@ impl SideTableCompiledProduct {
     }
 }
 
-pub(super) fn portable_source(
-    psi: &crate::PublishedPsi,
-    unsafe_services: &semantic_vocabulary::dependency_reach::UnsafeServices,
-    source: &crate::StageSource<'_>,
-) -> bool {
-    psi.semantic_module()
-        .interfaces
-        .external_providers
-        .is_empty()
-        && (source.product.reach_policy.edges.is_empty()
-            || unsafe_services.iter().all(|(_, atom)| atom.is_none()))
-}
 pub(super) fn contains_native_borrows(psi: &crate::PublishedPsi) -> bool {
     let module = psi.semantic_module();
     module.machines.iter().any(|machine| {

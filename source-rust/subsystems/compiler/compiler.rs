@@ -1062,13 +1062,13 @@ mod tests {
     }
 
     #[test]
-    fn compiler_entrypoints_route_standalone_source_via_side_table_fast_path() {
+    fn standalone_source_supports_portable_checked_and_modular_outputs() {
         let source_text = "\
 machine double(value: u64) -> u64 requires value < 1000u64 { value + value }
 machine main() -> u64 { double(21u64) }
 ";
 
-        // 1. CompileRequest::Psi routes through driver's side-table fast path.
+        // 1. Publish the portable program with its diagnostics.
         let mut advisories = Vec::new();
         let mut usage = DeclarationUsageAdvisories::default();
         let output = compile(
@@ -1567,6 +1567,26 @@ public machine start() { }
             mismatch_err[0].refusal_kind,
             Some(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed.into())
         );
+
+        // Retaining the same file is insufficient when the recorded occurrence
+        // no longer names the Build machine.
+        let mut stale_span = build_span.span;
+        stale_span.end -= 1;
+        let stale = source_admission::RetainedDeclaration::from_source_occurrence(
+            build_file,
+            stale_span,
+            symbols::SymbolKind::Machine,
+        );
+        stage.product.policy.activation = Some(&stale);
+        let Err(diagnostics) = source_to_psi::compile(stage, None) else {
+            panic!("a different occurrence must not activate this product")
+        };
+        assert!(
+            diagnostics.iter().any(|d| d
+                .message
+                .contains("retained declaration is absent or changed")),
+            "{diagnostics:?}"
+        );
     }
 
     #[test]
@@ -1822,12 +1842,6 @@ machine main() -> u64 { exported_add(41u64) }
                 .iter()
                 .all(|(_, atom)| atom.is_none())
         );
-        assert!(
-            reviewed
-                .compiled()
-                .ready_for_portable_source(&multi_pkg_stage)
-        );
-
         let psi_output = compile(
             CompileRequest::Psi(multi_pkg_stage),
             CompileOptions::default(),
@@ -1930,14 +1944,7 @@ machine main() -> u64 { exported_add(41u64) }
 
     #[test]
     fn side_table_float_equality_routes_directly_with_canonical_numeric_intrinsic() {
-        let plain_source = "machine main() -> u64 { 42 }\n";
-        let plain_stage = standalone_stage(plain_source);
         let mut timings = CompileTimings::default();
-        let plain_compiled =
-            compile_product_via_side_tables(&plain_stage, None, None, &mut timings)
-                .expect("plain standalone source compiles via side tables");
-        assert!(plain_compiled.ready_for_portable_source(&plain_stage));
-
         let float_cmp_source = "\
 machine main() -> bool {
     let left: f64 = 212.0;
@@ -1968,10 +1975,6 @@ machine main() -> bool {
                 .iter()
                 .any(|boundary| boundary.numeric_intrinsic.is_some()),
             "side-table float equality must populate canonical NumericIntrinsic boundary metadata"
-        );
-        assert!(
-            float_compiled.ready_for_portable_source(&float_stage),
-            "float equality must route directly via side tables with zero legacy fallback"
         );
         let float_psi = compile(
             CompileRequest::Psi(standalone_stage(float_cmp_source)),
