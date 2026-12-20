@@ -9,7 +9,7 @@ public trait ComparisonDiagnosticTests {
         crashes? Trap;
 }
 
-machine verify(
+public machine verify(
     reason: |problem|::Failure,
     expected: @[u8]
 )

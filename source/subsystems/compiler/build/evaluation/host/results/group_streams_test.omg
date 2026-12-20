@@ -1,0 +1,78 @@
+use group_streams.omg as streams;
+
+public trait StreamSettingsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_binary_expectations_follow_registration_and_stream()
+    satisfies StreamSettingsTests::run
+    crashes? Trap {
+    mutable expected: |streams|::Expectations;
+    let binary: [u8; 3] = [255, 0, 128];
+    check(!|streams|::configured(@expected, 4));
+    check(|streams|::matches(@expected, 4, 1, "unchecked"));
+    check(|streams|::set(@mutable expected, 4, 2, @binary[..]));
+    check(|streams|::set(@mutable expected, 0, 1, "out"));
+    check(|streams|::set(@mutable expected, 4, 1, ""));
+    check(|streams|::configured(@expected, 4));
+    check(!|streams|::configured(@expected, 3));
+    check(|streams|::matches(@expected, 0, 2, "unchecked"));
+    check(|streams|::matches(@expected, 4, 2, @binary[..]));
+    check(!|streams|::matches(@expected, 4, 2, "abc"));
+    check(|streams|::matches(@expected, 4, 1, ""));
+    check(!|streams|::matches(@expected, 4, 1, "x"));
+    check(|streams|::valid_for(@expected, 5));
+    check(!|streams|::valid_for(@expected, 4));
+    |streams|::clear(@mutable expected);
+    check(|streams|::valid_for(@expected, 0));
+    check(|streams|::set(@mutable expected, 511, 2, "last"));
+    check(!|streams|::configured(@expected, 0));
+    check(!|streams|::configured(@expected, 4));
+    check(|streams|::matches(@expected, 511, 2, "last"));
+}
+
+public machine test_overlapping_replacements_reclaim_bytes_and_preserve_other_groups()
+    satisfies StreamSettingsTests::run
+    crashes? Trap {
+    mutable expected: |streams|::Expectations;
+    check(|streams|::set(@mutable expected, 0, 1, "a"));
+    check(|streams|::set(@mutable expected, 0, 2, "abcdef"));
+    check(|streams|::set(@mutable expected, 2, 1, "123"));
+    check(|streams|::set(@mutable expected, 0, 1, "new"));
+    check(|streams|::matches(@expected, 0, 2, "abcdef"));
+    check(|streams|::set(@mutable expected, 0, 2, "ab"));
+    check(|streams|::set(@mutable expected, 0, 1, ""));
+    check(|streams|::matches(@expected, 0, 1, ""));
+    check(|streams|::matches(@expected, 0, 2, "ab"));
+    check(|streams|::matches(@expected, 2, 1, "123"));
+    check(expected.used == 5 && |streams|::valid_for(@expected, 3));
+}
+
+public machine test_invalid_set_keeps_prior_expectations()
+    satisfies StreamSettingsTests::run
+    crashes? Trap {
+    mutable expected: |streams|::Expectations;
+    mutable full: [u8; |streams|::MAX_BYTES];
+    check(|streams|::set(@mutable expected, 0, 1, "a"));
+    check(|streams|::set(@mutable expected, 1, 2, "b"));
+    check(!|streams|::set(@mutable expected, 512, 1, "bad"));
+    check(!|streams|::set(@mutable expected, 0, 0, "bad"));
+    check(!|streams|::set(@mutable expected, 0, 3, "bad"));
+    check(!|streams|::set(@mutable expected, 0, 1, @full[..]));
+    check(|streams|::matches(@expected, 0, 1, "a"));
+    check(|streams|::matches(@expected, 1, 2, "b"));
+    check(!|streams|::matches(@expected, 0, 0, ""));
+}

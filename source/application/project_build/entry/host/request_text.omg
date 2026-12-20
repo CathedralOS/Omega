@@ -1,5 +1,5 @@
-// Text arguments are borrowed from the suspended Build. Dependencies keep
-// a copy, while a repeated tag can match the bytes its group already owns.
+// Byte views belong to the suspended Build. Output expectations copy raw
+// bytes. Tags and dependency names additionally require valid UTF-8.
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
@@ -16,7 +16,9 @@ machine readable(
         view.kind == |storage|::PLACE_BYTES_SEMANTIC -> view.offset <= semantic.length && view.len <= semantic.length - view.offset,
         view.kind == |storage|::PLACE_BYTES_ARENA ->
             vm.byte_arena_used <= vm.byte_arena.length && view.offset <= vm.byte_arena_used && view.len <= vm.byte_arena_used - view.offset,
-        _ -> view.kind == |storage|::PLACE_ELEM_VIEW
+        _ ->
+            view.kind == |storage|::PLACE_ELEM_VIEW && view.root_id != 0 && view.root_id <= vm.next_root_id && view.len <= 18446744073709551615u64 - view.offset
+                && (view.path.len as u64) < |storage|::MAX_PATH_DEPTH
     }
 }
 
@@ -83,12 +85,21 @@ machine retain(
     start: u64
 ) -> bool {
     transition {
-        start > output.length || view.len > output.length - start || !readable(semantic, vm, view) -> false,
+        start > output.length || view.len > output.length - start -> false,
         _ -> {
             let end: u64 = start + view.len;
-            copy(semantic, vm, view, @mutable output[start..end], 0) && |bytes|::valid_utf8(@output[start..end])
+            snapshot(semantic, vm, view, @mutable output[start..end]) && |bytes|::valid_utf8(@output[start..end])
         }
     }
+}
+
+machine snapshot(
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    view: |storage|::PlaceBinding,
+    output: @mutable [u8]
+) -> bool {
+    output.length == view.len && readable(semantic, vm, view) && copy(semantic, vm, view, output, 0)
 
     machine copy(
         semantic: @[u8],

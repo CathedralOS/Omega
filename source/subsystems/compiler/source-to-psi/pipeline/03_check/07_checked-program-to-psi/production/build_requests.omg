@@ -22,6 +22,7 @@ public data Request [copy] {
     case ExtendReach;
     case ConfigureTestTag;
     case ConfigureTestEngine;
+    case ConfigureTestFixture;
     case RegisterPath;
     case RegisterBundled;
     case RegisterGit;
@@ -376,8 +377,11 @@ machine group_setting(
     transition {
         selectors.length == 1 && |views|::shared_bytes(@typed.pool, selectors[0]) && |symbols|::name_equals(@resolved.names, name, "configure_test_tag") ->
             Request::ConfigureTestTag,
-        selectors.length != 3 || !|symbols|::name_equals(@resolved.names, name, "configure_test_engine") -> Request::Unsupported,
-        selectors[0] == |types|::TYPE_U64 && selectors[1] == |types|::TYPE_U64 && selectors[2] == |types|::TYPE_U64 -> Request::ConfigureTestEngine,
+        selectors.length != 3 || selectors[0] != |types|::TYPE_U64 -> Request::Unsupported,
+        selectors[1] == |types|::TYPE_U64 && selectors[2] == |types|::TYPE_U64 && |symbols|::name_equals(@resolved.names, name, "configure_test_engine") ->
+            Request::ConfigureTestEngine,
+        |views|::shared_bytes(@typed.pool, selectors[1]) && |views|::shared_bytes(@typed.pool, selectors[2]) && |symbols|::name_equals(@resolved.names, name, "configure_test_fixture") ->
+            Request::ConfigureTestFixture,
         _ -> Request::Unsupported
     }
 }

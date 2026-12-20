@@ -1,3 +1,6 @@
+use {build_evaluation_host_results}/group_streams.omg as streams;
+use stream_expectations.omg;
+use comparison_diagnostic.omg as diagnostic;
 use counts.omg;
 use preflight.omg;
 // Single-page Product tests. Use the same parse and symbol tables for
@@ -228,6 +231,8 @@ public machine interpret_pools(
     );
     transition {
         !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 -> |engine|::RunEvent::NoTargetEntry,
+        // The raw event API has no buffers to observe an authored expectation.
+        |streams|::configured(@session.groups.streams, group) -> |engine|::RunEvent::Unavailable,
         group >= session.groups.rows.length || !(|preflight|::evaluate(@session.groups.rows[group], target, |preflight|::Route::Psi, group) in |preflight|::Result::Ready) ->
             |engine|::RunEvent::Unavailable,
         _ -> {
@@ -252,7 +257,7 @@ public data GroupRunResult [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
     case Incomplete(group: u64, reason: |preflight|::Reason);
-    case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |engine|::RunEvent);
+    case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |diagnostic|::Failure);
 }
 
 public data DiscoveryOutcome [copy] {
@@ -365,6 +370,8 @@ public machine execute_page_groups(
     declarations: @mutable [u8],
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    stdout: @mutable [u8],
+    stderr: @mutable [u8],
     vm: @mutable |storage|::InterpreterState
 ) -> GroupRunResult
     terminates?
@@ -414,10 +421,12 @@ public machine execute_page_groups(
                         declarations,
                         metadata,
                         tables,
+                        stdout,
+                        stderr,
                         vm,
                         0,
                         |counts|::Totals { .. },
-                        |engine|::RunEvent::CompleteUnit
+                        |diagnostic|::Failure::None
                     )
             }
         }
@@ -440,10 +449,12 @@ machine run_groups_loop(
     declarations: @mutable [u8],
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    stdout: @mutable [u8],
+    stderr: @mutable [u8],
     vm: @mutable |storage|::InterpreterState,
     group_index: u64,
     totals: |counts|::Totals,
-    last_failure: |engine|::RunEvent
+    last_failure: |diagnostic|::Failure
 ) -> GroupRunResult
     requires group_index <= rows.length && rows.length <= totals.unmatched.length
     terminates?
@@ -472,6 +483,8 @@ machine run_groups_loop(
                 declarations,
                 metadata,
                 tables,
+                stdout,
+                stderr,
                 vm,
                 group_index + 1,
                 |counts|::skip(totals),
@@ -484,6 +497,8 @@ machine run_groups_loop(
             let requirement: u32 = rows[group_index].requirement_symbol_id as u32;
             let root_count: u64 = product.parsed.roots.count;
             let step: GroupStep = run_group_entries(
+                @session.groups.streams,
+                group_index,
                 source,
                 product,
                 binding,
@@ -497,13 +512,15 @@ machine run_groups_loop(
                 declarations,
                 metadata,
                 tables,
+                stdout,
+                stderr,
                 vm,
                 0,
                 root_count,
                 |counts|::Group { .. },
-                |engine|::RunEvent::CompleteUnit
+                |diagnostic|::Failure::None
             );
-            let next_failure: |engine|::RunEvent = match step.group.failed > 0 {
+            let next_failure: |diagnostic|::Failure = match step.group.failed > 0 {
                 true -> step.last_failure,
                 false -> last_failure
             };
@@ -523,6 +540,8 @@ machine run_groups_loop(
                 declarations,
                 metadata,
                 tables,
+                stdout,
+                stderr,
                 vm,
                 group_index + 1,
                 |counts|::completed(totals, group_index, step.group),
@@ -534,10 +553,12 @@ machine run_groups_loop(
 
 data GroupStep [copy] {
     group: |counts|::Group;
-    last_failure: |engine|::RunEvent;
+    last_failure: |diagnostic|::Failure;
 }
 
 machine run_group_entries(
+    expected: @|streams|::Expectations,
+    registration: u64,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -551,11 +572,13 @@ machine run_group_entries(
     declarations: @mutable [u8],
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    stdout: @mutable [u8],
+    stderr: @mutable [u8],
     vm: @mutable |storage|::InterpreterState,
     root_index: u64,
     root_count: u64,
     group: |counts|::Group,
-    last_failure: |engine|::RunEvent
+    last_failure: |diagnostic|::Failure
 ) -> GroupStep
     terminates?
     crashes? Trap {
@@ -563,6 +586,8 @@ machine run_group_entries(
         root_index >= root_count || root_index >= discovered.length -> GroupStep { group: group, last_failure: last_failure },
         discovered[root_index].symbol == 0 || discovered[root_index].requirement != requirement ->
             run_group_entries(
+                expected,
+                registration,
                 source,
                 product,
                 binding,
@@ -576,6 +601,8 @@ machine run_group_entries(
                 declarations,
                 metadata,
                 tables,
+                stdout,
+                stderr,
                 vm,
                 root_index + 1,
                 root_count,
@@ -594,11 +621,11 @@ machine run_group_entries(
                 publication,
                 output
             );
-            let event: |engine|::RunEvent = match !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 {
-                true -> |engine|::RunEvent::NoTargetEntry,
+            let failure: |diagnostic|::Failure = match !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 {
+                true -> |diagnostic|::Failure::PsiFailed,
                 false -> {
                     vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
-                    |engine|::execute_compilation(
+                    let captured: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
                         @output[..artifact.written],
                         artifact.fingerprint,
                         artifact.entry_machine_id,
@@ -608,16 +635,21 @@ machine run_group_entries(
                         declarations,
                         metadata,
                         tables,
-                        vm
-                    )
+                        vm,
+                        stdout,
+                        stderr
+                    );
+                    |stream_expectations|::psi(expected, registration, captured, stdout, stderr)
                 }
             };
-            let passed: bool = event in |engine|::RunEvent::CompleteUnit;
-            let next_failure: |engine|::RunEvent = match passed {
+            let passed: bool = failure in |diagnostic|::Failure::None;
+            let next_failure: |diagnostic|::Failure = match passed {
                 true -> last_failure,
-                false -> event
+                false -> failure
             };
             run_group_entries(
+                expected,
+                registration,
                 source,
                 product,
                 binding,
@@ -631,6 +663,8 @@ machine run_group_entries(
                 declarations,
                 metadata,
                 tables,
+                stdout,
+                stderr,
                 vm,
                 root_index + 1,
                 root_count,

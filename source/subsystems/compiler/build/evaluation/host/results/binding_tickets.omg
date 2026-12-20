@@ -4,6 +4,7 @@ use {compiler_foundation}/semantic-records/source/source_selections.omg as catal
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use service_catalog.omg as reflection;
 use group_engines.omg;
+use group_streams.omg;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
 
@@ -179,6 +180,7 @@ public data Activation {
     group_sites: u64;
     groups: [Group; 512];
     tags: GroupTags;
+    streams: |group_streams|::Expectations;
     group_count: u64;
 }
 
@@ -233,6 +235,7 @@ public machine begin(
     host.group_count = 0;
     host.tags.count = 0;
     host.tags.used = 0;
+    |group_streams|::clear(@mutable host.streams);
     host.root_count = 0;
     host.committed = 0;
     host.count = 0;
@@ -900,6 +903,7 @@ public machine finish(
             host.group_count = 0;
             host.tags.count = 0;
             host.tags.used = 0;
+            |group_streams|::clear(@mutable host.streams);
             Completion::Refused
         }
     }

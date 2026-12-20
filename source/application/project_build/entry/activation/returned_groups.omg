@@ -6,6 +6,7 @@ use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_evaluation_host_results}/group_engines.omg;
+use {build_evaluation_host_results}/group_streams.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -23,6 +24,7 @@ public data Executed {
     names: |symbols|::NamePool;
     rows: [Registration; 512];
     tags: |tickets|::GroupTags;
+    streams: |group_streams|::Expectations;
     count: u64;
 }
 
@@ -33,6 +35,7 @@ public machine clear(
     output.count = 0;
     output.tags.count = 0;
     output.tags.used = 0;
+    |group_streams|::clear(@mutable output.streams);
     output.names.count = 0;
     output.names.byte_len = 0;
 }
@@ -49,6 +52,7 @@ public machine retain(
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.group_count;
     transition {
+        !|group_streams|::valid_for(@host.streams, count) -> false,
         count == 0 -> host.tags.count == 0,
         host.tags.count > host.tags.rows.length || host.tags.used > host.tags.bytes.length -> false,
         companion.refused || !|tickets|::returned_to(host, owner) -> false,
@@ -61,6 +65,7 @@ public machine retain(
         },
         _ -> {
             output.tags = host.tags;
+            output.streams = host.streams;
             output.owner = owner;
             output.count = count;
             true

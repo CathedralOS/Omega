@@ -1,0 +1,101 @@
+use {build_evaluation_host_results}/group_streams.omg as streams;
+use {omega_interpreter}/engine.omg;
+use {build_registered_tests_observations}/result_assessment.omg as assess;
+use {build_registered_tests_observations}/plan_and_wasm.omg as plan;
+use stream_expectations.omg as expectations;
+use comparison_diagnostic.omg as diagnostic;
+use comparison_diagnostic_test.omg as messages;
+
+public trait StreamExpectationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine compare(
+    expected: @|streams|::Expectations,
+    psi: @[u8],
+    native: @[u8],
+    reported: u64
+) -> |diagnostic|::Failure {
+    let run: |engine|::CapturedExecution = |engine|::CapturedExecution {
+        event: |engine|::RunEvent::CompleteUnit,
+        stdout_length: psi.length,
+        ..
+    };
+    let term: |assess|::NativeTermination = |assess|::NativeTermination {
+        target_profile: |plan|::TARGET_PROFILE_LINUX_X64,
+        status: |assess|::ProcessExitObservation { kind: |assess|::EXIT_OBS_EXITED, code_or_signal: 0i32 },
+        can_exit: false
+    };
+    |expectations|::compare(expected, 0, run, psi, "", term, reported, 0, native, "", |plan|::TARGET_PROFILE_LINUX_X64, true)
+}
+
+public machine agreement_is_independent_of_expectations()
+    satisfies StreamExpectationTests::run
+    crashes? Trap {
+    mutable expected: |streams|::Expectations;
+    |streams|::clear(@mutable expected);
+    check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, "42"));
+    check(compare(@expected, "42", "42", 2) in |diagnostic|::Failure::None);
+    |messages|::verify(compare(@expected, "99", "99", 2), "Psi failed stdout expectation, native failed stdout expectation. native/Psi comparison agrees");
+    |messages|::verify(
+        compare(@expected, "42", "43", 2),
+        "Psi met expectations, native failed stdout expectation. native/Psi comparison differs at stdout byte 1"
+    );
+    |messages|::verify(
+        compare(@expected, "", "42", 2),
+        "Psi failed stdout expectation, native met expectations. native/Psi comparison differs at stdout byte 0"
+    );
+}
+
+public machine empty_is_distinct_from_omitted()
+    satisfies StreamExpectationTests::run
+    crashes? Trap {
+    mutable expected: |streams|::Expectations;
+    |streams|::clear(@mutable expected);
+    check(compare(@expected, "42", "42", 2) in |diagnostic|::Failure::None);
+    |messages|::verify(compare(@expected, "42", "43", 2), "native/Psi comparison differs at stdout byte 1");
+    check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, ""));
+    check(compare(@expected, "", "", 0) in |diagnostic|::Failure::None);
+    check(compare(@expected, "42", "42", 2) in |diagnostic|::Failure::Expectations);
+}
+
+public machine binary_stderr_uses_only_written_bytes()
+    satisfies StreamExpectationTests::run
+    crashes? Trap {
+    mutable expected: |streams|::Expectations;
+    |streams|::clear(@mutable expected);
+    let binary: [u8; 3] = [255u8, 0u8, 1u8];
+    check(|streams|::set(@mutable expected, 1, |streams|::STDERR, @binary[..2]));
+    let run: |engine|::CapturedExecution = |engine|::CapturedExecution { event: |engine|::RunEvent::CompleteUnit, stderr_length: 2, .. };
+    check(|expectations|::psi(@expected, 1, run, "", @binary[..]) in |diagnostic|::Failure::None);
+    |messages|::verify(|expectations|::psi(@expected, 1, run, "", "xx"), "Psi failed stderr expectation");
+}
+
+public machine incomplete_capture_never_matches_a_prefix()
+    satisfies StreamExpectationTests::run
+    crashes? Trap {
+    mutable expected: |streams|::Expectations;
+    |streams|::clear(@mutable expected);
+    check(compare(@expected, "x", "x", 2) in |diagnostic|::Failure::NativeIncomplete);
+    let run: |engine|::CapturedExecution = |engine|::CapturedExecution { event: |engine|::RunEvent::CompleteUnit, stdout_length: 2, .. };
+    check(|expectations|::psi(@expected, 0, run, "x", "") in |diagnostic|::Failure::PsiIncomplete);
+    let full: |engine|::CapturedExecution = |engine|::CapturedExecution {
+        event: |engine|::RunEvent::CompleteUnit,
+        stderr_overflow: true,
+        ..
+    };
+    check(|expectations|::psi(@expected, 0, full, "", "") in |diagnostic|::Failure::PsiIncomplete);
+}

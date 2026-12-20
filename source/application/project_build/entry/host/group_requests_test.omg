@@ -13,6 +13,7 @@ use {syntax_trees_text}/storage/relocation.omg as syntax;
 use host/group_requests.omg as adapter;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {build_evaluation_host_results}/group_engines.omg as engines;
+use {build_evaluation_host_results}/group_streams.omg as streams;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use activation/returned_groups.omg as returned;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
@@ -400,6 +401,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(host.tags.count == 2 && host.tags.used == 8);
             check_full_tag_pool(@mutable b.vm);
             exercise_engine(@mutable b.vm, @mutable host, @b.tables.structural_types[..5], owner.invocation);
+            exercise_expectations(@mutable b.vm, @mutable host, @b.tables.structural_types[..5], owner.invocation);
             let empty: |storage|::PathKey = |storage|::empty_path();
             let disabled: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[3] as u64);
             let inputs: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[4] as u64);
@@ -419,6 +421,11 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(!b.session.groups.rows[0].disabled && b.session.groups.rows[0].private_filesystem);
             let policies: |engines|::Policies = |engines|::for_profile(@b.session.groups.rows[0].engines, 2u8);
             check(policies.psi == 2u8 && policies.native == 0u8);
+            let binary: [u8; 2] = [0u8, 255u8];
+            check(|streams|::matches(@b.session.groups.streams, 0, |streams|::STDOUT, @binary[..]));
+            check(!|streams|::matches(@b.session.groups.streams, 0, |streams|::STDOUT, ""));
+            check(|streams|::matches(@b.session.groups.streams, 0, |streams|::STDERR, ""));
+            check(!|streams|::matches(@b.session.groups.streams, 0, |streams|::STDERR, @binary[..]));
             check(!|returned|::retain(@b.companion, @host, 10, 41, 2, @mutable b.session.groups));
             check(b.session.groups.count == 0 && b.session.groups.names.count == 0 && b.session.groups.tags.count == 0);
             host.groups[0].index = 2;
@@ -487,6 +494,59 @@ machine exercise_engine(
     check(|engines|::for_profile(@host.groups[0].engines, 2u8).psi == 0u8);
     check(|adapter|::configure(host, invocation, setting, "", rows, vm));
     check(host.tags.count == 2 && host.tags.used == 8);
+}
+
+// Output fixtures carry byte views. An explicit empty expectation must
+// survive Build return and a rejected update must preserve the prior value.
+machine exercise_expectations(
+    vm: @mutable |storage|::InterpreterState,
+    host: @mutable |tickets|::Activation,
+    rows: @[|records|::StructuralRow],
+    invocation: u64
+)
+    crashes? Trap {
+    let calls: [|source|::Call; 1] = [|source|::Call { machine_id: 4, operation_id: 17, boundary_id: 10, request: |source|::Request::ConfigureTestFixture }];
+    vm.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 17, boundary_id: 10 };
+    let setting: |adapter|::Setting = |adapter|::setting_at(@calls[..], vm.waiting.call.site, 0);
+    check(setting in |adapter|::Setting::Fixture);
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.waiting.call.structural_count = 3;
+    vm.waiting.call.scalar_count = 1;
+    vm.tmp_places[1] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_SEMANTIC,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    vm.tmp_places[2] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_ARENA,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        len: 2,
+        ..
+    };
+    vm.byte_arena[0] = 0u8;
+    vm.byte_arena[1] = 255u8;
+    vm.byte_arena_used = 2;
+    vm.tmp_scalars[0] = |values|::u64_val(0);
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.tmp_scalars[0] = |values|::u64_val(3);
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.tmp_scalars[0] = |values|::u64_val(1);
+    vm.tmp_scalars[0].hi = 1;
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.tmp_scalars[0].hi = 0;
+    vm.tmp_places[1].len = 1;
+    check(!|adapter|::configure(host, invocation, setting, "x", rows, vm));
+    vm.tmp_places[1].len = 0;
+    check(|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.byte_arena[1] = 65u8;
+    vm.byte_arena_used = 1;
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.tmp_scalars[0] = |values|::u64_val(2);
+    vm.tmp_places[2] = vm.tmp_places[1];
+    vm.tmp_places[2].access = |tags|::ACCESS_MUTABLE_BORROW;
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.tmp_places[2].access = |tags|::ACCESS_SHARED_BORROW;
+    check(|adapter|::configure(host, invocation, setting, "", rows, vm));
 }
 
 // Present explicit pending calls for the inspected fixture. Publication

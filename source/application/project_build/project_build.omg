@@ -13,7 +13,8 @@ use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {build_entry}/product/group_imports.omg;
 use {build_entry}/product/product_imports.omg as deferred;
 use {build_registered_tests_observations}/execution_scheduling.omg as test_schedule;
-use {omega_interpreter}/engine.omg;
+use {build_planning}/observations.omg as limits;
+use {omega}/language/core/memory/extent.omg;
 use {omega_package_manager}/driver/staged_entry.omg as paths;
 use {build_entry}/host/successor_supply.omg as supply;
 use {build_entry}/host/successor_return.omg as predecessor;
@@ -5025,6 +5026,35 @@ machine test_group_failure(
     TestGroupOutcome::Failed
 }
 
+machine finish_registered_tests(
+    command: SourceCommand,
+    path: @[u8],
+    groups: @|registrations|::Executed,
+    product: @|frontend|::Stage06Workspace,
+    target: u8,
+    admitted_groups: u64,
+    totals: |counts|::Totals,
+    last_failure: |comparison_diagnostic|::Failure
+) -> TestGroupOutcome
+    reaches |process|::StandardError {
+    transition totals.failed > 0 {
+        true -> {
+            mutable reason: [u8; 256];
+            let length: u64 = |comparison_diagnostic|::write(last_failure, @mutable reason[..]);
+            test_group_failure(
+                command,
+                path,
+                groups,
+                totals.last_failed_group,
+                target,
+                |diagnostics|::symbol_name(product, totals.last_failed_symbol),
+                @reason[..length]
+            )
+        },
+        false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
+    }
+}
+
 // Execute registered Build test groups on the Psi interpreter. A group with
 // an adapter or private filesystem input fails closed.
 public machine run_registered_test_groups(
@@ -5097,30 +5127,29 @@ public machine run_registered_test_groups(
                 },
                 |test_entries|::GroupRunResult::Incomplete { group, reason } ->
                     test_group_failure(command, display_path, @execution.dependencies.groups, group, target, "", |preflight|::message(reason)),
-                |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure } -> {
-                    transition totals.failed > 0 {
-                        true -> {
-                            let reason: @[u8] = match last_failure {
-                                |engine|::RunEvent::Crashed { .. } -> "registered test crashed on Psi interpreter",
-                                |engine|::RunEvent::WorkExhausted { .. } -> "registered test exhausted Psi work budget",
-                                _ -> "registered test failed on Psi interpreter"
-                            };
-                            test_group_failure(
-                                command,
-                                display_path,
-                                @execution.dependencies.groups,
-                                totals.last_failed_group,
-                                target,
-                                |diagnostics|::symbol_name(@product.checked, totals.last_failed_symbol),
-                                reason
-                            )
-                        },
-                        false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
-                    }
-                }
+                |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure } ->
+                    finish_registered_tests(
+                        command,
+                        display_path,
+                        @execution.dependencies.groups,
+                        @product.checked,
+                        target,
+                        admitted_groups,
+                        totals,
+                        last_failure
+                    )
             }
         }
     }
+}
+
+// Allocate once per suite. Each invocation observes only the written
+// prefix of each stream, even when the previous invocation wrote more.
+domain PsiStreams::Storage;
+
+data PsiStreams {
+    stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
+    stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
 }
 
 machine execute_page_groups_from_slabs(
@@ -5141,34 +5170,55 @@ machine execute_page_groups_from_slabs(
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |test_entries|::GroupRunResult
+    reaches |vm|::OsPageMemory
     terminates?
-    crashes? Trap {
-    transition typed_pages.length == 0 {
-        true -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        false ->
-            |test_entries|::execute_page_groups(
-                @execution.dependencies,
-                selected,
-                build_pool,
-                build,
-                roots,
-                resolved,
-                typed,
-                product_pool,
-                file,
-                product,
-                binding,
-                @typed_pages[0],
-                target,
-                publication,
-                artifact,
-                work_budget,
-                @mutable execution.identities[..],
-                @mutable execution.dec_scratch[..],
-                @mutable execution.metadata,
-                @mutable execution.tables,
-                @mutable execution.vm
-            )
+    crashes? Trap
+    crashes? Abort {
+    let size: u64 = size_of::<PsiStreams>();
+    let capacity: u64 = |vm|::page_round_up_4k(size);
+    transition {
+        typed_pages.length == 0 || capacity < size || capacity == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        _ -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<PsiStreams in PsiStreams::Storage, PsiStreams> in |run|::Run::Live<PsiStreams in PsiStreams::Storage, PsiStreams> = |run|::Run::initialize_zeroed::<PsiStreams in PsiStreams::Storage, PsiStreams>(move extent);
+                    let slots: @mutable [PsiStreams] = |run|::Run::as_mut_slice::<PsiStreams in PsiStreams::Storage, PsiStreams>(@mutable storage);
+                    let result: |test_entries|::GroupRunResult = match slots.length > 0 {
+                        false -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                        true ->
+                            |test_entries|::execute_page_groups(
+                                @execution.dependencies,
+                                selected,
+                                build_pool,
+                                build,
+                                roots,
+                                resolved,
+                                typed,
+                                product_pool,
+                                file,
+                                product,
+                                binding,
+                                @typed_pages[0],
+                                target,
+                                publication,
+                                artifact,
+                                work_budget,
+                                @mutable execution.identities[..],
+                                @mutable execution.dec_scratch[..],
+                                @mutable execution.metadata,
+                                @mutable execution.tables,
+                                @mutable slots[0].stdout[..],
+                                @mutable slots[0].stderr[..],
+                                @mutable execution.vm
+                            )
+                    };
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PsiStreams in PsiStreams::Storage, PsiStreams>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    result
+                }
+            }
+        }
     }
 }
 
@@ -5244,24 +5294,17 @@ machine compare_registered_test_groups(
                 },
                 |test_compare|::CompareGroupResult::Incomplete { group, reason } ->
                     test_group_failure(command, display_path, @execution.dependencies.groups, group, target, "", |preflight|::message(reason)),
-                |test_compare|::CompareGroupResult::Completed { admitted_groups, totals, last_failure } -> {
-                    transition totals.failed > 0 {
-                        true -> {
-                            mutable reason: [u8; 256];
-                            let length: u64 = |comparison_diagnostic|::write(last_failure, @mutable reason[..]);
-                            test_group_failure(
-                                command,
-                                display_path,
-                                @execution.dependencies.groups,
-                                totals.last_failed_group,
-                                target,
-                                |diagnostics|::symbol_name(@product.checked, totals.last_failed_symbol),
-                                @reason[..length]
-                            )
-                        },
-                        false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
-                    }
-                }
+                |test_compare|::CompareGroupResult::Completed { admitted_groups, totals, last_failure } ->
+                    finish_registered_tests(
+                        command,
+                        display_path,
+                        @execution.dependencies.groups,
+                        @product.checked,
+                        target,
+                        admitted_groups,
+                        totals,
+                        last_failure
+                    )
             }
         }
     }

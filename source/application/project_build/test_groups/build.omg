@@ -1,3 +1,4 @@
+use stream_expectations_test.omg as streams;
 use preflight_test.omg as engines;
 use comparison_diagnostic_test.omg as comparison;
 use counts_test.omg as counts;
@@ -76,6 +77,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/planning/registered-tests" }));
     _ = builder.tests.group::<|comparison|::ComparisonDiagnosticTests::run>();
+    _ = builder.tests.group::<|streams|::StreamExpectationTests::run>();
     _ = builder.tests.group::<|tests|::RegistrationTests::run>();
     _ = builder.tests.group::<|counts|::GroupCountsTests::run>();
     _ = builder.tests.group::<|engines|::EnginePolicyTests::run>();
