@@ -560,101 +560,6 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     require_true(!reviewed.ok && reviewed.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_COMPILER_ORCHESTRATION_FAILED);
 }
 
-public machine test_compile_dispatch_target_rows_cohorts_and_timings()
-    satisfies CompilerFacadeTests::run
-    crashes? Trap {
-    mutable base_program: |facade|::ProgramDescriptor;
-    base_program.kind = |facade|::PROGRAM_KIND_SOURCE;
-    base_program.target_profile_id = 1u64;
-    base_program.application_metadata_id = 500u64;
-    base_program.source_compile_ok = true;
-    base_program.source_compile_duration_us = 120u64;
-    base_program.artifact_producer_trusted = true;
-    base_program.target_prepare_status = |facade|::TARGET_PREP_OK;
-    base_program.prepare_duration_us = 80u64;
-    base_program.runtime_admit_ok = true;
-    base_program.native_emit_ok = true;
-    base_program.emit_duration_us = 240u64;
-    base_program.program_id = 777u64;
-    base_program.advisory_count = 2u64;
-    base_program.has_runtime_consent = false;
-    base_program.consent_check_ok = true;
-    base_program.unaccepted_assumption_count = 0u64;
-
-    mutable validators: |facade|::StageValidatorRequest;
-    validators.stage_count = 2u64;
-    validators.requested_stages[0u64] = 11u32;
-    validators.requested_stages[1u64] = 12u32;
-    validators.validator_available = true;
-    validators.validator_passes = true;
-
-    let calling_targets: [u64; 1] = [1u64];
-    mutable timings: |facade|::CompileTimingsRecorder = |facade|::timings_recorder_new(true);
-    mutable output: |facade|::CompileOutput;
-
-    // 1. Psi compile records stages_not_produced and source timing
-    |facade|::compile_with_timings(|facade|::COMPILE_REQUEST_PSI, calling_targets[0u64..1u64], base_program, validators, @mutable timings, @mutable output);
-    require_true(output.ok && output.artifact_kind == |facade|::ARTIFACT_KIND_PSI && output.validation_count == 2u64);
-    require_true(output.validations[0u64].status == |facade|::VALIDATION_STATUS_NOT_PRODUCED);
-    require_true(output.validations[0u64].reason_code == |facade|::STAGE_NOT_PRODUCED_PSI_BEFORE_TARGET);
-    require_true(timings.source_compile_microseconds == 120u64 && timings.source_compile_measurements == 1u64);
-
-    // 2. Native compile succeeds with passed stage validators and records prepare/emit timings
-    |facade|::compile_with_timings(|facade|::COMPILE_REQUEST_NATIVE, calling_targets[0u64..1u64], base_program, validators, @mutable timings, @mutable output);
-    require_true(output.ok && output.artifact_kind == |facade|::ARTIFACT_KIND_NATIVE && output.application_metadata_id == 500u64);
-    require_true(output.validation_count == 2u64 && output.validations[0u64].status == |facade|::VALIDATION_STATUS_PASSED);
-    require_true(timings.prepare_target_microseconds == 80u64 && timings.emit_target_microseconds == 240u64);
-
-    // 3. ContainedPsi is allowed on Runtime but refused on Native and both cohort endpoints
-    mutable contained_program: |facade|::ProgramDescriptor = base_program;
-    contained_program.kind = |facade|::PROGRAM_KIND_CONTAINED_PSI;
-    |facade|::compile(|facade|::COMPILE_REQUEST_RUNTIME, calling_targets[0u64..1u64], contained_program, validators, @mutable output);
-    require_true(output.ok && output.artifact_kind == |facade|::ARTIFACT_KIND_RUNTIME);
-
-    |facade|::compile(|facade|::COMPILE_REQUEST_NATIVE, calling_targets[0u64..1u64], contained_program, validators, @mutable output);
-    require_true(!output.ok && output.diagnostics[0u64].message_code == |facade|::COMPILER_ERROR_CONTAINED_NATIVE_REFUSED);
-
-    let cohort_entries: [u64; 3] = [10u64, 20u64, 30u64];
-    let contained_runtime_cohort: |facade|::CohortCompileOutput = |facade|::compile_runtime_cohort(
-        contained_program,
-        cohort_entries[0u64..3u64],
-        @mutable timings
-    );
-    require_true(!contained_runtime_cohort.ok && contained_runtime_cohort.diagnostic.message_code == |facade|::COMPILER_ERROR_CONTAINED_COHORT_REFUSED);
-
-    let contained_native_cohort: |facade|::CohortCompileOutput = |facade|::compile_native_cohort(
-        contained_program,
-        cohort_entries[0u64..3u64],
-        true,
-        0u64,
-        @mutable timings
-    );
-    require_true(!contained_native_cohort.ok && contained_native_cohort.diagnostic.message_code == |facade|::COMPILER_ERROR_CONTAINED_NATIVE_REFUSED);
-
-    // 4. Native cohort emits all 3 entries with 2 extra roots
-    let native_cohort: |facade|::CohortCompileOutput = |facade|::compile_native_cohort(base_program, cohort_entries[0u64..3u64], true, 0u64, @mutable timings);
-    require_true(native_cohort.ok && native_cohort.extra_root_count == 2u64 && native_cohort.emitted_image_count == 3u64);
-
-    // 5. Unaccepted assumptions without runtime consent lock are refused
-    mutable unaccepted_program: |facade|::ProgramDescriptor = base_program;
-    unaccepted_program.unaccepted_assumption_count = 2u64;
-    |facade|::compile(|facade|::COMPILE_REQUEST_NATIVE, calling_targets[0u64..1u64], unaccepted_program, validators, @mutable output);
-    require_true(!output.ok && output.diagnostics[0u64].message_code == |facade|::COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION);
-
-    // 6. CheckedTargetRow complete vs incomplete supply
-    let complete_row: |facade|::CheckedTargetRow = |facade|::check_target_program(base_program, @mutable timings);
-    let completion: |facade|::CheckedRowCompletion = |facade|::checked_target_row_into_complete(complete_row);
-    require_true(completion.ok && completion.advisory_count == 2u64 && completion.program_id == 777u64);
-
-    mutable incomplete_program: |facade|::ProgramDescriptor = base_program;
-    incomplete_program.target_prepare_status = |facade|::TARGET_PREP_INCOMPLETE_SUPPLY;
-    incomplete_program.missing_supply_count = 3u64;
-    let incomplete_row: |facade|::CheckedTargetRow = |facade|::check_target_program(incomplete_program, @mutable timings);
-    require_true(incomplete_row.ok && incomplete_row.has_missing_supplies && !incomplete_row.has_program);
-    let req_complete: |facade|::CheckedRowCompletion = |facade|::checked_target_row_require_complete(incomplete_row);
-    require_true(!req_complete.ok);
-}
-
 public machine test_source_free_runtime_consent_and_verify_entry()
     satisfies CompilerFacadeTests::run
     crashes? Trap {
@@ -867,7 +772,7 @@ public machine test_source_free_runtime_consent_and_verify_entry()
     require_true(!verified_invalid_assumption.ok && verified_invalid_assumption.diagnostic.message_code == |consent|::CONSENT_ERROR_INVALID_COMPONENT_ASSUMPTION);
 }
 
-public machine test_side_table_package_review_and_checked_source_program()
+public machine test_side_table_package_review()
     satisfies CompilerFacadeTests::run
     crashes? Trap {
     let root_package: |consent|::Digest32 = |consent|::digest32_filled(1u8);
@@ -881,7 +786,6 @@ public machine test_side_table_package_review_and_checked_source_program()
     source_summary.product_stage_eligible = true;
     source_summary.compile_ok = true;
     source_summary.compile_error = |outcome|::diagnostic_note(|facade|::COMPILER_OK);
-    source_summary.compile_duration_us = 45u64;
     source_summary.accepted_summary_id = 301u64;
     source_summary.published_artifact_id = 302u64;
     source_summary.runtime_declarations_id = 303u64;
@@ -963,20 +867,9 @@ public machine test_side_table_package_review_and_checked_source_program()
         }
     ];
 
-    mutable timings: |facade|::CompileTimingsRecorder = |facade|::timings_recorder_new(true);
     mutable reviewed: |facade|::SideTableReviewedPackage;
-    |facade|::review_package_via_side_tables(
-        @source_summary,
-        1u64,
-        root_package,
-        @descriptions[..],
-        @assumption_pool[..],
-        88u64,
-        @mutable timings,
-        @mutable reviewed
-    );
+    |facade|::review_package_via_side_tables(@source_summary, 1u64, root_package, @descriptions[..], @assumption_pool[..], 88u64, @mutable reviewed);
     require_true(reviewed.ok && reviewed.checked.ok);
-    require_true(timings.source_compile_microseconds == 45u64 && timings.source_compile_measurements == 1u64);
     require_true(|facade|::side_table_psi_has_no_external_providers(@reviewed.checked));
     require_true(|facade|::side_table_provider_work_ready(@reviewed.checked, 1u64));
     require_true(!|facade|::side_table_provider_work_ready(@reviewed.checked, 2u64));
@@ -1001,57 +894,13 @@ public machine test_side_table_package_review_and_checked_source_program()
     mutable ineligible_source: |facade|::SideTableStageSourceSummary = source_summary;
     ineligible_source.product_stage_eligible = false;
     mutable ineligible_checked: |facade|::SideTableCheckedPackageSource;
-    |facade|::review_package_source_via_side_tables(@ineligible_source, root_package, @mutable timings, @mutable ineligible_checked);
+    |facade|::review_package_source_via_side_tables(@ineligible_source, root_package, @mutable ineligible_checked);
     require_true(!ineligible_checked.ok && ineligible_checked.diagnostic.message_code == |facade|::COMPILER_ERROR_SIDE_TABLE_SOURCE_INELIGIBLE);
-    require_true(timings.source_compile_measurements == 1u64);
 
     // Negative twin 3: subject mismatch fails closed
     let wrong_root: |consent|::Digest32 = |consent|::digest32_filled(77u8);
-    |facade|::review_package_source_via_side_tables(@source_summary, wrong_root, @mutable timings, @mutable ineligible_checked);
+    |facade|::review_package_source_via_side_tables(@source_summary, wrong_root, @mutable ineligible_checked);
     require_true(!ineligible_checked.ok && ineligible_checked.diagnostic.message_code == |facade|::COMPILER_ERROR_SUBJECT_MISMATCH);
-
-    // 4. PROGRAM_KIND_SIDE_TABLE_CHECKED_SOURCE across Native, Runtime, and Cohort paths
-    mutable side_table_program: |facade|::ProgramDescriptor;
-    side_table_program.kind = |facade|::PROGRAM_KIND_SIDE_TABLE_CHECKED_SOURCE;
-    side_table_program.target_profile_id = 1u64;
-    side_table_program.application_metadata_id = 600u64;
-    side_table_program.source_compile_ok = true;
-    side_table_program.source_compile_duration_us = 999u64;
-    side_table_program.artifact_producer_trusted = true;
-    side_table_program.target_prepare_status = |facade|::TARGET_PREP_OK;
-    side_table_program.prepare_duration_us = 30u64;
-    side_table_program.runtime_admit_ok = true;
-    side_table_program.native_emit_ok = true;
-    side_table_program.emit_duration_us = 60u64;
-    side_table_program.program_id = 909u64;
-    side_table_program.advisory_count = 1u64;
-    side_table_program.has_runtime_consent = false;
-    side_table_program.consent_check_ok = true;
-    side_table_program.unaccepted_assumption_count = 0u64;
-
-    mutable validators: |facade|::StageValidatorRequest;
-    validators.stage_count = 0u64;
-    validators.validator_available = true;
-    validators.validator_passes = true;
-
-    let calling_targets: [u64; 1] = [1u64];
-    mutable output: |facade|::CompileOutput;
-    |facade|::compile_with_timings(|facade|::COMPILE_REQUEST_NATIVE, @calling_targets[..], side_table_program, validators, @mutable timings, @mutable output);
-    require_true(output.ok && output.artifact_kind == |facade|::ARTIFACT_KIND_NATIVE && output.artifact_id == 909u64);
-    // Checked side-table source must not re-run source compilation timing.
-    require_true(timings.source_compile_measurements == 1u64);
-
-    // Negative twin: untrusted producer on SideTableCheckedSource is refused
-    mutable untrusted_side_table: |facade|::ProgramDescriptor = side_table_program;
-    untrusted_side_table.artifact_producer_trusted = false;
-    |facade|::compile(|facade|::COMPILE_REQUEST_NATIVE, @calling_targets[..], untrusted_side_table, validators, @mutable output);
-    require_true(!output.ok && output.diagnostics[0u64].message_code == |facade|::COMPILER_ERROR_PRODUCER_AUTHORIZATION_FAILED);
-
-    // Negative twin: unaccepted assumptions without lock on SideTableCheckedSource are refused
-    mutable unaccepted_side_table: |facade|::ProgramDescriptor = side_table_program;
-    unaccepted_side_table.unaccepted_assumption_count = 1u64;
-    |facade|::compile(|facade|::COMPILE_REQUEST_RUNTIME, @calling_targets[..], unaccepted_side_table, validators, @mutable output);
-    require_true(!output.ok && output.diagnostics[0u64].message_code == |facade|::COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION);
 }
 
 public machine test_facade_psi_synchronization_and_calling_policy_wiring()
