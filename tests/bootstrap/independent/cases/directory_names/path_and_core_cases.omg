@@ -99,21 +99,29 @@ public machine populate_path_and_core(
         0u64,
         0u64
     );
+    // A pipe-qualified file alias and a bare type occupy separate roles.
     let s13: |run|::StoreAndEncoderOutcome = |dir|::add_pair_case(
         move s12,
-        "address-type-cannot-be-file-alias",
+        "address-as-file-alias",
         "use first/x.omg as address;machine main()->u8{|address|::score()}",
         "main.omg",
         score,
         "first/x.omg",
-        false,
-        1i32,
+        true,
+        42i32,
         0u64,
-        26u64
+        0u64
+    );
+    let builtin: |run|::StoreAndEncoderOutcome = |dir|::add_single_refuse_at(
+        move s13,
+        "address-type-cannot-be-redefined",
+        "data address { raw: u64; } machine main() -> u8 { 42 }",
+        1i32,
+        "address"
     );
 
     let s14: |run|::StoreAndEncoderOutcome = |dir|::add_pair_case(
-        move s13,
+        move builtin,
         "legacy-item-import",
         "use first\\score; machine main()->u8{42}",
         "first/main.omg",
