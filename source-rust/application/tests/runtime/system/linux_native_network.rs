@@ -534,6 +534,18 @@ crashes? Abort {
 }
 
 #[test]
+fn socket_readiness_reports_only_the_ready_socket_and_clears_after_drain() {
+    let build = include_str!("../../fixtures/network_readiness/run/loopback/build.omg");
+    let main = include_str!("../../fixtures/network_readiness/run/loopback/main.omg");
+    let directory = project::stage(
+        "socket-readiness",
+        &[("build.omg", build), ("main.omg", main)],
+    );
+    let result = project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
 fn connected_datagrams_reject_invalid_sends_and_preserve_message_boundaries() {
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(std::time::Duration::from_secs(3)))

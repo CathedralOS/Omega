@@ -1,0 +1,112 @@
+use {omega}/language/core/authority/network_authority.omg as net_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/network/readiness.omg as poll;
+use {system}/network/network.omg as net;
+
+machine test_udp_loopback(
+) -> bool
+    blocks?
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+    let loopback: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 0);
+    let server_result: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::bind_datagram(loopback);
+    transition server_result {
+        |net|::DatagramSocketOutcome::Ok { socket } -> blocks? with_server(socket),
+        |net|::DatagramSocketOutcome::Error { .. } -> false
+    }
+
+    machine with_server(
+        listener: |net|::DatagramSocket
+    ) -> bool
+        blocks?
+        reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        let server_endpoint: |net|::EndpointAddress = listener.local;
+        let client_result: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::bind_datagram(|net|::ipv4_endpoint(127, 0, 0, 1, 0));
+        transition client_result {
+            |net|::DatagramSocketOutcome::Ok { socket } -> blocks? exchange(listener, socket, server_endpoint),
+            |net|::DatagramSocketOutcome::Error { .. } -> {
+                _ = blocks? |net|::NetworkService::close_datagram(listener);
+                false
+            }
+        }
+    }
+
+    machine exchange(
+        server: |net|::DatagramSocket,
+        client: |net|::DatagramSocket,
+        server_endpoint: |net|::EndpointAddress
+    ) -> bool
+        blocks?
+        reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
+        mutable listener: |net|::DatagramSocket = move server;
+        mutable slots: [|poll|::Slot; 2];
+        let switched: bool = |poll|::Readiness::set_nonblocking(@mutable listener.socket, true);
+        let rejected: bool = !|poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, false, false);
+        let invalid_timeout: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 2147483648u32) {
+            |net|::TransferOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::InvalidInput,
+            _ -> false
+        };
+        let watch_client: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, true, false);
+        let watch_server: bool = |poll|::Readiness::watch(@mutable slots[..], 1, @listener.socket, true, false);
+        let idle: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 0) {
+            |net|::TransferOutcome::Ok { count } -> count == 0,
+            _ -> false
+        };
+        mutable empty: [u8; 8];
+        let blocked: bool = match switched {
+            true ->
+                match blocks? |net|::NetworkService::receive_datagram(@listener, @mutable empty[..], 8) {
+                    |net|::DatagramReceiveOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::WouldBlock,
+                    _ -> false
+                },
+            false -> false
+        };
+        let sent: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram_to(@client, server_endpoint, "ping");
+        let ready: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1000) {
+            |net|::TransferOutcome::Ok { count } -> count == 1,
+            _ -> false
+        };
+        let first: |poll|::Events = |poll|::Readiness::events(@slots[..], 0);
+        let second: |poll|::Events = |poll|::Readiness::events(@slots[..], 1);
+        mutable received: [u8; 16];
+        let sent_ping: bool = match sent {
+            |net|::TransferOutcome::Ok { count } -> count == 4,
+            _ -> false
+        };
+        let received_ping: bool = match switched && ready && second.readable {
+            true ->
+                match blocks? |net|::NetworkService::receive_datagram(@listener, @mutable received[..], 16) {
+                    |net|::DatagramReceiveOutcome::Ok { count, peer } ->
+                        count == 4 && received[0] == 112 && received[1] == 105 && received[2] == 110 && received[3] == 103 && peer.port == client.local.port,
+                    _ -> false
+                },
+            false -> false
+        };
+        let again: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1) {
+            |net|::TransferOutcome::Ok { count } -> count == 0,
+            _ -> false
+        };
+        let after: |poll|::Events = |poll|::Readiness::events(@slots[..], 1);
+        let configured: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, false, true);
+        let writable: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 1000) {
+            |net|::TransferOutcome::Ok { count } -> count == 1,
+            _ -> false
+        };
+        let output: |poll|::Events = |poll|::Readiness::events(@slots[..], 0);
+        let restored: bool = |poll|::Readiness::set_nonblocking(@mutable listener.socket, false);
+        let close_client: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_datagram(client);
+        let close_listener: |net|::NetworkUnitOutcome = blocks? |net|::NetworkService::close_datagram(listener);
+        let closed: bool = (close_client in |net|::NetworkUnitOutcome::Ok) && (close_listener in |net|::NetworkUnitOutcome::Ok);
+        rejected && invalid_timeout && configured && writable && output.writable && watch_client && watch_server && switched && idle && blocked
+            && ready && !first.readable && second.readable && !second.failed && again && !after.readable && restored && server_endpoint.port > 0
+            && sent_ping && received_ping && closed
+    }
+}
+
+public machine main()
+    blocks?
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |proc_exit|::ProcessExit {
+    transition blocks? test_udp_loopback() {
+        true -> |proc_exit|::ProcessExit::exit_process(0),
+        false -> |proc_exit|::ProcessExit::exit_process(1)
+    }
+}

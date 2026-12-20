@@ -1,0 +1,79 @@
+use network/network.omg as net;
+use {omega}/language/core/authority/network_authority.omg as authority;
+
+// Scratch for one native descriptor per socket on any hosted target. Slice
+// length is the active count. Contents are provider-specific and not handles
+// that may be used to transfer, close or otherwise operate on a socket.
+public data Slot {
+    first: u64;
+    second: u64;
+}
+
+public data Events [copy] {
+    readable: bool;
+    writable: bool;
+    closed: bool;
+    failed: bool;
+}
+
+public boundary trait Readiness {
+    machine set_nonblocking(
+        socket: @mutable |net|::SocketHandle,
+        enabled: bool
+    ) -> bool
+        reaches |authority|::Network;
+
+    machine watch(
+        slots: @mutable [Slot],
+        index: u64,
+        socket: @|net|::SocketHandle,
+        read: bool,
+        write: bool
+    ) -> bool
+        requires index < slots.length
+        reaches none;
+
+    machine wait(
+        slots: @mutable [Slot],
+        timeout_ms: u32
+    ) -> |net|::TransferOutcome
+        blocks?
+        reaches |authority|::Network;
+
+    machine events(
+        slots: @[Slot],
+        index: u64
+    ) -> Events
+        requires index < slots.length
+        reaches none;
+}
+
+// Provider implementations adapt native status and count results. The
+// caller must re-check readiness after any error, including interruption.
+public boundary trait PollHost {
+    machine set_mode(
+        socket: u64,
+        mode: @mutable u32
+    ) -> bool
+        reaches |authority|::Network;
+
+    machine poll(
+        slots: @mutable [Slot],
+        timeout_ms: u32
+    ) -> |net|::TransferOutcome
+        requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
+        blocks?
+        reaches |authority|::Network;
+}
+
+public machine wait_for_activity(
+    slots: @mutable [Slot],
+    timeout_ms: u32
+) -> |net|::TransferOutcome
+    blocks?
+    reaches |authority|::Network {
+    transition slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647 {
+        true -> blocks? PollHost::poll(slots, timeout_ms),
+        false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+    }
+}

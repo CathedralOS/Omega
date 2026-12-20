@@ -1,0 +1,102 @@
+use network/network.omg as net;
+use network/platforms/windows/network_adapter.omg as adapter;
+use network/readiness.omg as poll;
+use calling/calling.omg as abi;
+use {omega}/language/core/authority/network_authority.omg as authority;
+use calling/platforms/windows/arm64/calling.omg as arm;
+use calling/platforms/windows/x86_64/calling.omg as x64;
+
+boundary trait X64Io: |abi|::Calling<|x64|::WindowsX64ByteViewCalling> {
+    machine ioctl(
+        socket: u64,
+        command: u32,
+        mode: @mutable u32
+    ) -> i32
+        requires command == 2147772030
+        reaches |authority|::Network;
+
+    machine poll(
+        slots: @mutable [|poll|::Slot],
+        timeout: i32
+    ) -> i32
+        requires slots.length > 0 && slots.length <= 2147483647 && timeout >= 0
+        blocks?
+        reaches |authority|::Network;
+}
+
+public X64Poll satisfies |poll|::PollHost {
+    machine set_mode(
+        socket: u64,
+        mode: @mutable u32
+    ) -> bool
+        reaches |authority|::Network {
+        transition socket > 0 {
+            true -> X64Io::ioctl(socket, 2147772030, mode) == 0,
+            false -> false
+        }
+    }
+
+    machine poll(
+        slots: @mutable [|poll|::Slot],
+        timeout_ms: u32
+    ) -> |net|::TransferOutcome
+        requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
+        blocks?
+        reaches |authority|::Network {
+        let status: i32 = blocks? X64Io::poll(slots, timeout_ms as i32);
+        poll_result(status, slots.length)
+    }
+}
+
+boundary trait Arm64Io: |abi|::Calling<|arm|::WindowsArm64ByteViewCalling> {
+    machine ioctl(
+        socket: u64,
+        command: u32,
+        mode: @mutable u32
+    ) -> i32
+        requires command == 2147772030
+        reaches |authority|::Network;
+
+    machine poll(
+        slots: @mutable [|poll|::Slot],
+        timeout: i32
+    ) -> i32
+        requires slots.length > 0 && slots.length <= 2147483647 && timeout >= 0
+        blocks?
+        reaches |authority|::Network;
+}
+
+public Arm64Poll satisfies |poll|::PollHost {
+    machine set_mode(
+        socket: u64,
+        mode: @mutable u32
+    ) -> bool
+        reaches |authority|::Network {
+        transition socket > 0 {
+            true -> Arm64Io::ioctl(socket, 2147772030, mode) == 0,
+            false -> false
+        }
+    }
+
+    machine poll(
+        slots: @mutable [|poll|::Slot],
+        timeout_ms: u32
+    ) -> |net|::TransferOutcome
+        requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
+        blocks?
+        reaches |authority|::Network {
+        let status: i32 = blocks? Arm64Io::poll(slots, timeout_ms as i32);
+        poll_result(status, slots.length)
+    }
+}
+
+machine poll_result(
+    status: i32,
+    capacity: u64
+) -> |net|::TransferOutcome {
+    transition {
+        status < 0 -> |net|::TransferOutcome::Error { kind: |adapter|::socket_error() },
+        status >= 0 && (status as u64) <= capacity -> |net|::TransferOutcome::Ok { count: status as u64 },
+        _ -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+    }
+}

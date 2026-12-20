@@ -1,3 +1,4 @@
+use network/poll_bindings.omg as socket_poll;
 use random/bindings.omg as os_random;
 use input/bindings.omg as user_input;
 use {omega}/language/core/memory/extent.omg;
@@ -69,6 +70,7 @@ machine build<'selection>(
     Build::enable_unsafe::<|unsafe|::RawMemoryWrite>(builder);
 
     |os_random|::configure(builder);
+    |socket_poll|::configure(builder);
     configure_console(builder);
     configure_process_exit(builder);
     configure_bootstrap(builder);

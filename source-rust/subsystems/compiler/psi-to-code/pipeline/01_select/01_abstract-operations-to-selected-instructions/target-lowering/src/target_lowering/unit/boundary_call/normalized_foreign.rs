@@ -289,6 +289,18 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                         )
                         .map_err(|_| LoweringError::BoundaryRealizationMismatch(boundary))?
                     }
+                } else if argument.path.is_empty()
+                    && source_structural_type == parameter.structural_type
+                    && structural_types.get(source_structural_type).is_some_and(|row| {
+                        calling_conventions::terminal_layout::borrowed_slice_element(
+                            &row.shape,
+                            source_access,
+                        ).is_some()
+                    })
+                {
+                    // The incoming formal already transports a descriptor. Its
+                    // element type has no inline storage geometry to project.
+                    (source_structural_type, source_shape, 0)
                 } else {
                     let (selected, shape, offset, indices) = reference_referent_projection(
                         source_structural_type,
@@ -349,15 +361,15 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                     StructuralAccess::SharedBorrow
                     | StructuralAccess::MutableBorrow
                     | StructuralAccess::WriteOnlyBorrow => {
-                        let descriptor_formal = matches!(
-                            structural_types
-                                .get(parameter.structural_type)
-                                .map(|declaration| &declaration.shape),
-                            Some(StructuralTypeShape::ByteSequence(
-                                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
-                            ))
-                        );
-                        if descriptor_formal {
+                        // Only actual borrowed slices cross as a pointer and element
+                        // count. A two-word record is still passed by address.
+                        if structural_types.get(parameter.structural_type).is_some_and(|row| {
+                            calling_conventions::terminal_layout::direct_slice_parameter(
+                                &row.shape,
+                                parameter.access,
+                                parameter_shape,
+                            )
+                        }) {
                             if destination.locations.is_empty()
                                 || destination.shape.byte_size != projected_shape.byte_size
                                 || destination.shape.alignment != projected_shape.alignment

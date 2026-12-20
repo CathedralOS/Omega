@@ -383,9 +383,28 @@ pub(crate) fn validate(
                 root, &semantic, argument.structural_type, source.geometry(),
             )
         });
-        let (projected_type, source_byte_offset, elements) = if let Some((offset, _, _)) =
-            presentation
-        {
+        // A whole borrowed slice is already a pointer/count pair. Reconstruct
+        // its shape from the source formal, never from the proposed placement.
+        let slice = argument.path.is_empty()
+            && root_type == argument.structural_type
+            && source
+                .geometry()
+                .declaration(root_type)
+                .is_ok_and(|declaration| {
+                    calling_conventions::terminal_layout::borrowed_slice_element(
+                        &declaration.shape,
+                        root_access,
+                    )
+                    .is_some()
+                });
+        let (projected_type, source_byte_offset, elements) = if slice {
+            if root_access != argument.access
+                && root_access != terminal_psi::StructuralAccess::MutableBorrow
+            {
+                return Err(invalid!());
+            }
+            (root_type, 0, Vec::new())
+        } else if let Some((offset, _, _)) = presentation {
             if presentation_debt {
                 return Err(invalid!());
             }
@@ -457,6 +476,10 @@ pub(crate) fn validate(
             });
         let projected_shape = match opaque {
             Some(pointer) => pointer,
+            None if slice => source
+                .geometry()
+                .formal_storage_shape(root_type, root_access)
+                .map_err(|_| invalid!())?,
             None => {
                 crate::instruction_selection::structural_inputs::structural_reference_input::shape(
                     projected_type,
@@ -489,8 +512,12 @@ pub(crate) fn validate(
                     declaration.id == projected_type
                         && declaration.shape.is_borrowed_view_byte_sequence()
                 });
-                if descriptor {
-                    let classified = call_value_shape(projected_type, projected_shape)?;
+                if descriptor || slice {
+                    let classified = if slice {
+                        projected_shape
+                    } else {
+                        call_value_shape(projected_type, projected_shape)?
+                    };
                     (
                         ValueShape::borrowed_reference(
                             projected_shape.byte_size,
