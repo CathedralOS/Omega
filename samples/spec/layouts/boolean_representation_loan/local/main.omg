@@ -1,7 +1,7 @@
 // Expected exit: 0
 machine main()
     crashes? Trap {
-    let byte: u8 = 1u8;
+    let byte: u8 = 2u8;
     let flag: @bool = @byte as @bool;
     transition $flag {
         true -> done(),
