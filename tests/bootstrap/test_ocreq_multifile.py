@@ -26,6 +26,8 @@ class OcreqMultifileTests(unittest.TestCase):
                 "provider-second",
                 "provider-isolated",
                 "provider-indexed",
+                "provider-cross-file",
+                "provider-cross-file-indexed",
                 "staged-build",
                 "multifile-same-pkg",
                 "multifile-cross-pkg-anon-root",

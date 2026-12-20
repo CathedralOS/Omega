@@ -95,9 +95,7 @@ data OmegaConstructionDirectory {
     result_shape_count: i32;
     parameter_shape_count: i32;
     machines: [OmegaConstructionDeclaration; 16384];
-    // A positive tag names an ordinary trait, a negative tag names a
-    // boundary operation signature. Both count from one, zero means free.
-    member_traits: [i32; 16384];
+    member_contracts: [OmegaMemberContract; 16384];
     // Complete implementations occupy contiguous machine rows. Only an
     // ordinary block is directly callable. A provider needs a Build choice.
     member_blocks: [OmegaMemberBlock; 4096];
@@ -142,6 +140,14 @@ data OmegaConstructionDirectory {
     file_links: [i32; 16384];
     file_count: i32;
     build_bucket: i32;
+}
+
+// A trait belongs to the current syntax. A selected boundary can be
+// declared in another file, whose signature rows have different ordinals.
+data OmegaMemberContract {
+    case Free;
+    case Ordinary(owner: i32);
+    case Service(site: i32, members: i32);
 }
 
 data OmegaMemberBlock {

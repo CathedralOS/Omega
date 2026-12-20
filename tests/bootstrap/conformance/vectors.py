@@ -958,6 +958,32 @@ def ocreq_multifile_cases():
         }])
         yield label, payload, expected
 
+    # The implementation precedes its service and spells the members in
+    # reverse order. The service's parameter types belong to its own file.
+    service = (b"public boundary trait Target{machine value(x:u8)->u8 reaches none;"
+               b"machine prepare() reaches none;}")
+    adapter = (b"use env.omg;public First satisfies |env|::Target{machine prepare() reaches none{}"
+               b"machine value(x:u8)->u8 reaches none{x}}")
+    config = (b"use adapter.omg;use env.omg;use run.omg;machine build(builder:@mutable BuildPlan){"
+              b'builder.product=BuildProduct::Application{name:"app"};'
+              + choose.replace(b"|env|::First", b"|adapter|::First")
+              + b"Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}")
+    call = caller.replace(b"value()", b"value(42)")
+    for label, body, expected in (
+        ("provider-cross-file", adapter, 42),
+        ("provider-cross-file-indexed", adapter + b" " * 32768, 42),
+        ("refuse-provider-cross-file-duplicate", adapter.replace(b"prepare", b"value"), None),
+        ("refuse-provider-cross-file-unknown", adapter.replace(b"prepare", b"other"), None),
+        ("refuse-provider-cross-file-missing", adapter.replace(b"machine prepare() reaches none{}", b""), None),
+        ("refuse-provider-cross-file-parameter", adapter.replace(b"x:u8", b"x:u16").replace(b"{x}", b"{42}"), None),
+    ):
+        payload, _ = ocreq_multi_package_request([{
+            "name": b"app", "lineage_payload": ws_lineage(b"app"), "build": 1,
+            "snapshots": [(2, b"adapter.omg", (0, body)), (2, b"build.omg", (0, config)),
+                          (2, b"env.omg", (0, service)), (2, b"run.omg", (0, call))],
+        }])
+        yield label, payload, expected
+
     def prepare(path, extra=b""):
         return (b"machine build(builder:@mutable BuildPlan){" + extra
                 + b' builder.product=BuildProduct::InterpretedBuild{entry:"' + path + b'"};}')

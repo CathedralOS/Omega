@@ -342,7 +342,7 @@ machine OmegaScalarCompiler::block_member(@mutable self, source: @[u8],
         _ -> -1
     }
     machine block(row: OmegaMemberBlock) {
-        transition (row.end > 0) && ((self.construction.member_traits[row.first] > 0) == direct) {
+        transition (row.end > 0) && (self.direct_member(row.first) == direct) {
             true -> member(row.first, row.end)
             _ -> -1
         }
