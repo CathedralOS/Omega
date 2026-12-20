@@ -14,7 +14,7 @@ public const BLOCK_MACHINE_BODY: u8 = 1;
 public const BLOCK_DECL_BODY: u8 = 2;
 public const BLOCK_ASM_BODY: u8 = 3;
 
-const FRM_BLOCK_ITEMS: u8 = 1; // a=pos, b=end, c=block_kind, flags=first_item(1)
+const FRM_BLOCK_ITEMS: u8 = 1; // a=position, b=end, subkind=block kind, flags=first item(1), previous machine(2)
 const FRM_EXPR_RANGE: u8 = 2; // a=start, b=i, c=end, d=prev1
 const FRM_TRANS_AFTER_SCRUT: u8 = 3; // a=lbrace, b=rbrace
 const FRM_ARM_LIST: u8 = 4; // a=saved_top, b=base, c=cnt, d=idx
@@ -804,157 +804,6 @@ machine start_declaration_block_item(
     }
 }
 
-machine start_assembly_statement(
-    source_bytes: @[u8],
-    tokens: @[|stream|::CodeToken],
-    token_count: u64,
-    comments: @[|stream|::Comment],
-    delim_match: @[u32],
-    generic_close: @[u32],
-    rules: |rules_mod|::FormatRules,
-    start: u64,
-    end: u64,
-    indent: u64,
-    frames: @mutable [PrintFrame],
-    frame_stack_pointer: @mutable u64,
-    output_bytes: @mutable [u8],
-    out_buffer: @mutable |printer_emit|::OutBuf
-) -> u64 {
-    |printer_emit|::start_line(output_bytes, out_buffer, indent);
-    let left_brace_plus_one: u64 = |scan_mod|::find_top_level(tokens, delim_match, |printer_emit|::inc_idx(start), end, |stream|::FK_LBRACE);
-    transition left_brace_plus_one == 0 {
-        true -> start_statement(source_bytes, tokens, delim_match, start, end, indent, frames, frame_stack_pointer, out_buffer),
-        _ -> {
-            let lbrace: u64 = left_brace_plus_one - 1;
-            let right_brace_plus_one: u64 = |scan_mod|::find_matching_delim(delim_match, lbrace, end);
-            let rbrace: u64 = match right_brace_plus_one > 0 {
-                true -> right_brace_plus_one - 1,
-                _ ->
-                    match end > 0 {
-                        true -> end - 1,
-                        _ -> 0
-                    }
-            };
-            |printer_emit|::format_inline_tokens(
-                source_bytes,
-                tokens,
-                token_count,
-                comments,
-                generic_close,
-                rules,
-                start,
-                lbrace,
-                indent,
-                output_bytes,
-                out_buffer
-            );
-            |printer_emit|::emit_gap(source_bytes, tokens, token_count, comments, generic_close, rules, lbrace, lbrace, indent, false, output_bytes, out_buffer);
-
-            let body_flat: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, left_brace_plus_one, rbrace);
-            let has_comments: bool = |scan_mod|::range_has_internal_comments(tokens, lbrace, |printer_emit|::inc_idx(rbrace));
-            let originally_multiline: bool = |printer_emit|::span_lt(tokens, lbrace, rbrace) && |printer_emit|::any_blank_in_range(
-                tokens,
-                left_brace_plus_one,
-                rbrace
-            );
-            let current_column: u64 = |printer_emit|::col(out_buffer);
-            let fits: bool = rules.max_width >= 4 && current_column <= rules.max_width - 4 && body_flat <= (rules.max_width - 4) - current_column;
-            match !has_comments && !originally_multiline && fits {
-                true -> {
-                    |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                    match lbrace + 1 < rbrace {
-                        true -> {
-                            |printer_emit|::push_byte(output_bytes, out_buffer, 32);
-                            |printer_emit|::format_inline_tokens(
-                                source_bytes,
-                                tokens,
-                                token_count,
-                                comments,
-                                generic_close,
-                                rules,
-                                lbrace + 1,
-                                rbrace,
-                                indent,
-                                output_bytes,
-                                out_buffer
-                            );
-                            |printer_emit|::push_byte(output_bytes, out_buffer, 32);
-                        },
-                        _ -> {}
-                    };
-                    |printer_emit|::emit_token_text(source_bytes, tokens, comments, rbrace, output_bytes, out_buffer);
-                },
-                _ -> {
-                    let body_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
-                    |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                    |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                    |printer_emit|::push_newline(output_bytes, out_buffer);
-                    |printer_emit|::format_asm_body(
-                        source_bytes,
-                        tokens,
-                        token_count,
-                        comments,
-                        delim_match,
-                        generic_close,
-                        rules,
-                        lbrace + 1,
-                        rbrace,
-                        body_ind,
-                        output_bytes,
-                        out_buffer
-                    );
-                    |printer_emit|::emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, rbrace, body_ind, false, output_bytes, out_buffer);
-                    |printer_emit|::start_line(output_bytes, out_buffer, indent);
-                    |printer_emit|::emit_token_text(source_bytes, tokens, comments, rbrace, output_bytes, out_buffer);
-                }
-            };
-
-            let next_token_zero: u64 = rbrace + 1;
-            let next_token_one: u64 = match next_token_zero < end && |scan_mod|::tok_kind(tokens, next_token_zero) == |stream|::FK_SEMI {
-                true -> {
-                    let open_brace_index: bool = match |printer_emit|::has_trailing(tokens, rbrace) {
-                        true -> {
-                            |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, rbrace, output_bytes, out_buffer);
-                            true
-                        },
-                        _ -> false
-                    };
-                    let close_brace_index: bool = match |printer_emit|::has_leading(tokens, next_token_zero) {
-                        true -> {
-                            |printer_emit|::emit_leading_comments_and_blank(
-                                source_bytes,
-                                tokens,
-                                comments,
-                                rules,
-                                next_token_zero,
-                                indent,
-                                false,
-                                output_bytes,
-                                out_buffer
-                            );
-                            true
-                        },
-                        _ -> open_brace_index
-                    };
-                    match close_brace_index {
-                        true -> |printer_emit|::start_line(output_bytes, out_buffer, indent),
-                        _ -> {}
-                    };
-                    |printer_emit|::emit_token_text(source_bytes, tokens, comments, next_token_zero, output_bytes, out_buffer);
-                    |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, next_token_zero, output_bytes, out_buffer);
-                    next_token_zero + 1
-                },
-                _ -> {
-                    |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, rbrace, output_bytes, out_buffer);
-                    next_token_zero
-                }
-            };
-            |printer_emit|::push_newline(output_bytes, out_buffer);
-            next_token_one
-        }
-    }
-}
-
 machine start_statement(
     source_bytes: @[u8],
     tokens: @[|stream|::CodeToken],
@@ -1655,21 +1504,6 @@ public machine print(
         let prev_was_machine: bool = (frame.flags & 2u8) != 0;
         transition {
             item_position >= block_end -> {},
-            block_kind == BLOCK_ASM_BODY ->
-                |printer_emit|::format_asm_body(
-                    source_bytes,
-                    tokens,
-                    token_count,
-                    comments,
-                    delim_match,
-                    generic_close,
-                    rules,
-                    item_position,
-                    block_end,
-                    indent,
-                    output_bytes,
-                    out_buffer
-                ),
             _ -> {
                 let machine_keyword_plus_one: u64 = |scan_mod|::detect_machine_decl(source_bytes, tokens, item_position, block_end);
                 match !first_item && (prev_was_machine || machine_keyword_plus_one > 0) {
@@ -1688,14 +1522,6 @@ public machine print(
                     out_buffer
                 );
                 let token_kind: u8 = |scan_mod|::tok_kind(tokens, item_position);
-                let asm_span: [u8; 3] = "asm";
-                let is_asm: bool = |scan_mod|::is_ident(source_bytes, tokens, item_position, @asm_span[..]) && |scan_mod|::find_top_level(
-                    tokens,
-                    delim_match,
-                    item_position + 1,
-                    block_end,
-                    |stream|::FK_LBRACE
-                ) > 0;
                 // Reserve continuation slot BEFORE pushing child frames!
                 let cont_sp: u64 = $frame_stack_pointer;
                 let next_flags: u8 = match machine_keyword_plus_one > 0 {
@@ -1720,19 +1546,8 @@ public machine print(
                     }
                 );
                 let next_pos: u64 = match {
-                    token_kind == |stream|::FK_KW_USE ->
-                        |printer_emit|::format_use_item(
-                            source_bytes,
-                            tokens,
-                            comments,
-                            delim_match,
-                            rules,
-                            item_position,
-                            block_end,
-                            indent,
-                            output_bytes,
-                            out_buffer
-                        ),
+                    // Nested assembly machines use ordinary declarations. A
+                    // transition in the instruction stream stays on one line.
                     machine_keyword_plus_one > 0 ->
                         start_machine_declaration(
                             source_bytes,
@@ -1750,6 +1565,34 @@ public machine print(
                             scratch_top,
                             frames,
                             frame_stack_pointer,
+                            output_bytes,
+                            out_buffer
+                        ),
+                    block_kind == BLOCK_ASM_BODY ->
+                        |printer_emit|::format_assembly_instruction(
+                            source_bytes,
+                            tokens,
+                            token_count,
+                            comments,
+                            delim_match,
+                            generic_close,
+                            rules,
+                            item_position,
+                            block_end,
+                            indent,
+                            output_bytes,
+                            out_buffer
+                        ),
+                    token_kind == |stream|::FK_KW_USE ->
+                        |printer_emit|::format_use_item(
+                            source_bytes,
+                            tokens,
+                            comments,
+                            delim_match,
+                            rules,
+                            item_position,
+                            block_end,
+                            indent,
                             output_bytes,
                             out_buffer
                         ),
@@ -1795,23 +1638,6 @@ public machine print(
                             _ -> after_transition
                         }
                     },
-                    is_asm ->
-                        start_assembly_statement(
-                            source_bytes,
-                            tokens,
-                            token_count,
-                            comments,
-                            delim_match,
-                            generic_close,
-                            rules,
-                            item_position,
-                            block_end,
-                            indent,
-                            frames,
-                            frame_stack_pointer,
-                            output_bytes,
-                            out_buffer
-                        ),
                     |scan_mod|::is_decl_with_block(source_bytes, tokens, delim_match, item_position, block_end) ->
                         start_declaration_block_item(
                             source_bytes,

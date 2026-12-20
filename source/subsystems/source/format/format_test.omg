@@ -101,6 +101,16 @@ machine contains_bytes(
     }
 }
 
+public machine fmt_nested_assembly_machines_and_transitions(
+    buffers: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap {
+    let input: @[u8] = "asm machine drain(count: u32) registers ecx = count {transition -> check; // enter\nasm machine check terminates by ecx -> |nat|::Nat::Descending {test ecx,ecx;jz done; transition -> step; asm machine step requires ecx > 0 terminates by ecx -> |nat|::Nat::Descending {sub ecx,1; jmp check;}} // repeat\nasm machine done requires ecx == 0 {ret}}\n";
+    let expected: @[u8] = "asm machine drain(\n    count: u32\n)\n    registers ecx = count {\n    transition -> check; // enter\n\n    asm machine check\n        terminates by ecx -> |nat|::Nat::Descending {\n        test ecx, ecx;\n        jz done;\n        transition -> step;\n\n        asm machine step\n            requires ecx > 0\n            terminates by ecx -> |nat|::Nat::Descending {\n            sub ecx, 1;\n            jmp check;\n        }\n    } // repeat\n\n    asm machine done\n        requires ecx == 0 {\n        ret\n    }\n}\n";
+    require_true(check_format_exact(buffers, input, expected));
+}
+
 // 1:1 port of `formats_machine_with_vertical_params_clauses_and_hybrid_braces`
 public machine fmt_machine_vertical_params_clauses_hybrid_braces(
     bufs: @mutable FormatTestBufs

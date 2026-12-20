@@ -832,7 +832,7 @@ public machine emit_inline_list_items(
     }
 }
 
-// --- Non-recursive item formatters (`use`, `clause`, `params`, `asm_body`) --
+// --- Non-recursive item formatters (`use`, `clause`, `params`, `assembly instruction`) --
 
 public machine redundant_import_alias_start(
     source_bytes: @[u8],
@@ -1358,7 +1358,9 @@ public machine format_machine_params(
     }
 }
 
-public machine format_asm_body(
+// find_top_level returns the position after the semicolon. A final
+// instruction may run directly up to the closing brace.
+public machine format_assembly_instruction(
     source_bytes: @[u8],
     tokens: @[|stream|::CodeToken],
     token_count: u64,
@@ -1366,103 +1368,36 @@ public machine format_asm_body(
     delim_match: @[u32],
     generic_close: @[u32],
     rules: |rules_mod|::FormatRules,
-    start: u64,
-    end: u64,
+    instruction_start: u64,
+    body_end: u64,
     indent: u64,
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
-) {
-    transition start < end {
-        true ->
-            format_asm_body_loop(
-                source_bytes,
-                tokens,
-                token_count,
-                comments,
-                delim_match,
-                generic_close,
-                rules,
-                start,
-                end,
-                indent,
-                true,
-                output_bytes,
-                out_buffer
-            ),
-        _ -> {}
-    }
-
-    machine format_asm_body_loop(
-        source_bytes: @[u8],
-        tokens: @[|stream|::CodeToken],
-        token_count: u64,
-        comments: @[|stream|::Comment],
-        delim_match: @[u32],
-        generic_close: @[u32],
-        rules: |rules_mod|::FormatRules,
-        current_position: u64,
-        end: u64,
-        indent: u64,
-        first: bool,
-        output_bytes: @mutable [u8],
-        out_buffer: @mutable OutBuf
-    )
-        requires current_position <= end
-        terminates by end - current_position {
-        transition current_position < end && !out_buffer.overflow {
-            true -> {
-                emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, current_position, indent, !first, output_bytes, out_buffer);
-                start_line(output_bytes, out_buffer, indent);
-                let s1: u64 = |scan_mod|::find_top_level(tokens, delim_match, current_position, end, |stream|::FK_SEMI);
-                let seg_end: u64 = match s1 > 0 && s1 <= end {
-                    true -> s1,
-                    _ -> end
-                };
-                format_inline_tokens(
-                    source_bytes,
-                    tokens,
-                    token_count,
-                    comments,
-                    generic_close,
-                    rules,
-                    current_position,
-                    seg_end,
-                    indent,
-                    output_bytes,
-                    out_buffer
-                );
-                match seg_end > current_position {
-                    true -> emit_trailing_comment(source_bytes, tokens, comments, seg_end - 1, output_bytes, out_buffer),
-                    _ -> {}
-                };
-                push_newline(output_bytes, out_buffer);
-                let next_p: u64 = match seg_end > current_position {
-                    true -> seg_end,
-                    _ -> current_position + 1
-                };
-                transition next_p <= end && end - next_p < end - current_position {
-                    true ->
-                        format_asm_body_loop(
-                            source_bytes,
-                            tokens,
-                            token_count,
-                            comments,
-                            delim_match,
-                            generic_close,
-                            rules,
-                            next_p,
-                            end,
-                            indent,
-                            false,
-                            output_bytes,
-                            out_buffer
-                        ),
-                    _ -> {}
-                }
-            },
-            _ -> {}
-        }
-    }
+) -> u64
+    requires instruction_start < body_end
+    ensures result > instruction_start && result <= body_end {
+    let after_semicolon: u64 = |scan_mod|::find_top_level(tokens, delim_match, instruction_start, body_end, |stream|::FK_SEMI);
+    let instruction_end: u64 = match after_semicolon > instruction_start && after_semicolon <= body_end {
+        true -> after_semicolon,
+        false -> body_end
+    };
+    start_line(output_bytes, out_buffer, indent);
+    format_inline_tokens(
+        source_bytes,
+        tokens,
+        token_count,
+        comments,
+        generic_close,
+        rules,
+        instruction_start,
+        instruction_end,
+        indent,
+        output_bytes,
+        out_buffer
+    );
+    emit_trailing_comment(source_bytes, tokens, comments, instruction_end - 1, output_bytes, out_buffer);
+    push_newline(output_bytes, out_buffer);
+    instruction_end
 }
 
 public machine range_has_ident(
@@ -1494,54 +1429,6 @@ public machine range_has_ident(
                 },
             _ -> false
         }
-    }
-}
-
-public machine any_blank_in_range(
-    tokens: @[|stream|::CodeToken],
-    from_index: u64,
-    to_incl: u64
-) -> bool {
-    let limit_index: u64 = match to_incl < tokens.length {
-        true -> to_incl + 1,
-        _ -> tokens.length
-    };
-    transition from_index < limit_index {
-        true -> scan_range_for_blank_loop(tokens, from_index, limit_index),
-        _ -> false
-    }
-
-    machine scan_range_for_blank_loop(
-        tokens: @[|stream|::CodeToken],
-        cursor_index: u64,
-        limit_index: u64
-    ) -> bool
-        requires cursor_index <= limit_index, limit_index <= tokens.length
-        terminates by limit_index - cursor_index {
-        transition cursor_index < limit_index {
-            true -> {
-                transition (tokens[cursor_index].flags & |stream|::FLAG_BLANK_BEFORE) != 0 {
-                    true -> true,
-                    _ -> scan_range_for_blank_loop(tokens, cursor_index + 1, limit_index)
-                }
-            },
-            _ -> false
-        }
-    }
-}
-
-public machine span_lt(
-    tokens: @[|stream|::CodeToken],
-    left_span: u64,
-    right_span: u64
-) -> bool {
-    transition left_span < tokens.length && right_span < tokens.length {
-        true -> {
-            let ta: |stream|::CodeToken = tokens[left_span];
-            let tb: |stream|::CodeToken = tokens[right_span];
-            (ta.start as u64) + (ta.len as u64) < (tb.start as u64)
-        },
-        _ -> false
     }
 }
 
