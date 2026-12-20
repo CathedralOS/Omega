@@ -654,3 +654,87 @@ fn transaction_enforces_root_containment_duplicate_rejection_and_atomic_rollback
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn transaction_rejects_empty_manifest_and_non_directory_or_symlinked_recovery_journals() {
+    let base = temp_dir("txn_journal_hardening");
+    let root = base.join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let target = root.join("main.omg");
+    std::fs::write(&target, "machine current() { }\n").unwrap();
+
+    // Empty / blank-line manifest must fail rollback without deleting backups.
+    let journal = root.join(".omega-rewrite-recovery");
+    std::fs::create_dir_all(&journal).unwrap();
+    let backup = journal.join("backup_000000.orig");
+    std::fs::write(&backup, b"machine preserved_backup() { }\n").unwrap();
+    for empty_manifest in ["", "\n\n"] {
+        std::fs::write(journal.join("manifest.txt"), empty_manifest).unwrap();
+        let error = rollback_recovery_journal(&root)
+            .expect_err("empty recovery manifest must fail rollback");
+        assert!(error.contains("contains no entries"), "{error}");
+        assert!(backup.exists(), "backup must remain intact after refusal");
+    }
+    std::fs::remove_dir_all(&journal).unwrap();
+
+    // Regular file at `.omega-rewrite-recovery` must be detected and refused.
+    std::fs::write(&journal, b"not a directory").unwrap();
+    assert_eq!(pending_recovery_journal(&root), Some(journal.clone()));
+    let file_error = rollback_recovery_journal(&root)
+        .expect_err("non-directory recovery journal must be refused");
+    assert!(
+        file_error.contains("must be a directory and not a symbolic link"),
+        "{file_error}"
+    );
+    std::fs::remove_file(&journal).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        // Dangling symlink at `.omega-rewrite-recovery` must still be detected and refused.
+        symlink(base.join("missing_journal"), &journal).unwrap();
+        assert_eq!(pending_recovery_journal(&root), Some(journal.clone()));
+        let dangling_error = rollback_recovery_journal(&root)
+            .expect_err("dangling symlink recovery journal must be refused");
+        assert!(
+            dangling_error.contains("must be a directory and not a symbolic link"),
+            "{dangling_error}"
+        );
+        std::fs::remove_file(&journal).unwrap();
+
+        // Symlink to an external directory with a valid-looking manifest must be refused
+        // without restoring from or deleting the external directory.
+        let external_journal = base.join("external_journal");
+        std::fs::create_dir_all(&external_journal).unwrap();
+        std::fs::write(
+            external_journal.join("backup_000000.orig"),
+            b"machine hijacked() { }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            external_journal.join("manifest.txt"),
+            format!("backup_000000.orig\t{}\n", target.display()),
+        )
+        .unwrap();
+        symlink(&external_journal, &journal).unwrap();
+        assert_eq!(pending_recovery_journal(&root), Some(journal.clone()));
+        let symlink_error = rollback_recovery_journal(&root)
+            .expect_err("symlinked recovery journal must be refused");
+        assert!(
+            symlink_error.contains("must be a directory and not a symbolic link"),
+            "{symlink_error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "machine current() { }\n"
+        );
+        assert!(
+            external_journal.join("manifest.txt").exists(),
+            "external directory must not be removed"
+        );
+        std::fs::remove_file(&journal).unwrap();
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -33,7 +33,20 @@ fn matches_original(
     mut remaining: &[u8],
     scratch: &mut [u8; 8192],
 ) -> std::io::Result<bool> {
+    let link_meta = fs::symlink_metadata(path)?;
+    if link_meta.file_type().is_symlink() || !link_meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "rewrite target is not a regular file",
+        ));
+    }
     let mut file = File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "rewrite target is not a regular file",
+        ));
+    }
     loop {
         let count = match file.read(scratch) {
             Ok(0) => return Ok(remaining.is_empty()),
@@ -62,7 +75,10 @@ pub struct FileRewriteCommit {
 /// or roll back before another rewrite can proceed.
 pub fn pending_recovery_journal(root_dir: &Path) -> Option<PathBuf> {
     let dir = root_dir.join(RECOVERY_DIR_NAME);
-    dir.exists().then_some(dir)
+    match fs::symlink_metadata(&dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(_) | Err(_) => Some(dir),
+    }
 }
 
 // Manifest lines are tab-delimited (`<backup_name>\t<target_path>\n`), so target paths
@@ -222,8 +238,21 @@ fn read_regular_backup(path: &Path) -> Result<Vec<u8>, String> {
 /// restoring every original file and removing the recovery directory.
 pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
     let dir = root_dir.join(RECOVERY_DIR_NAME);
-    if !dir.exists() {
-        return Ok(0);
+    let dir_metadata = match fs::symlink_metadata(&dir) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect rewrite recovery journal {}: {error}",
+                dir.display()
+            ));
+        }
+    };
+    if dir_metadata.file_type().is_symlink() || !dir_metadata.file_type().is_dir() {
+        return Err(format!(
+            "rewrite recovery journal {} must be a directory and not a symbolic link",
+            dir.display()
+        ));
     }
     let canonical_root = canonicalize_root_dir(root_dir)?;
     let canonical_journal = canonical_root.join(RECOVERY_DIR_NAME);
@@ -293,6 +322,13 @@ pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
         planned_restorations.push((canonical_target, original_bytes));
     }
 
+    if planned_restorations.is_empty() {
+        return Err(format!(
+            "corrupted rewrite recovery manifest {}: manifest contains no entries",
+            manifest_path.display()
+        ));
+    }
+
     let restored = planned_restorations.len();
     for (canonical_target, original_bytes) in &planned_restorations {
         write_and_sync_atomic(canonical_target, original_bytes)?;
@@ -332,14 +368,15 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
 
     // Validate manifest-safe paths, containment, uniqueness, and check every file
     // for intervening concurrent edits before creating the recovery journal on disk.
-    let mut validated_targets: Vec<(PathBuf, &str)> = Vec::with_capacity(commits.len());
+    let mut validated_targets: Vec<PathBuf> = Vec::with_capacity(commits.len());
     let mut seen_targets: HashSet<PathBuf> = HashSet::with_capacity(commits.len());
     let mut manifest_byte_capacity = 0usize;
     let mut scratch = [0u8; 8192];
     for file_edit in commits {
-        let target_path_text = validate_manifest_target_path(&file_edit.path)?;
+        let _ = validate_manifest_target_path(&file_edit.path)?;
         let canonical_target =
             resolve_target_within_root(&canonical_root, &canonical_journal, &file_edit.path, true)?;
+        let canonical_target_text = validate_manifest_target_path(&canonical_target)?;
         if !seen_targets.insert(canonical_target.clone()) {
             return Err(format!(
                 "duplicate rewrite target path {} in commit batch",
@@ -363,8 +400,8 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
         }
         manifest_byte_capacity = manifest_byte_capacity
             .saturating_add(20)
-            .saturating_add(target_path_text.len());
-        validated_targets.push((canonical_target, target_path_text));
+            .saturating_add(canonical_target_text.len());
+        validated_targets.push(canonical_target);
     }
 
     let journal_dir = root_dir.join(RECOVERY_DIR_NAME);
@@ -379,9 +416,12 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
     let mut manifest = String::with_capacity(manifest_byte_capacity);
     let mut backup_path = journal_dir.clone();
     let mut fallback_name = String::new();
-    for (backup_index, (file_edit, (_, target_path_text))) in
+    for (backup_index, (file_edit, canonical_target)) in
         commits.iter().zip(validated_targets.iter()).enumerate()
     {
+        let canonical_target_text = canonical_target
+            .to_str()
+            .expect("canonical target path validated as UTF-8");
         let stack_name = format_backup_name_stack(backup_index);
         let backup_name: &str = match &stack_name {
             Some(bytes) => std::str::from_utf8(bytes).expect("ASCII backup name"),
@@ -400,7 +440,7 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
         backup_path.pop();
         manifest.push_str(backup_name);
         manifest.push('\t');
-        manifest.push_str(target_path_text);
+        manifest.push_str(canonical_target_text);
         manifest.push('\n');
     }
     backup_path.push(MANIFEST_NAME);
@@ -410,7 +450,7 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
     }
 
     // Apply all edits atomically; roll back every original on any write failure.
-    for (file_edit, (canonical_target, _)) in commits.iter().zip(validated_targets.iter()) {
+    for (file_edit, canonical_target) in commits.iter().zip(validated_targets.iter()) {
         if let Err(write_error) =
             write_and_sync_atomic(canonical_target, file_edit.updated_text.as_bytes())
         {
@@ -443,7 +483,10 @@ fn write_and_sync_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let existing_permissions = fs::metadata(path).ok().map(|meta| meta.permissions());
+    let existing_permissions = fs::symlink_metadata(path)
+        .ok()
+        .filter(|meta| meta.file_type().is_file())
+        .map(|meta| meta.permissions());
     let pid = std::process::id();
 
     let mut temp_path = PathBuf::new();
