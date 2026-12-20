@@ -276,6 +276,31 @@ public machine text_slice_in_bounds(
     start <= pool_length && length <= pool_length - start
 }
 
+machine compare_invalid_range_order(
+    left_ok: bool,
+    left_start: u32,
+    left_count: u32,
+    right_ok: bool,
+    right_start: u32,
+    right_count: u32
+) -> i8 {
+    transition !left_ok && right_ok {
+        true -> ORDER_LESS,
+        false -> {
+            transition left_ok && !right_ok {
+                true -> ORDER_GREATER,
+                false -> {
+                    let start_order: i8 = compare_u32(left_start, right_start);
+                    transition start_order != ORDER_EQUAL {
+                        true -> start_order,
+                        false -> compare_u32(left_count, right_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine compare_text_slices(
     left_pool: @[u8],
     left: TextSlice,
@@ -286,18 +311,16 @@ public machine compare_text_slices(
     let left_len: u64 = left.length as u64;
     let right_start: u64 = right.offset as u64;
     let right_len: u64 = right.length as u64;
-    transition left_start > left_pool.length || right_start > right_pool.length {
-        true -> ORDER_EQUAL,
-        false -> {
-            let shared_length: u64 = match left.length <= right.length {
-                true -> left_len,
-                _ -> right_len
-            };
-            transition shared_length > left_pool.length - left_start || shared_length > right_pool.length - right_start {
-                true -> ORDER_EQUAL,
-                false -> compare_text_bytes_step(left_pool, left_start, right_pool, right_start, 0u64, shared_length, left.length, right.length)
-            }
-        }
+    let left_ok: bool = left_start <= left_pool.length && left_len <= left_pool.length - left_start;
+    let right_ok: bool = right_start <= right_pool.length && right_len <= right_pool.length - right_start;
+    let shared_length: u64 = match left.length <= right.length {
+        true -> left_len,
+        _ -> right_len
+    };
+    transition left_start <= left_pool.length && left_len <= left_pool.length - left_start && right_start <= right_pool.length && right_len <= right_pool.length - right_start
+            && shared_length <= left_pool.length - left_start && shared_length <= right_pool.length - right_start {
+        false -> compare_invalid_range_order(left_ok, left.offset, left.length, right_ok, right.offset, right.length),
+        true -> compare_text_bytes_step(left_pool, left_start, right_pool, right_start, 0u64, shared_length, left.length, right.length)
     }
 }
 
@@ -352,7 +375,12 @@ public machine text_slices_equal(
     right_pool: @[u8],
     right: TextSlice
 ) -> bool {
-    left.length == right.length && compare_text_slices(left_pool, left, right_pool, right) == ORDER_EQUAL
+    text_slice_in_bounds(left_pool.length, left) && text_slice_in_bounds(right_pool.length, right) && left.length == right.length && compare_text_slices(
+        left_pool,
+        left,
+        right_pool,
+        right
+    ) == ORDER_EQUAL
 }
 
 public machine text_slice_equals_bytes(
@@ -720,16 +748,29 @@ public machine compare_evidence(
                                                             transition alt_order != ORDER_EQUAL {
                                                                 true -> alt_order,
                                                                 false -> {
-                                                                    let shared_fields: u64 = match p_left.fields_count <= p_right.fields_count {
-                                                                        true -> p_left.fields_count as u64,
-                                                                        _ -> p_right.fields_count as u64
-                                                                    };
                                                                     let left_f_start: u64 = p_left.fields_start as u64;
+                                                                    let left_f_count: u64 = p_left.fields_count as u64;
                                                                     let right_f_start: u64 = p_right.fields_start as u64;
-                                                                    transition left_f_start > left_padding_fields.length || shared_fields > left_padding_fields.length - left_f_start
-                                                                            || right_f_start > right_padding_fields.length || shared_fields > right_padding_fields.length - right_f_start {
-                                                                        true -> ORDER_EQUAL,
-                                                                        false -> {
+                                                                    let right_f_count: u64 = p_right.fields_count as u64;
+                                                                    let left_f_ok: bool = left_f_start <= left_padding_fields.length && left_f_count <= left_padding_fields.length - left_f_start;
+                                                                    let right_f_ok: bool = right_f_start <= right_padding_fields.length && right_f_count <= right_padding_fields.length - right_f_start;
+                                                                    let shared_fields: u64 = match left_f_count <= right_f_count {
+                                                                        true -> left_f_count,
+                                                                        _ -> right_f_count
+                                                                    };
+                                                                    transition left_f_start <= left_padding_fields.length && left_f_count <= left_padding_fields.length - left_f_start
+                                                                            && right_f_start <= right_padding_fields.length && right_f_count <= right_padding_fields.length - right_f_start
+                                                                            && shared_fields <= left_padding_fields.length - left_f_start && shared_fields <= right_padding_fields.length - right_f_start {
+                                                                        false ->
+                                                                            compare_invalid_range_order(
+                                                                                left_f_ok,
+                                                                                p_left.fields_start,
+                                                                                p_left.fields_count,
+                                                                                right_f_ok,
+                                                                                p_right.fields_start,
+                                                                                p_right.fields_count
+                                                                            ),
+                                                                        true -> {
                                                                             let fields_order: i8 = compare_padding_fields_step(
                                                                                 left_pool,
                                                                                 left_padding_fields,
@@ -745,16 +786,32 @@ public machine compare_evidence(
                                                                             transition fields_order != ORDER_EQUAL {
                                                                                 true -> fields_order,
                                                                                 false -> {
-                                                                                    let shared_orders: u64 = match p_left.order_count <= p_right.order_count {
-                                                                                        true -> p_left.order_count as u64,
-                                                                                        _ -> p_right.order_count as u64
-                                                                                    };
                                                                                     let left_o_start: u64 = p_left.order_start as u64;
+                                                                                    let left_o_count: u64 = p_left.order_count as u64;
                                                                                     let right_o_start: u64 = p_right.order_start as u64;
-                                                                                    transition left_o_start > left_padding_orders.length || shared_orders > left_padding_orders.length - left_o_start
-                                                                                            || right_o_start > right_padding_orders.length || shared_orders > right_padding_orders.length - right_o_start {
-                                                                                        true -> ORDER_EQUAL,
+                                                                                    let right_o_count: u64 = p_right.order_count as u64;
+                                                                                    let left_o_ok: bool = left_o_start <= left_padding_orders.length
+                                                                                        && left_o_count <= left_padding_orders.length - left_o_start;
+                                                                                    let right_o_ok: bool = right_o_start <= right_padding_orders.length
+                                                                                        && right_o_count <= right_padding_orders.length - right_o_start;
+                                                                                    let shared_orders: u64 = match left_o_count <= right_o_count {
+                                                                                        true -> left_o_count,
+                                                                                        _ -> right_o_count
+                                                                                    };
+                                                                                    transition left_o_start <= left_padding_orders.length && left_o_count <= left_padding_orders.length - left_o_start
+                                                                                            && right_o_start <= right_padding_orders.length && right_o_count <= right_padding_orders.length - right_o_start
+                                                                                            && shared_orders <= left_padding_orders.length - left_o_start
+                                                                                            && shared_orders <= right_padding_orders.length - right_o_start {
                                                                                         false ->
+                                                                                            compare_invalid_range_order(
+                                                                                                left_o_ok,
+                                                                                                p_left.order_start,
+                                                                                                p_left.order_count,
+                                                                                                right_o_ok,
+                                                                                                p_right.order_start,
+                                                                                                p_right.order_count
+                                                                                            ),
+                                                                                        true ->
                                                                                             compare_u32_slices_step(
                                                                                                 left_padding_orders,
                                                                                                 left_o_start,
@@ -808,16 +865,29 @@ public machine compare_evidence(
                                                             transition acc_order != ORDER_EQUAL {
                                                                 true -> acc_order,
                                                                 false -> {
-                                                                    let shared_names: u64 = match s_left.fields_count <= s_right.fields_count {
-                                                                        true -> s_left.fields_count as u64,
-                                                                        _ -> s_right.fields_count as u64
-                                                                    };
                                                                     let left_s_start: u64 = s_left.fields_start as u64;
+                                                                    let left_s_count: u64 = s_left.fields_count as u64;
                                                                     let right_s_start: u64 = s_right.fields_start as u64;
-                                                                    transition left_s_start > left_sparse_fields.length || shared_names > left_sparse_fields.length - left_s_start
-                                                                            || right_s_start > right_sparse_fields.length || shared_names > right_sparse_fields.length - right_s_start {
-                                                                        true -> ORDER_EQUAL,
+                                                                    let right_s_count: u64 = s_right.fields_count as u64;
+                                                                    let left_s_ok: bool = left_s_start <= left_sparse_fields.length && left_s_count <= left_sparse_fields.length - left_s_start;
+                                                                    let right_s_ok: bool = right_s_start <= right_sparse_fields.length && right_s_count <= right_sparse_fields.length - right_s_start;
+                                                                    let shared_names: u64 = match left_s_count <= right_s_count {
+                                                                        true -> left_s_count,
+                                                                        _ -> right_s_count
+                                                                    };
+                                                                    transition left_s_start <= left_sparse_fields.length && left_s_count <= left_sparse_fields.length - left_s_start
+                                                                            && right_s_start <= right_sparse_fields.length && right_s_count <= right_sparse_fields.length - right_s_start
+                                                                            && shared_names <= left_sparse_fields.length - left_s_start && shared_names <= right_sparse_fields.length - right_s_start {
                                                                         false ->
+                                                                            compare_invalid_range_order(
+                                                                                left_s_ok,
+                                                                                s_left.fields_start,
+                                                                                s_left.fields_count,
+                                                                                right_s_ok,
+                                                                                s_right.fields_start,
+                                                                                s_right.fields_count
+                                                                            ),
+                                                                        true ->
                                                                             compare_text_list_step(
                                                                                 left_pool,
                                                                                 left_sparse_fields,

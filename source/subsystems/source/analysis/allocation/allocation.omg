@@ -571,7 +571,8 @@ machine emit_callee_claims(
                                 _ -> 0u64
                             }
                     };
-                    transition !allocation_eligible(has_req, req_val, true, claim.bound, config.min_allocation) || (finding_count as u64) >= findings_out.length {
+                    transition !allocation_eligible(has_req, req_val, true, claim.bound, config.min_allocation) || (finding_count as u64) >= findings_out.length
+                            || finding_count == 4294967295u32 {
                         true ->
                             emit_callee_claims(
                                 machine_id,
@@ -594,59 +595,79 @@ machine emit_callee_claims(
                             ),
                         false -> {
                             let via_out: |model|::AppendTextOutcome = format_helper_via(text_pool, text_used, claim.callee_name, claim.operation_id);
-                            let next_text_used: u32 = match via_out.ok {
-                                true -> via_out.next_used,
-                                _ -> text_used
-                            };
-                            let final_lifetime: u8 = match checked_rankings {
-                                true -> |model|::LIFETIME_CALL,
-                                _ -> |model|::LIFETIME_UNKNOWN
-                            };
-                            findings_out[finding_count as u64] = |model|::Finding {
-                                subject_id: machine_id,
-                                subject: machine_name,
-                                has_location: site.has_location,
-                                location: site.location,
-                                observation: |model|::CONFIDENCE_ESTABLISHED,
-                                advice: |model|::CONFIDENCE_HEURISTIC,
-                                rule: |model|::RULE_ALLOCATION,
-                                padding: |model|::empty_padding_evidence(),
-                                sparse: |model|::empty_sparse_evidence(),
-                                allocation: |model|::AllocationEvidence {
-                                    has_max_visits: checked_rankings && max_visits.found,
-                                    max_visits: max_visits.max_visits,
-                                    block: site.block_id,
-                                    operation: site.operation_id,
-                                    cycle: cycle_representative_block_id,
-                                    kind: |model|::ALLOCATION_ACTIVATION,
-                                    has_requested: has_req,
-                                    requested: req_val,
-                                    has_bound: true,
-                                    bound: claim.bound,
-                                    has_via: via_out.ok,
-                                    via: via_out.slice,
-                                    lifetime: final_lifetime
+                            transition !via_out.ok {
+                                true ->
+                                    emit_callee_claims(
+                                        machine_id,
+                                        machine_name,
+                                        cycle_representative_block_id,
+                                        checked_rankings,
+                                        max_visits,
+                                        site,
+                                        call_scalar_args,
+                                        literals,
+                                        literal_count,
+                                        claims,
+                                        cursor + 1u64,
+                                        claim_count,
+                                        config,
+                                        text_pool,
+                                        text_used,
+                                        findings_out,
+                                        finding_count
+                                    ),
+                                false -> {
+                                    let final_lifetime: u8 = match checked_rankings {
+                                        true -> |model|::LIFETIME_CALL,
+                                        _ -> |model|::LIFETIME_UNKNOWN
+                                    };
+                                    findings_out[finding_count as u64] = |model|::Finding {
+                                        subject_id: machine_id,
+                                        subject: machine_name,
+                                        has_location: site.has_location,
+                                        location: site.location,
+                                        observation: |model|::CONFIDENCE_ESTABLISHED,
+                                        advice: |model|::CONFIDENCE_HEURISTIC,
+                                        rule: |model|::RULE_ALLOCATION,
+                                        padding: |model|::empty_padding_evidence(),
+                                        sparse: |model|::empty_sparse_evidence(),
+                                        allocation: |model|::AllocationEvidence {
+                                            has_max_visits: checked_rankings && max_visits.found,
+                                            max_visits: max_visits.max_visits,
+                                            block: site.block_id,
+                                            operation: site.operation_id,
+                                            cycle: cycle_representative_block_id,
+                                            kind: |model|::ALLOCATION_ACTIVATION,
+                                            has_requested: has_req,
+                                            requested: req_val,
+                                            has_bound: true,
+                                            bound: claim.bound,
+                                            has_via: true,
+                                            via: via_out.slice,
+                                            lifetime: final_lifetime
+                                        }
+                                    };
+                                    emit_callee_claims(
+                                        machine_id,
+                                        machine_name,
+                                        cycle_representative_block_id,
+                                        checked_rankings,
+                                        max_visits,
+                                        site,
+                                        call_scalar_args,
+                                        literals,
+                                        literal_count,
+                                        claims,
+                                        cursor + 1u64,
+                                        claim_count,
+                                        config,
+                                        text_pool,
+                                        via_out.next_used,
+                                        findings_out,
+                                        finding_count + 1u32
+                                    )
                                 }
-                            };
-                            emit_callee_claims(
-                                machine_id,
-                                machine_name,
-                                cycle_representative_block_id,
-                                checked_rankings,
-                                max_visits,
-                                site,
-                                call_scalar_args,
-                                literals,
-                                literal_count,
-                                claims,
-                                cursor + 1u64,
-                                claim_count,
-                                config,
-                                text_pool,
-                                next_text_used,
-                                findings_out,
-                                finding_count +% 1u32
-                            )
+                            }
                         }
                     }
                 }
@@ -697,7 +718,8 @@ machine collect_allocation_sites_step(
                 true -> {
                     let lit_found: bool = |visits|::lookup_scalar_literal(literals, 0u64, literal_count, site.committed_value_id).present;
                     let lit_val: u64 = |visits|::lookup_scalar_literal(literals, 0u64, literal_count, site.committed_value_id).value;
-                    transition !allocation_eligible(lit_found, lit_val, true, site.claim_bound, config.min_allocation) || (finding_count as u64) >= findings_out.length {
+                    transition !allocation_eligible(lit_found, lit_val, true, site.claim_bound, config.min_allocation) || (finding_count as u64) >= findings_out.length
+                            || finding_count == 4294967295u32 {
                         true ->
                             collect_allocation_sites_step(
                                 machine_id,
@@ -820,7 +842,8 @@ machine collect_allocation_sites_step(
                                 true -> checked_mul_u64(first_lit_value, lib_match.element_width),
                                 _ -> CheckedMulU64 { ok: false, value: 0u64 }
                             };
-                            transition !allocation_eligible(scaled.ok, scaled.value, false, 0u64, config.min_allocation) || (finding_count as u64) >= findings_out.length {
+                            transition !allocation_eligible(scaled.ok, scaled.value, false, 0u64, config.min_allocation) || (finding_count as u64) >= findings_out.length
+                                    || finding_count == 4294967295u32 {
                                 true ->
                                     collect_allocation_sites_step(
                                         machine_id,
