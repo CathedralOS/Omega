@@ -2,10 +2,8 @@
 set -eu
 
 GATE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-OMEGA_REPO_ROOT=$(CDPATH= cd -- "$GATE_DIR/../../../../.." && pwd -P)
-export OMEGA_REPO_ROOT
-. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-. "$OMEGA_REPO_ROOT/tools/bootstrap/beta/artifact_env.sh"
+GATE_ENVS=beta/artifact_env.sh
+. "$GATE_DIR/../../../support/gate_env.sh" || exit $?
 
 # The materialized compiler and every stamped program run inside the audited
 # Alpha container. Hosts that cannot exec the selected container refuse

@@ -11,15 +11,9 @@
 # INT_MIN/-1) raises SIGILL -> shell exit 132 (128+4).
 # bounds (tests/bootstrap/interpreted/alpha/bounds) checks exact/adjacent fetch, operand, data, stack, and loader ranges.
 TEST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-OMEGA_REPO_ROOT=$TEST_DIR
-while [ ! -f "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" ]; do
-  OMEGA_PATH_PARENT=$(dirname -- "$OMEGA_REPO_ROOT")
-  [ "$OMEGA_PATH_PARENT" != "$OMEGA_REPO_ROOT" ] || exit 2
-  OMEGA_REPO_ROOT=$OMEGA_PATH_PARENT
-done
-unset OMEGA_PATH_PARENT
-. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-. "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
+GATE_DIR=$TEST_DIR
+GATE_ENVS=alpha/seed_env.sh
+. "$TEST_DIR/../../support/gate_env.sh" || exit $?
 require_seed_execution_host "alpha conformance"
 cd "$TEST_DIR"
 # Native Omega helpers decode no Python runtime: native_exit observes raw Win32

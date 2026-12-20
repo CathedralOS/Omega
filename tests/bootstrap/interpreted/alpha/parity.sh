@@ -18,18 +18,9 @@
 set -eu
 
 TEST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-OMEGA_REPO_ROOT=$TEST_DIR
-while [ ! -f "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" ]; do
-  OMEGA_PATH_PARENT=$(dirname -- "$OMEGA_REPO_ROOT")
-  if [ "$OMEGA_PATH_PARENT" = "$OMEGA_REPO_ROOT" ]; then
-    echo "bootstrap paths: cannot find repository root from $TEST_DIR" >&2
-    exit 2
-  fi
-  OMEGA_REPO_ROOT=$OMEGA_PATH_PARENT
-done
-unset OMEGA_PATH_PARENT
-. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-. "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
+GATE_DIR=$TEST_DIR
+GATE_ENVS=alpha/seed_env.sh
+. "$TEST_DIR/../../support/gate_env.sh" || exit $?
 
 [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || {
   echo "seed parity: alpha_x64_linux executes only on Linux x86-64" >&2

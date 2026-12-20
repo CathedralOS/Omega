@@ -24,10 +24,9 @@
 set -eu
 
 TEST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-OMEGA_REPO_ROOT=$(CDPATH= cd -- "$TEST_DIR/../../../.." && pwd -P)
-export OMEGA_REPO_ROOT
-. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-. "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
+GATE_DIR=$TEST_DIR
+GATE_ENVS=alpha/seed_env.sh
+. "$TEST_DIR/../../support/gate_env.sh" || exit $?
 
 TMP=$(mktemp -d)
 trap 'rm -rf -- "$TMP"' EXIT
