@@ -768,6 +768,9 @@ pub(crate) fn lower_declarations_and_signatures(
                     semantic_vocabulary::ExternalCompletionKind::ProcessExit,
                 );
             }
+            if let Some(refusal) = context.deferred_boundary_refusal.take() {
+                return Err(refusal);
+            }
             if (request.is_some() || description.is_some()) && boundary.is_none() {
                 return Err(refuse(
                     bootstrap_machine,

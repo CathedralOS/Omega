@@ -898,7 +898,7 @@ pub(super) fn lower_signature_fact(
     use crate::body::{RuntimeMembership, RuntimeMembershipSubject};
     if ensures
         && let ProofFact::Expression(handle) = fact
-        && let Some(equation) = content::equation(context, scope, handle)
+        && let Some(equation) = content::equation(context, scope, handle)?
     {
         // The implementation may restate an inherited law at another span.
         // Its source location is diagnostic metadata, not part of the proof.

@@ -816,6 +816,13 @@ fn build_native_service_method_and_calling(
             .requirement_identity
             .starts_with(&format!("{short_req}#"))
         || abi.requirement_identity == requirement_identity.path
+        || (!abi.requirement_identity.starts_with("named-callable(")
+            && (abi
+                .requirement_identity
+                .ends_with(&format!("::{}", requirement_identity.path))
+                || abi
+                    .requirement_identity
+                    .ends_with(&format!("::{short_req}"))))
         || (abi.requirement_identity.starts_with("named-callable(")
             && !abi
                 .requirement_identity

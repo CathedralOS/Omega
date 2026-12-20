@@ -2663,11 +2663,32 @@ impl<'input> SideTableTyper<'input> {
                         .intern_reference(ft, REFERENCE_ACCESS_MUTABLE),
                 );
             }
+            let field_type_ref = if variant_name.is_none() {
+                owner_symbol.and_then(|owner| {
+                    self.data_fields
+                        .iter()
+                        .find(|entry| {
+                            entry.owner_symbol == owner
+                                && ((!field_name.is_empty() && entry.field_name == field_name)
+                                    || (field_name.is_empty()
+                                        && entry.field_index == position as u32))
+                        })
+                        .map(|entry| entry.field_type_ref)
+                })
+            } else {
+                None
+            };
             match &field.action {
                 MatchFieldAction::Bind(bound_ident) => {
+                    let bound_name = bound_ident.as_str(self.ast);
+                    if let Some(type_ref) = field_type_ref
+                        && type_ref.is_valid()
+                    {
+                        self.state_binding_type_refs.push((bound_name, type_ref));
+                    }
                     self.local_bindings.push(LocalBindingEntry {
                         symbol_id: None,
-                        name_text: bound_ident.as_str(self.ast).to_owned(),
+                        name_text: bound_name.to_owned(),
                         type_id: field_type.unwrap_or(TypeId::UNIT),
                         domain: None,
                         is_parameter: false,

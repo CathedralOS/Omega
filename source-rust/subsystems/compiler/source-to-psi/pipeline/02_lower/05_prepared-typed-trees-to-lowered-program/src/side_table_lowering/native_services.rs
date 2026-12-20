@@ -1301,9 +1301,21 @@ pub fn attach_native_services(
                         template_semantic_declaration: identities.intern(&template_semantic_text),
                         commitment,
                     });
+                let previous_identity =
+                    module.interfaces.boundary_machines[boundary_index].identity;
                 module.interfaces.boundary_machines[boundary_index].identity = closed_callable_id;
+                rewrite_boundary_requirement_identity(
+                    module,
+                    previous_identity,
+                    closed_callable_id,
+                );
             }
-        } else if declaration.source.specialization.is_none() {
+        } else if declaration.source.specialization.is_none()
+            && (requirement_text.starts_with("named-callable(")
+                || !identities
+                    .text(declaration.source.callable)
+                    .is_some_and(|text| text.starts_with("named-callable(")))
+        {
             // An ordinary native boundary has the exact callable in its
             // service schema. The allocator's local #N only disambiguated
             // short names before the declaring module was known. Preserve
@@ -1323,8 +1335,15 @@ pub fn attach_native_services(
             if identities.text(declaration.source.callable) != Some(canonical_callable.as_ref()) {
                 let canonical_callable_id = identities.intern(canonical_callable.as_ref());
                 declaration.source.callable = canonical_callable_id;
+                let previous_identity =
+                    module.interfaces.boundary_machines[boundary_index].identity;
                 module.interfaces.boundary_machines[boundary_index].identity =
                     canonical_callable_id;
+                rewrite_boundary_requirement_identity(
+                    module,
+                    previous_identity,
+                    canonical_callable_id,
+                );
             }
         }
         let declaration = module.interfaces.boundary_machines[boundary_index]
@@ -1906,6 +1925,38 @@ impl PolicySignatureBuckets {
         out.sort_unstable();
         out.dedup();
         out
+    }
+}
+
+fn rewrite_boundary_requirement_identity(
+    module: &mut terminal_psi::TerminalModule,
+    previous_identity: terminal_psi::TerminalIdentityIndex,
+    updated_identity: terminal_psi::TerminalIdentityIndex,
+) {
+    if previous_identity == updated_identity {
+        return;
+    }
+    let rewrite_routes = |routes: &mut [terminal_psi::StructuralEstablishmentRoute]| {
+        for route in routes.iter_mut() {
+            if let terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
+                requirement_identity,
+                ..
+            } = route
+                && *requirement_identity == previous_identity
+            {
+                *requirement_identity = updated_identity;
+            }
+        }
+    };
+    for domain in &mut module.types.structural_domains {
+        if let Some(routes) = domain.establishment_routes.as_mut() {
+            rewrite_routes(routes);
+        }
+    }
+    for domain in &mut module.types.scalar_qualifications.domains {
+        if let Some(routes) = domain.establishment_routes.as_mut() {
+            rewrite_routes(routes);
+        }
     }
 }
 
