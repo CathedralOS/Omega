@@ -1039,6 +1039,39 @@ def ocreq_multifile_cases():
         )
         yield label, req_bld, expected
 
+    # The app sorts before its supplier by key. The dependency's default
+    # alias is its declared name, while its location names a different directory.
+    registration = (b'_ = Build::dependency(builder, |dependency|::from_source('
+                    b'Source::Path { location: "../lib" }));')
+    for label, body, workspace, alias, scope, expected in (
+        ("local-build-path", registration, digest, b"pkg", 1, 42),
+        ("refuse-local-build-missing-path", b"", digest, b"pkg", 1, None),
+        ("refuse-local-build-extra-path", registration * 2, digest, b"pkg", 1, None),
+        ("refuse-local-build-wrong-path", registration.replace(b"../lib", b"../pkg"), digest, b"pkg", 1, None),
+        ("refuse-local-build-other-workspace", registration, b"\x22" * 32, b"pkg", 1, None),
+        ("refuse-local-build-wrong-alias", registration, digest, b"other", 1, None),
+        ("refuse-local-build-wrong-scope", registration, digest, b"pkg", 2, None),
+    ):
+        build = (b'use {omega}/build/dependency.omg; use run.omg; machine build(builder:@mutable BuildPlan){'
+                 b'builder.product=BuildProduct::Application{name:"app"};'
+                 b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);' + body + b'}')
+        app = dict(name=b"app", role=2, build=1, lineage_payload=ws_lineage(b"src/app"), member=b"src/app",
+                   snapshots=[
+                       (2, b"build.omg", (0, build)),
+                       (2, b"run.omg", (0, b'use {' + alias + b'}/mod.omg; public machine start()->u8 { |mod|::answer() }')),
+                   ])
+        supplier = dict(name=b"pkg", role=1, build=1, member=b"src/lib",
+                        lineage_payload=ws_lineage(b"src/lib").replace(digest, workspace),
+                        snapshots=[
+                            (2, b"build.omg", (0, b'machine build(builder:@mutable BuildPlan){'
+                                                  b'builder.product=BuildProduct::Package{name:"pkg"};}')),
+                            (2, b"mod.omg", (0, b'public machine answer()->u8 { 42 }')),
+                        ])
+        ordered = sorted([app, supplier], key=lambda row: blake3_package_key(row["name"], row["lineage_payload"]))
+        root = ordered.index(app)
+        request, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
+        yield label, request, expected
+
     # Refusal: executable .omg in dependency package.
     req_exec, _ = ocreq_multi_package_request(
         [
