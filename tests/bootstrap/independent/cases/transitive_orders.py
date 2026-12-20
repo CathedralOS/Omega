@@ -43994,6 +43994,464 @@ public machine main() -> u8 {
     )
 
 
+def widened_indexed_guard_local_slice_ensures_indexed_rec_snapshot_and_dyn_diff_sum_pr199_cases():
+    pos_widened_indexed_guard = rb"""
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine take_le(n: u32) -> u32
+    requires (n as u64) <= MAX_SCRATCH
+{
+    n
+}
+
+machine take_ge(n: u32) -> u32
+    requires n >= 4u32
+{
+    n - 4u32
+}
+
+machine clamp_read(arr: @mutable [u32; 1]) -> u32 {
+    let v: u32 = match (arr[0u64] as u64) <= MAX_SCRATCH {
+        true -> arr[0u64],
+        _ -> MAX_SCRATCH as u32
+    };
+    take_le(v)
+}
+
+machine floor_read(arr: @mutable [u32; 1]) -> u32 {
+    match (arr[0u64] as u64) >= 4u64 {
+        true -> take_ge(arr[0u64]),
+        _ -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u32; 1] = [46u32];
+    let a: u32 = clamp_read(@mutable arr);
+    let b: u32 = floor_read(@mutable arr);
+    transition a == 46u32 && b == 42u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_local_slice_desc_ensures = rb"""
+data Out [copy] {
+    written: u64;
+}
+
+machine emit_sub(dst: @mutable [u8]) -> u64
+    ensures result <= dst.length
+{
+    transition dst.length > 0u64 {
+        true -> {
+            dst[0u64] = 42u8;
+            1u64
+        },
+        _ -> 0u64
+    }
+}
+
+machine append_sub(out: @mutable [u8], offset: u64) -> Out
+    requires offset <= out.length
+    ensures result.written <= out.length
+{
+    let out_len: u64 = out.length;
+    let dst: @mutable [u8] = @mutable out[offset..out_len];
+    let n: u64 = emit_sub(dst);
+    Out { written: n }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let res: Out = append_sub(@mutable buf[..], 1u64);
+    transition res.written == 1u64 && buf[1u64] == 42u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_indexed_record_field_snapshot = rb"""
+const MAX_B: u64 = 16u64;
+const MAX_E: u64 = 32u64;
+
+data FnRow [copy] {
+    block_count: u64;
+    edge_count: u64;
+}
+
+data Plan {
+    funcs: [FnRow; 2];
+}
+
+machine peek_fn(f: @FnRow) -> u64 {
+    f.block_count
+}
+
+machine rewrite_fn(f: @mutable FnRow, bc: u64) -> u64
+    requires f.block_count == bc && bc <= MAX_B && f.edge_count <= MAX_E
+{
+    f.block_count + f.edge_count
+}
+
+machine run_plan(p: @mutable Plan, idx: u64) -> u64
+    requires idx < 2u64
+{
+    let bc: u64 = p.funcs[idx].block_count;
+    let ec: u64 = p.funcs[idx].edge_count;
+    match bc > MAX_B || ec > MAX_E {
+        true -> 0u64,
+        false -> {
+            let _k: u64 = peek_fn(@p.funcs[idx]);
+            rewrite_fn(@mutable p.funcs[idx], bc)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable p: Plan = Plan {
+        funcs: [
+            FnRow { block_count: 10u64, edge_count: 32u64 },
+            FnRow { block_count: 2u64, edge_count: 3u64 }
+        ]
+    };
+    let got: u64 = run_plan(@mutable p, 0u64);
+    transition got == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_dyn_weighted_diff_sum_rank = rb"""
+machine dfs(
+    stack_cap: u64,
+    stride: u64,
+    sp: u64,
+    st_cap: u64,
+    st_len: u64,
+    sc_cap: u64,
+    sc_len: u64,
+    acc: u64
+) -> u64
+    requires stack_cap >= 1u64
+        && stack_cap <= 1024u64
+        && stride == stack_cap + 1u64
+        && sp <= stack_cap
+        && st_cap <= 1024u64
+        && st_len <= st_cap
+        && sc_cap <= 1024u64
+        && sc_len <= sc_cap
+        && acc <= 100000u64
+    terminates by stride * ((st_cap - st_len) + (sc_cap - sc_len)) + sp
+{
+    transition sp == 0u64 {
+        true -> acc,
+        false -> match sc_len < sc_cap && acc <= 99900u64 {
+            true -> dfs(stack_cap, stride, stack_cap, st_cap, st_len, sc_cap, sc_len + 1u64, acc + 10u64),
+            false -> match st_len < st_cap && acc <= 99900u64 {
+                true -> dfs(stack_cap, stride, stack_cap, st_cap, st_len + 1u64, sc_cap, sc_len, acc + 10u64),
+                false -> match acc <= 99900u64 {
+                    true -> dfs(stack_cap, stride, sp - 1u64, st_cap, st_len, sc_cap, sc_len, acc + 1u64),
+                    false -> acc
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let got: u64 = dfs(2u64, 3u64, 1u64, 2u64, 0u64, 2u64, 0u64, 0u64);
+    transition got == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_widened_indexed_narrow_cast = rb"""
+machine take_le_16(x: u64) -> u64
+    requires x <= 16u64
+{
+    x
+}
+
+machine bad_narrow(arr: @[u64; 1]) -> u64 {
+    match ((arr[0u64] & 255u64) as u8) <= 16u8 {
+        true -> take_le_16(arr[0u64]),
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 1] = [256u64];
+    let _x: u64 = bad_narrow(@arr);
+    42u8
+}
+"""
+    neg_widened_indexed_off_by_one = rb"""
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine take_le(n: u32) -> u32
+    requires (n as u64) <= MAX_SCRATCH
+{
+    n
+}
+
+machine bad_clamp(arr: @mutable [u32; 1]) -> u32 {
+    let v: u32 = match (arr[0u64] as u64) <= 16385u64 {
+        true -> arr[0u64],
+        _ -> 0u32
+    };
+    take_le(v)
+}
+
+public machine main() -> u8 {
+    mutable arr: [u32; 1] = [16385u32];
+    let _x: u32 = bad_clamp(@mutable arr);
+    42u8
+}
+"""
+    neg_local_slice_desc_strict_eq = rb"""
+data Out [copy] {
+    written: u64;
+}
+
+machine emit_sub(dst: @mutable [u8]) -> u64
+    ensures result <= dst.length
+{
+    0u64
+}
+
+machine bad_strict(out: @mutable [u8], offset: u64) -> Out
+    requires offset <= out.length
+    ensures result.written < out.length
+{
+    let out_len: u64 = out.length;
+    let dst: @mutable [u8] = @mutable out[offset..out_len];
+    let n: u64 = emit_sub(dst);
+    Out { written: n }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 2] = [0u8, 0u8];
+    let _o: Out = bad_strict(@mutable buf[..], 0u64);
+    42u8
+}
+"""
+    neg_local_slice_desc_wrong_slice = rb"""
+data Out [copy] {
+    written: u64;
+}
+
+machine emit_sub(dst: @mutable [u8]) -> u64
+    ensures result <= dst.length
+{
+    0u64
+}
+
+machine bad_other(out: @mutable [u8], other: @mutable [u8]) -> Out
+    ensures result.written <= out.length
+{
+    let other_len: u64 = other.length;
+    let dst: @mutable [u8] = @mutable other[0u64..other_len];
+    let n: u64 = emit_sub(dst);
+    Out { written: n }
+}
+
+public machine main() -> u8 {
+    mutable a: [u8; 1] = [0u8];
+    mutable b: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let _o: Out = bad_other(@mutable a[..], @mutable b[..]);
+    42u8
+}
+"""
+    neg_indexed_record_field_assigned = rb"""
+const MAX_B: u64 = 16u64;
+const MAX_E: u64 = 32u64;
+
+data FnRow [copy] {
+    block_count: u64;
+    edge_count: u64;
+}
+
+data Plan {
+    funcs: [FnRow; 2];
+}
+
+machine rewrite_fn(f: @mutable FnRow, bc: u64) -> u64
+    requires f.block_count == bc && bc <= MAX_B && f.edge_count <= MAX_E
+{
+    f.block_count
+}
+
+machine bad_assigned(p: @mutable Plan, idx: u64) -> u64
+    requires idx < 2u64
+{
+    let bc: u64 = p.funcs[idx].block_count;
+    let ec: u64 = p.funcs[idx].edge_count;
+    match bc > MAX_B || ec > MAX_E {
+        true -> 0u64,
+        false -> {
+            p.funcs[idx].block_count = 99u64;
+            rewrite_fn(@mutable p.funcs[idx], bc)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable p: Plan = Plan {
+        funcs: [
+            FnRow { block_count: 1u64, edge_count: 1u64 },
+            FnRow { block_count: 1u64, edge_count: 1u64 }
+        ]
+    };
+    let _x: u64 = bad_assigned(@mutable p, 0u64);
+    42u8
+}
+"""
+    neg_indexed_record_field_mutcall = rb"""
+const MAX_B: u64 = 16u64;
+const MAX_E: u64 = 32u64;
+
+data FnRow [copy] {
+    block_count: u64;
+    edge_count: u64;
+}
+
+data Plan {
+    funcs: [FnRow; 2];
+}
+
+machine clobber_fn(f: @mutable FnRow) {
+    f.edge_count = 99u64;
+}
+
+machine rewrite_fn(f: @mutable FnRow, bc: u64) -> u64
+    requires f.block_count == bc && bc <= MAX_B && f.edge_count <= MAX_E
+{
+    f.edge_count
+}
+
+machine bad_mutcall(p: @mutable Plan, idx: u64) -> u64
+    requires idx < 2u64
+{
+    let bc: u64 = p.funcs[idx].block_count;
+    let ec: u64 = p.funcs[idx].edge_count;
+    match bc > MAX_B || ec > MAX_E {
+        true -> 0u64,
+        false -> {
+            clobber_fn(@mutable p.funcs[idx]);
+            rewrite_fn(@mutable p.funcs[idx], bc)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable p: Plan = Plan {
+        funcs: [
+            FnRow { block_count: 1u64, edge_count: 1u64 },
+            FnRow { block_count: 1u64, edge_count: 1u64 }
+        ]
+    };
+    let _x: u64 = bad_mutcall(@mutable p, 0u64);
+    42u8
+}
+"""
+    neg_dyn_weighted_diff_sum_sp_eq_stride = rb"""
+machine bad_sp(
+    stack_cap: u64,
+    stride: u64,
+    sp: u64,
+    st_cap: u64,
+    st_len: u64,
+    sc_cap: u64,
+    sc_len: u64
+) -> u64
+    requires stack_cap >= 1u64
+        && stack_cap <= 1024u64
+        && stride == stack_cap + 1u64
+        && sp <= 1025u64
+        && st_cap <= 1024u64
+        && st_len <= st_cap
+        && sc_cap <= 1024u64
+        && sc_len <= sc_cap
+    terminates by stride * ((st_cap - st_len) + (sc_cap - sc_len)) + sp
+{
+    transition sc_len < sc_cap {
+        true -> bad_sp(stack_cap, stride, stride, st_cap, st_len, sc_cap, sc_len + 1u64),
+        false -> sp
+    }
+}
+
+public machine main() -> u8 {
+    let _x: u64 = bad_sp(2u64, 3u64, 0u64, 1u64, 0u64, 1u64, 0u64);
+    42u8
+}
+"""
+    neg_dyn_weighted_diff_sum_unbounded_overflow = rb"""
+machine bad_overflow(
+    stack_cap: u64,
+    stride: u64,
+    sp: u64,
+    st_cap: u64,
+    st_len: u64,
+    sc_cap: u64,
+    sc_len: u64
+) -> u64
+    requires stack_cap >= 1u64
+        && stack_cap <= 1024u64
+        && stride == stack_cap + 1u64
+        && sp <= stack_cap
+        && st_len <= st_cap
+        && sc_cap <= 1024u64
+        && sc_len <= sc_cap
+    terminates by stride * ((st_cap - st_len) + (sc_cap - sc_len)) + sp
+{
+    transition sp > 0u64 {
+        true -> bad_overflow(stack_cap, stride, sp - 1u64, st_cap, st_len, sc_cap, sc_len),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let _x: u64 = bad_overflow(2u64, 3u64, 1u64, 1u64, 0u64, 1u64, 0u64);
+    42u8
+}
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_widened_indexed_guard)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_local_slice_desc_ensures)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_indexed_record_field_snapshot)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_dyn_weighted_diff_sum_rank)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_widened_indexed_narrow_cast)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_widened_indexed_off_by_one)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_local_slice_desc_strict_eq)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_local_slice_desc_wrong_slice)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_indexed_record_field_assigned)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_indexed_record_field_mutcall)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_dyn_weighted_diff_sum_sp_eq_stride)], 0, b"main", paths=["main.omg"])
+    n8, _, _, n8r = encode([("app", 0)], [], [(0, neg_dyn_weighted_diff_sum_unbounded_overflow)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("widened-cast-indexed-ceiling-and-floor-pr199", p1, 42),
+            ("local-slice-descriptor-result-upper-pr199", p2, 42),
+            ("indexed-record-field-snapshot-borrow-pr199", p3, 42),
+            ("dyn-weighted-diff-sum-rank-pr199", p4, 42),
+        ],
+        [
+            ("widened-indexed-narrow-cast-refused-pr199", n1, (2, n1r[0][1] + neg_widened_indexed_narrow_cast.index(b"take_le_16(arr[0u64])"))),
+            ("widened-indexed-off-by-one-refused-pr199", n2, (2, n2r[0][1] + neg_widened_indexed_off_by_one.index(b"take_le(v)"))),
+            ("local-slice-desc-strict-eq-refused-pr199", n3, (2, n3r[0][1] + neg_local_slice_desc_strict_eq.index(b"ensures result.written < out.length"))),
+            ("local-slice-desc-wrong-slice-refused-pr199", n4, (2, n4r[0][1] + neg_local_slice_desc_wrong_slice.index(b"ensures result.written <= out.length"))),
+            ("indexed-rec-field-assigned-refused-pr199", n5, (2, n5r[0][1] + neg_indexed_record_field_assigned.index(b"rewrite_fn(@mutable p.funcs[idx], bc)"))),
+            ("indexed-rec-field-mutcall-refused-pr199", n6, (2, n6r[0][1] + neg_indexed_record_field_mutcall.index(b"rewrite_fn(@mutable p.funcs[idx], bc)"))),
+            ("dyn-weighted-diff-sum-sp-eq-stride-refused-pr199", n7, (2, n7r[0][1] + neg_dyn_weighted_diff_sum_sp_eq_stride.index(b"bad_sp(stack_cap, stride, stride"))),
+            ("dyn-weighted-diff-sum-unbounded-overflow-refused-pr199", n8, (1, n8r[0][1] + neg_dyn_weighted_diff_sum_unbounded_overflow.index(b"machine bad_overflow("))),
+        ],
+    )
+
+
 def fixed_array_len_transition_guard_match_move_and_signed_field_pr190_cases():
     pos_fixed_arr_and_narrow_sum = rb"""
 data Frame {
@@ -46562,6 +47020,9 @@ if __name__ == "__main__":
     b6_pr198_pos, b6_pr198_neg = high_lit_floor_offset_chain_disj_split_and_wide_scaled_pr198_cases()
     programs.extend(b6_pr198_pos)
     refusals.extend(b6_pr198_neg)
+    wi_pr199_pos, wi_pr199_neg = widened_indexed_guard_local_slice_ensures_indexed_rec_snapshot_and_dyn_diff_sum_pr199_cases()
+    programs.extend(wi_pr199_pos)
+    refusals.extend(wi_pr199_neg)
     run_cases(__doc__, programs, refusals)
 
 

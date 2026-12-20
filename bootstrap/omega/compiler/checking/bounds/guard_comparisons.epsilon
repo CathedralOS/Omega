@@ -720,13 +720,16 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::Interval{root, offset, minimum, maximum} ->
             self.guard_bound_pair(root, offset, minimum, maximum, subject, other, strict, scope, scope_truth, depth, use_active, stable_only)
         OmegaGuardGoal::IndexedCeiling{expression, maximum} ->
-            ((self.same_index_read(expression, subject) == 1) || (self.same_unsigned_value(expression, subject) == 1)) &&
+            ((self.same_index_read(self.unwrap_unsigned_widening(expression), self.unwrap_unsigned_widening(subject)) == 1) ||
+             (self.same_unsigned_value(expression, subject) == 1)) &&
                 (self.literal_below_ceiling(other, maximum, 0, strict) == 1)
         OmegaGuardGoal::IndexedWordCeiling{expression, low, high} ->
-            ((self.same_index_read(expression, subject) == 1) || (self.same_unsigned_value(expression, subject) == 1)) &&
+            ((self.same_index_read(self.unwrap_unsigned_widening(expression), self.unwrap_unsigned_widening(subject)) == 1) ||
+             (self.same_unsigned_value(expression, subject) == 1)) &&
                 (self.literal_below_ceiling(other, low, high, strict) == 1)
         OmegaGuardGoal::IndexedFloor{expression, minimum} ->
-            ((self.same_index_read(expression, other) == 1) || (self.same_unsigned_value(expression, other) == 1)) &&
+            ((self.same_index_read(self.unwrap_unsigned_widening(expression), self.unwrap_unsigned_widening(other)) == 1) ||
+             (self.same_unsigned_value(expression, other) == 1)) &&
                 (self.literal_above_floor(subject, minimum, strict) == 1)
         OmegaGuardGoal::WordCeiling{root, offset, low, high} ->
             ((self.guard_place(subject, root, offset) == 1) ||

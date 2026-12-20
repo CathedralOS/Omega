@@ -778,8 +778,89 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
             ((w_mode != 0) || ((w_slot != var_slot) && (w_slot != b_slot))) &&
             (omega_unsigned_width(self.parameter_type(source, b_slot)) > 0) {
             true -> remember_weighted_slice_diff(var_slot, slice_slot, b_slot, w_mode, w_slot, 1, 0, acc_offset)
+            _ -> poly_pair_dyn_diff_sum(w_mode, w_slot, a_expr, b_slot, w_expr, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+        }
+    }
+    machine poly_pair_dyn_diff_sum(w_mode: i32, w_slot: i32, a_expr: i32, b_slot: i32,
+        w_expr: i32, mul_expr: i32, b_expr: i32, acc_offset: i32, lit_kind: i32, retry: i32, w_retry: i32) {
+        transition (w_mode == 0) && (a_expr >= 0) &&
+            (omega_unsigned_width(self.parameter_type(source, b_slot)) > 0) {
+            true -> poly_pair_dyn_diff_sum_kind(self.parser.expressions[a_expr], w_slot, a_expr, b_slot,
+                w_expr, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
             _ -> poly_pair_weight_retry(w_expr, a_expr, b_slot, 1, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
         }
+    }
+    machine poly_pair_dyn_diff_sum_kind(aex: OmegaExpressionSyntax, w_slot: i32, a_expr: i32, b_slot: i32,
+        w_expr: i32, mul_expr: i32, b_expr: i32, acc_offset: i32, lit_kind: i32, retry: i32, w_retry: i32) {
+        transition aex.kind {
+            OmegaExpressionKind::Binary -> poly_pair_dyn_diff_sum_op(self.parser.binary_expressions[aex.payload0],
+                w_slot, a_expr, b_slot, w_expr, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+            _ -> poly_pair_weight_retry(w_expr, a_expr, b_slot, 1, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+        }
+    }
+    machine poly_pair_dyn_diff_sum_op(arow: OmegaBinaryExpressionSyntax, w_slot: i32, a_expr: i32, b_slot: i32,
+        w_expr: i32, mul_expr: i32, b_expr: i32, acc_offset: i32, lit_kind: i32, retry: i32, w_retry: i32) {
+        transition arow.operator {
+            OmegaBinaryOperatorKind::Add -> poly_pair_dyn_diff_left(self.parser.expressions[arow.left], arow.right,
+                w_slot, a_expr, b_slot, w_expr, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+            _ -> poly_pair_weight_retry(w_expr, a_expr, b_slot, 1, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+        }
+    }
+    machine poly_pair_dyn_diff_left(lex: OmegaExpressionSyntax, d2_expr: i32, w_slot: i32, a_expr: i32, b_slot: i32,
+        w_expr: i32, mul_expr: i32, b_expr: i32, acc_offset: i32, lit_kind: i32, retry: i32, w_retry: i32) {
+        transition lex.kind {
+            OmegaExpressionKind::Binary -> poly_pair_dyn_diff_left_op(self.parser.binary_expressions[lex.payload0],
+                d2_expr, w_slot, a_expr, b_slot, w_expr, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+            _ -> poly_pair_weight_retry(w_expr, a_expr, b_slot, 1, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+        }
+    }
+    machine poly_pair_dyn_diff_left_op(d1: OmegaBinaryExpressionSyntax, d2_expr: i32, w_slot: i32, a_expr: i32, b_slot: i32,
+        w_expr: i32, mul_expr: i32, b_expr: i32, acc_offset: i32, lit_kind: i32, retry: i32, w_retry: i32) {
+        transition d1.operator {
+            OmegaBinaryOperatorKind::Subtract -> poly_pair_dyn_diff_right(
+                self.rank_param_slot(source, state, d1.left), self.rank_param_slot(source, state, d1.right),
+                self.parser.expressions[d2_expr], w_slot, a_expr, b_slot, w_expr, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+            _ -> poly_pair_weight_retry(w_expr, a_expr, b_slot, 1, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+        }
+    }
+    machine poly_pair_dyn_diff_right(hi1: i32, lo1: i32, rex: OmegaExpressionSyntax, w_slot: i32, a_expr: i32, b_slot: i32,
+        w_expr: i32, mul_expr: i32, b_expr: i32, acc_offset: i32, lit_kind: i32, retry: i32, w_retry: i32) {
+        transition rex.kind {
+            OmegaExpressionKind::Binary -> poly_pair_dyn_diff_right_op(hi1, lo1, self.parser.binary_expressions[rex.payload0],
+                w_slot, a_expr, b_slot, w_expr, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+            _ -> poly_pair_weight_retry(w_expr, a_expr, b_slot, 1, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+        }
+    }
+    machine poly_pair_dyn_diff_right_op(hi1: i32, lo1: i32, d2: OmegaBinaryExpressionSyntax, w_slot: i32, a_expr: i32, b_slot: i32,
+        w_expr: i32, mul_expr: i32, b_expr: i32, acc_offset: i32, lit_kind: i32, retry: i32, w_retry: i32) {
+        transition d2.operator {
+            OmegaBinaryOperatorKind::Subtract -> poly_pair_dyn_diff_finish(hi1, lo1,
+                self.rank_param_slot(source, state, d2.left), self.rank_param_slot(source, state, d2.right),
+                w_slot, a_expr, b_slot, w_expr, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+            _ -> poly_pair_weight_retry(w_expr, a_expr, b_slot, 1, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+        }
+    }
+    machine poly_pair_dyn_diff_finish(hi1: i32, lo1: i32, hi2: i32, lo2: i32, w_slot: i32, a_expr: i32, b_slot: i32,
+        w_expr: i32, mul_expr: i32, b_expr: i32, acc_offset: i32, lit_kind: i32, retry: i32, w_retry: i32) {
+        transition (hi1 >= 0) && (lo1 >= 0) && (hi2 >= 0) && (lo2 >= 0) &&
+            (hi1 != lo1) && (hi2 != lo2) && (lo1 != lo2) &&
+            (w_slot != lo1) && (w_slot != lo2) && (w_slot != b_slot) &&
+            (omega_unsigned_width(self.parameter_type(source, hi1)) > 0) &&
+            (omega_unsigned_width(self.parameter_type(source, lo1)) > 0) &&
+            (omega_unsigned_width(self.parameter_type(source, hi2)) > 0) &&
+            (omega_unsigned_width(self.parameter_type(source, lo2)) > 0) {
+            true -> remember_dyn_weighted_diff_pair(lo1, hi1, lo2, hi2, b_slot, w_slot, acc_offset)
+            _ -> poly_pair_weight_retry(w_expr, a_expr, b_slot, 1, mul_expr, b_expr, acc_offset, lit_kind, retry, w_retry)
+        }
+    }
+    machine remember_dyn_weighted_diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32,
+        b_slot: i32, w_slot: i32, acc_offset: i32) {
+        self.rank_limit_offsets[state] = lo2;
+        self.rank_limit_fields[state] = hi2;
+        self.rank_extra_slots[state] = b_slot;
+        self.rank_extra_scales[state] = w_slot;
+        self.rank_scale_highs[state] = 0;
+        transition true { true -> remember(lo1, 32, hi1, 1, acc_offset) }
     }
     machine remember_weighted_slice_diff(var_slot: i32, slice_slot: i32, b_slot: i32,
         w_mode: i32, w_slot: i32, w_lo: i32, w_hi: i32, acc_offset: i32) {
@@ -2949,7 +3030,34 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             30 -> check_deref_param(slot, limit)
             31 -> check_rec_field_diff_pair(slot, limit, self.rank_limit_offsets[state],
                 self.rank_limit_fields[state], self.rank_extra_slots[state], self.rank_extra_scales[state], offset)
+            32 -> check_dyn_weighted_diff_pair(slot, limit, self.rank_limit_offsets[state],
+                self.rank_limit_fields[state], self.rank_extra_slots[state], self.rank_extra_scales[state], offset)
             _ -> linear_step(slot, kind, limit, scale, offset)
+        }
+    }
+    machine check_dyn_weighted_diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32,
+        b_slot: i32, w_slot: i32, offset: i32) {
+        let w_pos: i32 = (self.prove_place_bound(source, state, 0, w_slot, 0, -1, self.parameter_types[w_slot], 1, -1, -1, 0) == 1) ||
+            (self.entry_weight_plus_one_base(state, w_slot) >= 0);
+        let u_w: OmegaWordUpper = self.dynamic_weight_word_upper(state, w_slot, 0);
+        let u1: OmegaWordUpper = omega_word_upper_min(
+            omega_carrier_word_upper(omega_unsigned_width(self.parameter_types[hi1])),
+            self.entry_word_upper(state, hi1, 0, -1));
+        let u2: OmegaWordUpper = omega_word_upper_min(
+            omega_carrier_word_upper(omega_unsigned_width(self.parameter_types[hi2])),
+            self.entry_word_upper(state, hi2, 0, -1));
+        let u_b: OmegaWordUpper = omega_word_upper_min(
+            omega_carrier_word_upper(omega_unsigned_width(self.parameter_types[b_slot])),
+            self.entry_word_upper(state, b_slot, 0, -1));
+        let total: OmegaWordUpper = omega_u64_add_upper(
+            omega_u64_add_upper(omega_u64_mul_upper(u_w, omega_u64_add_upper(u1, u2)), u_b),
+            OmegaWordUpper::AtMost(offset, 0));
+        transition (w_pos == 1) && (offset >= 0) && (offset <= 65535) &&
+            (self.entry_order_path(state, lo1, 0, hi1, 0, -1, 0) == 1) &&
+            (self.entry_order_path(state, lo2, 0, hi2, 0, -1, 0) == 1) &&
+            (omega_word_upper_fits_width(total, 64) == 1) {
+            true -> 1
+            _ -> reject()
         }
     }
     machine check_rec_field_diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32, f1: i32, f2: i32, offset: i32) {
@@ -3981,7 +4089,59 @@ machine OmegaScalarCompiler::base_rank_change(
             self.rank_limits[target] - self.state_first_parameter(target),
             self.rank_limit_offsets[target] - self.state_first_parameter(target),
             self.rank_limit_fields[target] - self.state_first_parameter(target))
+        32 -> dyn_weighted_diff_pair(entry_slot, self.rank_limits[caller], self.rank_limit_offsets[caller],
+            self.rank_limit_fields[caller], self.rank_extra_slots[caller], self.rank_extra_scales[caller],
+            self.rank_limits[target] - self.state_first_parameter(target),
+            self.rank_limit_offsets[target] - self.state_first_parameter(target),
+            self.rank_limit_fields[target] - self.state_first_parameter(target),
+            self.rank_extra_slots[target] - self.state_first_parameter(target),
+            self.rank_extra_scales[target] - self.state_first_parameter(target))
         _ -> OmegaRankChange::Unknown
+    }
+    machine dyn_weighted_diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32, caller_b: i32, caller_w: i32,
+        t_hi1_off: i32, t_lo2_off: i32, t_hi2_off: i32, t_b_off: i32, t_w_off: i32) {
+        transition (hi1 >= 0) && (lo2 >= 0) && (hi2 >= 0) && (caller_b >= 0) && (caller_w >= 0) &&
+            (t_hi1_off >= 0) && (t_hi1_off < count) &&
+            (t_lo2_off >= 0) && (t_lo2_off < count) &&
+            (t_hi2_off >= 0) && (t_hi2_off < count) &&
+            (t_b_off >= 0) && (t_b_off < count) &&
+            (t_w_off >= 0) && (t_w_off < count) &&
+            (self.preserve_entry_place(caller, before, caller_b, 0) == 1) &&
+            (self.preserve_entry_place(caller, before, caller_w, 0) == 1) {
+            true -> dyn_weighted_diff_pair_w(lo1, hi1, lo2, hi2, caller_b, caller_w,
+                self.parser.call_arguments[first + t_hi1_off],
+                self.parser.call_arguments[first + t_lo2_off],
+                self.parser.call_arguments[first + t_hi2_off],
+                self.parser.call_arguments[first + t_b_off],
+                self.immutable_value_source(self.parser.call_arguments[first + t_w_off]))
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine dyn_weighted_diff_pair_w(lo1: i32, hi1: i32, lo2: i32, hi2: i32, caller_b: i32, caller_w: i32,
+        a_hi1: i32, a_lo2: i32, a_hi2: i32, b_actual: i32, w_actual: i32) {
+        transition self.entry_rank_operand(w_actual, caller_w) {
+            1 -> dyn_weighted_diff_pair_d1(caller_b, caller_w, b_actual,
+                self.diff_term_component_change(source, caller, target, before, first, count, guard, truth,
+                    actual, a_hi1, lo1, hi1, 0),
+                self.diff_term_component_change(source, caller, target, before, first, count, guard, truth,
+                    a_lo2, a_hi2, lo2, hi2, 0))
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine dyn_weighted_diff_pair_d1(caller_b: i32, caller_w: i32, b_actual: i32,
+        d1: OmegaRankChange, d2: OmegaRankChange) {
+        transition d1 {
+            OmegaRankChange::Strict -> dyn_weighted_diff_pair_strict(caller_b, caller_w, b_actual, d2)
+            OmegaRankChange::Equal -> dyn_weighted_pair_a(caller_b, caller_w, 0, b_actual, d2)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine dyn_weighted_diff_pair_strict(caller_b: i32, caller_w: i32, b_actual: i32, d2: OmegaRankChange) {
+        transition d2 {
+            OmegaRankChange::Strict -> dyn_weighted_pair_a(caller_b, caller_w, 0, b_actual, OmegaRankChange::Strict)
+            OmegaRankChange::Equal -> dyn_weighted_pair_a(caller_b, caller_w, 0, b_actual, OmegaRankChange::Strict)
+            _ -> OmegaRankChange::Unknown
+        }
     }
     machine weighted_slice_diff_plus_diff(caller_idx: i32, caller_s: i32, caller_hi: i32, caller_lo: i32,
         weight: i32, t_s_off: i32, t_hi_off: i32, t_lo_off: i32) {
