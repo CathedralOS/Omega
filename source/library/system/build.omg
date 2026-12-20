@@ -1,3 +1,4 @@
+use random/bindings.omg as os_random;
 use input/bindings.omg as user_input;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/unsafe.omg;
@@ -67,6 +68,7 @@ machine build<'selection>(
     Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder);
     Build::enable_unsafe::<|unsafe|::RawMemoryWrite>(builder);
 
+    |os_random|::configure(builder);
     configure_console(builder);
     configure_process_exit(builder);
     configure_bootstrap(builder);

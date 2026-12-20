@@ -1,0 +1,37 @@
+// The host can return a short read. Zero on a nonempty request is failure.
+public boundary trait Random {
+    machine read(
+        destination: @mutable [u8]
+    ) -> u64
+        blocks?
+        reaches Random;
+}
+
+// Consume the buffer only on success: a failure may leave a written prefix.
+public machine fill(
+    destination: @mutable [u8]
+) -> bool
+    blocks?
+    reaches Random {
+    blocks? step(destination, 0)
+
+    machine step(
+        destination: @mutable [u8],
+        offset: u64
+    ) -> bool
+        requires offset <= destination.length
+        blocks?
+        reaches Random
+        terminates by destination.length - offset {
+        transition offset == destination.length {
+            true -> true,
+            false -> {
+                let count: u64 = blocks? Random::read(@mutable destination[offset..destination.length]);
+                transition count > 0 && count <= destination.length - offset {
+                    true -> blocks? step(destination, offset + count),
+                    false -> false
+                }
+            }
+        }
+    }
+}

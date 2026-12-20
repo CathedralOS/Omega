@@ -7,6 +7,7 @@ Use the platform directory directly when you need a native API.
 | Service | Public interface | Native implementation |
 | --- | --- | --- |
 | Files and directories | [Filesystem](filesystem/filesystem.omg) and [paths](filesystem/filesystem_host.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
+| Random bytes | [Random](random/random.omg) | [Linux](random/platforms/linux/random.omg), [macOS](random/platforms/darwin/random.omg), [Windows](random/platforms/windows/random.omg) |
 | Network | [Streams and datagrams](network/network.omg) | [Linux bindings](network/platforms/linux/bindings.omg), [Winsock bindings](network/platforms/windows/bindings.omg) |
 | Child processes | [Spawn, pipes and wait](console_process/console_process.omg) | [POSIX](console_process/platforms/posix/console_process_adapter.omg), [Windows](console_process/platforms/windows/console_process_native.omg) |
 | Processes | [Launch](program_launch/program_launch.omg), [exit](process_exit/process_exit.omg), [enumeration](process_list/process_list.omg) | [macOS snapshots](process_list/platforms/darwin/process_list.omg), [Linux snapshots](process_list/platforms/linux/process_list.omg), [Windows snapshots](process_list/platforms/windows/tool_help.omg) |
@@ -15,6 +16,12 @@ Use the platform directory directly when you need a native API.
 | Windows and events | [Portable window package](../window/README.md) | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
 
 Native input calls live under [input/platforms](input/platforms). The portable [window package](../window/README.md) owns desktop protocols. This package exposes native OS services.
+
+Admit `Random` in your system dependency and import `{system}/random/random.omg`.
+Use `blocks? |random|::fill(@mutable bytes[..])` to fill a caller-owned slice.
+An empty request succeeds without a host call. On failure discard the entire
+destination: a prefix may already have been written. `Random::read` exposes
+a single request when the caller wants to handle short reads directly.
 
 Use `PipeProbe::wait_activity` between nonblocking attempts to drain two
 readers and feed a writer. Pass zero handles for unused pipes. Check the child,

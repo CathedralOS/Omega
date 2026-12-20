@@ -1,7 +1,7 @@
 use calling/calling.omg as abi;
 use calling/platforms/darwin/calling.omg as darwin;
 
-// Explicit native ABI for POSIX byte-view leaves. A slice is one semantic
+// Register-only byte views for hosted native calls. A slice is one semantic
 // borrowed formal: pointer then extent occupy two consecutive native words.
 // Scalar and sized-reference formals occupy one word. This policy is opt-in;
 // it neither changes the default slice ABI nor grants access beyond the view.
@@ -102,70 +102,86 @@ machine posix_byte_view_parameters(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan
 ) -> bool {
+    byte_view_parameters(signature, false, plan)
+}
+
+// Windows x64 has four word slots in a different order. Its caller must
+// supply the Windows entry plan (including shadow space and clobbers).
+machine byte_view_parameters(
+    signature: @|abi|::BoundarySignature,
+    microsoft_x64: bool,
+    plan: @mutable |abi|::BoundaryEntryPlan
+) -> bool {
     transition signature.parameter_count == signature.native_parameter_count && signature.parameter_count <= 6 && signature.callback_binder_count == 0
             && signature.callback_demand_count == 0 {
-        true -> completion(signature, plan),
+        true -> completion(signature, microsoft_x64, plan),
         _ -> false
     }
 
     machine completion(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan
     ) -> bool
         requires signature.parameter_count <= 6 {
         transition signature.has_result {
-            true -> result_index(signature, plan),
-            _ -> unit(signature, plan)
+            true -> result_index(signature, microsoft_x64, plan),
+            _ -> unit(signature, microsoft_x64, plan)
         }
     }
 
     machine unit(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan
     ) -> bool
         requires signature.parameter_count <= 6 {
         plan.call.parameter_count = signature.parameter_count;
         plan.call.callback_materialization_count = 0;
         plan.call.has_result = false;
-        posix_byte_view_parameters_from(signature, plan, 0, 0, 6)
+        posix_byte_view_parameters_from(signature, microsoft_x64, plan, 0, 0, 6)
     }
 
     machine result_index(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan
     ) -> bool {
         transition signature.result < signature.shape_count && signature.result < 256 {
-            true -> result(signature, plan, @signature.shapes[signature.result]),
+            true -> result(signature, microsoft_x64, plan, @signature.shapes[signature.result]),
             _ -> false
         }
     }
 
     machine result(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
     ) -> bool
         requires signature.parameter_count <= 32 {
         transition shape.class {
-            |abi|::ValueClass::Integer -> result_size(signature, plan, shape),
+            |abi|::ValueClass::Integer -> result_size(signature, microsoft_x64, plan, shape),
             _ -> false
         }
     }
 
     machine result_size(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
     ) -> bool
         requires signature.parameter_count <= 32 {
         transition (shape.byte_size == 4 && shape.alignment == 4) || (shape.byte_size == 8 && shape.alignment == 8) {
-            true -> result_place(signature, plan, shape),
+            true -> result_place(signature, microsoft_x64, plan, shape),
             _ -> false
         }
     }
 
     machine result_place(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
     ) -> bool
@@ -187,40 +203,43 @@ machine posix_byte_view_parameters(
             value_byte_offset: 0,
             byte_size: shape.byte_size
         };
-        posix_byte_view_parameters_from(signature, plan, 0, 0, 6)
+        posix_byte_view_parameters_from(signature, microsoft_x64, plan, 0, 0, 6)
     }
 }
 
 machine posix_byte_view_parameters_from(
     signature: @|abi|::BoundarySignature,
+    microsoft_x64: bool,
     plan: @mutable |abi|::BoundaryEntryPlan,
     ordinal: u64,
     word: u64,
     remaining: u64
 ) -> bool
     terminates by remaining {
-    let next_word: u64 = posix_byte_view_parameter(signature, plan, ordinal, word);
+    let next_word: u64 = posix_byte_view_parameter(signature, microsoft_x64, plan, ordinal, word);
     transition {
-        ordinal == signature.parameter_count -> (next_word <= 6),
-        ordinal < 6 && remaining > 0 && next_word <= 6 -> posix_byte_view_parameters_from(signature, plan, ordinal + 1, next_word, remaining - 1),
+        ordinal == signature.parameter_count -> (next_word <= 6 && (!microsoft_x64 || next_word <= 4)),
+        ordinal < 6 && remaining > 0 && next_word <= 6 -> posix_byte_view_parameters_from(signature, microsoft_x64, plan, ordinal + 1, next_word, remaining - 1),
         _ -> false
     }
 }
 
 machine posix_byte_view_parameter(
     signature: @|abi|::BoundarySignature,
+    microsoft_x64: bool,
     plan: @mutable |abi|::BoundaryEntryPlan,
     ordinal: u64,
     word: u64
 ) -> u64 {
     transition {
         ordinal == signature.parameter_count -> word,
-        ordinal < signature.parameter_count && ordinal < 6 && ordinal < 32 -> root(signature, plan, ordinal, word, signature.parameters[ordinal]),
+        ordinal < signature.parameter_count && ordinal < 6 && ordinal < 32 -> root(signature, microsoft_x64, plan, ordinal, word, signature.parameters[ordinal]),
         _ -> 7
     }
 
     machine root(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         word: u64,
@@ -228,13 +247,14 @@ machine posix_byte_view_parameter(
     ) -> u64
         requires ordinal < 6 {
         transition root < signature.shape_count && root < 256 {
-            true -> shape(signature, plan, ordinal, word, @signature.shapes[root]),
+            true -> shape(signature, microsoft_x64, plan, ordinal, word, @signature.shapes[root]),
             _ -> 7
         }
     }
 
     machine shape(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         word: u64,
@@ -242,14 +262,15 @@ machine posix_byte_view_parameter(
     ) -> u64
         requires ordinal < 6 {
         transition shape.class {
-            |abi|::ValueClass::Reference -> reference(signature, plan, ordinal, word, shape),
-            |abi|::ValueClass::Integer -> scalar(signature, plan, ordinal, word, shape),
+            |abi|::ValueClass::Reference -> reference(signature, microsoft_x64, plan, ordinal, word, shape),
+            |abi|::ValueClass::Integer -> scalar(signature, microsoft_x64, plan, ordinal, word, shape),
             _ -> 7
         }
     }
 
     machine reference(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         word: u64,
@@ -257,14 +278,15 @@ machine posix_byte_view_parameter(
     ) -> u64
         requires ordinal < 6 {
         transition {
-            shape.byte_size == 16 && shape.alignment == 8 && word <= 4 -> place(signature, plan, ordinal, word, shape, true),
-            shape.byte_size == 8 && shape.alignment == 8 && word < 6 -> place(signature, plan, ordinal, word, shape, false),
+            shape.byte_size == 16 && shape.alignment == 8 && word <= 4 -> place(signature, microsoft_x64, plan, ordinal, word, shape, true),
+            shape.byte_size == 8 && shape.alignment == 8 && word < 6 -> place(signature, microsoft_x64, plan, ordinal, word, shape, false),
             _ -> 7
         }
     }
 
     machine scalar(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         word: u64,
@@ -272,13 +294,14 @@ machine posix_byte_view_parameter(
     ) -> u64
         requires ordinal < 6 {
         transition word < 6 && ((shape.byte_size == 4 && shape.alignment == 4) || (shape.byte_size == 8 && shape.alignment == 8)) {
-            true -> place(signature, plan, ordinal, word, shape, false),
+            true -> place(signature, microsoft_x64, plan, ordinal, word, shape, false),
             _ -> 7
         }
     }
 
     machine place(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         word: u64,
@@ -292,26 +315,28 @@ machine posix_byte_view_parameter(
             alignment: shape.alignment
         };
         transition needs_two_words {
-            true -> pair(signature, plan, ordinal, word),
-            _ -> single(signature, plan, ordinal, word, shape.byte_size)
+            true -> pair(signature, microsoft_x64, plan, ordinal, word),
+            _ -> single(signature, microsoft_x64, plan, ordinal, word, shape.byte_size)
         }
     }
 
     machine pair(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         word: u64
     ) -> u64
         requires ordinal < 6, word < 6 {
         transition word <= 4 {
-            true -> pair_place(signature, plan, ordinal, word),
+            true -> pair_place(signature, microsoft_x64, plan, ordinal, word),
             _ -> 7
         }
     }
 
     machine pair_place(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         word: u64
@@ -319,12 +344,12 @@ machine posix_byte_view_parameter(
         requires ordinal < 6, word <= 4 {
         plan.call.parameters[ordinal].location_count = 2;
         plan.call.parameters[ordinal].locations[0] = |abi|::ValueLocation::Register {
-            register: posix_byte_view_argument_register(word, @plan.state.initial_regime, @plan.call.entry_control),
+            register: byte_view_argument_register(microsoft_x64, word, @plan.state.initial_regime, @plan.call.entry_control),
             value_byte_offset: 0,
             byte_size: 8
         };
         plan.call.parameters[ordinal].locations[1] = |abi|::ValueLocation::Register {
-            register: posix_byte_view_argument_register(word + 1, @plan.state.initial_regime, @plan.call.entry_control),
+            register: byte_view_argument_register(microsoft_x64, word + 1, @plan.state.initial_regime, @plan.call.entry_control),
             value_byte_offset: 8,
             byte_size: 8
         };
@@ -333,6 +358,7 @@ machine posix_byte_view_parameter(
 
     machine single(
         signature: @|abi|::BoundarySignature,
+        microsoft_x64: bool,
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         word: u64,
@@ -341,7 +367,7 @@ machine posix_byte_view_parameter(
         requires ordinal < 6, word < 6 {
         plan.call.parameters[ordinal].location_count = 1;
         plan.call.parameters[ordinal].locations[0] = |abi|::ValueLocation::Register {
-            register: posix_byte_view_argument_register(word, @plan.state.initial_regime, @plan.call.entry_control),
+            register: byte_view_argument_register(microsoft_x64, word, @plan.state.initial_regime, @plan.call.entry_control),
             value_byte_offset: 0,
             byte_size: size
         };
@@ -349,16 +375,35 @@ machine posix_byte_view_parameter(
     }
 }
 
-machine posix_byte_view_argument_register(
+machine byte_view_argument_register(
+    microsoft_x64: bool,
     word: u64,
     regime: @|abi|::MachineRegime,
     control: @|abi|::EntryControl
 ) -> |abi|::MachineRegister
     requires word < 6 {
-    transition regime {
-        |abi|::MachineRegime::X86Long64 -> x86_control(word, control),
-        |abi|::MachineRegime::Riscv64 -> |abi|::MachineRegister::RiscvX { index: word + 10 },
-        _ -> |abi|::MachineRegister::Aarch64X { index: word }
+    transition microsoft_x64 {
+        true ->
+            match word {
+                0 -> |abi|::MachineRegister::X86Rcx,
+                1 -> |abi|::MachineRegister::X86Rdx,
+                2 -> |abi|::MachineRegister::X86R8,
+                _ -> |abi|::MachineRegister::X86R9
+            },
+        false -> native_register(word, regime, control)
+    }
+
+    machine native_register(
+        word: u64,
+        regime: @|abi|::MachineRegime,
+        control: @|abi|::EntryControl
+    ) -> |abi|::MachineRegister
+        requires word < 6 {
+        transition regime {
+            |abi|::MachineRegime::X86Long64 -> x86_control(word, control),
+            |abi|::MachineRegime::Riscv64 -> |abi|::MachineRegister::RiscvX { index: word + 10 },
+            _ -> |abi|::MachineRegister::Aarch64X { index: word }
+        }
     }
 
     machine x86_control(

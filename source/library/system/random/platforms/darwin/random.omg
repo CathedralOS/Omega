@@ -1,0 +1,67 @@
+use random/random.omg;
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as views;
+
+boundary trait DarwinX64Io: |abi|::Calling<|views|::SystemVByteViewCalling> {
+    machine getentropy(
+        destination: @mutable [u8]
+    ) -> i32
+        requires destination.length <= 256
+        blocks?
+        reaches |random|::Random;
+}
+
+public DarwinX64Random satisfies |random|::Random {
+    machine read(
+        destination: @mutable [u8]
+    ) -> u64
+        blocks?
+        reaches |random|::Random {
+        let count: u64 = match destination.length > 256 {
+            true -> 256,
+            false -> destination.length
+        };
+        transition count > 0 && count <= 256 && count <= destination.length {
+            true -> {
+                let status: i32 = blocks? DarwinX64Io::getentropy(@mutable destination[0..count]);
+                match status == 0 {
+                    true -> count,
+                    false -> 0
+                }
+            },
+            false -> 0
+        }
+    }
+}
+
+boundary trait DarwinArm64Io: |abi|::Calling<|views|::DarwinArm64ByteViewCalling> {
+    machine getentropy(
+        destination: @mutable [u8]
+    ) -> i32
+        requires destination.length <= 256
+        blocks?
+        reaches |random|::Random;
+}
+
+public DarwinArm64Random satisfies |random|::Random {
+    machine read(
+        destination: @mutable [u8]
+    ) -> u64
+        blocks?
+        reaches |random|::Random {
+        let count: u64 = match destination.length > 256 {
+            true -> 256,
+            false -> destination.length
+        };
+        transition count > 0 && count <= 256 && count <= destination.length {
+            true -> {
+                let status: i32 = blocks? DarwinArm64Io::getentropy(@mutable destination[0..count]);
+                match status == 0 {
+                    true -> count,
+                    false -> 0
+                }
+            },
+            false -> 0
+        }
+    }
+}
