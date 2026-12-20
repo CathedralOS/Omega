@@ -75,13 +75,6 @@ framework or a list of unimplemented features.
 
 ## Entries
 
-### Callback-only native calls lose their selected binding
-- Category: Missing stage contract.
-- Where: [Native binding planning](source-rust/subsystems/compiler/build/planning/package_review/provider_review/native_bindings.rs), [authority reachability](source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/authority/terminal_authority_review/reachability.rs).
-- Saw: In the macOS [queue provider](source/library/audio/platforms/darwin/queue.omg) bind a fresh requirement with the same declaration and native symbol as `Completion::leave`, call it only in the two callbacks, and keep the original for failed submissions. Build the audio/run/stream fixture on macos_arm64. A callback-only semaphore signal with this topology reached native authority review with zero selected rows despite both Build bindings.
-- Cost: A service needed only by an admitted callback can prevent native publication. Include callback bodies when retaining dependencies, without relaxing authority review.
-- Reported: 2026-12-20, Codex.
-
 ### Forwarding a mutable sample slice through a provider loses the access frame
 - Category: Branch per shape.
 - Where: [operation permissions](source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs#L3060), [PCM](source/library/audio/pcm.omg).
