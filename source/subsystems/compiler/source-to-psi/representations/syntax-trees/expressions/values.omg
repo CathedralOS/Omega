@@ -91,15 +91,22 @@ public data TableBinaryExpression [copy] {
     negation: bool;
 }
 
+// File-local offsets come directly from the first and last token.
+public data CastTargetLabel [copy] {
+    start: u32;
+    end: u32;
+}
+
 // expressions/postfix.rs. The target label keeps the exact source bytes
 // between its first and last token. Domain paths and arguments use the
 // same type page as declarations.
 public data TableCastExpression [copy] {
     value: |rel|::PageHandle;
     target_type: |rel|::PageHandle;
-    target_label: |rel|::SyntaxSpan;
-    domain: u8;
+    target_label: CastTargetLabel;
     semantic_domain: |types|::DomainConstraint;
+    // Group the flags so alignment padding does not enlarge every ExpressionNode.
+    domain: u8;
     form: |semantics|::CastForm;
 }
 
