@@ -1163,6 +1163,33 @@ def ocreq_multifile_cases():
 
     yield from _ocreq_service_cases(ws_lineage)
 
+    # psi_artifact_codec registers a requirement and a fixture adapter
+    # from different files. Both parameters must denote the same record.
+    build = (b"use codec_test.omg as ctest; use measured_index_evidence_test.omg as measured;"
+             b"machine build(builder:@mutable BuildPlan) {"
+             b'builder.product = BuildProduct::Package { name: "psi_artifact_codec" };'
+             b"_ = builder.tests.group::<|measured|::MeasuredIndexTests::run, |ctest|::with_publish_bufs>(); }")
+    record = b"public data PublishTestBufs { value:u8; }"
+    adapter = (record + b"public data PublishTestFn = machine(bufs:@mutable PublishTestBufs) crashes? Trap;"
+               b"public machine with_publish_bufs<const Test:PublishTestFn>() crashes? Trap {"
+               b"mutable bufs:PublishTestBufs; Test(@mutable bufs); }")
+    for label, origin, expected in (
+        ("cross-file-fixture", b"codec_test.omg", 42),
+        ("refuse-cross-file-fixture-identity", b"other.omg", None),
+        ("refuse-cross-file-fixture-missing", b"missing.omg", None),
+    ):
+        checks = (b"use " + origin + b" as fixtures; public trait MeasuredIndexTests {"
+                  b"machine run(buffers:@mutable |fixtures|::PublishTestBufs) crashes? Trap; }")
+        request, _ = ocreq_multi_package_request([
+            dict(name=b"psi_artifact_codec", lineage_payload=ws_lineage(b"codec"), build=1, role=1,
+                 snapshots=[(2, b"build.omg", (0, build)),
+                            (2, b"codec_test.omg", (0, adapter)),
+                            (2, b"measured_index_evidence_test.omg", (0, checks)),
+                            (2, b"other.omg", (0, record))]),
+            dict(owner=2, build=2, role=2, snapshots=[(2, b"main.omg", (0, b"machine main()->u8 { 42 }"))]),
+        ], edges=[(1, 1, b"psi_artifact_codec", 0)], root_package=1)
+        yield label, request, expected
+
     # Validate the same group as a supplier and as the application.
     # The checks file is only imported by the Build in both requests.
     group = b"_ = builder.tests.group::<|checks|::Checks::run>();"
