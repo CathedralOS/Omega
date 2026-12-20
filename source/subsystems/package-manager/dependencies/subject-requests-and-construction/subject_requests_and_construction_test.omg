@@ -788,3 +788,96 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
     );
     assert_true(sorted_res.status == |req|::VALID_OK && sorted_res.fingerprint_hash == ok_res.fingerprint_hash);
 }
+
+public machine test_resolution_parity_and_flag_validation_hardening()
+    satisfies SubjectRequestsAndConstructionTests::run
+    crashes? Trap {
+    mutable b: |req|::RecoveryBudget = |req|::budget_new(512u64);
+    let bundled_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 10u64, 1u64, 0u64);
+    let bad_bundled_res_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_GIT, 10u64);
+    let bad_bundled_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
+        role: |req|::ROLE_PACKAGE,
+        request_kind: |req|::ROOT_REQ_BUNDLED,
+        name_id: 100u64,
+        locator_len: 0u64,
+        revision_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64,
+        ws_root_lineage: bundled_lin,
+        ws_root_valid: 1u64,
+        ws_identity_id: 0u64,
+        member_path_len: 0u64,
+        member_path_id: 0u64,
+        requested_ws_root_len: 0u64,
+        source_context_id: 0u64,
+        selected: bad_bundled_res_src
+    };
+    assert_true(|req|::validate_root_request(bad_bundled_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable b) == |req|::ERR_ROOT_BUNDLED_MISMATCH);
+
+    let path_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
+        kind: |req|::DEP_REQ_PATH,
+        has_explicit_alias: 0u64,
+        explicit_alias_len: 0u64,
+        name_id: 0u64,
+        primary_len: 12u64,
+        secondary_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64
+    };
+    let good_bundled_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_BUNDLED, 10u64);
+    assert_true(|req|::validate_dependency_selection_kind(path_req, bundled_lin, |req|::RES_BUNDLED, 10u64, bad_bundled_res_src, |req|::NAV_ROOT, @mutable b) == |req|::ERR_DEP_BUNDLED_PATH_ESCAPE);
+    assert_true(|req|::validate_dependency_selection_kind(path_req, bundled_lin, |req|::RES_GIT, 10u64, good_bundled_src, |req|::NAV_ROOT, @mutable b) == |req|::ERR_DEP_BUNDLED_PATH_ESCAPE);
+
+    let ws_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_WORKSPACE, 20u64, 2u64, 3u64);
+    let ws_good_src: |req|::SourceIdentityInfo = make_source_id(200u64, ws_lin, |req|::RES_WORKSPACE, 20u64);
+    let ws_bad_src: |req|::SourceIdentityInfo = make_source_id(200u64, ws_lin, |req|::RES_GIT, 20u64);
+    assert_true(|req|::validate_dependency_selection_kind(path_req, ws_lin, |req|::RES_WORKSPACE, 20u64, ws_good_src, |req|::NAV_ROOT, @mutable b) == |req|::VALID_OK);
+    assert_true(|req|::validate_dependency_selection_kind(path_req, ws_lin, |req|::RES_WORKSPACE, 20u64, ws_bad_src, |req|::NAV_ROOT, @mutable b) == |req|::ERR_RESOLUTION_LINEAGE_MISMATCH);
+
+    let bad_user_git_lin: |req|::SourceLineageInfo = |req|::SourceLineageInfo {
+        kind: |req|::LINEAGE_GIT,
+        has_user: 2u64,
+        utf8_valid: 1u64,
+        seg0_len: 0u64,
+        seg1_len: 8u64,
+        seg2_len: 8u64,
+        lineage_id: 30u64,
+        aux_id: 0u64,
+        aux_id2: 0u64
+    };
+    assert_true(|req|::validate_source_lineage(bad_user_git_lin, 64u64) == |req|::ERR_UNKNOWN_KIND);
+
+    let bad_utf8_flag_lin: |req|::SourceLineageInfo = |req|::SourceLineageInfo {
+        kind: |req|::LINEAGE_EXTERNAL_LOCAL,
+        has_user: 0u64,
+        utf8_valid: 2u64,
+        seg0_len: 8u64,
+        seg1_len: 0u64,
+        seg2_len: 0u64,
+        lineage_id: 31u64,
+        aux_id: 0u64,
+        aux_id2: 0u64
+    };
+    assert_true(|req|::validate_source_lineage(bad_utf8_flag_lin, 64u64) == |req|::ERR_UNKNOWN_KIND);
+
+    let bad_alias_flag_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
+        kind: |req|::DEP_REQ_PATH,
+        has_explicit_alias: 2u64,
+        explicit_alias_len: 0u64,
+        name_id: 0u64,
+        primary_len: 12u64,
+        secondary_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64
+    };
+    assert_true(|req|::validate_dependency_request(bad_alias_flag_req, 64u64) == |req|::ERR_UNKNOWN_KIND);
+}
