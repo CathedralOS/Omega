@@ -5,6 +5,7 @@ use source_parser::parse_into;
 use source_text::SourceId;
 use symbol_resolved_trees::side_table::{ResolveRefusalKind, ResolvedSyntaxProgram};
 use syntax_trees::SyntaxTrees;
+use syntax_trees::types::TypeReferenceNode;
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use tokens::TokenScratch;
 
@@ -188,36 +189,59 @@ fn literal_boolean_widths_resolve_to_the_decimal_type_symbol() {
         );
         let program = resolve_program(&source);
         assert!(program.side_table.resolve_refusals.is_empty(), "{source}");
-        let types = program
-            .ast
-            .type_references
-            .iter_type_references()
-            .filter_map(|(handle, _)| program.type_symbol(handle))
-            .collect::<Vec<_>>();
-        let [applied, bit, byte, decimal] = types.as_slice() else {
-            panic!("{source}: {types:?}");
+        let type_symbol = |spelling: &str| {
+            program
+                .ast
+                .type_references
+                .iter_type_references()
+                .find_map(|(handle, node)| {
+                    let name = match node {
+                        TypeReferenceNode::Generic { base_name, .. } => base_name,
+                        TypeReferenceNode::Named(name) => name,
+                        _ => return None,
+                    };
+                    (name.as_str(&program.ast) == spelling)
+                        .then(|| program.type_symbol(handle).unwrap())
+                })
+                .unwrap()
         };
-        assert_eq!(applied, decimal, "{source}");
-        assert_ne!(applied, bit);
-        assert_ne!(applied, byte);
+        let applied = type_symbol("bool");
+        assert_eq!(applied, type_symbol(&format!("bool{width}")), "{source}");
+        assert_ne!(applied, type_symbol("bool1"));
+        assert_ne!(applied, type_symbol("u8"));
         let value = program
             .ast
             .expressions
             .iter_expressions()
             .find_map(|(handle, _)| program.expression_symbol(handle))
             .unwrap();
-        assert_ne!(value, *applied);
+        assert_ne!(value, applied);
     }
 }
 
 #[test]
 fn invalid_boolean_applications_cannot_resolve_as_plain_truth() {
-    for spelling in ["bool<0>", "bool8<1>", "bool<18446744073709551616>"] {
+    for spelling in [
+        "bool<0>",
+        "bool8<1>",
+        "bool<1, 8>",
+        "bool<18446744073709551616>",
+    ] {
         let source = format!("machine take(flag: {spelling}) {{}}");
         assert_eq!(
             resolve_source(&source),
-            [ResolveRefusalKind::UndeclaredType],
+            [ResolveRefusalKind::InvalidConstructorApplication],
             "{source}"
         );
     }
+}
+
+#[test]
+fn named_boolean_widths_still_resolve_their_arguments() {
+    let source = "machine take<const Width: u64>(flag: bool<Width>) {}";
+    assert_eq!(resolve_source(source), []);
+    assert_eq!(
+        resolve_source(&source.replace("bool<Width>", "bool<Missing>")),
+        [ResolveRefusalKind::UndeclaredType]
+    );
 }
