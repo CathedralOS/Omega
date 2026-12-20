@@ -178,6 +178,65 @@ public machine test_ambiguous_name_across_machine_pages(
     require_true(workspace.planned.edit_count == 0);
 }
 
+machine prepare_call(
+    workspace: @mutable TestWorkspace
+) {
+    prepare_helper(workspace);
+    workspace.program.machines[0].spec_id = 19;
+    workspace.program.blocks[0].inst_count = 1;
+    workspace.program.inst_count = 1;
+    workspace.program.insts[0].op = |lowered|::OP_CALL;
+    workspace.program.insts[0].arg_a = 1;
+    workspace.program.machine_count = 2;
+    workspace.program.machines[1].spec_id = 1;
+    workspace.program.machines[1].block_start = 1;
+    workspace.program.machines[1].block_count = 1;
+    workspace.program.block_count = 2;
+    workspace.program.blocks[1].terminator_kind = |lowered|::TERM_RETURN;
+}
+
+public machine test_direct_calls_use_specialization_identity(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_call(workspace);
+    // Specialization 1 belongs to the second machine. A slot lookup would
+    // mistake the call for a self-edge and miss the callee's effect.
+    workspace.program.progress[1].may_diverge = true;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+
+    // A sparse specialization can still identify a terminating body.
+    workspace.program.progress[1].may_diverge = false;
+    workspace.program.machines[1].spec_id = 37;
+    workspace.program.insts[0].arg_a = 37;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Changed);
+    workspace.program.insts[0].arg_a = 2;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+}
+
+public machine test_incomplete_calls_preserve_termination_opt_out(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_call(workspace);
+    workspace.program.machines[1].block_count = 0;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+    workspace.program.insts[0].op = |lowered|::OP_BOUNDARY_CALL;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+    workspace.program.insts[0].op = |lowered|::OP_INDIRECT_CALL;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+    workspace.program.insts[0].op = |lowered|::OP_CONST_UINT;
+    workspace.program.inst_count = 0;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+    workspace.program.inst_count = 1;
+    workspace.program.block_count = 0;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+}
+
 public machine test_refuse_incomplete_analysis(
     workspace: @mutable TestWorkspace
 )
