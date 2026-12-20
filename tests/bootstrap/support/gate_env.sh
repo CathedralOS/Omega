@@ -100,3 +100,31 @@ ensure_bootstrap_tool() {
   }
   printf '%s\n' "$BIN_PATH"
 }
+
+# A stamped tape may halt or trap before the bounds runner writes its
+# input byte. Let the runner handle BrokenPipe and check the actual child
+# result. Keep the signal disposition local to this invocation.
+run_alpha_bounds() (
+    trap '' PIPE
+    exec "$@"
+)
+
+# All Alpha gates accept the same hexadecimal fixture grammar.
+decode_hex_to_file() {
+  out_file="$1"
+  shift
+  hex_compact=$(printf '%s' "$*" | tr -d ' \t\r\n')
+  [ -n "$hex_compact" ] || return 1
+  case "$hex_compact" in
+    *[!0-9a-fA-F]*) return 1 ;;
+  esac
+  [ $((${#hex_compact} % 2)) -eq 0 ] || return 1
+  if command -v xxd >/dev/null 2>&1; then
+    printf '%s' "$hex_compact" | xxd -r -p > "$out_file"
+  else
+    octal=$(printf '%s\n' "$hex_compact" | fold -w 2 | while IFS= read -r byte_hex || [ -n "$byte_hex" ]; do
+      printf '\\%03o' "0x$byte_hex"
+    done)
+    printf "$octal" > "$out_file"
+  fi
+}

@@ -68,7 +68,10 @@ pc() {
   if [ "$sc" = "$pc_" ] && [ "$so" = "$po" ]; then PASS=$((PASS+1)); else
     FAIL=$((FAIL+1)); echo "  FAIL $1 : seed=(rc=$sc out='$so')  ref=(rc=$pc_ out='$po')"; fi
 }
-hex() { echo "$2" | tr -d ' \n' | xxd -r -p > "$T/$1.tape"; pc "$1" "$T/$1.tape" "$3"; }
+hex() {
+  decode_hex_to_file "$T/$1.tape" "$2" || { echo "invalid hexadecimal fixture: $1" >&2; exit 1; }
+  pc "$1" "$T/$1.tape" "$3"
+}
 
 # --- per-opcode parity (conformance battery cases) ---
 hex imm_halt      "01 00 2a00000000000000  00 00" ""

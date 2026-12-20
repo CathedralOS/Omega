@@ -46,7 +46,10 @@ cmp_tape() {  # name  tapefile  stdin  (set +e around the runs: programs exit no
   if [ "$sc" = "$pc" ] && [ "$so" = "$po" ]; then PASS=$((PASS+1)); else
     FAIL=$((FAIL+1)); echo "  FAIL $1 : seed=(rc=$sc out='$so')  ref=(rc=$pc out='$po')"; fi
 }
-hex() { echo "$2" | tr -d ' \n' | xxd -r -p > "$T/$1.tape"; cmp_tape "$1" "$T/$1.tape" "$3"; }
+hex() {
+  decode_hex_to_file "$T/$1.tape" "$2" || { echo "invalid hexadecimal fixture: $1" >&2; exit 1; }
+  cmp_tape "$1" "$T/$1.tape" "$3"
+}
 
 # --- opcode EDGES (signedness, traps, EOF) — where independent implementations most easily disagree ---
 hex imm_halt      "01 00 2a00000000000000  00 00" ""
@@ -62,4 +65,4 @@ hex io_registers "$(sed 's/;.*//' "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/
 
 echo "seed diamond (independent Omega reference VM agrees with the host seed): $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ] || exit 1
-"$BOUNDS_BIN" --reference --root "$OMEGA_REPO_ROOT" --tmp-dir "$T" --ref "$ALPHA_REF_BIN"
+run_alpha_bounds "$BOUNDS_BIN" --reference --root "$OMEGA_REPO_ROOT" --tmp-dir "$T" --ref "$ALPHA_REF_BIN"

@@ -28,25 +28,6 @@ trap 'rm -rf "$TMP"' EXIT
 SEED="$OMEGA_PATH_ALPHA/$ALPHA_SEED"
 PASS=0; FAIL=0
 
-decode_hex_to_file() {
-  out_file="$1"
-  shift
-  hex_compact=$(printf '%s' "$*" | tr -d ' \t\r\n')
-  [ -n "$hex_compact" ] || return 1
-  case "$hex_compact" in
-    *[!0-9a-fA-F]*) return 1 ;;
-  esac
-  [ $((${#hex_compact} % 2)) -eq 0 ] || return 1
-  if command -v xxd >/dev/null 2>&1; then
-    printf '%s' "$hex_compact" | xxd -r -p > "$out_file"
-  else
-    octal=$(printf '%s\n' "$hex_compact" | fold -w 2 | while IFS= read -r byte_hex || [ -n "$byte_hex" ]; do
-      printf '\\%03o' "0x$byte_hex"
-    done)
-    printf "$octal" > "$out_file"
-  fi
-}
-
 # tc NAME EXPECT_EXIT EXPECT_OUT STDIN HEX...
 #   EXPECT_OUT="" -> don't check stdout ; STDIN="" -> empty stdin (EOF)
 tc() {
@@ -191,4 +172,4 @@ fi
 echo ""
 echo "alpha conformance ($SEED): $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ] || exit 1
-"$BOUNDS_BIN" --root "$OMEGA_REPO_ROOT" --tmp-dir "$TMP" || exit $?
+run_alpha_bounds "$BOUNDS_BIN" --root "$OMEGA_REPO_ROOT" --tmp-dir "$TMP" || exit $?
