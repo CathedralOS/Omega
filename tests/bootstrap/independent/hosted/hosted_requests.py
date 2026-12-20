@@ -59,7 +59,7 @@ def project(replay):
             continue
         body = span(arena, unit['start'], unit['end'])
         # A path dependency can live inside system's tree and still have
-        # its own source root. Only core and system use installed paths.
+        # its own source root. The installed packages use logical paths.
         package = packages[owner]
         logical = path.replace('source/library/', 'installed/', 1) if package['role'] else path
         requester = '-' if package['role'] == 1 else package['name']
@@ -103,9 +103,12 @@ def check(observation, projected, packages, builds, ordinary_groups, edges, sour
     if root_scope != (1, [int(i == system) for i in range(len(packages))]):
         raise ValueError('the preparing Build did not issue only the bundled system supplier')
     root_groups, observed_edges, results = [], [], {}
-    for _ in (p for p in packages if p['role'] == 0):
+    # The Epsilon observer sees ordinary bundled suppliers as Product
+    # packages. The manifest retains their installation for edge matching.
+    owners = {i for i, p in enumerate(packages) if construct.product_role(p['role']) == 0}
+    for _ in owners:
         owner, statements = next(words), next(words)
-        if not 0 <= owner < len(packages) or packages[owner]['role'] != 0 or owner in results:
+        if owner not in owners or owner in results:
             raise ValueError('missing or duplicate ordinary Build owner')
         name = packages[owner]['name']
         build_name = 'product.omg' if owner == 0 else 'build.omg'
@@ -136,7 +139,7 @@ def check(observation, projected, packages, builds, ordinary_groups, edges, sour
             location = span(arena, lo, hi).decode()
             matches = [i for i, p in enumerate(packages)
                        if (kind == 0 and posixpath.relpath(p['root'], packages[owner]['root']) == location)
-                       or (kind == 1 and p['role'] == 2 and p['name'] == location)]
+                       or (kind == 1 and p['role'] in (2, 3) and p['name'] == location)]
             if len(matches) != 1:
                 raise ValueError(f'{name} registered an ambiguous or unknown supplier: {location}')
             supplier, = matches

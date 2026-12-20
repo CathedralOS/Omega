@@ -220,8 +220,12 @@ class ConstructionInputTests(unittest.TestCase):
         self.assertEqual(construct.construction_observation(bytes(5) + b'tape', wire, manifest), (b'tape', {'epsilon_exit': 0}))
 
     def test_product_only_guest_location_and_short_refusal(self):
+        from whole_request import entry_control
         wire, manifest = construct.compiler_input()
         self.assertNotIn(3, [package['role'] for package in manifest['packages']])
+        control = entry_control(manifest)
+        tables_end = 36 + 12 * len(manifest['packages']) + 16 * len(manifest['edges'])
+        self.assertEqual(control[36:tables_end], wire[36:tables_end])
         unit = manifest['units'][0]
         observation = b'\0' + struct.pack('<II', 1, unit['start'] + 1)
         _, report = construct.construction_observation(observation, wire, manifest)
