@@ -252,13 +252,33 @@ machine decompose_coords_slice_loop(
     }
 }
 
+machine validate_coords_slice_loop(
+    dims: @[u64],
+    pos_from_end: u64,
+    remaining: u64
+) -> bool
+    requires pos_from_end <= dims.length
+    terminates by dims.length - pos_from_end {
+    transition (pos_from_end >= dims.length) {
+        true -> remaining == 0u64,
+        false -> {
+            let slot: u64 = (dims.length - 1u64) - pos_from_end;
+            let axis: u64 = dims[slot];
+            transition (axis == 0u64) {
+                true -> false,
+                false -> validate_coords_slice_loop(dims, pos_from_end + 1u64, remaining / axis)
+            }
+        }
+    }
+}
+
 // Unbounded mixed-radix coordinate decomposition into caller-owned `out_coords` slice.
 public machine leaf_coords_for_ordinal_into(
     dims: @[u64],
     leaf_ordinal: u64,
     out_coords: @mutable [u64]
 ) -> LeafCoordsSliceResult {
-    transition (out_coords.length < dims.length) {
+    transition (out_coords.length < dims.length || !validate_coords_slice_loop(dims, 0u64, leaf_ordinal)) {
         true -> LeafCoordsSliceResult { ok: false, rank: 0u64 },
         false -> {
             let ok: bool = decompose_coords_slice_loop(dims, 0u64, leaf_ordinal, out_coords);
@@ -322,7 +342,7 @@ machine any_place_overlaps_slice_loop(
             let cur: RuntimePlace = bindings[idx];
             let cur_len: u64 = cur.len;
             transition (cur_len > 8u64) {
-                true -> any_place_overlaps_slice_loop(bindings, binding_count, target_identity, target_segments, idx + 1u64),
+                true -> true,
                 false -> {
                     transition (paths_overlap_slice(cur.opaque_identity, @cur.segments[0u64..cur_len], target_identity, target_segments)) {
                         true -> true,
@@ -353,29 +373,11 @@ machine any_place_overlaps_csr_loop(
             let seg_off: u64 = binding_offsets[idx];
             let seg_len: u64 = binding_lengths[idx];
             transition (seg_off > binding_segments.length) {
-                true ->
-                    any_place_overlaps_csr_loop(
-                        binding_identities,
-                        binding_offsets,
-                        binding_lengths,
-                        binding_segments,
-                        target_identity,
-                        target_segments,
-                        idx + 1u64
-                    ),
+                true -> true,
                 false -> {
                     let seg_tail: @[u64] = @binding_segments[seg_off..binding_segments.length];
                     transition (seg_len > seg_tail.length) {
-                        true ->
-                            any_place_overlaps_csr_loop(
-                                binding_identities,
-                                binding_offsets,
-                                binding_lengths,
-                                binding_segments,
-                                target_identity,
-                                target_segments,
-                                idx + 1u64
-                            ),
+                        true -> true,
                         false -> {
                             transition (paths_overlap_slice(binding_identities[idx], @seg_tail[0u64..seg_len], target_identity, target_segments)) {
                                 true -> true,

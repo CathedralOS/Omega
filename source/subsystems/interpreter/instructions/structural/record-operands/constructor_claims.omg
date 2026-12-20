@@ -148,6 +148,45 @@ machine contains_bound_id(
     }
 }
 
+machine has_duplicate_unconsumed_transported_inner(
+    trans: [TransportedClaim; 8],
+    claim_id: u64,
+    scan_index: u64,
+    transported_count: u64
+) -> bool
+    requires scan_index <= MAX_OP_CLAIMS
+    terminates by MAX_OP_CLAIMS - scan_index {
+    transition (scan_index >= transported_count || scan_index >= MAX_OP_CLAIMS) {
+        true -> false,
+        false -> {
+            let entry: TransportedClaim = trans[scan_index];
+            transition (!entry.consumed && entry.claim_id == claim_id) {
+                true -> true,
+                false -> has_duplicate_unconsumed_transported_inner(trans, claim_id, scan_index + 1u64, transported_count)
+            }
+        }
+    }
+}
+
+machine has_duplicate_unconsumed_transported(
+    trans: [TransportedClaim; 8],
+    claim_index: u64,
+    transported_count: u64
+) -> bool
+    requires claim_index <= MAX_OP_CLAIMS
+    terminates by MAX_OP_CLAIMS - claim_index {
+    transition (claim_index >= transported_count || claim_index >= MAX_OP_CLAIMS) {
+        true -> false,
+        false -> {
+            let entry: TransportedClaim = trans[claim_index];
+            transition (!entry.consumed && has_duplicate_unconsumed_transported_inner(trans, entry.claim_id, claim_index + 1u64, transported_count)) {
+                true -> true,
+                false -> has_duplicate_unconsumed_transported(trans, claim_index + 1u64, transported_count)
+            }
+        }
+    }
+}
+
 // Mirrors `bind_constructor_claims`.
 public machine bind_constructor_claims(
     origin: u64,
@@ -159,7 +198,8 @@ public machine bind_constructor_claims(
     transported_count: u64
 ) -> BoundClaimResult {
     let z: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    transition ((origin == ORIGIN_TRANSFER && has_nominal_root) || binding_count > MAX_OP_CLAIMS || transported_count > MAX_OP_CLAIMS) {
+    transition ((origin != ORIGIN_CONSTRUCTION && origin != ORIGIN_TRANSFER) || (origin == ORIGIN_TRANSFER && has_nominal_root) || binding_count > MAX_OP_CLAIMS
+            || transported_count > MAX_OP_CLAIMS || has_duplicate_unconsumed_transported(transported, 0u64, transported_count)) {
         true -> BoundClaimResult { status: CLAIM_MISMATCH, bound_count: 0u64, bound_ids: z },
         false -> {
             let remaining_unconsumed: u64 = count_unconsumed(transported, 0u64, transported_count, 0u64);
@@ -465,6 +505,167 @@ machine bind_claims_slice_loop(
     }
 }
 
+machine has_duplicate_unconsumed_transported_slice_inner(
+    transported: @[TransportedClaim],
+    claim_id: u64,
+    scan_index: u64,
+    transported_count: u64
+) -> bool
+    requires transported_count <= transported.length
+    requires scan_index <= transported_count
+    terminates by transported_count - scan_index {
+    transition (scan_index >= transported_count) {
+        true -> false,
+        false -> {
+            let entry: TransportedClaim = transported[scan_index];
+            transition (!entry.consumed && entry.claim_id == claim_id) {
+                true -> true,
+                false -> has_duplicate_unconsumed_transported_slice_inner(transported, claim_id, scan_index + 1u64, transported_count)
+            }
+        }
+    }
+}
+
+machine has_duplicate_unconsumed_transported_slice(
+    transported: @[TransportedClaim],
+    claim_index: u64,
+    transported_count: u64
+) -> bool
+    requires transported_count <= transported.length
+    requires claim_index <= transported_count
+    terminates by transported_count - claim_index {
+    transition (claim_index >= transported_count) {
+        true -> false,
+        false -> {
+            let entry: TransportedClaim = transported[claim_index];
+            transition (!entry.consumed && has_duplicate_unconsumed_transported_slice_inner(transported, entry.claim_id, claim_index + 1u64, transported_count)) {
+                true -> true,
+                false -> has_duplicate_unconsumed_transported_slice(transported, claim_index + 1u64, transported_count)
+            }
+        }
+    }
+}
+
+machine has_prior_active_binding_id_slice(
+    bindings: @[ClaimBindingSpec],
+    prior_count: u64,
+    claim_id: u64,
+    scan_index: u64
+) -> bool
+    requires prior_count <= bindings.length
+    requires scan_index <= prior_count
+    terminates by prior_count - scan_index {
+    transition (scan_index >= prior_count) {
+        true -> false,
+        false -> {
+            let prior: ClaimBindingSpec = bindings[scan_index];
+            transition (prior.is_active && prior.claim_id == claim_id) {
+                true -> true,
+                false -> has_prior_active_binding_id_slice(bindings, prior_count, claim_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine preflight_bind_claims_slice_loop(
+    has_nominal_root: bool,
+    nominal_root_id: u64,
+    bindings: @[ClaimBindingSpec],
+    binding_index: u64,
+    binding_count: u64,
+    transported: @[TransportedClaim],
+    transported_count: u64,
+    remaining_unconsumed: u64,
+    out_bound_capacity: u64,
+    bound_count: u64
+) -> bool
+    requires binding_count <= bindings.length
+    requires binding_index <= binding_count
+    requires transported_count <= transported.length
+    requires bound_count <= out_bound_capacity
+    terminates by binding_count - binding_index {
+    transition (binding_index >= binding_count) {
+        true -> remaining_unconsumed == 0u64,
+        false -> {
+            let spec: ClaimBindingSpec = bindings[binding_index];
+            let match_index: u64 = find_transported_slice(transported, 0u64, transported_count, spec.claim_id);
+            let prior_active: bool = has_prior_active_binding_id_slice(bindings, binding_index, spec.claim_id, 0u64);
+            transition (!spec.is_active) {
+                true -> {
+                    let unconsumed_match: bool = match_index < transported_count && !prior_active;
+                    transition (unconsumed_match || spec.already_live) {
+                        true -> false,
+                        false ->
+                            preflight_bind_claims_slice_loop(
+                                has_nominal_root,
+                                nominal_root_id,
+                                bindings,
+                                binding_index + 1u64,
+                                binding_count,
+                                transported,
+                                transported_count,
+                                remaining_unconsumed,
+                                out_bound_capacity,
+                                bound_count
+                            )
+                    }
+                },
+                false -> {
+                    transition (prior_active || bound_count >= out_bound_capacity) {
+                        true -> false,
+                        false -> {
+                            transition (match_index < transported_count) {
+                                true -> {
+                                    let entry: TransportedClaim = transported[match_index];
+                                    transition (entry.path_tag != spec.path_tag) {
+                                        true -> false,
+                                        false -> {
+                                            let next_remaining: u64 = match remaining_unconsumed > 0u64 {
+                                                true -> remaining_unconsumed - 1u64,
+                                                false -> 0u64
+                                            };
+                                            preflight_bind_claims_slice_loop(
+                                                has_nominal_root,
+                                                nominal_root_id,
+                                                bindings,
+                                                binding_index + 1u64,
+                                                binding_count,
+                                                transported,
+                                                transported_count,
+                                                next_remaining,
+                                                out_bound_capacity,
+                                                bound_count + 1u64
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (has_nominal_root && nominal_root_id == spec.claim_id) {
+                                        true ->
+                                            preflight_bind_claims_slice_loop(
+                                                has_nominal_root,
+                                                nominal_root_id,
+                                                bindings,
+                                                binding_index + 1u64,
+                                                binding_count,
+                                                transported,
+                                                transported_count,
+                                                remaining_unconsumed,
+                                                out_bound_capacity,
+                                                bound_count + 1u64
+                                            ),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine bind_constructor_claims_slices(
     origin: u64,
     has_nominal_root: bool,
@@ -475,22 +676,38 @@ public machine bind_constructor_claims_slices(
     transported_count: u64,
     out_bound_ids: @mutable [u64]
 ) -> BoundClaimSliceOutcome {
-    transition ((origin == ORIGIN_TRANSFER && has_nominal_root) || binding_count > bindings.length || transported_count > transported.length) {
+    transition ((origin != ORIGIN_CONSTRUCTION && origin != ORIGIN_TRANSFER) || (origin == ORIGIN_TRANSFER && has_nominal_root) || binding_count > bindings.length
+            || transported_count > transported.length || has_duplicate_unconsumed_transported_slice(@transported[..], 0u64, transported_count)) {
         true -> BoundClaimSliceOutcome { status: CLAIM_MISMATCH, bound_count: 0u64 },
         false -> {
             let remaining_unconsumed: u64 = count_unconsumed_slice(@transported[..], 0u64, transported_count, 0u64);
-            bind_claims_slice_loop(
-                has_nominal_root,
-                nominal_root_id,
-                bindings,
-                0u64,
-                binding_count,
-                transported,
-                transported_count,
-                remaining_unconsumed,
-                out_bound_ids,
-                0u64
-            )
+            transition (!preflight_bind_claims_slice_loop(
+                    has_nominal_root,
+                    nominal_root_id,
+                    bindings,
+                    0u64,
+                    binding_count,
+                    @transported[..],
+                    transported_count,
+                    remaining_unconsumed,
+                    out_bound_ids.length,
+                    0u64
+                )) {
+                true -> BoundClaimSliceOutcome { status: CLAIM_MISMATCH, bound_count: 0u64 },
+                false ->
+                    bind_claims_slice_loop(
+                        has_nominal_root,
+                        nominal_root_id,
+                        bindings,
+                        0u64,
+                        binding_count,
+                        transported,
+                        transported_count,
+                        remaining_unconsumed,
+                        out_bound_ids,
+                        0u64
+                    )
+            }
         }
     }
 }

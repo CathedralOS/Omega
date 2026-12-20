@@ -499,9 +499,13 @@ public machine test_constructor_storage_unbounded_slices_and_csr_24()
     // ordinal = ((((((1*3 + 2)*2 + 1)*5 + 4)*2 + 1)*3 + 2)*2 + 1)*4 + 3 = 2879
     let c_ok: |cs|::LeafCoordsSliceResult = |entry|::leaf_coords_for_ordinal_into(@dims8[..], 2879u64, @mutable coords8[..]);
     assert_true(c_ok.ok && c_ok.rank == 8u64 && coords8[0u64] == 1u64 && coords8[1u64] == 2u64 && coords8[3u64] == 4u64 && coords8[7u64] == 3u64);
-    // Negative twin: ordinal out of range (2880) fails closed
-    let c_oob: |cs|::LeafCoordsSliceResult = |entry|::leaf_coords_for_ordinal_into(@dims8[..], 2880u64, @mutable coords8[..]);
-    assert_true(!c_oob.ok);
+    // Negative twin: ordinal out of range (2880) fails closed atomically without mutating caller coords slice
+    mutable guard_coords8: [u64; 8] = [555u64, 556u64, 557u64, 558u64, 559u64, 560u64, 561u64, 562u64];
+    let c_oob: |cs|::LeafCoordsSliceResult = |entry|::leaf_coords_for_ordinal_into(@dims8[..], 2880u64, @mutable guard_coords8[..]);
+    assert_true(!c_oob.ok && c_oob.rank == 0u64 && guard_coords8[7u64] == 562u64 && guard_coords8[0u64] == 555u64);
+    let zero_dims: [u64; 2] = [0u64, 4u64];
+    let c_zero: |cs|::LeafCoordsSliceResult = |entry|::leaf_coords_for_ordinal_into(@zero_dims[..], 1u64, @mutable guard_coords8[0u64..2u64]);
+    assert_true(!c_zero.ok && guard_coords8[1u64] == 556u64);
 
     // 4. 24-binding CSR resident overlap (> legacy 8-binding x 8-segment cap)
     mutable ids: [u64; 24];
@@ -513,4 +517,14 @@ public machine test_constructor_storage_unbounded_slices_and_csr_24()
     let miss_target: [u64; 10] = [122u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 99u64];
     assert_true(|entry|::resident_field_has_bindings_check_csr(0u64, @ids[..], @offs[..], @lens[..], @segs[..], 522u64, @hit_target[..]));
     assert_true(!|entry|::resident_field_has_bindings_check_csr(0u64, @ids[..], @offs[..], @lens[..], @segs[..], 522u64, @miss_target[..]));
+
+    // 5. Hardening: malformed CSR spans, malformed RuntimePlace len > 8, and unknown borrowed binding_kind fail closed.
+    offs[0u64] = 999u64;
+    assert_true(|entry|::resident_field_has_bindings_check_csr(0u64, @ids[..], @offs[..], @lens[..], @segs[..], 999u64, @miss_target[..]));
+    let bad_place: [|cs|::RuntimePlace; 1] = [|cs|::RuntimePlace { opaque_identity: 1u64, len: 9u64, segments: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
+    assert_true(|entry|::resident_field_has_bindings_check_slice(0u64, @bad_place[..], 1u64, 999u64, @miss_target[..]));
+    mutable bad_binding: |bf|::ByteFieldCheckInput = base_input();
+    bad_binding.carrier_kind = |bf|::CARRIER_BORROWED_UNBOUNDED;
+    bad_binding.binding_kind = 99u64;
+    assert_true(|bf|::prepare_constructor_byte_field_check(bad_binding) == |bf|::BYTE_FIELD_MALFORMED);
 }

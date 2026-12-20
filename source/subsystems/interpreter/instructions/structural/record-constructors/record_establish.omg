@@ -207,7 +207,7 @@ machine apply_init_field(
                     }
                 },
                 false -> {
-                    transition (!f.is_owned || f.actual_type != d.expected_type) {
+                    transition (f.kind != INIT_STRUCTURAL || !f.is_owned || f.actual_type != d.expected_type) {
                         true -> RecordEstablishResult {
                                 status: REC_MALFORMED,
                                 staged_scalars: 0u64,
@@ -367,7 +367,7 @@ machine match_fields_slice_loop(
                                                     }
                                                 },
                                                 false -> {
-                                                    transition (!init_field.is_owned || init_field.actual_type != decl_field.expected_type) {
+                                                    transition (init_field.kind != INIT_STRUCTURAL || !init_field.is_owned || init_field.actual_type != decl_field.expected_type) {
                                                         true ->
                                                             RecordEstablishResult {
                                                                 status: REC_MALFORMED,
