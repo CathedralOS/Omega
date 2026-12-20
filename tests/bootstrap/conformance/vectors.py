@@ -1038,36 +1038,36 @@ def ocreq_multifile_cases():
     )
     yield "multifile-same-pkg", req_mf, 42
 
-    # Multi-file + cross-package with hyphenated dependency name, anonymous root,
-    # unreferenced invalid file in dependency (skipped by demand), and ignored Build edge.
-    req_xp, _ = ocreq_multi_package_request(
-        [
-            {
-                "owner": 1,
-                "build": 2,
-                "name": b"my-lib",
-                "lineage_payload": ws_lineage(b"my-lib"),
-                "role": 1,
-                "snapshots": [
-                    (2, b"mod.omg", (0, b"public machine base() -> u8 ensures result == 30 { 30 }\n")),
-                    (2, b"unused.omg", (0, b"not valid omega syntax @@@\n")),
-                ],
-            },
-            {
-                "owner": 2,
-                "build": 2,
-                "role": 2,
-                "snapshots": [
-                    (2, b"helper.omg", (0, b"use {pkg}/mod.omg;\nmachine add_ten() -> u8 ensures result == 40 { let value: u8 = |mod|::base(); value + 10 }\n")),
-                    (2, b"main.omg", (0, b"use helper.omg;\nmachine main() -> u8 { let value: u8 = |helper|::add_ten(); value + 2 }\n")),
-                ],
-            },
-        ],
-        edges=[(1, 1, b"pkg", 0), (1, 2, b"pkg", 0)],
-        root_package=1,
-        root_role=2,
-    )
-    yield "multifile-cross-pkg-anon-root", req_xp, 42
+    # The default Build does not use its supplied input. Only the Product
+    # edge exposes the hyphenated supplier; its unused invalid file stays private.
+    anonymous = [
+        {
+            "owner": 1,
+            "build": 2,
+            "name": b"my-lib",
+            "lineage_payload": ws_lineage(b"my-lib"),
+            "role": 1,
+            "snapshots": [
+                (2, b"mod.omg", (0, b"public machine base() -> u8 ensures result == 30 { 30 }\n")),
+                (2, b"unused.omg", (0, b"not valid omega syntax @@@\n")),
+            ],
+        },
+        {
+            "owner": 2,
+            "build": 2,
+            "role": 2,
+            "snapshots": [
+                (2, b"helper.omg", (0, b"use {pkg}/mod.omg;\nmachine add_ten() -> u8 ensures result == 40 { let value: u8 = |mod|::base(); value + 10 }\n")),
+                (2, b"main.omg", (0, b"use helper.omg;\nmachine main() -> u8 { let value: u8 = |helper|::add_ten(); value + 2 }\n")),
+            ],
+        },
+    ]
+    for label, edges, expected in (
+        ("multifile-cross-pkg-anon-root", [(1, 1, b"pkg", 0), (1, 2, b"pkg", 0)], 42),
+        ("refuse-anon-build-only-import", [(1, 2, b"pkg", 0)], None),
+    ):
+        payload, _ = ocreq_multi_package_request(anonymous, edges=edges, root_package=1)
+        yield label, payload, expected
 
     # Named root + cross-package subdirectory import.
     req_sub, _ = ocreq_multi_package_request(

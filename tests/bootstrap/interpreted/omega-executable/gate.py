@@ -5,8 +5,8 @@
 ENTRY_IDENTITIES = {
     "main.epsilon": (1769,
                      "bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f"),
-    "main_ocreq.epsilon": (18882,
-                           "19db8fb4874f87a780b2fe6dee016af1d19366c08ec17bab847c27926537d073"),
+    "main_ocreq.epsilon": (19366,
+                           "8c4029b516b5a0e2917f34ee2090d1c4dddcc93e6c74ed90a98303721d9f39d2"),
     "matrix/controls.epsilon": (3561,
                            "34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8"),
     "matrix/controls_b.epsilon": (3415,
