@@ -86,6 +86,7 @@ machine visit(
                         |counts|::completed(totals, ordinal, group),
                         last_failure
                     ),
+                !entries[index].direct -> Step::Invalid,
                 _ ->
                     Step::Test {
                         requirement: entries[index].requirement,

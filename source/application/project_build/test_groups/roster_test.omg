@@ -60,16 +60,22 @@ public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_g
     entries[0].requirement = 9;
     entries[1].requirement = 9;
     entries[1].symbol = 31;
+    entries[1].direct = true;
     entries[2].requirement = 11;
     entries[2].symbol = 42;
+    entries[2].direct = true;
     entries[3].requirement = 9;
     entries[3].symbol = 33;
+    entries[3].direct = true;
     entries[4].requirement = 11;
     entries[4].symbol = 44;
+    entries[4].direct = true;
     entries[5].requirement = 13;
     entries[5].symbol = 51;
+    entries[5].direct = true;
     entries[6].requirement = 14;
     entries[6].symbol = 53;
+    entries[6].direct = true;
     let passed: |diagnostic|::Failure = |diagnostic|::Failure::None;
     let first: |roster|::Cursor = |roster|::Cursor { last_failure: passed, .. };
     let a: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first), 0, 11, 42, passed);
@@ -100,6 +106,10 @@ public machine test_reject_inconsistent_roster_bounds_and_ordinals()
     rows[0].event_ordinal = 1;
     check(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first) in |roster|::Step::Invalid);
     rows[0].event_ordinal = 0;
+    rows[0].requirement_symbol_id = 7;
+    entries[0].symbol = 1;
+    entries[0].requirement = 7;
+    check(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first) in |roster|::Step::Invalid);
     rows[0].requirement_symbol_id = 4294967296;
     check(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first) in |roster|::Step::Invalid);
     check(|roster|::next(@groups[..], @rows[..0], @selected[..], @entries[..], first) in |roster|::Step::Done)

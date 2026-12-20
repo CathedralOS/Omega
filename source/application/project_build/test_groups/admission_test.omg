@@ -373,12 +373,17 @@ machine check_entries(
     check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
     let left: u32 = machine_symbol(product, "left");
     let right: u32 = machine_symbol(product, "right");
+    // A parameterized implementation of Other::alpha is an ordinary
+    // checked machine. Only Tests::alpha is registered for this run.
+    let unrelated: u32 = machine_symbol(product, "unrelated");
+    check(unrelated != 0);
     let helper: u32 = machine_symbol(product, "test_helper");
     check(left != 0 && right != 0 && helper != 0 && left != right);
     mutable workspace: |frontend|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
     check(!|frontend|::publish_checked_application("left", 2, @product.workspace, @mutable workspace, @mutable bytes[..]).ok);
     check(!publish(session, pool, build, product, 0, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, pool, build, product, 1, unrelated, @mutable workspace, @mutable bytes[..]).ok);
     check(!publish(session, pool, build, product, 1, helper, @mutable workspace, @mutable bytes[..]).ok);
     let beta: |frontend|::ApplicationPublication = publish(session, pool, build, product, 0, right, @mutable workspace, @mutable bytes[..]);
     let second: u64 = beta.entry_machine_id;
@@ -450,7 +455,7 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     satisfies RegistrationTests::run
     terminates?
     crashes? Trap {
-    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta() crashes? Trap; } machine left() satisfies Tests::alpha {} machine right() satisfies Tests::beta crashes? Trap { crash Trap; } machine test_helper() {}";
+    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta() crashes? Trap; } machine left() satisfies Tests::alpha {} machine right() satisfies Tests::beta crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
     mutable build: Entry;
     prepare(pool, true, @mutable build);
     exercise_product(pool, @build)
