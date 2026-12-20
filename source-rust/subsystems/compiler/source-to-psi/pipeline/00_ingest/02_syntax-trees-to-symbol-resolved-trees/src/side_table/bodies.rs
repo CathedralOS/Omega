@@ -2111,6 +2111,51 @@ fn resolve_reference(
     top_resolved
 }
 
+// Match Omega's literal_application without rewriting syntax. Named widths
+// and computed expressions still need the ordinary argument walk.
+fn literal_boolean_width(
+    ast: &SyntaxTrees,
+    node: &TypeReferenceNode,
+    text: &str,
+) -> Result<Option<u64>, ResolveRefusalKind> {
+    let TypeReferenceNode::Generic {
+        lifetime_arguments,
+        arguments,
+        ..
+    } = node
+    else {
+        return Ok(None);
+    };
+    if !text.starts_with("bool") || !is_builtin_type_spelling(text) {
+        return Ok(None);
+    }
+    let invalid = ResolveRefusalKind::InvalidConstructorApplication;
+    let [argument] = ast.type_references.type_reference_handles(*arguments) else {
+        return Err(invalid);
+    };
+    if text != "bool" || !lifetime_arguments.is_empty() || !argument.is_valid() {
+        return Err(invalid);
+    }
+    let TypeReferenceNode::ConstExpression(expr) = ast.type_references.type_reference(*argument)
+    else {
+        return Ok(None);
+    };
+    if !ast.expressions.contains_expression(*expr) {
+        return Err(ResolveRefusalKind::InvalidHandle);
+    }
+    let ExpressionNode::Integer(literal) = ast.expressions.expression(*expr) else {
+        return Ok(None);
+    };
+    if literal.landing().is_some() {
+        return Ok(None);
+    }
+    literal
+        .value_u64()
+        .filter(|&width| width > 0)
+        .map(Some)
+        .ok_or(invalid)
+}
+
 fn resolve_named_or_generic_base(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -2139,6 +2184,24 @@ fn resolve_named_or_generic_base(
         TypePosition::Pattern => NS_TYPE | NS_VALUE,
         TypePosition::Mathematical => NS_TYPE | NS_MATHEMATICAL | NS_VALUE,
         TypePosition::Type | TypePosition::Reach => NS_TYPE,
+    };
+    let canonical;
+    let (text, namespaces) = match literal_boolean_width(ast, node, text) {
+        Ok(Some(width)) => {
+            canonical = format!("bool{width}");
+            (canonical.as_str(), NS_TYPE)
+        }
+        Ok(None) => (text, namespaces),
+        Err(kind) => {
+            SideTableSymbolIndex::record_refusal(
+                sink.side_table,
+                kind,
+                name.source_span(),
+                None,
+                None,
+            );
+            return None;
+        }
     };
     let result = match symbols.resolve_path_str(sink.side_table, scope, source_id, text, namespaces)
     {

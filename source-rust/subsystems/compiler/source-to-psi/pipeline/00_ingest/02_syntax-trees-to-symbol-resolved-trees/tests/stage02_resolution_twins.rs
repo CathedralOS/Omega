@@ -3,23 +3,27 @@
 use source_lexer::lex_unit_reusing;
 use source_parser::parse_into;
 use source_text::SourceId;
-use symbol_resolved_trees::side_table::ResolveRefusalKind;
+use symbol_resolved_trees::side_table::{ResolveRefusalKind, ResolvedSyntaxProgram};
 use syntax_trees::SyntaxTrees;
+use syntax_trees::types::TypeReferenceNode;
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use tokens::TokenScratch;
 
-fn resolve_source(source: &str) -> Vec<ResolveRefusalKind> {
+fn resolve_program(source: &str) -> ResolvedSyntaxProgram {
     let mut scratch = TokenScratch::default();
     let tokens = lex_unit_reusing(source, &mut scratch).expect("input must lex");
     let source_id = SourceId(1);
     let mut syntax_trees = SyntaxTrees::new(source_id);
     parse_into(&mut syntax_trees, source_id, &tokens).expect("input must parse");
-    let resolved = resolve_to_side_table(ResolutionRequest {
+    resolve_to_side_table(ResolutionRequest {
         syntax: syntax_trees,
         sources: None,
         top_level_bindings: Vec::new(),
-    });
-    resolved
+    })
+}
+
+fn resolve_source(source: &str) -> Vec<ResolveRefusalKind> {
+    resolve_program(source)
         .side_table
         .resolve_refusals
         .into_iter()
@@ -175,4 +179,69 @@ fn only_canonical_positive_decimal_widths_install_carrier_types() {
             assert_eq!(resolve_source(&value), [], "{value}");
         }
     }
+}
+
+#[test]
+fn literal_boolean_widths_resolve_to_the_decimal_type_symbol() {
+    for width in ["8", "257", "18446744073709551615"] {
+        let source = format!(
+            "machine keep(bool{width}: bool<{width}>, flag: bool1, byte: u8) -> bool{width} {{ bool{width} }}"
+        );
+        let program = resolve_program(&source);
+        assert!(program.side_table.resolve_refusals.is_empty(), "{source}");
+        let type_symbol = |spelling: &str| {
+            program
+                .ast
+                .type_references
+                .iter_type_references()
+                .find_map(|(handle, node)| {
+                    let name = match node {
+                        TypeReferenceNode::Generic { base_name, .. } => base_name,
+                        TypeReferenceNode::Named(name) => name,
+                        _ => return None,
+                    };
+                    (name.as_str(&program.ast) == spelling)
+                        .then(|| program.type_symbol(handle).unwrap())
+                })
+                .unwrap()
+        };
+        let applied = type_symbol("bool");
+        assert_eq!(applied, type_symbol(&format!("bool{width}")), "{source}");
+        assert_ne!(applied, type_symbol("bool1"));
+        assert_ne!(applied, type_symbol("u8"));
+        let value = program
+            .ast
+            .expressions
+            .iter_expressions()
+            .find_map(|(handle, _)| program.expression_symbol(handle))
+            .unwrap();
+        assert_ne!(value, applied);
+    }
+}
+
+#[test]
+fn invalid_boolean_applications_cannot_resolve_as_plain_truth() {
+    for spelling in [
+        "bool<0>",
+        "bool8<1>",
+        "bool<1, 8>",
+        "bool<18446744073709551616>",
+    ] {
+        let source = format!("machine take(flag: {spelling}) {{}}");
+        assert_eq!(
+            resolve_source(&source),
+            [ResolveRefusalKind::InvalidConstructorApplication],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn named_boolean_widths_still_resolve_their_arguments() {
+    let source = "machine take<const Width: u64>(flag: bool<Width>) {}";
+    assert_eq!(resolve_source(source), []);
+    assert_eq!(
+        resolve_source(&source.replace("bool<Width>", "bool<Missing>")),
+        [ResolveRefusalKind::UndeclaredType]
+    );
 }
