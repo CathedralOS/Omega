@@ -1697,3 +1697,56 @@ public machine test_canonical_package_qualified_native_requirement_key_matching(
     ));
     require_true(!|native_bindings_and_projection|::native_requirement_identity_matches_canonical("OtherConsole::write", short_req, exact_path));
 }
+
+// #24143 & #24033: Applied provider const integer suffixes, symbolic const-tag
+// verification, constrained operand carrier domains, `--emit-psi` admission,
+// and Stage 03 `domain_unknown` deferral.
+public machine test_applied_provider_const_types_symbolic_tags_and_output_admission()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap {
+    // #24143: const integer type suffix validation on applied provider choices.
+    require_true(|native_bindings_and_projection|::validate_applied_provider_const_integer_type(
+        |native_bindings_and_projection|::INT_TYPE_U64,
+        |native_bindings_and_projection|::INT_TYPE_U64,
+        true
+    ));
+    require_true(|native_bindings_and_projection|::validate_applied_provider_const_integer_type(
+        |native_bindings_and_projection|::INT_TYPE_U64,
+        |native_bindings_and_projection|::INT_TYPE_UNSPECIFIED,
+        true
+    ));
+    // Negative twins: mismatched suffix, out-of-range literal, and unknown type tags fail closed.
+    require_true(!|native_bindings_and_projection|::validate_applied_provider_const_integer_type(
+        |native_bindings_and_projection|::INT_TYPE_U64,
+        |native_bindings_and_projection|::INT_TYPE_U32,
+        true
+    ));
+    require_true(!|native_bindings_and_projection|::validate_applied_provider_const_integer_type(
+        |native_bindings_and_projection|::INT_TYPE_U8,
+        |native_bindings_and_projection|::INT_TYPE_UNSPECIFIED,
+        false
+    ));
+    require_true(!|native_bindings_and_projection|::validate_applied_provider_const_integer_type(99u8, |native_bindings_and_projection|::INT_TYPE_U64, true));
+
+    // #24143: symbolic verification planning for unselected const tags.
+    require_true(|native_bindings_and_projection|::needs_symbolic_const_tag_verification(true, true, true, true));
+    require_true(!|native_bindings_and_projection|::needs_symbolic_const_tag_verification(true, false, true, true));
+    require_true(!|native_bindings_and_projection|::needs_symbolic_const_tag_verification(true, true, true, false));
+
+    // #24143: constrained provider operand domains must qualify the base carrier.
+    let matching_carriers: [u64; 2] = [42u64, 42u64];
+    let mismatched_carriers: [u64; 2] = [42u64, 99u64];
+    require_true(|native_bindings_and_projection|::validate_constrained_provider_operand_domains(42u64, @matching_carriers[..], 2u64));
+    require_true(!|native_bindings_and_projection|::validate_constrained_provider_operand_domains(42u64, @mismatched_carriers[..], 2u64));
+
+    // #24033: `--emit-psi` preparation admission vs execution full publication admission.
+    require_true(|native_bindings_and_projection|::admit_build_output_publication(|native_bindings_and_projection|::OUTPUT_MODE_EMIT_PSI, true, false));
+    require_true(!|native_bindings_and_projection|::admit_build_output_publication(|native_bindings_and_projection|::OUTPUT_MODE_EXECUTE, true, false));
+    require_true(|native_bindings_and_projection|::admit_build_output_publication(|native_bindings_and_projection|::OUTPUT_MODE_EXECUTE, true, true));
+    require_true(!|native_bindings_and_projection|::admit_build_output_publication(77u8, true, true));
+
+    // #24033: Stage 03 `domain_unknown` deferral on unannotated generic/untracked bindings.
+    require_true(|native_bindings_and_projection|::should_defer_stage03_domain_check_to_lowering(false, true, false));
+    require_true(!|native_bindings_and_projection|::should_defer_stage03_domain_check_to_lowering(true, true, false));
+    require_true(!|native_bindings_and_projection|::should_defer_stage03_domain_check_to_lowering(false, true, true));
+}

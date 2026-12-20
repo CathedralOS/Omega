@@ -1456,3 +1456,43 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
     assert_true(proj_cap.status == |cv|::CAT_ERR_CAPACITY && proj_cap.projected_count == 0u64);
     assert_true(verify_projected_thirty(@projected[..], 0u64));
 }
+
+// #24143: Warm dependency handoff-cache key validation and private artifact store symlink admission.
+public machine test_dependency_handoff_cache_and_store_base_admission()
+    satisfies CatalogAndAcceptedTests::run
+    crashes? Trap {
+    let warm_key: |asa|::HandoffCacheKey = |asa|::HandoffCacheKey {
+        source_files_hash: 101u64,
+        roots_hash: 202u64,
+        top_level_imports_hash: 303u64,
+        build_policy_digest: 404u64
+    };
+    let changed_policy_key: |asa|::HandoffCacheKey = |asa|::HandoffCacheKey {
+        source_files_hash: 101u64,
+        roots_hash: 202u64,
+        top_level_imports_hash: 303u64,
+        build_policy_digest: 999u64
+    };
+    let changed_imports_key: |asa|::HandoffCacheKey = |asa|::HandoffCacheKey {
+        source_files_hash: 101u64,
+        roots_hash: 202u64,
+        top_level_imports_hash: 888u64,
+        build_policy_digest: 404u64
+    };
+
+    // Positive twin: exact match with valid cached handoff reuses warm entry.
+    assert_true(|asa|::can_reuse_dependency_handoff_cache(warm_key, warm_key, true));
+
+    // Negative twins: missing handoff, changed Build policy, or changed top-level imports invalidate cache.
+    assert_true(!|asa|::can_reuse_dependency_handoff_cache(warm_key, warm_key, false));
+    assert_true(!|asa|::can_reuse_dependency_handoff_cache(warm_key, changed_policy_key, true));
+    assert_true(!|asa|::can_reuse_dependency_handoff_cache(warm_key, changed_imports_key, true));
+
+    // Positive twins: non-symlink base (with or without canonicalized OS prefix symlink like `/var -> /private/var`) passes.
+    assert_true(|asa|::admit_private_artifact_store_base(false, false, true) == |asa|::STORE_BASE_OK);
+    assert_true(|asa|::admit_private_artifact_store_base(false, true, true) == |asa|::STORE_BASE_OK);
+
+    // Negative twins: symlink at `base` itself or uncanonicalizable prefix fails closed.
+    assert_true(|asa|::admit_private_artifact_store_base(true, false, true) == |asa|::STORE_BASE_ERR_BASE_IS_SYMLINK);
+    assert_true(|asa|::admit_private_artifact_store_base(false, true, false) == |asa|::STORE_BASE_ERR_UNRESOLVED_PREFIX);
+}
