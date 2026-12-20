@@ -3788,6 +3788,18 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
         transition (self.place_indirect[place] == 0) && (self.place_fields[place] < 0) &&
             (root >= 65536) && (root < 81920) {
             true -> try_place(place, 0)
+            _ -> try_nested_param_borrow(place, root)
+        }
+    }
+    machine try_nested_param_borrow(place: i32, root: i32) {
+        let first_p: i32 = self.state_first_parameter(state_index);
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) &&
+            (((self.place_indirect[place] == 0) && (root >= 65536) && (root < 81920)) ||
+             ((root >= first_p) && (root < first_p + self.state_parameter_count(state_index)) &&
+              (((self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096)) ||
+               ((self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096))) &&
+              (omega_slice_element(self.parameter_types[root]) == 0))) {
+            true -> try_root(place, 0, root, self.place_offsets[place] + bound.offset)
             _ -> 0
         }
     }
@@ -10459,6 +10471,54 @@ machine OmegaScalarCompiler::expr_is_scalar_diff(@mutable self, esrc: i32, hi: i
     }
 }
 
+// Prove an open-ended suffix subrange (@backing[start..]) has length <= want_len
+// when start is an exact unsigned subtraction (cap - want_len) and cap equals
+// the backing array extent or descriptor slice length.
+machine OmegaScalarCompiler::subrange_suffix_matches_len(
+    @mutable self, source: @[u8], sub: OmegaSliceSubrange, want_len: i32
+) -> i32 {
+    let ssrc: i32 = self.immutable_value_source(sub.start);
+    transition (sub.start >= 0) && (sub.end < 0) && (want_len >= 0) &&
+        (ssrc >= 0) && (ssrc < 65536) {
+        true -> sub_kind(ssrc)
+        _ -> 0
+    }
+    machine sub_kind(ssrc: i32) {
+        transition self.value_kinds[ssrc] {
+            OmegaCheckedValueKind::ExactSubtraction ->
+                check_backing(self.parser.binary_expressions[self.value_payloads[ssrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic ->
+                check_word(self.parser.binary_expressions[self.parser.expressions[ssrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic ->
+                check_word(self.parser.binary_expressions[self.parser.expressions[ssrc].payload0])
+            _ -> 0
+        }
+    }
+    machine check_word(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_backing(brow)
+            _ -> 0
+        }
+    }
+    machine check_backing(brow: OmegaBinaryExpressionSyntax) {
+        transition self.same_scalar_expr(brow.right, want_len) {
+            1 -> match_backing(brow.left)
+            _ -> 0
+        }
+    }
+    machine match_backing(cap_expr: i32) {
+        transition sub.backing {
+            OmegaSliceBacking::Array{place, extent} ->
+                (extent >= 0) && (self.slice_range_known_bound(source, cap_expr) == extent)
+            OmegaSliceBacking::Constant{image, extent} ->
+                (extent >= 0) && (self.slice_range_known_bound(source, cap_expr) == extent)
+            OmegaSliceBacking::Descriptor{slot} ->
+                self.slice_length_operand(cap_expr, slot)
+            _ -> 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::prove_subrange_pair_length_order(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     lsub: OmegaSliceSubrange, r_expr: i32, raw_right: i32,
@@ -10482,6 +10542,13 @@ machine OmegaScalarCompiler::prove_subrange_pair_length_order(
             ((self.expr_is_scalar_diff(self.immutable_value_source(rlen), lsub.end, lsub.start) == 1) ||
              (self.expr_is_scalar_diff(self.immutable_value_source(lsub.start), lsub.end, rlen) == 1)) {
             true -> 1
+            _ -> check_lsuffix_matches_rlen(rsub, llen, rlen)
+        }
+    }
+    machine check_lsuffix_matches_rlen(rsub: OmegaSliceSubrange, llen: i32, rlen: i32) {
+        transition (strict == 0) && (rlen >= 0) && (lsub.start >= 0) && (lsub.end < 0) &&
+            (self.subrange_suffix_matches_len(source, lsub, rlen) == 1) {
+            true -> 1
             _ -> check_llen_matches_rdiff(rsub, llen)
         }
     }
@@ -10489,6 +10556,13 @@ machine OmegaScalarCompiler::prove_subrange_pair_length_order(
         transition (strict == 0) && (llen >= 0) && (rsub.start >= 0) && (rsub.end >= 0) &&
             ((self.expr_is_scalar_diff(self.immutable_value_source(llen), rsub.end, rsub.start) == 1) ||
              (self.expr_is_scalar_diff(self.immutable_value_source(rsub.start), rsub.end, llen) == 1)) {
+            true -> 1
+            _ -> check_rsuffix_matches_llen(rsub, llen)
+        }
+    }
+    machine check_rsuffix_matches_llen(rsub: OmegaSliceSubrange, llen: i32) {
+        transition (strict == 0) && (llen >= 0) && (rsub.start >= 0) && (rsub.end < 0) &&
+            (self.subrange_suffix_matches_len(source, rsub, llen) == 1) {
             true -> 1
             _ -> check_known_right(self.known_slice_length(source, raw_right))
         }

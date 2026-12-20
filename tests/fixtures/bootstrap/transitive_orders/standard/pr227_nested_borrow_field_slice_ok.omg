@@ -1,0 +1,36 @@
+data Lists [copy] {
+    pending_count: u64;
+    page_used: u32;
+}
+
+data Parser [copy] {
+    lists: Lists;
+    pending: [u64; 8];
+}
+
+machine read_pending_head(lists: @mutable Lists, pending: @[u64]) -> u64
+    requires lists.pending_count <= pending.length {
+    match lists.pending_count > 0u64 {
+        true -> pending[lists.pending_count - 1u64],
+        false -> 0u64
+    }
+}
+
+machine collect_values(parser: @mutable Parser, extra: @[u64]) -> u64 {
+    transition parser.lists.pending_count <= extra.length {
+        false -> 0u64,
+        true -> read_pending_head(@mutable parser.lists, extra)
+    }
+}
+
+public machine main() -> u8 {
+    mutable parser: Parser = Parser {
+        lists: Lists { pending_count: 1u64, page_used: 0u32 },
+        pending: [42u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let buf: [u64; 2] = [42u64, 99u64];
+    match collect_values(@mutable parser, @buf[..]) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

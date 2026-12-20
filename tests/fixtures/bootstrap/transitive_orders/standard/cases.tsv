@@ -1826,3 +1826,9 @@ pr225_unit_match_call_post_wrong_slice_bad	refuse	2	0	insert_into(state, overflo
 pr226_tag31_across_unchanged_match_ok	exit	42
 pr226_tag31_across_mutating_match_bad	refuse	2	0	bad_slice(flag, def_state, def_stamps, def_overflow, id, rem - 1u64)
 pr226_tag31_across_call_mutating_match_bad	refuse	2	0	bad_slice(flag, def_state, def_stamps, def_overflow, id, rem - 1u64)
+pr227_nested_borrow_field_slice_ok	exit	42
+pr227_open_suffix_subrange_eq_ok	exit	42
+pr227_nested_borrow_field_slice_clobbered_bad	refuse	2	0	fv(@mutable parser.lists, pending)
+pr227_nested_borrow_field_slice_wrong_slice_bad	refuse	2	0	fv(@mutable parser.lists, b)
+pr227_open_suffix_wrong_cap_bad	refuse	2	0	eq_len(@src[BAD_CAP - n..], @mutable dst[0..n]);
+pr227_open_suffix_wrong_len_bad	refuse	2	0	eq_len(@src[CAP - n..], @mutable dst[0..n + 1u64]);
