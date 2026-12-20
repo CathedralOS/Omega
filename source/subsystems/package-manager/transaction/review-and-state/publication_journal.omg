@@ -621,6 +621,86 @@ machine append_payload_row(
     append_bytes(destination, after_payload, @newline_slice[..])
 }
 
+data JournalBudget [copy] {
+    fits: bool;
+    remaining: u64;
+}
+
+machine consume_journal_budget(
+    remaining: u64,
+    need: u64
+) -> JournalBudget {
+    transition need <= remaining {
+        true -> JournalBudget { fits: true, remaining: remaining - need },
+        false -> JournalBudget { fits: false, remaining: 0u64 }
+    }
+}
+
+machine measure_payload_row_budget(
+    remaining: u64,
+    prefix_len: u64,
+    payload_len: u64
+) -> JournalBudget {
+    let digits: u64 = decimal_digit_count(payload_len);
+    let s1: JournalBudget = consume_journal_budget(remaining, prefix_len);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            let s2: JournalBudget = consume_journal_budget(s1.remaining, digits + 2u64);
+            transition s2.fits {
+                false -> s2,
+                true -> consume_journal_budget(s2.remaining, payload_len)
+            }
+        }
+    }
+}
+
+machine measure_journal_within_limit(
+    effective_limit: u64,
+    command_length: u64,
+    before_build_len: u64,
+    after_build_len: u64,
+    has_before_lock: bool,
+    before_lock_len: u64,
+    after_lock_len: u64
+) -> JournalBudget
+    requires command_length <= 8u64
+    ensures result.remaining <= effective_limit {
+    // 28-byte header + command prefix (7 or 8) + 64-byte hex digest + 1-byte newline
+    let s0: JournalBudget = consume_journal_budget(effective_limit, 93u64 + command_length);
+    transition s0.fits && s0.remaining <= effective_limit {
+        false -> JournalBudget { fits: false, remaining: 0u64 },
+        true -> {
+            let s1: JournalBudget = measure_payload_row_budget(s0.remaining, 13u64, before_build_len);
+            transition s1.fits && s1.remaining <= effective_limit {
+                false -> JournalBudget { fits: false, remaining: 0u64 },
+                true -> {
+                    let s2: JournalBudget = measure_payload_row_budget(s1.remaining, 12u64, after_build_len);
+                    transition s2.fits && s2.remaining <= effective_limit {
+                        false -> JournalBudget { fits: false, remaining: 0u64 },
+                        true -> {
+                            let s3: JournalBudget = match has_before_lock {
+                                true -> measure_payload_row_budget(s2.remaining, 12u64, before_lock_len),
+                                false -> consume_journal_budget(s2.remaining, 19u64)
+                            };
+                            transition s3.fits && s3.remaining <= effective_limit {
+                                false -> JournalBudget { fits: false, remaining: 0u64 },
+                                true -> {
+                                    let s4: JournalBudget = measure_payload_row_budget(s3.remaining, 11u64, after_lock_len);
+                                    transition s4.fits && s4.remaining <= effective_limit {
+                                        false -> JournalBudget { fits: false, remaining: 0u64 },
+                                        true -> s4
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine encode_publication_journal(
     command_kind: u8,
     proposal_digest_hex: @[u8],
@@ -647,62 +727,52 @@ public machine encode_publication_journal(
                                 true -> 8u64,
                                 false -> 7u64
                             };
-                            let before_build_digits: u64 = decimal_digit_count(before_build.length);
-                            let after_build_digits: u64 = decimal_digit_count(after_build.length);
-                            let after_lock_digits: u64 = decimal_digit_count(after_lock.length);
-                            let before_lock_body_length: u64 = match has_before_lock {
-                                true ->
-                                    match before_lock.length <= 1048576u64 && decimal_digit_count(before_lock.length) <= 20u64 {
-                                        true -> before_lock.length + decimal_digit_count(before_lock.length) + 2u64,
-                                        false -> maximum_journal_bytes
-                                    },
-                                false -> 7u64
+                            let effective_limit: u64 = match maximum_journal_bytes < output.length {
+                                true -> maximum_journal_bytes,
+                                false -> output.length
                             };
-                            let lengths_bounded: bool = before_build.length <= 1048576u64 && after_build.length <= 1048576u64 && after_lock.length <= 1048576u64
-                                && before_build_digits <= 20u64 && after_build_digits <= 20u64 && after_lock_digits <= 20u64 && before_lock_body_length <= 1048600u64;
-                            match !lengths_bounded {
-                                true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
-                                false -> {
-                                    let total_bytes: u64 = 28u64 + command_length + 65u64 + 13u64 + before_build_digits + 2u64 + before_build.length + 12u64 + after_build_digits + 2u64 + after_build.length + 12u64 + before_lock_body_length + 11u64 + after_lock_digits + 2u64 + after_lock.length;
-                                    match total_bytes > maximum_journal_bytes || total_bytes > output.length {
-                                        true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
+                            let budget: JournalBudget = measure_journal_within_limit(
+                                effective_limit,
+                                command_length,
+                                before_build.length,
+                                after_build.length,
+                                has_before_lock,
+                                before_lock.length,
+                                after_lock.length
+                            );
+                            transition budget.fits {
+                                false -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
+                                true -> {
+                                    let total_bytes: u64 = effective_limit - budget.remaining;
+                                    let header: [u8; 28] = header_bytes();
+                                    let install_prefix: [u8; 8] = install_prefix_bytes();
+                                    let update_prefix: [u8; 7] = update_prefix_bytes();
+                                    let newline_slice: [u8; 1] = [NEWLINE_BYTE];
+                                    let before_build_prefix: [u8; 13] = before_build_prefix_bytes();
+                                    let after_build_prefix: [u8; 12] = after_build_prefix_bytes();
+                                    let before_lock_prefix: [u8; 12] = before_lock_prefix_bytes();
+                                    let after_lock_prefix: [u8; 11] = after_lock_prefix_bytes();
+                                    let absent_line: [u8; 7] = absent_line_bytes();
+                                    let cursor_after_header: u64 = append_bytes(output, 0u64, @header[..]);
+                                    let cursor_after_cmd: u64 = match command_kind == COMMAND_INSTALL {
+                                        true -> append_bytes(output, cursor_after_header, @install_prefix[..]),
+                                        false -> append_bytes(output, cursor_after_header, @update_prefix[..])
+                                    };
+                                    let cursor_after_digest: u64 = append_bytes(output, cursor_after_cmd, proposal_digest_hex);
+                                    let cursor_after_digest_nl: u64 = append_bytes(output, cursor_after_digest, @newline_slice[..]);
+                                    let cursor_after_bb: u64 = append_payload_row(output, cursor_after_digest_nl, @before_build_prefix[..], before_build);
+                                    let cursor_after_ab: u64 = append_payload_row(output, cursor_after_bb, @after_build_prefix[..], after_build);
+                                    let cursor_after_bl: u64 = match has_before_lock {
+                                        true -> append_payload_row(output, cursor_after_ab, @before_lock_prefix[..], before_lock),
                                         false -> {
-                                            let header: [u8; 28] = header_bytes();
-                                            let install_prefix: [u8; 8] = install_prefix_bytes();
-                                            let update_prefix: [u8; 7] = update_prefix_bytes();
-                                            let newline_slice: [u8; 1] = [NEWLINE_BYTE];
-                                            let before_build_prefix: [u8; 13] = before_build_prefix_bytes();
-                                            let after_build_prefix: [u8; 12] = after_build_prefix_bytes();
-                                            let before_lock_prefix: [u8; 12] = before_lock_prefix_bytes();
-                                            let after_lock_prefix: [u8; 11] = after_lock_prefix_bytes();
-                                            let absent_line: [u8; 7] = absent_line_bytes();
-                                            let cursor_after_header: u64 = append_bytes(output, 0u64, @header[..]);
-                                            let cursor_after_cmd: u64 = match command_kind == COMMAND_INSTALL {
-                                                true -> append_bytes(output, cursor_after_header, @install_prefix[..]),
-                                                false -> append_bytes(output, cursor_after_header, @update_prefix[..])
-                                            };
-                                            let cursor_after_digest: u64 = append_bytes(output, cursor_after_cmd, proposal_digest_hex);
-                                            let cursor_after_digest_nl: u64 = append_bytes(output, cursor_after_digest, @newline_slice[..]);
-                                            let cursor_after_bb: u64 = append_payload_row(
-                                                output,
-                                                cursor_after_digest_nl,
-                                                @before_build_prefix[..],
-                                                before_build
-                                            );
-                                            let cursor_after_ab: u64 = append_payload_row(output, cursor_after_bb, @after_build_prefix[..], after_build);
-                                            let cursor_after_bl: u64 = match has_before_lock {
-                                                true -> append_payload_row(output, cursor_after_ab, @before_lock_prefix[..], before_lock),
-                                                false -> {
-                                                    let cursor_bl_label: u64 = append_bytes(output, cursor_after_ab, @before_lock_prefix[..]);
-                                                    append_bytes(output, cursor_bl_label, @absent_line[..])
-                                                }
-                                            };
-                                            let cursor_end: u64 = append_payload_row(output, cursor_after_bl, @after_lock_prefix[..], after_lock);
-                                            match cursor_end != total_bytes {
-                                                true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
-                                                false -> JournalEncodeResult { status: JOURNAL_OK, bytes_written: cursor_end }
-                                            }
+                                            let cursor_bl_label: u64 = append_bytes(output, cursor_after_ab, @before_lock_prefix[..]);
+                                            append_bytes(output, cursor_bl_label, @absent_line[..])
                                         }
+                                    };
+                                    let cursor_end: u64 = append_payload_row(output, cursor_after_bl, @after_lock_prefix[..], after_lock);
+                                    match cursor_end != total_bytes {
+                                        true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
+                                        false -> JournalEncodeResult { status: JOURNAL_OK, bytes_written: cursor_end }
                                     }
                                 }
                             }

@@ -606,8 +606,257 @@ machine append_report_footer(
     }
 }
 
+data SourceReviewBudget [copy] {
+    fits: bool;
+    remaining: u64;
+}
+
+machine consume_source_review_budget(
+    remaining: u64,
+    need: u64
+) -> SourceReviewBudget {
+    transition need <= remaining {
+        true -> SourceReviewBudget { fits: true, remaining: remaining - need },
+        false -> SourceReviewBudget { fits: false, remaining: 0u64 }
+    }
+}
+
+machine measure_label_name_identity(
+    remaining: u64,
+    label_len: u64,
+    name_len: u64
+) -> SourceReviewBudget {
+    // label + name + " [" (2) + 12 hex + "]: " (3) = label_len + name_len + 17
+    let s1: SourceReviewBudget = consume_source_review_budget(remaining, label_len);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, name_len);
+            transition s2.fits {
+                false -> s2,
+                true -> consume_source_review_budget(s2.remaining, 17u64)
+            }
+        }
+    }
+}
+
+machine measure_baseline_preamble(
+    remaining: u64,
+    baseline_kind: u8,
+    name_len: u64,
+    reason_len: u64
+) -> SourceReviewBudget {
+    transition baseline_kind == BASELINE_NONE {
+        true -> {
+            let s1: SourceReviewBudget = measure_label_name_identity(remaining, "New package source: ".length, name_len);
+            transition s1.fits {
+                false -> s1,
+                true -> consume_source_review_budget(s1.remaining, "no prior revision to compare.\n".length)
+            }
+        },
+        false -> {
+            transition baseline_kind == BASELINE_UNAVAILABLE {
+                false -> SourceReviewBudget { fits: true, remaining: remaining },
+                true -> {
+                    let s1: SourceReviewBudget = measure_label_name_identity(remaining, "Source diff unavailable: ".length, name_len);
+                    transition s1.fits {
+                        false -> s1,
+                        true -> {
+                            let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, reason_len);
+                            transition s2.fits {
+                                false -> s2,
+                                true -> consume_source_review_budget(s2.remaining, "; standalone candidate audit only.\n".length)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_patch_success_report(
+    remaining: u64,
+    has_baseline: bool,
+    name_len: u64,
+    changed_entries: u64,
+    requires_standalone_audit: bool
+) -> SourceReviewBudget {
+    let kind_len: u64 = match has_baseline {
+        true -> "Source diff: ".length,
+        false -> "Standalone candidate source: ".length
+    };
+    let s1: SourceReviewBudget = measure_label_name_identity(remaining, kind_len, name_len);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            let dec: DecimalDigits = format_u64_decimal(changed_entries);
+            let digits_len: u64 = 20u64 - dec.start;
+            let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, digits_len + " changed entries.\n".length);
+            transition s2.fits {
+                false -> s2,
+                true -> {
+                    transition requires_standalone_audit {
+                        false -> s2,
+                        true -> {
+                            let s3: SourceReviewBudget = measure_label_name_identity(s2.remaining, "Source view incomplete: ".length, name_len);
+                            transition s3.fits {
+                                false -> s3,
+                                true ->
+                                    consume_source_review_budget(
+                                        s3.remaining,
+                                        "binary or non-UTF-8 content is represented by commitments only; if auditing, inspect the raw source.\n".length
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_fallback_report_line(
+    remaining: u64,
+    name_len: u64,
+    patch_status: u8
+) -> SourceReviewBudget {
+    let s1: SourceReviewBudget = measure_label_name_identity(remaining, "Source output unavailable: ".length, name_len);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, fallback_reason_text(patch_status).length);
+            transition s2.fits {
+                false -> s2,
+                true -> consume_source_review_budget(s2.remaining, "; obtain the exact sources for standalone audit.\n".length)
+            }
+        }
+    }
+}
+
+machine measure_report_footer(
+    remaining: u64,
+    has_accepted_lock: bool,
+    output_path_len: u64
+) -> SourceReviewBudget {
+    let note_len: u64 = "Capability comparison uses accepted lock policy independently of old-source availability.\n".length;
+    let s0: SourceReviewBudget = match has_accepted_lock {
+        true -> consume_source_review_budget(remaining, note_len),
+        false -> SourceReviewBudget { fits: true, remaining: remaining }
+    };
+    transition s0.fits {
+        false -> s0,
+        true -> {
+            let s1: SourceReviewBudget = consume_source_review_budget(s0.remaining, "Source-code output (separate from editable capability review): ".length);
+            transition s1.fits {
+                false -> s1,
+                true -> {
+                    let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, output_path_len);
+                    transition s2.fits {
+                        false -> s2,
+                        true -> consume_source_review_budget(s2.remaining, 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_source_review_rows_loop(
+    rows: @[SourceReviewPackageRow],
+    row_index: u64,
+    document_byte_limit: u64,
+    doc_cursor: u64,
+    doc_capacity: u64,
+    rep_remaining: u64,
+    has_accepted_lock: bool,
+    output_path_len: u64
+) -> bool
+    requires row_index <= rows.length
+    requires doc_cursor <= doc_capacity
+    terminates by rows.length - row_index {
+    transition row_index < rows.length {
+        false -> measure_report_footer(rep_remaining, has_accepted_lock, output_path_len).fits,
+        true -> {
+            let row: SourceReviewPackageRow = rows[row_index];
+            let pre_fit: SourceReviewBudget = measure_baseline_preamble(rep_remaining, row.baseline_kind, row.name_length, row.baseline_reason_length);
+            transition pre_fit.fits {
+                false -> false,
+                true -> {
+                    let fits_semantic_limit: bool = row.patch_status == PATCH_OK && fits_within_limit(doc_cursor, row.patch_length, document_byte_limit);
+                    transition fits_semantic_limit {
+                        true -> {
+                            let rep_fit: SourceReviewBudget = measure_patch_success_report(
+                                pre_fit.remaining,
+                                row.baseline_kind == BASELINE_PRESENT,
+                                row.name_length,
+                                row.changed_entries,
+                                row.requires_standalone_audit
+                            );
+                            transition rep_fit.fits && row.patch_length <= doc_capacity - doc_cursor {
+                                false -> false,
+                                true ->
+                                    measure_source_review_rows_loop(
+                                        rows,
+                                        row_index + 1u64,
+                                        document_byte_limit,
+                                        doc_cursor + row.patch_length,
+                                        doc_capacity,
+                                        rep_fit.remaining,
+                                        has_accepted_lock,
+                                        output_path_len
+                                    )
+                            }
+                        },
+                        false -> {
+                            let fb_fit: SourceReviewBudget = measure_fallback_report_line(pre_fit.remaining, row.name_length, row.patch_status);
+                            transition fb_fit.fits && fb_fit.remaining <= pre_fit.remaining {
+                                false -> false,
+                                true -> {
+                                    let msg_len: u64 = pre_fit.remaining - fb_fit.remaining;
+                                    let fb_fits_limit: bool = fits_within_limit(doc_cursor, msg_len, document_byte_limit);
+                                    transition fb_fits_limit {
+                                        false ->
+                                            measure_source_review_rows_loop(
+                                                rows,
+                                                row_index + 1u64,
+                                                document_byte_limit,
+                                                doc_cursor,
+                                                doc_capacity,
+                                                fb_fit.remaining,
+                                                has_accepted_lock,
+                                                output_path_len
+                                            ),
+                                        true -> {
+                                            transition msg_len <= doc_capacity - doc_cursor {
+                                                false -> false,
+                                                true ->
+                                                    measure_source_review_rows_loop(
+                                                        rows,
+                                                        row_index + 1u64,
+                                                        document_byte_limit,
+                                                        doc_cursor + msg_len,
+                                                        doc_capacity,
+                                                        fb_fit.remaining,
+                                                        has_accepted_lock,
+                                                        output_path_len
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Assemble canonical `source-diff.txt` and source-review report text for `rows`,
 // matching `source-rust/subsystems/package-manager/transaction/source_review/source_review.rs::prepare`.
+// Pre-measures exact required document and report capacities before mutating either output buffer.
 public machine assemble_source_review(
     rows: @[SourceReviewPackageRow],
     text_pool: @[u8],
@@ -630,8 +879,7 @@ public machine assemble_source_review(
             },
         true -> {
             let header: @[u8] = source_diff_header_bytes();
-            let header_step: WriteStep = append_bytes(document_out, 0u64, header);
-            transition header_step.ok {
+            transition header.length <= document_out.length {
                 false ->
                     SourceReviewAssemblyOutcome {
                         status: SOURCE_REVIEW_ERR_CAPACITY,
@@ -641,23 +889,28 @@ public machine assemble_source_review(
                         fallback_count: 0u64
                     },
                 true -> {
-                    let rows_res: SourceReviewAssemblyOutcome = assemble_rows_loop(
+                    let fits_all: bool = measure_source_review_rows_loop(
                         rows,
-                        text_pool,
                         0u64,
                         document_byte_limit,
-                        document_out,
-                        header_step.written,
-                        report_out,
-                        0u64,
-                        0u64,
-                        0u64
+                        header.length,
+                        document_out.length,
+                        report_out.length,
+                        has_accepted_lock,
+                        output_path.length
                     );
-                    transition rows_res.status == SOURCE_REVIEW_OK {
-                        false -> rows_res,
+                    transition fits_all {
+                        false ->
+                            SourceReviewAssemblyOutcome {
+                                status: SOURCE_REVIEW_ERR_CAPACITY,
+                                document_written: 0u64,
+                                report_written: 0u64,
+                                appended_patches: 0u64,
+                                fallback_count: 0u64
+                            },
                         true -> {
-                            let footer_step: WriteStep = append_report_footer(report_out, rows_res.report_written, has_accepted_lock, output_path);
-                            transition footer_step.ok {
+                            let header_step: WriteStep = append_bytes(document_out, 0u64, header);
+                            transition header_step.ok {
                                 false ->
                                     SourceReviewAssemblyOutcome {
                                         status: SOURCE_REVIEW_ERR_CAPACITY,
@@ -666,14 +919,49 @@ public machine assemble_source_review(
                                         appended_patches: 0u64,
                                         fallback_count: 0u64
                                     },
-                                true ->
-                                    SourceReviewAssemblyOutcome {
-                                        status: SOURCE_REVIEW_OK,
-                                        document_written: rows_res.document_written,
-                                        report_written: footer_step.written,
-                                        appended_patches: rows_res.appended_patches,
-                                        fallback_count: rows_res.fallback_count
+                                true -> {
+                                    let rows_res: SourceReviewAssemblyOutcome = assemble_rows_loop(
+                                        rows,
+                                        text_pool,
+                                        0u64,
+                                        document_byte_limit,
+                                        document_out,
+                                        header_step.written,
+                                        report_out,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
+                                    transition rows_res.status == SOURCE_REVIEW_OK {
+                                        false -> rows_res,
+                                        true -> {
+                                            let footer_step: WriteStep = append_report_footer(
+                                                report_out,
+                                                rows_res.report_written,
+                                                has_accepted_lock,
+                                                output_path
+                                            );
+                                            transition footer_step.ok {
+                                                false ->
+                                                    SourceReviewAssemblyOutcome {
+                                                        status: SOURCE_REVIEW_ERR_CAPACITY,
+                                                        document_written: 0u64,
+                                                        report_written: 0u64,
+                                                        appended_patches: 0u64,
+                                                        fallback_count: 0u64
+                                                    },
+                                                true ->
+                                                    SourceReviewAssemblyOutcome {
+                                                        status: SOURCE_REVIEW_OK,
+                                                        document_written: rows_res.document_written,
+                                                        report_written: footer_step.written,
+                                                        appended_patches: rows_res.appended_patches,
+                                                        fallback_count: rows_res.fallback_count
+                                                    }
+                                            }
+                                        }
                                     }
+                                }
                             }
                         }
                     }
