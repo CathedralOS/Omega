@@ -483,6 +483,7 @@ machine posix_filesystem_error_i64(result: i64) -> |filesystem|::ErrorKind { |fi
         "linux_x86_64",
         "linux_arm64",
         "macos_arm64",
+        "macos_x86_64",
         "windows_x86_64",
         "windows_arm64",
     ] {
