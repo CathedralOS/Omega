@@ -368,7 +368,7 @@ through `omega0` and `omega` yet.
   observations to the evaluator. Some older scalar tests invoke individual
   generated functions through a test-written Delta driver. Those runs cover the
   called functions only. [Scanner tests](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py) ·
-  [Function tests](../../../tests/bootstrap/independent/epsilon/compile_test.py)
+  [Function tests](../../../tests/bootstrap/independent/epsilon/compile_test/)
 
 ## Whole Omega compiler
 

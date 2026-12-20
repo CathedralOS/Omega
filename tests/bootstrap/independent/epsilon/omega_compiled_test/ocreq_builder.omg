@@ -615,6 +615,69 @@ public machine eval_two_named_sorted(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
+    blocks? eval_two_named_sorted_with_tags(
+        repo_root,
+        work_dir,
+        omega_exe,
+        label,
+        app_workspace,
+        1u32,
+        app_name,
+        app_member,
+        app_snap_count,
+        app_snap_entries,
+        dep_workspace,
+        1u32,
+        dep_name,
+        dep_member,
+        dep_snap_count,
+        dep_snap_entries,
+        edge_count,
+        edge0_scope,
+        edge0_alias,
+        edge1_scope,
+        edge1_alias,
+        has_expected_exit,
+        expected_guest_exit,
+        host_kind,
+        move reports_json,
+        case_counter
+    )
+}
+
+public machine eval_two_named_sorted_with_tags(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    label: @[u8],
+    app_workspace: @[u8; 32],
+    app_build_tag: u32,
+    app_name: @[u8],
+    app_member: @[u8],
+    app_snap_count: u32,
+    app_snap_entries: @[u8],
+    dep_workspace: @[u8; 32],
+    dep_build_tag: u32,
+    dep_name: @[u8],
+    dep_member: @[u8],
+    dep_snap_count: u32,
+    dep_snap_entries: @[u8],
+    edge_count: u32,
+    edge0_scope: u32,
+    edge0_alias: @[u8],
+    edge1_scope: u32,
+    edge1_alias: @[u8],
+    has_expected_exit: bool,
+    expected_guest_exit: u32,
+    host_kind: u8,
+    reports_json: |bytes_mod|::ByteBuffer,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
     match |bytes_mod|::buffer_open(128u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as a_init } ->
@@ -642,10 +705,12 @@ public machine eval_two_named_sorted(
                                         work_dir,
                                         omega_exe,
                                         label,
+                                        app_build_tag,
                                         app_name,
                                         app_member,
                                         app_snap_count,
                                         app_snap_entries,
+                                        dep_build_tag,
                                         dep_name,
                                         dep_member,
                                         dep_snap_count,
@@ -677,10 +742,12 @@ public machine eval_two_named_sorted(
         work_dir: @[u8],
         omega_exe: @[u8],
         label: @[u8],
+        app_build_tag: u32,
         app_name: @[u8],
         app_member: @[u8],
         app_snap_count: u32,
         app_snap_entries: @[u8],
+        dep_build_tag: u32,
         dep_name: @[u8],
         dep_member: @[u8],
         dep_snap_count: u32,
@@ -721,11 +788,13 @@ public machine eval_two_named_sorted(
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as sub_init } ->
                                 match build_sorted_pair(
                                         app_first,
+                                        app_build_tag,
                                         app_name,
                                         al_slice,
                                         app_member,
                                         app_snap_count,
                                         app_snap_entries,
+                                        dep_build_tag,
                                         dep_name,
                                         dl_slice,
                                         dep_member,
@@ -768,11 +837,13 @@ public machine eval_two_named_sorted(
 
     machine build_sorted_pair(
         app_first: bool,
+        app_build_tag: u32,
         app_name: @[u8],
         app_lin: @[u8],
         app_member: @[u8],
         app_snap_count: u32,
         app_snap_entries: @[u8],
+        dep_build_tag: u32,
         dep_name: @[u8],
         dep_lin: @[u8],
         dep_member: @[u8],
@@ -801,20 +872,20 @@ public machine eval_two_named_sorted(
                 };
                 match app_first {
                     true ->
-                        match append_named_pkg_row(move s0, 1u32, app_name, app_lin, app_member, 2u32, app_snap_count, app_snap_entries) {
+                        match append_named_pkg_row(move s0, app_build_tag, app_name, app_lin, app_member, 2u32, app_snap_count, app_snap_entries) {
                             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                                match append_named_pkg_row(move s1, 1u32, dep_name, dep_lin, dep_member, 1u32, dep_snap_count, dep_snap_entries) {
+                                match append_named_pkg_row(move s1, dep_build_tag, dep_name, dep_lin, dep_member, 1u32, dep_snap_count, dep_snap_entries) {
                                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as s2 } ->
                                         append_pair_edges_and_root(move s2, root_slot, dep_slot, edge_count, edge0_scope, edge0_alias, edge1_scope, edge1_alias)
                                 }
                         },
                     false ->
-                        match append_named_pkg_row(move s0, 1u32, dep_name, dep_lin, dep_member, 1u32, dep_snap_count, dep_snap_entries) {
+                        match append_named_pkg_row(move s0, dep_build_tag, dep_name, dep_lin, dep_member, 1u32, dep_snap_count, dep_snap_entries) {
                             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                                match append_named_pkg_row(move s1, 1u32, app_name, app_lin, app_member, 2u32, app_snap_count, app_snap_entries) {
+                                match append_named_pkg_row(move s1, app_build_tag, app_name, app_lin, app_member, 2u32, app_snap_count, app_snap_entries) {
                                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as s2 } ->
                                         append_pair_edges_and_root(move s2, root_slot, dep_slot, edge_count, edge0_scope, edge0_alias, edge1_scope, edge1_alias)

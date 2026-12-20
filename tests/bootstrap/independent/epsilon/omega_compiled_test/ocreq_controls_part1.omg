@@ -1656,17 +1656,19 @@ machine run_group_e(
                                 outcome
                             },
                             2u64 -> {
-                                let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_two_named_sorted(
+                                let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_two_named_sorted_with_tags(
                                     repo_root,
                                     work_dir,
                                     omega_exe,
                                     label,
                                     workspace,
+                                    2u32,
                                     "app",
                                     "app",
                                     1u32,
                                     @rr[0..|bytes_mod|::min_u64(root_buf.length, rr.length)],
                                     workspace,
+                                    2u32,
                                     "mathlib",
                                     "mathlib",
                                     1u32,

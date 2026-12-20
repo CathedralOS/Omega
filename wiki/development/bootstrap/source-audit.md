@@ -301,7 +301,7 @@ Both executed the 256-byte Omega classifier and rejected its wrong-type twins
 at offsets 2032 and 2991. To exercise quoted delimiters, escapes and bad
 source coordinates on both Delta profiles, run the direct interpreter and
 compiled literal checks. [Direct tests](../../../tests/bootstrap/interpreted/delta/interpreter.py) ·
-[Compiled tests](../../../tests/bootstrap/independent/epsilon/literal_controls.py)
+[Compiled tests](../../../tests/bootstrap/independent/epsilon/literal_controls/)
 
 <details>
 <summary>Reproduce the measurements from pinned sources</summary>
@@ -337,7 +337,7 @@ cd "$audit/gamma"
 python3 tests/bootstrap/interpreted/epsilon/portable.py "$audit/envelopes" \
   --profile envelope --receipt "$audit/four/linux-to-linux-epsilon.gamma"
 cd "$audit/keywords"
-python3 tests/bootstrap/independent/native/successor_test.py --compile-epsilon
+omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && build/successor-cli/omega-program --compile-epsilon
 ```
 
 For the module comparison, the early snapshot packs the same Omega compiler and entry as #4540. Feed those exact bytes to both Epsilon compilers. The SHA-256 of `early-input/whole.epsilon` is `8bdbb90999c6b62a04754a3d452966b4903af74179fbc113fdc910a628d27401`. The request builder selects the Delta construction profile.

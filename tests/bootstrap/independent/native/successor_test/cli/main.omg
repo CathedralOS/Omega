@@ -1,0 +1,49 @@
+// CLI entrypoint for `native_successor_test_cli` (`successor_test.py` parity).
+
+use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+use {epsilon_bootstrap_common}/rusage.omg as rusage_mod;
+use {native_successor_test}/options.omg as options_mod;
+use {native_successor_test}/successor_test.omg as runner;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/process_list/process_list.omg as proc_list;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |proc_list|::ProcessListHost + |rusage_mod|::ChildResourceUsage + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let options: |options_mod|::SuccessorOptions = |options_mod|::parse_successor_process_arguments();
+    transition !options.valid {
+        true -> {
+            let error_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@options.error_message.run);
+            let error_slice: @[u8] = @error_bytes[0..|bytes_mod|::min_u64(options.error_message.length, error_bytes.length)];
+            |bytes_mod|::write_stderr_line(error_slice);
+            |bytes_mod|::write_stderr_line(|options_mod|::usage_text());
+            let status: i32 = options.exit_code;
+            |options_mod|::close_successor_options(move options);
+            |proc_exit|::ProcessExit::exit_process(status);
+        },
+        false -> {
+            transition options.show_help {
+                true -> {
+                    |console|::Console::write_line(|options_mod|::usage_text());
+                    |options_mod|::close_successor_options(move options);
+                    |proc_exit|::ProcessExit::exit_process(0i32);
+                },
+                false -> {
+                    let status: i32 = blocks? |runner|::run_successor_test(@options);
+                    |options_mod|::close_successor_options(move options);
+                    |proc_exit|::ProcessExit::exit_process(status);
+                }
+            }
+        }
+    }
+}

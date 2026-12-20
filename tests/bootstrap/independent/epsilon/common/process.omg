@@ -1398,9 +1398,8 @@ public machine build_gamma_artifact(
         let bin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
         let bin_len: u64 = |byte_buffer|::min_u64(bin_buf.length, bin_raw.length);
         let bin_slice: @[u8] = @bin_raw[0..bin_len];
-        let valid_elf: bool = proc_ok && code == 0u32 && bin_len >= 4u64 && bin_slice[0] == 127u8 && bin_slice[1] == 69u8 && bin_slice[2] == 76u8
-            && bin_slice[3] == 70u8;
-        transition valid_elf {
+        let valid_native: bool = proc_ok && code == 0u32 && is_native_binary_header(host_kind, bin_slice);
+        transition valid_native {
             false -> {
                 |byte_buffer|::buffer_close(move bin_buf);
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_out }
@@ -1419,6 +1418,23 @@ public machine build_gamma_artifact(
                     }
                 }
             }
+        }
+    }
+
+    machine is_native_binary_header(
+        host_kind: u8,
+        binary_bytes: @[u8]
+    ) -> bool
+        reaches none {
+        transition host_kind == HOST_WINDOWS_X64 {
+            true -> binary_bytes.length >= 96u64 && binary_bytes[0] == 77u8 && binary_bytes[1] == 90u8,
+            false ->
+                match host_kind == HOST_DARWIN_ARM64 || host_kind == HOST_DARWIN_X64 {
+                    true ->
+                        binary_bytes.length >= 4u64 && binary_bytes[0] == 207u8 && binary_bytes[1] == 250u8 && binary_bytes[2] == 237u8 && binary_bytes[3] == 254u8,
+                    false ->
+                        binary_bytes.length >= 4u64 && binary_bytes[0] == 127u8 && binary_bytes[1] == 69u8 && binary_bytes[2] == 76u8 && binary_bytes[3] == 70u8
+                }
         }
     }
 

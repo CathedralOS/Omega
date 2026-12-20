@@ -81,7 +81,7 @@ both expected bytes; one more call returned 250 with empty output. The 17-case
 string scanner also ran on Alpha in 4,025,521 tape bytes.
 
 To rebuild this lexer from Epsilon and run its checks, execute
-`python3 tests/bootstrap/independent/native/successor_test.py --compile-epsilon`.
+`omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && build/successor-cli/omega-program --compile-epsilon`.
 Outputs go under `build/independent-successors/compiled-epsilon/`.
 
 ### Running the whole Omega constructor on one tape
@@ -843,7 +843,7 @@ Epsilon suite (`8107bea7fa2f8c6370d706037f1cb2418d99493c1239a0201452c957320a9434
 12,406-byte Omega source (`7f89108d7c2191eb7a932159dcec418943b37d672beef81843342787e45e01f8`),
 31,279-byte decoder tape (`ea7052722e423ccd4f6133432482879dd725b6f878d896a649181028dcd92af8`).
 Driver framing lives in [tests/bootstrap/compiled_vm/test/main.omg](../../../tests/bootstrap/compiled_vm/test/main.omg),
-also exposed as `python3 tests/bootstrap/independent/native/successor_test.py --omega-utf8 --seconds 14400`.
+also exposed as `omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && build/successor-cli/omega-program --omega-utf8 --seconds 14400`.
 
 - Batch 0 observation: `169b7abb2b2e44dddb65606f27b3568ed40a6e8116c69e79ee230ae3ba404e58`.
 - Batch 1 observation: `f9d78d1b0218c548e48a566feb882deba731ae6364c38a9516254f2d634cb1fb`.

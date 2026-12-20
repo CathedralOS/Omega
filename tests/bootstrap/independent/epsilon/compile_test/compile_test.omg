@@ -1217,7 +1217,7 @@ public machine run_compile_test(
                         host_kind,
                         compiler_src,
                         "compiler",
-                        1u32,
+                        2u32,
                         move exe_init
                     ) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {

@@ -19,7 +19,7 @@ The portable [program](omega/program.omg) calls `helper()` twice. It [explicitly
 From the repository root, run the positive case through the whole successor chain and check the original source through the diagnostic entry.
 
 ```sh
-timeout 1250 python3 tests/bootstrap/independent/native/successor_test.py --seconds 360 --omega < /dev/null
+omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && timeout 1250 build/successor-cli/omega-program --seconds 360 --omega < /dev/null
 timeout 16200 sh tests/bootstrap/interpreted/omega-executable/run.sh --diagnostic --source tests/bootstrap/conformance/omega/values/implicit_discard.omg --expect-compile 1 < /dev/null
 ```
 

@@ -39,7 +39,7 @@ bytes, tape publication check and Alpha program exit check as the
 compiled-host Epsilon evaluator. It checks the bootstrap compiler and entry
 identities before invoking the Gamma interpreter.
 
-`python3 tests/bootstrap/independent/native/successor_test.py --compile-epsilon`
+`omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && build/successor-cli/omega-program --compile-epsilon`
 stores its sealed lexer inputs and observations under
 `build/independent-successors/compiled-epsilon/`. Use the retained interpreter
 and receipt to replay the same input. For example,

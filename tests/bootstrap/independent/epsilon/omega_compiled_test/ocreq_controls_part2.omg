@@ -1439,18 +1439,18 @@ machine append_service_calls_body(
                     }
             };
             let prefix: @[u8] = match service_index {
-                0u64 -> "Build::select_provider::<|service0",
-                1u64 -> "Build::select_provider::<|service1",
-                2u64 -> "Build::select_provider::<|service2",
-                3u64 -> "Build::select_provider::<|service3",
-                4u64 -> "Build::select_provider::<|service4",
-                5u64 -> "Build::select_provider::<|service5",
-                6u64 -> "Build::select_provider::<|service6",
-                7u64 -> "Build::select_provider::<|service7",
-                8u64 -> "Build::select_provider::<|service8",
-                9u64 -> "Build::select_provider::<|service9",
-                10u64 -> "Build::select_provider::<|service10",
-                _ -> "Build::select_provider::<|service11"
+                0u64 -> "Build::select_provider::<|service0|",
+                1u64 -> "Build::select_provider::<|service1|",
+                2u64 -> "Build::select_provider::<|service2|",
+                3u64 -> "Build::select_provider::<|service3|",
+                4u64 -> "Build::select_provider::<|service4|",
+                5u64 -> "Build::select_provider::<|service5|",
+                6u64 -> "Build::select_provider::<|service6|",
+                7u64 -> "Build::select_provider::<|service7|",
+                8u64 -> "Build::select_provider::<|service8|",
+                9u64 -> "Build::select_provider::<|service9|",
+                10u64 -> "Build::select_provider::<|service10|",
+                _ -> "Build::select_provider::<|service11|"
             };
             match append_two_slices(move buffer, prefix, suffix) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
