@@ -191,6 +191,26 @@ public machine validate_carrier_partition(
     }
 }
 
+machine params_has_place_before(
+    params: [CallParamSpec; 8],
+    scan_idx: u64,
+    limit: u64,
+    place: u64
+) -> bool
+    requires limit <= MAX_CALL_PARAMS
+    requires scan_idx <= limit
+    terminates by limit - scan_idx {
+    transition (scan_idx >= limit) {
+        true -> false,
+        false -> {
+            transition (params[scan_idx].place_id == place) {
+                true -> true,
+                false -> params_has_place_before(params, scan_idx + 1u64, limit, place)
+            }
+        }
+    }
+}
+
 machine validate_partition_loop(
     params: [CallParamSpec; 8],
     idx: u64,
@@ -199,6 +219,7 @@ machine validate_partition_loop(
     opaque_cursor: u64
 ) -> bool
     requires idx <= MAX_CALL_PARAMS
+    requires count <= MAX_CALL_PARAMS
     requires opaque_cursor <= MAX_CALL_PARAMS
     terminates by MAX_CALL_PARAMS - idx {
     transition (idx >= count || idx >= MAX_CALL_PARAMS) {
@@ -206,10 +227,13 @@ machine validate_partition_loop(
             opaque_cursor == part.opaque_len
         },
         false -> {
-            let pid: u64 = params[idx].place_id;
+            let p: CallParamSpec = params[idx];
+            let pid: u64 = p.place_id;
+            let expected_array: bool = p.is_scalar_array && p.is_owned;
             let in_opaque: bool = contains_place(part.opaque_places, 0u64, part.opaque_len, pid);
             let in_array: bool = contains_place(part.array_places, 0u64, part.array_len, pid);
-            transition (in_opaque == in_array) {
+            let dup_param: bool = params_has_place_before(params, 0u64, idx, pid);
+            transition (dup_param || in_opaque == in_array || in_array != expected_array) {
                 true -> false,
                 false -> {
                     transition (in_opaque) {
@@ -316,6 +340,60 @@ machine partition_call_arguments_slice_loop(
     }
 }
 
+machine preflight_partition_call_arguments_slice_loop(
+    params: @[CallParamSpec],
+    param_index: u64,
+    param_count: u64,
+    opaque_cap: u64,
+    opaque_len: u64,
+    array_cap: u64,
+    array_len: u64
+) -> bool
+    requires param_count <= params.length
+    requires param_index <= param_count
+    requires opaque_len <= opaque_cap
+    requires array_len <= array_cap
+    terminates by param_count - param_index {
+    transition (param_index >= param_count) {
+        true -> true,
+        false -> {
+            let param: CallParamSpec = params[param_index];
+            transition (param.is_scalar_array && param.is_owned) {
+                true -> {
+                    transition (array_len >= array_cap) {
+                        true -> false,
+                        false ->
+                            preflight_partition_call_arguments_slice_loop(
+                                params,
+                                param_index + 1u64,
+                                param_count,
+                                opaque_cap,
+                                opaque_len,
+                                array_cap,
+                                array_len + 1u64
+                            )
+                    }
+                },
+                false -> {
+                    transition (opaque_len >= opaque_cap) {
+                        true -> false,
+                        false ->
+                            preflight_partition_call_arguments_slice_loop(
+                                params,
+                                param_index + 1u64,
+                                param_count,
+                                opaque_cap,
+                                opaque_len + 1u64,
+                                array_cap,
+                                array_len
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine partition_call_arguments_slices(
     params: @[CallParamSpec],
     param_count: u64,
@@ -346,7 +424,25 @@ public machine partition_call_arguments_slices(
                                 array_len: 0u64,
                                 skipped_boundary_prep: true
                             },
-                        false -> partition_call_arguments_slice_loop(params, 0u64, param_count, out_opaque_places, 0u64, out_array_places, 0u64)
+                        false -> {
+                            transition (preflight_partition_call_arguments_slice_loop(
+                                    params,
+                                    0u64,
+                                    param_count,
+                                    out_opaque_places.length,
+                                    0u64,
+                                    out_array_places.length,
+                                    0u64
+                                )) {
+                                false -> PartitionSliceOutcome {
+                                        status: ARG_MALFORMED,
+                                        opaque_len: 0u64,
+                                        array_len: 0u64,
+                                        skipped_boundary_prep: false
+                                    },
+                                true -> partition_call_arguments_slice_loop(params, 0u64, param_count, out_opaque_places, 0u64, out_array_places, 0u64)
+                            }
+                        }
                     }
                 }
             }
@@ -374,6 +470,26 @@ machine contains_place_slice(
     }
 }
 
+machine params_slice_has_place_before(
+    params: @[CallParamSpec],
+    scan_index: u64,
+    limit: u64,
+    place: u64
+) -> bool
+    requires limit <= params.length
+    requires scan_index <= limit
+    terminates by limit - scan_index {
+    transition (scan_index >= limit) {
+        true -> false,
+        false -> {
+            transition (params[scan_index].place_id == place) {
+                true -> true,
+                false -> params_slice_has_place_before(params, scan_index + 1u64, limit, place)
+            }
+        }
+    }
+}
+
 machine validate_partition_slice_loop(
     params: @[CallParamSpec],
     param_index: u64,
@@ -393,10 +509,13 @@ machine validate_partition_slice_loop(
     transition (param_index >= param_count) {
         true -> opaque_cursor == opaque_len,
         false -> {
-            let place_id: u64 = params[param_index].place_id;
+            let param: CallParamSpec = params[param_index];
+            let place_id: u64 = param.place_id;
+            let expected_array: bool = param.is_scalar_array && param.is_owned;
             let in_opaque: bool = contains_place_slice(opaque_places, 0u64, opaque_len, place_id);
             let in_array: bool = contains_place_slice(array_places, 0u64, array_len, place_id);
-            transition (in_opaque == in_array) {
+            let dup_param: bool = params_slice_has_place_before(params, 0u64, param_index, place_id);
+            transition (dup_param || in_opaque == in_array || in_array != expected_array) {
                 true -> false,
                 false -> {
                     transition (in_opaque) {

@@ -37,12 +37,17 @@ public machine access_covers(
     supplied: u64,
     required: u64
 ) -> bool {
-    transition (supplied == ACCESS_MUTABLE) {
+    transition (supplied <= ACCESS_WRITE_ONLY && required <= ACCESS_WRITE_ONLY) {
+        false -> false,
         true -> {
-            required == ACCESS_MUTABLE || required == ACCESS_SHARED || required == ACCESS_WRITE_ONLY
-        },
-        false -> {
-            supplied == required && supplied != ACCESS_OWNED
+            transition (supplied == ACCESS_MUTABLE) {
+                true -> {
+                    required == ACCESS_MUTABLE || required == ACCESS_SHARED || required == ACCESS_WRITE_ONLY
+                },
+                false -> {
+                    supplied == required && supplied != ACCESS_OWNED
+                }
+            }
         }
     }
 }
@@ -66,7 +71,17 @@ public machine resolve_component_reference_origin(
                 reanchored_path_len: 0u64,
                 clones_performed: 0u64
             },
-        false -> scan_caller_borrows(args, 0u64, arg_count, actual_identity, actual_path_len, required_access)
+        false -> {
+            transition (arg_count > MAX_COMP_ARGS) {
+                true -> ComponentRefMatch {
+                        status: CREF_NO_MATCHING_BORROW,
+                        matched_index: 0u64,
+                        reanchored_path_len: 0u64,
+                        clones_performed: 0u64
+                    },
+                false -> scan_caller_borrows(args, 0u64, arg_count, actual_identity, actual_path_len, required_access)
+            }
+        }
     }
 }
 
@@ -197,11 +212,15 @@ public machine resolve_component_reference_origin_slice(
                 clones_performed: 0u64
             },
         false -> {
-            let effective_count: u64 = match arg_count <= args.length {
-                true -> arg_count,
-                false -> args.length
-            };
-            scan_caller_borrows_slice(args, 0u64, effective_count, actual_identity, actual_path_len, required_access)
+            transition (arg_count > args.length) {
+                true -> ComponentRefMatch {
+                        status: CREF_NO_MATCHING_BORROW,
+                        matched_index: 0u64,
+                        reanchored_path_len: 0u64,
+                        clones_performed: 0u64
+                    },
+                false -> scan_caller_borrows_slice(args, 0u64, arg_count, actual_identity, actual_path_len, required_access)
+            }
         }
     }
 }

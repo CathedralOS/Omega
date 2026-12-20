@@ -305,3 +305,99 @@ public machine test_atomics_and_call_args_unbounded_slices()
     );
     assert_true(ref_ovf.status == |cref|::CREF_NO_MATCHING_BORROW && ref_ovf.clones_performed == 0u64);
 }
+
+public machine test_atomics_and_call_args_hardening_tags_atomicity_and_bounds()
+    satisfies AtomicsAndCallArgsTests::run
+    crashes? Trap {
+    // 1. atomic_operations: reject unknown access and unknown CompareExchangeOnce payload selectors.
+    let bad_access: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(99u64, true, |atom|::ATOMIC_LOAD, 42u64, 0u64, 0u64, 0u64, 0u64);
+    assert_true(bad_access.status == |atom|::ATOMIC_MALFORMED && !bad_access.wrote_cell);
+    let bad_once_matched: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(
+        |atom|::ACCESS_MUTABLE,
+        true,
+        |atom|::ATOMIC_CMPXCHG_ONCE,
+        42u64,
+        42u64,
+        99u64,
+        99u64,
+        |atom|::PAYLOAD_PROPOSED
+    );
+    assert_true(bad_once_matched.status == |atom|::ATOMIC_MALFORMED && bad_once_matched.cell_value == 42u64 && !bad_once_matched.wrote_cell);
+    let bad_once_unmatched: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(
+        |atom|::ACCESS_MUTABLE,
+        true,
+        |atom|::ATOMIC_CMPXCHG_ONCE,
+        42u64,
+        42u64,
+        99u64,
+        |atom|::PAYLOAD_DISPLACED,
+        99u64
+    );
+    assert_true(bad_once_unmatched.status == |atom|::ATOMIC_MALFORMED && bad_once_unmatched.cell_value == 42u64 && !bad_once_unmatched.wrote_cell);
+
+    // 2. call_arguments: atomic partition_call_arguments_slices on overflow + duplicate place & wrong-bucket rejection.
+    let arr0: |args|::CallParamSpec = |args|::CallParamSpec {
+        place_id: 1u64,
+        structural_type: 10u64,
+        is_owned: true,
+        is_scalar_array: true
+    };
+    let opq1: |args|::CallParamSpec = |args|::CallParamSpec {
+        place_id: 2u64,
+        structural_type: 20u64,
+        is_owned: true,
+        is_scalar_array: false
+    };
+    let opq2: |args|::CallParamSpec = |args|::CallParamSpec {
+        place_id: 3u64,
+        structural_type: 30u64,
+        is_owned: false,
+        is_scalar_array: true
+    };
+    let three_params: [|args|::CallParamSpec; 3] = [arr0, opq1, opq2];
+    mutable tiny_opaque: [u64; 1] = [777u64];
+    mutable ok_arrays: [u64; 2] = [888u64, 999u64];
+    let ovf_part: |args|::PartitionSliceOutcome = |args|::partition_call_arguments_slices(
+        @three_params[..],
+        3u64,
+        3u64,
+        @mutable tiny_opaque[..],
+        @mutable ok_arrays[..]
+    );
+    assert_true(ovf_part.status == |args|::ARG_MALFORMED && ovf_part.opaque_len == 0u64 && ovf_part.array_len == 0u64);
+    assert_true(tiny_opaque[0u64] == 777u64 && ok_arrays[0u64] == 888u64 && ok_arrays[1u64] == 999u64);
+
+    // Wrong bucket (owned scalar array placed into opaque_places) and duplicate place_ids are rejected.
+    let wrong_opaque: [u64; 2] = [1u64, 2u64];
+    let wrong_arrays: [u64; 1] = [3u64];
+    assert_true(!|args|::validate_carrier_partition_slices(@three_params[..], 3u64, @wrong_opaque[..], 2u64, @wrong_arrays[..], 1u64));
+    let dup_params: [|args|::CallParamSpec; 2] = [arr0, arr0];
+    let dup_arrays: [u64; 2] = [1u64, 99u64];
+    let empty_u64: [u64; 0] = [];
+    assert_true(!|args|::validate_carrier_partition_slices(@dup_params[..], 2u64, @empty_u64[..], 0u64, @dup_arrays[..], 2u64));
+
+    // 3. component_references: reject unknown access tags and out-of-range arg_count.
+    assert_true(!|cref|::access_covers(99u64, 99u64));
+    let single_mut: [|cref|::CallerBorrowArg; 1] = [|cref|::CallerBorrowArg { place_id: 3u64, access: |cref|::ACCESS_MUTABLE, child_identity: 100u64, input_path_len: 1u64, caller_path_len: 3u64, matches_prefix: true }];
+    let bad_count: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin_slice(
+        false,
+        100u64,
+        3u64,
+        |cref|::ACCESS_MUTABLE,
+        @single_mut[..],
+        2u64
+    );
+    assert_true(bad_count.status == |cref|::CREF_NO_MATCHING_BORROW && bad_count.clones_performed == 0u64);
+    let fixed_args: [|cref|::CallerBorrowArg; 8] = [
+        single_mut[0u64],
+        single_mut[0u64],
+        single_mut[0u64],
+        single_mut[0u64],
+        single_mut[0u64],
+        single_mut[0u64],
+        single_mut[0u64],
+        single_mut[0u64]
+    ];
+    let bad_fixed_count: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin(false, 100u64, 3u64, |cref|::ACCESS_MUTABLE, fixed_args, 9u64);
+    assert_true(bad_fixed_count.status == |cref|::CREF_NO_MATCHING_BORROW && bad_fixed_count.clones_performed == 0u64);
+}
