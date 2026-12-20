@@ -113,7 +113,7 @@ machine check_coverage_loop(
                 true -> false,
                 false -> {
                     let next: u64 = first + blen;
-                    transition (first > covered || next <= covered) {
+                    transition ((idx > 0u64 && first < covered) || first > covered || next <= covered || covered == end_bit) {
                         true -> false,
                         false -> check_coverage_loop(frags, count, idx + 1u64, min_u64(next, end_bit), end_bit)
                     }
@@ -264,7 +264,7 @@ machine check_coverage_slice_loop(
                 true -> false,
                 false -> {
                     let next_bit: u64 = first_bit + bit_length;
-                    transition (first_bit > covered_bit || next_bit <= covered_bit) {
+                    transition ((fragment_index > 0u64 && first_bit < covered_bit) || first_bit > covered_bit || next_bit <= covered_bit || covered_bit == end_bit) {
                         true -> false,
                         false -> check_coverage_slice_loop(fragments, fragment_count, fragment_index + 1u64, min_u64(next_bit, end_bit), end_bit)
                     }
