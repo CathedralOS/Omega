@@ -876,8 +876,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 (self.ordered_sum_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict,
                     scope, scope_truth, depth, use_active, stable_only) == 1)
         OmegaGuardGoal::PlaceOrder{left, left_offset, left_field, right, right_offset, right_field, strictness} ->
-            (strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1) &&
-                (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
+            (self.guard_scalar_field(other, right, right_offset, right_field) == 1) &&
+            (((strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1)) ||
+             (self.guard_sum_covers_field(subject, left, left_offset, left_field, (strictness == 1) && (strict == 0)) == 1))
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             self.prove_sum_from_difference(left, right, width, subject, other,
                 0, strict, scope, scope_truth, depth, use_active, stable_only)
@@ -4781,6 +4782,37 @@ machine OmegaScalarCompiler::active_value_strictly_below(
     }
 }
 
+// A checked unsigned sum x + k (proved non-overflowing) satisfies x <= x + k,
+// and x < x + k whenever k >= 1, so x + k <=/< rhs implies x <=/< rhs.
+machine OmegaScalarCompiler::guard_sum_covers_field(
+    @mutable self, subject: i32, root: i32, offset: i32, field: i32, need_pos: i32
+) -> i32 {
+    transition (subject >= 0) && (omega_unsigned_width(self.cell_types[98304 + subject]) > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[subject] {
+            OmegaCheckedValueKind::ExactAddition -> check_add(self.parser.binary_expressions[self.value_payloads[subject]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[subject].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[subject].payload0])
+            _ -> 0
+        }
+    }
+    machine check_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check_add(row)
+            _ -> 0
+        }
+    }
+    machine check_add(row: OmegaBinaryExpressionSyntax) {
+        return ((self.guard_scalar_field(row.left, root, offset, field) == 1) &&
+                ((need_pos == 0) || (self.interval_literal(row.right) >= 1))) ||
+            ((self.guard_scalar_field(row.right, root, offset, field) == 1) &&
+                ((need_pos == 0) || (self.interval_literal(row.left) >= 1)));
+    }
+}
+
 machine OmegaScalarCompiler::active_scope_eq_pair(
     @mutable self, pexpr: i32, lexpr: i32, is_eq: i32, stable_only: i32
 ) -> i32 {
@@ -4833,49 +4865,57 @@ machine OmegaScalarCompiler::active_scope_eq_pair(
     }
     machine eq_place_word(low: i32, high: i32) {
         let src: i32 = self.immutable_value_source(pexpr);
-        transition src >= 0 {
-            true -> eq_place_kind(src, low, high)
-            _ -> 0
-        }
+        return (self.active_scope_eq_place(pexpr, low, high, is_eq, stable_only) == 1) ||
+            ((src >= 0) && (src != pexpr) &&
+             (self.active_scope_eq_place(src, low, high, is_eq, stable_only) == 1));
     }
-    machine eq_place_kind(src: i32, low: i32, high: i32) {
+}
+
+machine OmegaScalarCompiler::active_scope_eq_place(
+    @mutable self, src: i32, low: i32, high: i32, is_eq: i32, stable_only: i32
+) -> i32 {
+    transition src >= 0 {
+        true -> eq_place_kind()
+        _ -> 0
+    }
+    machine eq_place_kind() {
         transition self.value_kinds[src] {
-            OmegaCheckedValueKind::Place -> eq_place_check(src, low, high)
+            OmegaCheckedValueKind::Place -> eq_place_check()
             _ -> 0
         }
     }
-    machine eq_place_check(src: i32, low: i32, high: i32) {
+    machine eq_place_check() {
         transition (self.place_offsets[src] >= 0) &&
             ((self.place_indirect[src] == 0) || (self.index_plans[src].schema == 0)) {
-            true -> eq_dispatch(src, self.place_roots[src], self.place_offsets[src], low, high)
+            true -> eq_dispatch(self.place_roots[src], self.place_offsets[src])
             _ -> 0
         }
     }
-    machine eq_dispatch(src: i32, root: i32, off: i32, low: i32, high: i32) {
+    machine eq_dispatch(root: i32, off: i32) {
         transition self.cell_types[98304 + src] == 1 {
-            true -> eq_bool(src, root, off, low, high)
-            _ -> eq_int(src, root, off, low, high)
+            true -> eq_bool(root, off)
+            _ -> eq_int(root, off)
         }
     }
-    machine eq_bool(src: i32, root: i32, off: i32, low: i32, high: i32) {
+    machine eq_bool(root: i32, off: i32) {
         transition (high == 0) && ((low == 0) || (low == 1)) {
-            true -> eq_bool_goal(src, root, off, low)
+            true -> eq_bool_goal(root, off)
             _ -> 0
         }
     }
-    machine eq_bool_goal(src: i32, root: i32, off: i32, low: i32) {
+    machine eq_bool_goal(root: i32, off: i32) {
         transition is_eq {
             1 -> self.active_scope_goal(src, OmegaGuardGoal::PlaceBool(root, off, low), stable_only)
             _ -> self.active_scope_goal(src, OmegaGuardGoal::PlaceBool(root, off, 1 - low), stable_only)
         }
     }
-    machine eq_int(src: i32, root: i32, off: i32, low: i32, high: i32) {
+    machine eq_int(root: i32, off: i32) {
         transition is_eq {
             0 -> self.active_scope_goal(src, OmegaGuardGoal::PlaceNotEqualWord(root, off, low, high), stable_only)
-            _ -> eq_int_interval(src, root, off, low, high)
+            _ -> eq_int_interval(root, off)
         }
     }
-    machine eq_int_interval(src: i32, root: i32, off: i32, low: i32, high: i32) {
+    machine eq_int_interval(root: i32, off: i32) {
         transition (high == 0) && (low >= 0) {
             true -> self.active_scope_goal(src, OmegaGuardGoal::Interval(root, off, low, low), stable_only)
             _ -> 0

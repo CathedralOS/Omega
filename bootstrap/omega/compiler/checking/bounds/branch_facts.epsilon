@@ -1681,7 +1681,8 @@ machine OmegaScalarCompiler::active_guard_with_arm_goal(
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
     transition (state == self.active_stmt_state) && (before == self.active_stmt_before) &&
         (before >= 0) && (before < body.statement_count) &&
-        (self.enclosing_match_edges[body.first_statement + before] != 0) &&
+        ((self.enclosing_match_edges[body.first_statement + before] != 0) ||
+         (self.operand_fact_count > self.first_operand_fact)) &&
         ((self.value_guard.condition >= 0) || (self.operand_fact_count > self.first_operand_fact)) {
         true -> check_guard(self.value_guard.condition)
         _ -> 0

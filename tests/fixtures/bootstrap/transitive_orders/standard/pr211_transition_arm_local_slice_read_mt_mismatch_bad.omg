@@ -1,0 +1,19 @@
+machine bad_mismatch(source: @[u8], position: u64, limit: u64, depth: u64) -> u64
+    requires position <= limit, limit <= source.length, limit <= 4294967295u64, depth > 0u64, depth <= position
+    terminates by limit - position {
+    transition position < limit && position + 1u64 < limit {
+        false -> 0u64,
+        true -> {
+            let first: u8 = source[position];
+            let second: u8 = source[position + 1u64];
+            transition {
+                first == 42u8 && second == 46u8 && depth == 1u64 -> position + 2u64,
+                first == 42u8 && second == 47u8 -> bad_mismatch(source, position + 2u64, limit, depth - 1u64),
+                _ -> bad_mismatch(source, position + 1u64, limit, depth)
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    42u8
+}
