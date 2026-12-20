@@ -95,6 +95,8 @@ def deployments():
     bundled = (b'let specification: DependencyDescription = '
                b'|dependency|::from_source(Source::Bundled {name:"left"});' + install)
     toolchain = [PACKAGES[0], ('left', 2), *PACKAGES[2:]]
+    both = bundled + bundled.replace(b'left', b'right').replace(b'specification', b'second')
+    installed = [PACKAGES[0], ('left', 2), ('right', 3), PACKAGES[3]]
     # Codes are the constructor guest's outcome. Successful tapes must run
     # through the Alpha model and the Linux seed in process_domain.py.
     for name, data, status in [
@@ -106,6 +108,9 @@ def deployments():
         ('wrong-value-type', case(indirect.replace(b'origin: Source', b'origin: DependencyDescription') + right), None),
         ('wrong-call-operand', case(source + install.replace(b'specification', b'origin') + right), None),
         ('provider-role', case(bundled + right, packages=toolchain), 42),
+        ('system-and-ordinary-bundle', case(both, packages=installed), 42),
+        ('two-ordinary-bundles', case(both, packages=[PACKAGES[0], ('left', 3), *installed[2:]]), 42),
+        ('missing-ordinary-bundle', case(both, packages=toolchain), None),
         ('wrong-provider-role', case(bundled + right), None),
         ('wrong-provider-name', case(bundled.replace(b'"left"', b'"right"') + right, packages=toolchain), None),
         ('helper-local', case(right + b'resolve(builder);', helper=b'machine resolve(builder:@mutable BuildPlan){' + indirect + b'}'), 42),

@@ -1,5 +1,4 @@
-// Run this package against a separate installation of the same library.
-// A Build capture rooted here otherwise shadows the installed core files.
+// Keep this test package outside installed core so its default Build stays available.
 use vector_tests.omg;
 
 machine build(

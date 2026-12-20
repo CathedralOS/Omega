@@ -24,7 +24,7 @@ reaches |process|::StandardInput + |process|::StandardError + |process_exit|::Pr
         let lo: u32 = blocks? |stream|::word();
         let hi: u32 = blocks? |stream|::word();
         let role: u32 = blocks? |stream|::word();
-        match lo < hi && hi <= size && role <= 2u32 {
+        match lo < hi && hi <= size && role <= 3u32 {
             true -> {},
             _ -> |stream|::reject("invalid package descriptor")
         };

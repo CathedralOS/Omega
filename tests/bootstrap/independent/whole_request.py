@@ -119,6 +119,21 @@ def small_constructor_case(root):
     return guest, stdin, None  # The emitted program must execute on Alpha.
 
 
+def entry_control(manifest):
+    entry = manifest["units"][manifest["entry_unit"]]
+    source = (ROOT / entry["path"]).read_bytes()
+    if sha256(source).hexdigest() != entry["sha256"]:
+        raise SystemExit("entry source changed after the constructor captured it")
+    _, edges = construct.package_graph()
+    # Keep the V1 identities already projected for the complete Product.
+    packages = [(row["name"], row["role"]) for row in manifest["packages"]]
+    package_root = manifest["packages"][entry["package"]]["root"]
+    logical_path = Path(entry["path"]).relative_to(package_root).as_posix()
+    wire, _, _, _ = construct.encode(packages, edges, [(entry["package"], source)],
+                                     0, construct.ENTRY_NAME, paths=[logical_path])
+    return wire
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="directory for construction requests")
@@ -190,16 +205,7 @@ def main():
 
     if args.entry_control:
         manifest = json.loads(product.with_suffix(".json").read_text())
-        entry = manifest["units"][manifest["entry_unit"]]
-        source = (ROOT / entry["path"]).read_bytes()
-        if sha256(source).hexdigest() != entry["sha256"]:
-            raise SystemExit("entry source changed after the constructor captured it")
-        package_specs, edges = construct.package_graph()
-        packages = [(name, role) for name, _, role in package_specs]
-        package_root = package_specs[entry["package"]][1]
-        logical_path = Path(entry["path"]).relative_to(package_root).as_posix()
-        stdin, _, _, _ = construct.encode(packages, edges, [(entry["package"], source)],
-                                            0, construct.ENTRY_NAME, paths=[logical_path])
+        stdin = entry_control(manifest)
         write(work, "entry-unit.bin", stdin)
         write(work, "entry-unit.eereq", epsilon_request(evaluator, guest, stdin))
 
