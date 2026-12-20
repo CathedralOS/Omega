@@ -1116,6 +1116,25 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         transition sub.operator {
             OmegaBinaryOperatorKind::Subtract -> record_scalar_param_diff_lo(kind, strict, sub.left,
                 self.resolve_exit_upper_param(source, state_index, sub.right, kind))
+            OmegaBinaryOperatorKind::Add -> record_scalar_param_sum_left(kind, strict, sub,
+                self.resolve_exit_sum_operand(source, state_index, sub.left, kind))
+            _ -> {}
+        }
+    }
+    machine record_scalar_param_sum_left(kind: i32, strict: i32, add: OmegaBinaryExpressionSyntax, a_enc: i32) {
+        transition (omega_unsigned_width(kind) > 0) && (a_enc >= 0) && (self.result_field_bound_total < 16384) {
+            true -> record_scalar_param_sum_right(strict, a_enc,
+                self.resolve_exit_sum_operand(source, state_index, add.right, kind))
+            _ -> {}
+        }
+    }
+    machine record_scalar_param_sum_right(strict: i32, a_enc: i32, b_enc: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let a_slot: i32 = a_enc / 2;
+        let b_slot: i32 = b_enc / 2;
+        let mask: i32 = (a_enc & 1) + ((b_enc & 1) * 2);
+        transition (b_enc >= 0) && (a_slot >= first) && (b_slot >= first) {
+            true -> push_cond_field_bound(a_slot - first, -1, b_slot - first, 39, strict, mask)
             _ -> {}
         }
     }

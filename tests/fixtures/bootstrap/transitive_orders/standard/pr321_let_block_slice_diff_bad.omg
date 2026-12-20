@@ -1,0 +1,37 @@
+machine check_tail(
+    before: @[u8],
+    after: @[u8],
+    start: u64,
+    len: u64
+) -> u64
+    requires start <= after.length
+    requires len <= after.length - start
+    requires len <= before.length {
+    len
+}
+
+machine sum_suffix(
+    outer: @[u8],
+    before: @[u8],
+    after: @[u8]
+) -> u64 {
+    match outer.length < after.length && before.length == after.length - outer.length {
+        false -> 0u64,
+        true -> {
+            let tag: u64 = outer.length;
+            let got: u64 = check_tail(before, after, outer.length + 1u64, before.length);
+            tag + got
+        }
+    }
+}
+
+public machine main(
+) -> u8 {
+    let outer: [u8; 2] = [1u8, 2u8];
+    let before: [u8; 3] = [3u8, 4u8, 5u8];
+    let after: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    match sum_suffix(@outer[..], @before[..], @after[..]) == 5u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

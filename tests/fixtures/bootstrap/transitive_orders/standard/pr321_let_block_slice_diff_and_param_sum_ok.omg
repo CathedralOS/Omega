@@ -1,0 +1,66 @@
+machine check_tail(
+    before: @[u8],
+    after: @[u8],
+    start: u64,
+    len: u64
+) -> u64
+    requires start <= after.length
+    requires len <= after.length - start
+    requires len <= before.length
+    ensures result <= len {
+    len
+}
+
+machine sum_suffix(
+    outer: @[u8],
+    before: @[u8],
+    after: @[u8]
+) -> u64
+    requires after.length <= 1073741824u64 {
+    match outer.length < after.length && before.length == after.length - outer.length - 1u64 {
+        false -> 0u64,
+        true -> {
+            let tag: u64 = outer.length;
+            let got: u64 = check_tail(before, after, outer.length + 1u64, before.length);
+            match tag == 2u64 && got == 3u64 {
+                true -> 5u64,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine pad_up(
+    value: u64,
+    alignment: u64
+) -> u64
+    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
+    ensures result >= value && result <= value + alignment {
+    let rem: u64 = value % alignment;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (alignment - rem)
+    }
+}
+
+machine use_pad(
+    value: u64,
+    alignment: u64
+) -> u64
+    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64 {
+    let aligned: u64 = pad_up(value, alignment);
+    aligned + 64u64
+}
+
+public machine main(
+) -> u8 {
+    let outer: [u8; 2] = [1u8, 2u8];
+    let before: [u8; 3] = [3u8, 4u8, 5u8];
+    let after: [u8; 6] = [1u8, 2u8, 9u8, 3u8, 4u8, 5u8];
+    let s: u64 = sum_suffix(@outer[..], @before[..], @after[..]);
+    let total: u64 = use_pad(35u64, 16u64);
+    match s == 5u64 && total == 112u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
