@@ -18,8 +18,8 @@ use {system}/filesystem/filesystem.omg as fs;
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
 public const ALPHA_PSIART_CAPACITY: u64 = 524288u64;
 public const ALPHA_RESPONSE_CAPACITY: u64 = 524288u64;
-public const ALPHA_MAX_CATALOG_FILES: u64 = 64u64;
-public const ALPHA_MAX_PRODUCT_EDGES: u64 = 64u64;
+public const ALPHA_MAX_CATALOG_FILES: u64 = 8192u64;
+public const ALPHA_MAX_PRODUCT_EDGES: u64 = 8192u64;
 
 public const ALPHA_EXIT_COMPLETE: i32 = 0i32;
 public const ALPHA_EXIT_REJECT: i32 = 1i32;
@@ -1051,7 +1051,7 @@ public machine handle_standalone_request_with_workspace(
                 |standalone|::HALT_INCOMPLETE,
                 |standalone|::SPACE_REQUEST,
                 26u32,
-                0u64,
+                |standalone|::OCREQ_STAGING_LIMIT_BYTES,
                 0u32,
                 0u32,
                 |standalone|::OCREQ_STAGING_LIMIT_BYTES,
@@ -1247,14 +1247,19 @@ machine read_request_stream(
     transition remaining == 0u64 {
         true -> RequestReadOutcome { ok: true, truncated: true, bytes_read: filled },
         false -> {
-            let step: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buffer[filled..]);
+            // Bound each read and reserve a probe byte beyond the largest legal frame.
+            let chunk: u64 = match remaining > 65536u64 {
+                true -> 65536u64,
+                false -> remaining
+            };
+            let step: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buffer[filled..filled + chunk]);
             match step {
                 |fs|::IoResult::Error { kind as _ } -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
                 |fs|::IoResult::Ok { count } -> {
                     transition count == 0u64 {
                         true -> RequestReadOutcome { ok: true, truncated: false, bytes_read: filled },
                         false -> {
-                            transition count > 0u64 && count <= remaining {
+                            transition count > 0u64 && count <= chunk && count <= remaining {
                                 false -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
                                 true -> blocks? read_request_stream(buffer, filled + count, remaining - count)
                             }

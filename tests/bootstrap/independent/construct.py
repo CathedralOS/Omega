@@ -3940,7 +3940,72 @@ def product_role(role):
     return 0 if role == 3 else role
 
 
-def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, target='hosted'):
+def alpha_request(packages, dependencies, sources, builds):
+    """Project the captured files into OCREQ, before closed-set arena encoding."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'conformance'))
+    try:
+        from vectors import (OCREQ_SUBJECT_LIMIT, blake3_package_key, ocreq_multi_package_request)
+    finally:
+        sys.path.pop(0)
+
+    if len(packages) > 2048 or len(dependencies) > 8192 or len(sources) + len(builds) > 8192:
+        raise ValueError('Alpha request inventory exceeds capacity')
+    snapshots = [{} for _ in packages]
+    total = 0
+    for owner, path, data in sources + builds:
+        total += len(data)
+        if total > OCREQ_SUBJECT_LIMIT:
+            raise ValueError('Alpha source content exceeds subject capacity')
+        relative = PurePosixPath(path)
+        if relative.is_absolute() or '..' in relative.parts or not relative.name:
+            raise ValueError('invalid Alpha snapshot path')
+        rows = snapshots[owner]
+        for parent in relative.parents:
+            if parent != PurePosixPath('.'):
+                key = parent.as_posix().encode()
+                if rows.setdefault(key, None) is not None:
+                    raise ValueError('file used as snapshot directory')
+        key = relative.as_posix().encode()
+        if key in rows:
+            raise ValueError('duplicate Alpha snapshot path')
+        rows[key] = data
+
+    # Bind the workspace and core to the captured bytes, independently of
+    # checkout location. Build selection stays with the receiving compiler.
+    identities = []
+    for rows in snapshots:
+        state = hashlib.sha256()
+        for path, data in sorted(rows.items()):
+            state.update(struct.pack('<I', len(path)) + path)
+            state.update(b'D' if data is None else b'F' + hashlib.sha256(data).digest())
+        identities.append(state.digest())
+    workspace = hashlib.sha256(b''.join(identities)).digest()
+    core, = [index for index, (_, _, role) in enumerate(packages) if role == 1]
+    default = hashlib.sha256(snapshots[core][b'defaults/build.omg']).digest()
+    ordered = []
+    for index, (name, directory, _) in enumerate(packages):
+        member = directory.encode()
+        lineage = b'\x03' + workspace + struct.pack('<I', len(member)) + member
+        rows = snapshots[index]
+        package = dict(name=name.encode(), lineage_payload=lineage, member=member,
+                       revision=workspace, tree=identities[index], content=identities[index],
+                       core=identities[core], default=default, build=1 if b'build.omg' in rows else 2,
+                       role=2 if index == 0 else 1,
+                       snapshots=[(1, path, None) if data is None else (2, path, (0, data))
+                                  for path, data in sorted(rows.items())])
+        ordered.append((blake3_package_key(name.encode(), lineage), index, package))
+    ordered.sort()
+    indices = {original: index for index, (_, original, _) in enumerate(ordered)}
+    edges = sorted((indices[owner], 1, alias.encode(), indices[target])
+                   for owner, target, alias in dependencies)
+    wire, _ = ocreq_multi_package_request([package for _, _, package in ordered], edges, indices[0])
+    return wire
+
+
+def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, target='hosted', ocreq=False):
+    if ocreq and (not with_build_sources or target != 'alpha_bootstrap'):
+        raise ValueError('OCREQ requires the Alpha capture including Build sources')
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
     package_specs, dependency_edges = package_graph(snapshot=snapshot, revision=revision)
@@ -3987,6 +4052,13 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, ta
             if source is None:
                 raise ValueError('package has neither its own Build nor a captured core default')
             build_entries.append((requester, source))
+    if ocreq:
+        relative_sources = [(owner, PurePosixPath(path).relative_to(package_specs[owner][1]).as_posix(), data)
+                            for owner, path, data in sources]
+        wire = alpha_request(package_specs, dependency_edges, relative_sources, build_sources)
+        return wire, {'contract': 'OCREQ V1 Alpha capture', 'input_sha256': digest(wire),
+                      'input_bytes': len(wire), 'source_bytes': sum(len(data) for _, _, data in sources),
+                      'source_count': len(sources), 'build_count': len(build_sources)}
     wire, packages, edges, units, build_rows = _encode(
         [(name, role) for name, _, role in package_specs], dependency_edges,
         [(package, data) for package, _, data in sources], entry_unit, ENTRY_NAME,
@@ -4067,6 +4139,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, default=ROOT / 'build/omega-construction/input.bin')
     source = parser.add_mutually_exclusive_group()
+    source.add_argument('--ocreq', action='store_true',
+                        help='capture the Alpha OCREQ V1 request including authored Build sources')
     source.add_argument('--with-build-sources', action='store_true',
                         help='include package-owned Build sources and entry selections in a closed-set v2 input')
     source.add_argument('--prepared-revision', metavar='COMMIT',
@@ -4076,6 +4150,8 @@ def main():
     parser.add_argument('--output', type=Path, default=ROOT / 'build/omega-construction/omega.tape')
     args = parser.parse_args()
     producer = args.epsilon_compiler
+    if args.ocreq and producer is not None:
+        parser.error('--epsilon-compiler consumes closed-set packets, use the fixed-point gate for OCREQ')
     if producer is not None:
         paths = [args.input, args.input.with_suffix('.json'), args.input.with_suffix('.result.json'),
                  producer, args.output]
@@ -4084,7 +4160,7 @@ def main():
     manifest_path = args.input.with_suffix('.json')
     prepared = args.prepared_revision is not None
     try:
-        wire, manifest = compiler_input(with_build_sources=prepared or args.with_build_sources,
+        wire, manifest = compiler_input(with_build_sources=prepared or args.with_build_sources or args.ocreq, ocreq=args.ocreq,
                                         revision=args.prepared_revision, target='alpha_bootstrap')
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
@@ -4104,6 +4180,9 @@ def main():
         args.input.parent.mkdir(parents=True, exist_ok=True)
         args.input.write_bytes(wire)
         manifest_path.write_text(manifest_text)
+    if args.ocreq:
+        print(f'Alpha OCREQ: {len(wire)} bytes sha256={manifest["input_sha256"]}')
+        return 0
     print(f'compiler closure: {len(manifest["units"])} units, {manifest["source_bytes"]} source bytes; entry {manifest["units"][manifest["entry_unit"]]["path"]}::{ENTRY_NAME.decode()}')
     print(f'input: {args.input} sha256={manifest["input_sha256"]}')
     if producer is None:

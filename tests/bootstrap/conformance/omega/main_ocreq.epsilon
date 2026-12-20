@@ -29,7 +29,8 @@ boundary trait Console {
 data Main {
     console: Console;
     compiler: OmegaScalarCompiler;
-    request: [u8; 131072];
+    // One contiguous view for package and source offsets: header + 192 MiB + 1 MiB.
+    request: [u8; 202375184];
     length: i32;
     structure: OmegaRequestStructure;
     frame: OmegaOutcomeFrame;
@@ -48,7 +49,7 @@ machine Main::main(@mutable self) {
     }
 
     machine append(value: i32) {
-        transition self.length < 131072 {
+        transition self.length < omega_compiler_resource_limit(26) {
             true -> retain(value)
             _ -> incomplete(self.length)
         }
@@ -246,7 +247,7 @@ machine Main::main(@mutable self) {
     }
 
     machine incomplete(offset: i32) {
-        self.publish_frame(2, 1, 1, offset, 0, 0, 134217728, 0);
+        self.publish_frame(2, 1, 26, offset, 0, 0, omega_compiler_resource_limit(26), offset + 1);
         transition true { true -> halt(2) }
     }
 

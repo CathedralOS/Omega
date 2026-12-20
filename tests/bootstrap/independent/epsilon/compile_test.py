@@ -323,11 +323,11 @@ data Main {
 machine Main::main(@mutable self) {
     assert omega_compiler_resource_space(0) == -1;
     assert omega_compiler_resource_space(1) == 1;
-    assert omega_compiler_resource_limit(1) == 134217728;
+    assert omega_compiler_resource_limit(1) == 201326592;
     assert omega_compiler_resource_space(2) == 1;
     assert omega_compiler_resource_limit(2) == 1048576;
     assert omega_compiler_resource_space(26) == 1;
-    assert omega_compiler_resource_limit(26) == 65536;
+    assert omega_compiler_resource_limit(26) == 202375184;
     assert omega_compiler_resource_space(27) == 3;
     assert omega_compiler_resource_limit(27) == 128;
     assert omega_compiler_resource_space(36) == 3;
