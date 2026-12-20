@@ -522,8 +522,12 @@ public machine expand_inline_prefix_deletion(
         true -> raw.end,
         false -> source.length
     };
+    let clamped_start: u64 = match raw.start <= clamped_end {
+        true -> raw.start,
+        false -> clamped_end
+    };
     let expanded_end: u64 = skip_horizontal_spaces(source, clamped_end);
-    ByteSpan { start: raw.start, end: expanded_end }
+    ByteSpan { start: clamped_start, end: expanded_end }
 
     machine skip_horizontal_spaces(
         source: @[u8],
@@ -1512,7 +1516,11 @@ public machine plan_file_edits_slices(
                                     column: location.column
                                 }
                             );
-                            PlannedEditsSliceResult { status: st_code, edit_count: edit_count }
+                            let final_count: u64 = match st_code == PLAN_OK {
+                                true -> edit_count,
+                                false -> 0u64
+                            };
+                            PlannedEditsSliceResult { status: st_code, edit_count: final_count }
                         }
                     }
                 },
@@ -1532,14 +1540,14 @@ public machine plan_file_edits_slices(
                                 0u64
                             );
                             transition clause_status != PLAN_OK {
-                                true -> PlannedEditsSliceResult { status: clause_status, edit_count: edit_count },
+                                true -> PlannedEditsSliceResult { status: clause_status, edit_count: 0u64 },
                                 _ -> {
                                     transition edit_count > out_edits.length {
                                         true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                                         _ -> {
                                             let raw_overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
                                             transition raw_overlap_status != PLAN_OK {
-                                                true -> PlannedEditsSliceResult { status: raw_overlap_status, edit_count: edit_count },
+                                                true -> PlannedEditsSliceResult { status: raw_overlap_status, edit_count: 0u64 },
                                                 _ -> {
                                                     expand_clause_deletion_groups(source, @mutable out_edits[0u64..edit_count]);
                                                     let marker_status: u8 = process_call_marker_candidates(
@@ -1553,13 +1561,17 @@ public machine plan_file_edits_slices(
                                                         0u64
                                                     );
                                                     transition marker_status != PLAN_OK {
-                                                        true -> PlannedEditsSliceResult { status: marker_status, edit_count: edit_count },
+                                                        true -> PlannedEditsSliceResult { status: marker_status, edit_count: 0u64 },
                                                         _ -> {
                                                             transition edit_count > out_edits.length {
                                                                 true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                                                                 _ -> {
                                                                     let overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
-                                                                    PlannedEditsSliceResult { status: overlap_status, edit_count: edit_count }
+                                                                    let final_count: u64 = match overlap_status == PLAN_OK {
+                                                                        true -> edit_count,
+                                                                        false -> 0u64
+                                                                    };
+                                                                    PlannedEditsSliceResult { status: overlap_status, edit_count: final_count }
                                                                 }
                                                             }
                                                         }
@@ -1752,13 +1764,60 @@ public machine plan_file_edits(
 
 /// Single-pass O(N) forward `apply_edits` over an arbitrary caller-owned
 /// sorted `edits` slice (removes `MAX_PLANNED_EDITS = 64`).
+/// Validates all edit spans and exact output capacity before mutating
+/// `output_buffer` so failed applications leave `output_buffer` untouched.
 public machine apply_deletion_edits_slice(
     source: @[u8],
     edits: @[PlannedEditRow],
     output_buffer: @mutable [u8]
 ) -> ApplyEditsResult
     reaches none {
-    apply_from(source, edits, output_buffer, 0u64, 0u64, 0u64)
+    let preflight: ApplyEditsResult = preflight_from(source, edits, output_buffer.length, 0u64, 0u64, 0u64);
+    transition preflight.status != PLAN_OK {
+        true -> ApplyEditsResult { status: preflight.status, written_length: 0u64 },
+        _ -> {
+            let applied: ApplyEditsResult = apply_from(source, edits, output_buffer, 0u64, 0u64, 0u64);
+            transition applied.status != PLAN_OK {
+                true -> ApplyEditsResult { status: applied.status, written_length: 0u64 },
+                _ -> applied
+            }
+        }
+    }
+
+    machine preflight_from(
+        source: @[u8],
+        edits: @[PlannedEditRow],
+        output_capacity: u64,
+        edit_index: u64,
+        source_cursor: u64,
+        output_cursor: u64
+    ) -> ApplyEditsResult
+        requires edit_index <= edits.length && source_cursor <= source.length && output_cursor <= output_capacity
+        reaches none
+        terminates by edits.length - edit_index {
+        transition edit_index < edits.length {
+            true -> {
+                let span: ByteSpan = edits[edit_index].span;
+                transition span.end <= source.length && span.start <= span.end && span.start >= source_cursor {
+                    false -> ApplyEditsResult { status: PLAN_ERR_OUT_OF_BOUNDS, written_length: 0u64 },
+                    true -> {
+                        let kept_len: u64 = span.start - source_cursor;
+                        transition kept_len <= output_capacity - output_cursor {
+                            false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
+                            true -> preflight_from(source, edits, output_capacity, edit_index + 1u64, span.end, output_cursor + kept_len)
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let tail_len: u64 = source.length - source_cursor;
+                transition tail_len <= output_capacity - output_cursor {
+                    false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
+                    true -> ApplyEditsResult { status: PLAN_OK, written_length: output_cursor + tail_len }
+                }
+            }
+        }
+    }
 
     machine copy_range(
         source: @[u8],

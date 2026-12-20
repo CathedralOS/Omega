@@ -1023,4 +1023,163 @@ public machine test_same_line_clause_groups_coordinate_cleanly(
         }
     ];
     require_true(|plan|::plan_file_edits(@mixed_guaranteed[..], @workspace.stream.tokens[0u64..mixed_tokens], @mixed_candidates[..], @mutable workspace.edits) == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
+    require_true(workspace.edits.edit_count == 0u64);
+}
+
+machine fill_rewrite_sentinel_loop(
+    buf: @mutable [u8],
+    value: u8,
+    cursor: u64
+)
+    requires cursor <= buf.length
+    reaches none
+    terminates by buf.length - cursor {
+    transition cursor == buf.length {
+        true -> {},
+        false -> {
+            buf[cursor] = value;
+            fill_rewrite_sentinel_loop(buf, value, cursor + 1u64)
+        }
+    }
+}
+
+machine all_rewrite_bytes_equal_loop(
+    buf: @[u8],
+    value: u8,
+    cursor: u64
+) -> bool
+    requires cursor <= buf.length
+    reaches none
+    terminates by buf.length - cursor {
+    transition cursor == buf.length {
+        true -> true,
+        false -> {
+            transition buf[cursor] != value {
+                true -> false,
+                false -> all_rewrite_bytes_equal_loop(buf, value, cursor + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_rewrite_plan_apply_atomicity_and_manifest_utf8_hardening(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap {
+    // 1. `apply_deletion_edits_slice` 1-byte-short vs exact-fit and out-of-bounds edit #1 preserve output sentinel bytes.
+    let source: @[u8] = "machine f() suspends? blocks? { work(); }\n";
+    let expected: @[u8] = "machine f() { work(); }\n";
+    require_true(|tok|::scan_code_tokens(source, @mutable workspace.stream));
+    let tok_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let susp_pos: u64 = find_substring(source, "suspends");
+    let blk_pos: u64 = find_substring(source, "blocks");
+    let cands: [|plan|::RewriteCandidateRow; 2] = [
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_SUSPENDS,
+            anchor: make_test_span(susp_pos, 8u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_BLOCKS,
+            anchor: make_test_span(blk_pos, 6u64),
+            strip_suspend: false,
+            strip_block: false
+        }
+    ];
+    require_true(|plan|::plan_file_edits(source, @workspace.stream.tokens[0u64..tok_count], @cands[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    require_true(workspace.edits.edit_count == 2u64);
+
+    mutable sentinel_out: [u8; 64];
+    fill_rewrite_sentinel_loop(@mutable sentinel_out[..], 165u8, 0u64);
+
+    // 1a. 1 byte short of exact output (23 < 24): fails with PLAN_ERR_CAPACITY_EXCEEDED, written_length == 0, all sentinels intact!
+    let short_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable sentinel_out[0u64..23u64]);
+    require_true(short_apply.status == |plan|::PLAN_ERR_CAPACITY_EXCEEDED && short_apply.written_length == 0u64);
+    require_true(all_rewrite_bytes_equal_loop(@sentinel_out[..], 165u8, 0u64));
+
+    // 1b. Exact fit (24 bytes): succeeds identically and leaves trailing sentinels untouched!
+    let exact_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable sentinel_out[0u64..24u64]);
+    require_true(exact_apply.status == |plan|::PLAN_OK && exact_apply.written_length == 24u64);
+    require_true(slice_bytes_equal(@sentinel_out[0u64..24u64], expected));
+    require_true(all_rewrite_bytes_equal_loop(@sentinel_out[24u64..64u64], 165u8, 0u64));
+
+    // 1c. Out-of-bounds/overlapping edit #1 after valid edit #0 leaves output buffer 100% untouched!
+    fill_rewrite_sentinel_loop(@mutable sentinel_out[..], 90u8, 0u64);
+    let overlapping_edits: [|plan|::PlannedEditRow; 2] = [
+        |plan|::PlannedEditRow {
+            span: |plan|::ByteSpan { start: 12u64, end: 22u64 },
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            line: 1u64,
+            column: 13u64
+        },
+        |plan|::PlannedEditRow {
+            span: |plan|::ByteSpan { start: 20u64, end: 30u64 },
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            line: 1u64,
+            column: 21u64
+        }
+    ];
+    let bad_overlap: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(source, @overlapping_edits[..], @mutable sentinel_out[..]);
+    require_true(bad_overlap.status == |plan|::PLAN_ERR_OUT_OF_BOUNDS && bad_overlap.written_length == 0u64);
+    require_true(all_rewrite_bytes_equal_loop(@sentinel_out[..], 90u8, 0u64));
+
+    // 2. Failed multi-candidate `plan_file_edits_slices` returns edit_count == 0 even when earlier candidates succeeded.
+    mutable line_scratch: [u64; 16];
+    mutable one_edit: [|plan|::PlannedEditRow; 1];
+    let cap_plan: |plan|::PlannedEditsSliceResult = |plan|::plan_file_edits_slices(
+        source,
+        @workspace.stream.tokens[0u64..tok_count],
+        @cands[..],
+        @mutable line_scratch[..],
+        @mutable one_edit[..]
+    );
+    require_true(cap_plan.status == |plan|::PLAN_ERR_CAPACITY_EXCEEDED && cap_plan.edit_count == 0u64);
+
+    // 3. `expand_inline_prefix_deletion` never returns an inverted span for out-of-order inputs.
+    let inv_span: |plan|::ByteSpan = |plan|::expand_inline_prefix_deletion(source, |plan|::ByteSpan { start: 999u64, end: 10u64 });
+    require_true(inv_span.start <= inv_span.end && inv_span.end <= source.length);
+
+    // 4. Transaction manifest UTF-8 validation: invalid UTF-8 rejected, valid multi-byte UTF-8 accepted.
+    let invalid_utf8: [u8; 5] = [115u8, 114u8, 99u8, 255u8, 254u8];
+    let overlong_utf8: [u8; 2] = [192u8, 128u8];
+    let surrogate_utf8: [u8; 3] = [237u8, 160u8, 128u8];
+    let valid_kanji_path: [u8; 7] = [229u8, 189u8, 162u8, 46u8, 111u8, 109u8, 103u8]; // "形.omg"
+    require_true(|txn|::validate_manifest_target_path(@invalid_utf8[..]) == |txn|::TXN_ERR_INVALID_TARGET_PATH);
+    require_true(|txn|::validate_manifest_target_path(@overlong_utf8[..]) == |txn|::TXN_ERR_INVALID_TARGET_PATH);
+    require_true(|txn|::validate_manifest_target_path(@surrogate_utf8[..]) == |txn|::TXN_ERR_INVALID_TARGET_PATH);
+    require_true(|txn|::validate_manifest_target_path(@valid_kanji_path[..]) == |txn|::TXN_OK);
+    require_true(!|txn|::validate_backup_name(@invalid_utf8[..]));
+    require_true(!|txn|::validate_backup_name(@overlong_utf8[..]));
+    require_true(|txn|::validate_backup_name(@valid_kanji_path[..]));
+
+    // `append_manifest_entry` rejects invalid UTF-8 without touching output buffer, and accepts valid UTF-8.
+    fill_rewrite_sentinel_loop(@mutable sentinel_out[..], 170u8, 0u64);
+    let bad_utf8_append: |txn|::ManifestWriteResult = |txn|::append_manifest_entry(0u64, @invalid_utf8[..], @mutable sentinel_out[..], 0u64);
+    require_true(bad_utf8_append.status == |txn|::TXN_ERR_INVALID_TARGET_PATH && bad_utf8_append.next_offset == 0u64);
+    require_true(all_rewrite_bytes_equal_loop(@sentinel_out[..], 170u8, 0u64));
+
+    let ok_utf8_append: |txn|::ManifestWriteResult = |txn|::append_manifest_entry(1u64, @valid_kanji_path[..], @mutable sentinel_out[..], 0u64);
+    require_true(ok_utf8_append.status == |txn|::TXN_OK && ok_utf8_append.next_offset == 27u64);
+    require_true(|txn|::parse_manifest_entries(@sentinel_out[0u64..27u64], @mutable workspace.manifest) == |txn|::TXN_OK);
+    require_true(workspace.manifest.entry_count == 1u64);
+
+    // Corrupting target byte in manifest to invalid UTF-8 fails parse cleanly.
+    sentinel_out[20u64] = 255u8;
+    require_true(|txn|::parse_manifest_entries(@sentinel_out[0u64..27u64], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+
+    // 5. `transaction_finish_staging` refuses forced zero-file staging state.
+    mutable forced_zero: |txn|::RewriteTransactionState = |txn|::RewriteTransactionState {
+        phase: |txn|::PHASE_STAGING_BACKUPS,
+        journal_exists: true,
+        total_files: 0u64,
+        staged_backups: 0u64,
+        applied_writes: 0u64,
+        restored_files: 0u64
+    };
+    require_true(|txn|::transaction_finish_staging(@mutable forced_zero, 0u64, true) == |txn|::TXN_ERR_WRITE_FAILED);
+    require_true(forced_zero.phase == |txn|::PHASE_IDLE);
 }
