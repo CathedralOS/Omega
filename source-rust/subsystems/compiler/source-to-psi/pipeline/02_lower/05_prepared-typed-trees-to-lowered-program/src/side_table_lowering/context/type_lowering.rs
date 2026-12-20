@@ -495,7 +495,8 @@ impl<'a> SideTableContext<'a> {
         let machine_tparams = tparams_span
             .map(|span| self.syntax.items.type_parameters(span))
             .unwrap_or(&[]);
-        if arg_refs.len() != instance_args.len()
+        if arg_refs.is_empty()
+            || arg_refs.len() > instance_args.len()
             || !arg_refs.iter().any(|&arg| {
                 self.type_reference_has_constrained_descendant(arg)
                     || self.type_reference_has_spec_param_descendant(arg, machine_tparams)
@@ -759,9 +760,105 @@ impl<'a> SideTableContext<'a> {
         {
             return Ok(existing_id);
         }
+        let root_place = crate::body::self_place().expect("self place nonzero");
+        let mut extra_requires = Vec::new();
+        let field_domain_predicates =
+            |scalar_applications: &[crate::qualifications::ScalarApplication],
+             case_id: Option<StructuralCaseId>,
+             field_id: StructuralFieldId,
+             value_type: ValueType|
+             -> Vec<semantic_vocabulary::Proposition> {
+                let ValueType::Scalar(scalar, qualification) = value_type else {
+                    return Vec::new();
+                };
+                if qualification.domains.is_empty() {
+                    return Vec::new();
+                }
+                let domain_clauses: Vec<semantic_vocabulary::Proposition> = qualification
+                    .domains
+                    .members()
+                    .filter_map(|domain| {
+                        scalar_applications
+                            .iter()
+                            .find(|app| app.instance == domain)
+                    })
+                    .flat_map(|app| app.clauses.iter().cloned())
+                    .collect();
+                if domain_clauses.is_empty() {
+                    return Vec::new();
+                }
+                let path = match case_id {
+                    None => vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                        field_id,
+                    )],
+                    Some(case) => vec![
+                        semantic_vocabulary::CanonicalStructuralPathSegment::Case(case),
+                        semantic_vocabulary::CanonicalStructuralPathSegment::Field(field_id),
+                    ],
+                };
+                let field_term = match scalar {
+                    ScalarType::Integer(scalar_type) => {
+                        semantic_vocabulary::ScalarTerm::IntegerField {
+                            version: semantic_vocabulary::ContentPlaceVersion::Current,
+                            root: root_place,
+                            path,
+                            scalar_type,
+                        }
+                    }
+                    ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
+                        root: root_place,
+                        path,
+                    },
+                    _ => return Vec::new(),
+                };
+                struct FieldSubject {
+                    subject: semantic_vocabulary::ValueId,
+                    term: semantic_vocabulary::ScalarTerm,
+                }
+                impl terminal_semantics::substitution::clauses::ClauseBindings for FieldSubject {
+                    type Error = &'static str;
+                    fn value(
+                        &mut self,
+                        id: semantic_vocabulary::ValueId,
+                        scalar_type: ScalarType,
+                    ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                        if id != self.subject || scalar_type != self.term.scalar_type() {
+                            return Err("unexpected scalar subject in domain clause");
+                        }
+                        Ok(self.term.clone())
+                    }
+                    fn field(
+                        &mut self,
+                        _: semantic_vocabulary::ContentPlaceVersion,
+                        _: semantic_vocabulary::PlaceId,
+                        _: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+                        _: ScalarType,
+                    ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                        Err("unexpected field in scalar domain clause")
+                    }
+                }
+                let subject = semantic_vocabulary::ValueId::new(1).expect("subject value id");
+                let mut result = Vec::with_capacity(domain_clauses.len());
+                for clause in &domain_clauses {
+                    if let Ok(substituted) =
+                        terminal_semantics::substitution::clauses::substitute_clause(
+                            clause,
+                            &mut FieldSubject {
+                                subject,
+                                term: field_term.clone(),
+                            },
+                        )
+                        && substituted != semantic_vocabulary::Proposition::Truth
+                    {
+                        result.push(substituted);
+                    }
+                }
+                result
+            };
         let shape = match shape {
-            StorageShape::Sum(cases) => StorageShape::Sum(
-                cases
+            StorageShape::Sum(cases) => {
+                let new_cases: Vec<crate::body::CaseType> = cases
                     .into_iter()
                     .map(|mut case| {
                         case.id = self.allocate_case_id();
@@ -770,22 +867,68 @@ impl<'a> SideTableContext<'a> {
                         }
                         case
                     })
-                    .collect(),
-            ),
-            StorageShape::Record(fields) => StorageShape::Record(
-                fields
+                    .collect();
+                let in_case =
+                    |case_id| semantic_vocabulary::Proposition::StructuralCaseMembership {
+                        subject: semantic_vocabulary::StructuralCaseSubject::new(
+                            root_place,
+                            Vec::new(),
+                        ),
+                        case: case_id,
+                    };
+                for (current_ordinal, case) in new_cases.iter().enumerate() {
+                    let mut owed = Vec::new();
+                    for field in &case.fields {
+                        owed.extend(field_domain_predicates(
+                            &self.scalar_applications,
+                            Some(case.id),
+                            field.id,
+                            field.value_type,
+                        ));
+                    }
+                    if owed.is_empty() {
+                        continue;
+                    }
+                    owed.push(in_case(case.id));
+                    let mut disjuncts = Vec::with_capacity(new_cases.len());
+                    disjuncts.push(crate::canonical::conjunction(owed, machine_id)?);
+                    for (other_ordinal, other_case) in new_cases.iter().enumerate() {
+                        if other_ordinal != current_ordinal {
+                            disjuncts.push(in_case(other_case.id));
+                        }
+                    }
+                    extra_requires.push(if disjuncts.len() == 1 {
+                        disjuncts.remove(0)
+                    } else {
+                        crate::canonical::disjunction(disjuncts, machine_id)?
+                    });
+                }
+                StorageShape::Sum(new_cases)
+            }
+            StorageShape::Record(fields) => {
+                let new_fields: Vec<crate::body::RecordField> = fields
                     .into_iter()
                     .map(|mut field| {
                         field.id = self.allocate_field_id();
+                        extra_requires.extend(field_domain_predicates(
+                            &self.scalar_applications,
+                            None,
+                            field.id,
+                            field.value_type,
+                        ));
                         field
                     })
-                    .collect(),
-            ),
+                    .collect();
+                StorageShape::Record(new_fields)
+            }
             other => other,
         };
+        let mut requires = base.requires;
+        requires.extend(extra_requires);
         let id = self.records.push(RecordType {
             identity: qualified_identity,
             shape,
+            requires,
             ..base
         });
         let meta = self
@@ -867,6 +1010,69 @@ impl<'a> SideTableContext<'a> {
                 self.resolve_const_type_arg_u64(self.type_reference_type(argument)?)
             })
             .collect()
+    }
+
+    /// Pre-registers concrete constrained scalar arguments that appear inside
+    /// `TypeReferenceNode::Generic` (such as `TinyBytes<u64 in u64::AtMost<4>>`)
+    /// before machine bodies lower so earlier bindings (`let len: u64 in ...`)
+    /// and later generic record bindings share the same `ScalarApplication`.
+    pub(in super::super) fn preregister_resident_generic_scalar_applications(
+        &mut self,
+        machine_id: MachineId,
+    ) {
+        let mut candidates = Vec::new();
+        for (_, node) in self.syntax.type_references.iter_type_references() {
+            let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } = node else {
+                continue;
+            };
+            for &arg_ref in self
+                .syntax
+                .type_references
+                .type_reference_handles(*arguments)
+            {
+                let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                    *self.syntax.type_references.type_reference(arg_ref)
+                else {
+                    continue;
+                };
+                if constraints.is_empty() {
+                    continue;
+                }
+                let Some(inner_ty) = self.type_reference_type(arg_ref) else {
+                    continue;
+                };
+                let scalar = if inner_ty == TypeId::BOOL {
+                    ScalarType::Boolean
+                } else if let Some(int_ty) = self.integer_type(inner_ty) {
+                    ScalarType::Integer(int_ty)
+                } else {
+                    continue;
+                };
+                let concrete_scalar_domain = (0..constraints.len()).all(|ordinal| {
+                    self.constraint_definition(arg_ref, ordinal)
+                        .is_some_and(|definition| {
+                            !definition.facts.is_empty()
+                                && definition.access_policy.is_none()
+                                && definition.alias.is_none()
+                                && definition.cleanup_selection.is_none()
+                                && self
+                                    .syntax
+                                    .type_references
+                                    .constraints(constraints)
+                                    .get(ordinal)
+                                    .is_some_and(|constraint| {
+                                        self.literal_arguments(constraint.arguments).is_some()
+                                    })
+                        })
+                });
+                if concrete_scalar_domain {
+                    candidates.push((scalar, arg_ref));
+                }
+            }
+        }
+        for (scalar, arg_ref) in candidates {
+            let _ = self.resident_qualification(machine_id, scalar, arg_ref, &[]);
+        }
     }
 
     pub(in super::super) fn resident_qualification(
@@ -1181,9 +1387,13 @@ impl<'a> SideTableContext<'a> {
                 .constraints(constraints)
                 .iter()
                 .any(|constraint| {
-                    self.scalar_applications
-                        .iter()
-                        .any(|application| application.name == constraint.name.as_str(self.syntax))
+                    let raw = constraint.name.as_str(self.syntax);
+                    let short = raw.rsplit("::").next().unwrap_or(raw);
+                    self.scalar_applications.iter().any(|application| {
+                        application.name == raw
+                            || application.name == short
+                            || application.name.rsplit("::").next() == Some(short)
+                    })
                 })
             && let Some(ValueType::Scalar(scalar, _)) =
                 self.lower_type(machine_id, type_id, spec_type_args)?
@@ -1505,7 +1715,8 @@ impl<'a> SideTableContext<'a> {
                     })
                 });
             if ref_symbol.is_none_or(|sym| sym == owner_symbol)
-                && arg_refs.len() == raw_instance_args.len()
+                && !arg_refs.is_empty()
+                && arg_refs.len() <= raw_instance_args.len()
             {
                 let machine_tparams = tparams_span
                     .map(|span| self.syntax.items.type_parameters(span))
@@ -1586,6 +1797,9 @@ impl<'a> SideTableContext<'a> {
                         instance_args.push(raw_arg);
                     }
                 }
+                if arg_refs.len() < raw_instance_args.len() {
+                    instance_args.extend_from_slice(&raw_instance_args[arg_refs.len()..]);
+                }
                 if (substituted_any
                     || arg_refs.iter().any(|&arg| {
                         self.type_reference_has_constrained_descendant(arg)
@@ -1652,7 +1866,8 @@ impl<'a> SideTableContext<'a> {
                 .type_pool
                 .arguments_slice(row.data_second, row.data_third)
                 .to_vec();
-            if arg_refs.len() == raw_instance_args.len()
+            if !arg_refs.is_empty()
+                && arg_refs.len() <= raw_instance_args.len()
                 && let Some(item_handle) = self.item_for_symbol(owner_symbol)
                 && let Item::Data(definition) = self.syntax.items.item(item_handle).clone()
             {
@@ -1672,6 +1887,9 @@ impl<'a> SideTableContext<'a> {
                     } else {
                         instance_args.push(raw_arg);
                     }
+                }
+                if arg_refs.len() < raw_instance_args.len() {
+                    instance_args.extend_from_slice(&raw_instance_args[arg_refs.len()..]);
                 }
                 if encoded_static_machine {
                     let record_id = self.materialize_data_record(
@@ -2370,7 +2588,9 @@ impl<'a> SideTableContext<'a> {
                 }
             }
             TypeKind::GenericParam => {
-                if let Some(&raw_arg) = spec_type_args.get(row.data_second as usize) {
+                let spec_index =
+                    self.generic_param_spec_index(Some(machine_id), row, spec_type_args.len());
+                if let Some(&raw_arg) = spec_type_args.get(spec_index) {
                     if (raw_arg & 0xC000_0000) != 0 {
                         return Ok(None);
                     }

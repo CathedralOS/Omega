@@ -383,6 +383,16 @@ pub(super) fn lower_proposition(
             if let Some(prop) = try_lower_identity_call(context, scope, expr_handle, &call)? {
                 return Ok(prop);
             }
+            if is_mere_call(context, expr_handle, &call) {
+                let args = context
+                    .syntax
+                    .expressions
+                    .expression_handles(call.arguments);
+                if let [inner] = args {
+                    let inner_prop = lower_proposition(context, scope, *inner)?;
+                    return Ok(Proposition::IsMere(Box::new(inner_prop)));
+                }
+            }
             if let Some(symbol_resolved_trees::side_table::CoreObservation::Bytes(predicate)) =
                 context.core_observation(scope.machine_id, expr_handle, &call)?
                 && let Some(prop) = try_lower_byte_predicate_call(context, scope, &call, predicate)?
@@ -2366,6 +2376,56 @@ pub(in super::super) fn is_identity(
 ) -> bool {
     intrinsic_expression(context, expression) == Some(IntrinsicDeclaration::Identity)
         || content::foundation_identity(context, call)
+}
+
+pub(super) fn is_mere_call(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> bool {
+    let target_leaf = call
+        .target
+        .as_str(context.syntax)
+        .rsplit("::")
+        .next()
+        .unwrap_or("");
+    let callee_leaf = if call.callee.is_valid()
+        && let ExpressionNode::Name { members, .. } =
+            context.syntax.expressions.expression(call.callee)
+    {
+        context
+            .syntax
+            .expressions
+            .identifier_path_members(*members)
+            .last()
+            .map(|ident| ident.as_str(context.syntax))
+            .unwrap_or("")
+    } else {
+        ""
+    };
+    if target_leaf != "IsMere" && callee_leaf != "IsMere" {
+        return false;
+    }
+    let sym = context
+        .resolved
+        .expression_symbol(context.dense_index, expression)
+        .or_else(|| {
+            call.callee
+                .is_valid()
+                .then(|| {
+                    context
+                        .resolved
+                        .expression_symbol(context.dense_index, call.callee)
+                })
+                .flatten()
+        });
+    sym.is_none_or(|symbol| {
+        context
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .any(|(known, _)| *known == symbol)
+    })
 }
 
 pub(super) fn is_address_bound_expr(

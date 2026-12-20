@@ -102,6 +102,7 @@ struct ClauseScope<'a> {
     const_bindings: Vec<(String, ScalarTerm, ScalarType)>, // Named const-parameter bindings visible to scalar expression lowering.
     composite_const_bindings: Vec<(String, prepared_source::side_table::ConstValueId)>, // Named composite constant bindings resolved from Stage 04.
     type_param_bindings: Vec<(symbol_resolved_trees::side_table::SymbolId, TypeId)>, // Concrete `TypeId` substitutions for generic type parameters in scope.
+    relation_bindings: Vec<(String, symbol_resolved_trees::side_table::SymbolId)>, // Trait relation parameters (`R: C -> C -> |proof|::Type`) bound to mathematical definitions.
     active_case: Option<StructuralCaseId>, // Sum-type case currently narrowed by an enclosing match/guard.
     place_version: ContentPlaceVersion, // Selects pre-call (`Entry`) vs. post-call (`Current`) storage state in `ensures`.
     conformance: Option<syntax_trees::item::ItemHandle>, // Enclosing conformance item when lowering a trait-conformance member contract.
@@ -269,6 +270,7 @@ impl<'a> ClauseScope<'a> {
             const_bindings: Vec::new(),
             composite_const_bindings: Vec::new(),
             type_param_bindings: Vec::new(),
+            relation_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
             conformance: None,
@@ -359,6 +361,7 @@ impl<'a> ClauseScope<'a> {
             const_bindings: Vec::new(),
             composite_const_bindings: Vec::new(),
             type_param_bindings: Vec::new(),
+            relation_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
             conformance: None,
@@ -401,6 +404,7 @@ impl<'a> ClauseScope<'a> {
             const_bindings,
             composite_const_bindings: Vec::new(),
             type_param_bindings: Vec::new(),
+            relation_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
             conformance: None,

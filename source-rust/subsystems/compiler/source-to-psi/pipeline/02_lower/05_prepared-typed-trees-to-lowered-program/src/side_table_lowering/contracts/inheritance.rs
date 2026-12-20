@@ -1023,6 +1023,32 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
             &mut sat_req_scope,
             &mut sat_ens_scope,
         );
+        let arg_math_sym = context
+            .resolved
+            .type_symbol(context.dense_index, arg_handle)
+            .or_else(
+                || match context.syntax.type_references.type_reference(arg_handle) {
+                    syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => context
+                        .resolved
+                        .expression_symbol(context.dense_index, *expr_handle),
+                    _ => None,
+                },
+            )
+            .filter(|sym| {
+                context
+                    .resolved
+                    .mathematical_definitions
+                    .iter()
+                    .any(|(known, _)| known == sym)
+            });
+        if let Some(math_sym) = arg_math_sym {
+            sat_req_scope
+                .relation_bindings
+                .push((param_name.clone(), math_sym));
+            sat_ens_scope
+                .relation_bindings
+                .push((param_name.clone(), math_sym));
+        }
         let arg_name_opt = match context.syntax.type_references.type_reference(arg_handle) {
             syntax_trees::types::TypeReferenceNode::Named(arg_ident) => {
                 Some(arg_ident.as_str(context.syntax).to_owned())
@@ -1101,9 +1127,10 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
             }
         }
     }
-    // Behavioral subtyping: when a trait explicitly states `requires true`, a conformer
+    // Behavioral subtyping: when a trait explicitly states `requires true` (or omits
+    // `requires` while an implementation adds a proof/relation precondition), a conformer
     // may not strengthen the precondition with a non-trivial `requires` clause.
-    if trait_has_explicit_requires && trait_requires_all_trivial {
+    if trait_requires_all_trivial {
         let stronger_requirement = context
             .syntax
             .items
@@ -1112,12 +1139,26 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
             .filter(|c| c.kind == CapabilityContractKind::Requires)
             .flat_map(|c| context.syntax.items.proof_facts(c.facts))
             .find(|fact| {
-                !matches!(
+                if matches!(
                     fact,
                     ProofFact::Expression(expr)
                         if matches!(
                             context.syntax.expressions.expression(*expr),
                             ExpressionNode::Boolean(true)
+                        )
+                ) {
+                    return false;
+                }
+                if trait_has_explicit_requires {
+                    return true;
+                }
+                matches!(
+                    fact,
+                    ProofFact::Expression(expr)
+                        if matches!(
+                            context.syntax.expressions.expression(*expr),
+                            ExpressionNode::Call(call)
+                                if super::propositions::is_mere_call(context, *expr, call)
                         )
                 )
             });
