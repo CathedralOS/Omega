@@ -221,6 +221,9 @@ pub(crate) fn block_containing_operation(
         .ok_or_else(SelectedInstructionError::custody)
 }
 
+mod wide_features;
+pub(crate) use wide_features::{WideFeatures, wide_x86_feature};
+
 pub(crate) fn build_with_environment(
     function: usize,
     source: &legalized_operations::LegalizedScalarFunction,
@@ -229,6 +232,7 @@ pub(crate) fn build_with_environment(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
     input: &crate::input::BoundExecutionPlan<'_>,
+    wide_features: Option<WideFeatures<'_>>,
     normalize_entry_integers: bool,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
@@ -241,6 +245,7 @@ pub(crate) fn build_with_environment(
         &mut current_operation,
         backings,
         input,
+        wide_features,
         normalize_entry_integers,
     )
     .map_err(|error| error.attributed(source.machine, current_operation))
@@ -254,6 +259,7 @@ pub(crate) fn select_function(
     current_operation: &mut Option<semantic_vocabulary::OperationId>,
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
     input: &crate::input::BoundExecutionPlan<'_>,
+    wide_features: Option<WideFeatures<'_>>,
     normalize_entry_integers: bool,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
@@ -309,6 +315,7 @@ pub(crate) fn select_function(
         scaled_loads: input.scaled_loads,
         allow_vector128_copy: input.allow_vector128_copy,
         x86_deployment_features: input.x86_deployment_features,
+        wide_features: input.x86_deployment_features.with_implied(),
         vnni_encoding: input.vnni_encoding,
         crypto_rounds: input.crypto_rounds,
         x86_aes_ni: input.x86_aes_ni,
@@ -736,6 +743,9 @@ pub(crate) fn select_function(
             origin: selected_instructions::SelectedBlockOrigin::Source(block.id),
             start,
         });
+        if let Some(features) = wide_features {
+            builder.wide_features = features.at(source_index);
+        }
         structural::block_entry(source, block, &mut builder)?;
         builder.live_float_registers.begin_block();
         builder.branch_compare_inverted = false;
@@ -1331,6 +1341,22 @@ pub(crate) fn select_function(
             &mut fact_tracking.canonical_registers,
         );
     }
+    let local_wide_features = if wide_features.is_none()
+        && environment.target().architecture == target::Architecture::X86_64
+        && source.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|row| wide_x86_feature(&row.kind).is_some())
+        }) {
+        wide_features::local_features(
+            &selected,
+            &selected_positions,
+            input.x86_deployment_features,
+        )
+    } else {
+        Vec::new()
+    };
     if input.target_scalar_cleanup {
         crate::instruction_selection::selection::jump_contraction::contract_with_tracking(
             &mut selected,
@@ -1425,6 +1451,7 @@ pub(crate) fn select_function(
     }
     Ok(fact_transport::SelectedFunctionBundle {
         function: selected,
+        local_wide_features,
         transport,
     })
 }
@@ -1600,6 +1627,7 @@ pub(crate) struct Builder<'a> {
     pub(crate) scaled_loads: bool,
     pub(crate) allow_vector128_copy: bool,
     pub(crate) x86_deployment_features: target::X86FeatureSet,
+    pub(crate) wide_features: target::X86FeatureSet,
     pub(crate) vnni_encoding: Option<selected_instructions::instructions::VnniEncoding>,
     pub(crate) crypto_rounds: &'a [(
         semantic_vocabulary::MachineId,

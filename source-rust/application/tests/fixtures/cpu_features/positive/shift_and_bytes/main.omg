@@ -1,0 +1,61 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+public trait SimdChecks {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine main()
+    satisfies SimdChecks::compare
+    crashes? Trap {
+    check_shift();
+    check_bytes();
+}
+
+machine check_shift()
+    crashes? Trap {
+    transition |x86|::cpu_supports(|x86|::Feature::Bmi2) {
+        true -> shift(3u64, 5u64),
+        false -> {}
+    }
+}
+
+machine check_bytes()
+    crashes? Trap {
+    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+        true -> bytes(),
+        false -> {}
+    }
+}
+
+machine shift(
+    value: u64,
+    count: u64
+)
+    crashes? Trap {
+    transition (value <<% count) == 96u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes()
+    crashes? Trap {
+    mutable source: [u8; 513];
+    source[512] = 37u8;
+    let result: [u8; 513] = duplicate(source);
+    transition result[0] == 0u8 && result[511] == 0u8 && result[512] == 37u8 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine duplicate(
+    value: [u8; 513]
+) -> [u8; 513] {
+    value
+}
