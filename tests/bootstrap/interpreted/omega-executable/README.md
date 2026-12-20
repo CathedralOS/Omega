@@ -39,11 +39,13 @@ in the Product requires a Product edge and another registration by the final
 Build. Preparing stages with service grants or provider selections and
 staged supplier packages still return Incomplete.
 
-The application Build can select concrete local providers by service
-and target. D joins the active target's declarations to complete inline
-blocks and resolves service operations by name. Ordinary implementations
-expose their own members. Boundary calls go through the selected service
-and publish its declared reach even if the body uses fewer services.
+The application and its Product suppliers can select concrete local
+providers by service and target. Only a path of Product edges carries
+a supplier's choices into the application. A Build-only dependency keeps
+its choices private. D preserves declaration sites across staged handoffs
+and checks every operation of each selected inline block, including rows
+for other targets. Calls use the active target's selection and publish
+the service's declared reach even if the body uses fewer services.
 
 Application and dependency Builds can register local Unit requirements.
 A parameterless requirement may use a forwarding adapter. Mutable fixture
