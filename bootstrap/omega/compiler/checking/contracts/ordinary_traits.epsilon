@@ -65,6 +65,22 @@ machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8]
         }
     }
     machine owner_kind(index: i32, row: OmegaImplementationSyntax, owner: i32) {
+        transition owner < 0 {
+            true -> supply(index, row, owner, self.sealed_provider_targets(source, row))
+            _ -> bodies(index, row, owner)
+        }
+    }
+    machine supply(index: i32, row: OmegaImplementationSyntax, owner: i32, targets: i32) {
+        transition targets > 0 {
+            true -> intrinsic(index, row, targets)
+            _ -> bodies(index, row, owner)
+        }
+    }
+    machine intrinsic(index: i32, row: OmegaImplementationSyntax, targets: i32) {
+        self.bind_provider_block(row, OmegaProviderBinding::Sealed(targets));
+        transition true { true -> candidate(index + 1) }
+    }
+    machine bodies(index: i32, row: OmegaImplementationSyntax, owner: i32) {
         transition self.collect_requirement_members(source, row, machines, services, owner) {
             1 -> collected(index, row, owner, machines + self.parser.machine_count)
             _ -> candidate(index + 1)
@@ -80,7 +96,7 @@ machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8]
         }
     }
     machine provider(index: i32, row: OmegaImplementationSyntax) {
-        self.bind_provider_block(row, implementations + index);
+        self.bind_provider_block(row, OmegaProviderBinding::Source(implementations + index));
         transition true { true -> candidate(index + 1) }
     }
 }

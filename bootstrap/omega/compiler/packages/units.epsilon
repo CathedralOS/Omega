@@ -99,7 +99,8 @@ data OmegaConstructionDirectory {
     // Complete implementations occupy contiguous machine rows. Only an
     // ordinary block is directly callable. A provider needs a Build choice.
     member_blocks: [OmegaMemberBlock; 4096];
-    provider_implementations: [i32; 256];
+    provider_bindings: [OmegaProviderBinding; 256];
+    catalog_hasher: OmegaBlake3;
     collected_blocks: i32;
     pooled_inline_count: i32;
     types: [OmegaConstructionDeclaration; 4096];
@@ -148,6 +149,14 @@ data OmegaMemberContract {
     case Free;
     case Ordinary(owner: i32);
     case Service(site: i32, members: i32);
+}
+
+// A target-sealed realization has no source machine interval. Keep it
+// distinct from both a failed join and an executable provider.
+data OmegaProviderBinding {
+    case Unresolved;
+    case Source(implementation: i32);
+    case Sealed(targets: i32);
 }
 
 data OmegaMemberBlock {
@@ -263,7 +272,7 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
         }
     }
     machine reset(index: i32) {
-        self.construction.provider_implementations[index] = -1;
+        self.construction.provider_bindings[index] = OmegaProviderBinding::Unresolved;
         transition true { true -> clear(index + 1) }
     }
 }

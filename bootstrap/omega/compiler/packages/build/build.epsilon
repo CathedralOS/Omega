@@ -171,6 +171,9 @@ machine OmegaScalarCompiler::build_spelling(@mutable self, source: @[u8], span: 
 // Keep selection mask ordinals stable. Alpha occupies bit zero. The
 // cross-platform, unchecked and interpreter profiles have no ProgramEntry.
 machine omega_build_target_count() -> i32 { return 17; }
+machine omega_build_wasm_targets() -> i32 {
+    return (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12);
+}
 machine omega_build_program_target(target: i32) -> i32 {
     return ((target >= 0) && (target <= 12)) || (target == 16);
 }
@@ -1440,7 +1443,7 @@ machine OmegaScalarCompiler::native_locator(@mutable self, source: @[u8], target
         transition (target == 4) || (target == 5) {
             true -> (self.build_spelling(source, tag, "MachODylibSymbol") == 1) &&
                 (self.import_fields(source, inner, "install_name", "symbol", "", 0, 0) == 1)
-            _ -> (target >= 8) && (target <= 12) && (self.build_spelling(source, tag, "WasmImport") == 1) &&
+            _ -> ((omega_build_wasm_targets() & (1 << target)) != 0) && (self.build_spelling(source, tag, "WasmImport") == 1) &&
                 (self.import_fields(source, inner, "module", "name", "", 0, 1) == 1)
         }
     }
