@@ -1253,7 +1253,10 @@ CLI_PACKAGES = (
     ('system', 'source/library/system', 2),
     ('omega_language_core', 'source/library/core', 1),
 )
+# A plain requester names its Product registrations. Preparing stages
+# bind suppliers separately, even when the Product uses the same alias.
 CLI_DEPENDENCIES = {
+    ('omega', 'build'): ('system',),
     'omega': (
         'backend_target',
         'build_input_trees',
@@ -3823,12 +3826,25 @@ def hosted_graph(snapshot, revision):
     return graph['CLI_PACKAGES'], graph['CLI_DEPENDENCIES']
 
 
-def package_graph(*, snapshot=ROOT, revision=None):
+def scoped_graph(*, snapshot=ROOT, revision=None):
     packages, dependencies = hosted_graph(snapshot, revision)
     ordinals = {name: i for i, (name, _, _) in enumerate(packages)}
-    edges = [(ordinals[owner], ordinals[alias], alias)
-             for owner, aliases in dependencies.items() for alias in aliases]
-    return packages, edges
+    product, build = [], []
+    for key, aliases in dependencies.items():
+        if isinstance(key, str):
+            owner, edges = key, product
+        elif isinstance(key, tuple) and len(key) == 2 and key[1] == 'build':
+            owner, edges = key[0], build
+        else:
+            raise ValueError(f'unknown dependency scope {key!r}')
+        edges.extend((ordinals[owner], ordinals[alias], alias) for alias in aliases)
+    return packages, product, build
+
+
+def package_graph(*, snapshot=ROOT, revision=None):
+    """The closed-set wire and Product probes use only Product edges."""
+    packages, product, _ = scoped_graph(snapshot=snapshot, revision=revision)
+    return packages, product
 
 
 ENTRY_NAME = b'entry_start'
@@ -3940,7 +3956,7 @@ def product_role(role):
     return 0 if role == 3 else role
 
 
-def alpha_request(packages, dependencies, sources, builds):
+def alpha_request(packages, dependencies, sources, builds, *, build_dependencies=()):
     """Project the captured files into OCREQ, before closed-set arena encoding."""
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'conformance'))
@@ -3949,7 +3965,8 @@ def alpha_request(packages, dependencies, sources, builds):
     finally:
         sys.path.pop(0)
 
-    if len(packages) > 2048 or len(dependencies) > 8192 or len(sources) + len(builds) > 8192:
+    if (len(packages) > 2048 or len(dependencies) + len(build_dependencies) > 8192
+            or len(sources) + len(builds) > 8192):
         raise ValueError('Alpha request inventory exceeds capacity')
     snapshots = [{} for _ in packages]
     total = 0
@@ -3986,8 +4003,9 @@ def alpha_request(packages, dependencies, sources, builds):
     # The closed set captures the implicit toolchain as a supplier. Its
     # snapshot still binds every owner above, but it is not a second root.
     # Preserve explicit edges and let the receiver check graph reachability.
+    scopes = ((1, dependencies), (2, build_dependencies))
     implicit_core = core != 0 and not any(owner == core or target == core
-                                          for owner, target, _ in dependencies)
+                                          for _, rows in scopes for owner, target, _ in rows)
     ordered = []
     for index, (name, directory, _) in enumerate(packages):
         if index == core and implicit_core:
@@ -4004,8 +4022,11 @@ def alpha_request(packages, dependencies, sources, builds):
         ordered.append((blake3_package_key(name.encode(), lineage), index, package))
     ordered.sort()
     indices = {original: index for index, (_, original, _) in enumerate(ordered)}
-    edges = sorted((indices[owner], 1, alias.encode(), indices[target])
-                   for owner, target, alias in dependencies)
+    # OCREQ orders by requester, alias, scope. The wire places scope
+    # before alias, so native tuple order would split an alias's bindings.
+    edges = [(indices[owner], scope, alias.encode(), indices[target])
+             for scope, rows in scopes for owner, target, alias in rows]
+    edges.sort(key=lambda row: (row[0], row[2], row[1]))
     wire, _ = ocreq_multi_package_request([package for _, _, package in ordered], edges, indices[0])
     return wire
 
@@ -4015,7 +4036,7 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, ta
         raise ValueError('OCREQ requires the Alpha capture including Build sources')
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
-    package_specs, dependency_edges = package_graph(snapshot=snapshot, revision=revision)
+    package_specs, dependency_edges, build_edges = scoped_graph(snapshot=snapshot, revision=revision)
     if not with_build_sources:
         package_specs = [(name, root, product_role(role)) for name, root, role in package_specs]
     imports = deployment_origins.hosted_imports(snapshot, revision)
@@ -4042,6 +4063,16 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, ta
                 declarations.append({'path': path, 'sha256': digest(data)})
             else:
                 sources.append((package, path, data))
+    # OCREQ identifies the application package. Only closed-set inputs
+    # need an expected entry file and a preselected Build inventory.
+    if ocreq:
+        relative_sources = [(owner, PurePosixPath(path).relative_to(package_specs[owner][1]).as_posix(), data)
+                            for owner, path, data in sources]
+        wire = alpha_request(package_specs, dependency_edges, relative_sources, build_sources,
+                             build_dependencies=build_edges)
+        return wire, {'contract': 'OCREQ V1 Alpha capture', 'input_sha256': digest(wire),
+                      'input_bytes': len(wire), 'source_bytes': sum(len(data) for _, _, data in sources),
+                      'source_count': len(sources), 'build_count': len(build_sources)}
     paths = [path for _, path, _ in sources]
     # The two entry_start machines belong to different files. Older snapshots
     # have only main.omg. The executed Build still has to confirm the binding.
@@ -4059,13 +4090,6 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, ta
             if source is None:
                 raise ValueError('package has neither its own Build nor a captured core default')
             build_entries.append((requester, source))
-    if ocreq:
-        relative_sources = [(owner, PurePosixPath(path).relative_to(package_specs[owner][1]).as_posix(), data)
-                            for owner, path, data in sources]
-        wire = alpha_request(package_specs, dependency_edges, relative_sources, build_sources)
-        return wire, {'contract': 'OCREQ V1 Alpha capture', 'input_sha256': digest(wire),
-                      'input_bytes': len(wire), 'source_bytes': sum(len(data) for _, _, data in sources),
-                      'source_count': len(sources), 'build_count': len(build_sources)}
     wire, packages, edges, units, build_rows = _encode(
         [(name, role) for name, _, role in package_specs], dependency_edges,
         [(package, data) for package, _, data in sources], entry_unit, ENTRY_NAME,

@@ -238,19 +238,21 @@ class ConstructionInputTests(unittest.TestCase):
     def test_alpha_request_preserves_scopes_without_an_entry_hint(self):
         # A captured Build can select any Product entry. There is no
         # main.omg or alpha_main.omg in this application.
-        packages = (('app', 'app', 0), ('system', 'system', 2), ('core', 'core', 1))
+        packages = (('app', 'app', 0), ('system', 'system', 2), ('core', 'source/library/core', 1))
         dependencies = {'app': ('system',), ('app', 'build'): ('system',)}
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
+            register = (b'let dep: DependencyDescription = |dependency|::from_source('
+                        b'Source::Bundled{name:"system"}); _ = |dependency|::add(builder, dep);')
+            build = b'use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){' + register
             for path, data in {
-                'app/build.omg': b'machine build(builder:@mutable BuildPlan){'
-                                 b'builder.product=BuildProduct::InterpretedBuild{entry:"choose.omg"};}',
-                'app/choose.omg': b'use run.omg; machine build(builder:@mutable BuildPlan){'
-                                  b'builder.product=BuildProduct::Application{name:"app"};'
-                                  b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}',
+                'app/build.omg': build + b'builder.product=BuildProduct::InterpretedBuild{entry:"choose.omg"};}',
+                'app/choose.omg': (b'use run.omg; ' + build +
+                                   b'builder.product=BuildProduct::Application{name:"app"};'
+                                   b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}'),
                 'app/run.omg': b'public machine start() -> u8 { 47 }',
                 'system/api.omg': b'public machine service() {}',
-                'core/defaults/build.omg': b'machine build(builder:@mutable BuildPlan) {}',
+                'source/library/core/defaults/build.omg': b'machine build(builder:@mutable BuildPlan) {}',
             }.items():
                 file = repo / path
                 file.parent.mkdir(parents=True, exist_ok=True)
@@ -267,6 +269,22 @@ class ConstructionInputTests(unittest.TestCase):
         rows = [struct.pack('<III6sI', root, scope, 6, b'system', 1 - root) for scope in (1, 2)]
         self.assertTrue(request[16:end - 8].endswith(struct.pack('<I', 2) + b''.join(rows)))
 
+    def test_build_edges_participate_in_owner_selection_and_alias_order(self):
+        packages = [('app', 'app', 0), ('core', 'core', 1), ('lib', 'lib', 0)]
+        builds = [(1, 'defaults/build.omg', b'core default')]
+        request = construct.alpha_request(packages, [(0, 2, 'z')], [], builds,
+                                          build_dependencies=[(0, 1, 'a')])
+        # Core is reachable only in Build scope. Its alias sorts first.
+        self.assertEqual(struct.unpack_from('<I', request, 16)[0], 3)
+        end = 16 + struct.unpack_from('<I', request, 8)[0]
+        root, role = struct.unpack_from('<II', request, end - 8)
+        count, = struct.unpack_from('<I', request, end - 8 - 2 * 17 - 4)
+        self.assertEqual((count, role), (2, 2))
+        first, second = struct.iter_unpack('<IIIcI', request[end - 8 - 2 * 17:end - 8])
+        self.assertEqual(first[:4], (root, 2, 1, b'a'))
+        self.assertEqual(second[:4], (root, 1, 1, b'z'))
+        self.assertEqual({first[4], second[4], root}, {0, 1, 2})
+
     def test_hosted_graph_has_unique_registrations(self):
         names = [name for name, _, _ in construct.CLI_PACKAGES]
         self.assertCountEqual(names, set(names), 'duplicate hosted package')
@@ -278,7 +296,8 @@ class ConstructionInputTests(unittest.TestCase):
                   and node.targets[0].id == 'CLI_DEPENDENCIES'
                   for key in node.value.keys]
         self.assertCountEqual(owners, construct.CLI_DEPENDENCIES.keys(), 'duplicate dependency owner')
-        self.assertFalse(set(owners) - set(names), 'unknown dependency owner')
+        requesters = {key if isinstance(key, str) else key[0] for key in owners}
+        self.assertFalse(requesters - set(names), 'unknown dependency owner')
         for owner, dependencies in construct.CLI_DEPENDENCIES.items():
             self.assertCountEqual(dependencies, set(dependencies), f'duplicate dependency of {owner}')
 
@@ -343,11 +362,15 @@ class ConstructionInputTests(unittest.TestCase):
         edges = {(owner, target, buffer[start:end].decode()) for owner, target, start, end in rows}
         bundled = re.compile(rb'Source::Bundled\s*\{\s*name:\s*"([^"]+)"')
         installed = {package['name']: i for i, package in enumerate(packages) if package['role'] in (2, 3)}
-        declared = set()
+        _, _, build_edges = construct.scoped_graph()
+        declared_product, declared_build = set(), set()
         for row in manifest['build_units']:
             owner = row['supplier']
             root = packages[owner]['root']
             source = buffer[row['source_start']:row['source_end']]
+            preparing = b'BuildProduct::InterpretedBuild' in source
+            declared = declared_build if preparing else declared_product
+            available = build_edges if preparing else edges
             for literal in bundled.findall(source):
                 name = literal.decode()
                 with self.subTest(requester=root, bundled=name):
@@ -355,7 +378,7 @@ class ConstructionInputTests(unittest.TestCase):
                     target = installed[name]
                     self.assertEqual(packages[target]['role'], 2 if name == 'system' else 3)
                     declared.add((owner, target, name))
-                    self.assertIn((owner, target, name), edges)
+                    self.assertIn((owner, target, name), available)
             for location in registration.findall(source):
                 path = posixpath.normpath(posixpath.join(root, location.decode()))
                 with self.subTest(requester=root, dependency=path):
@@ -363,8 +386,9 @@ class ConstructionInputTests(unittest.TestCase):
                     target = roots[path]
                     name = packages[target]['name']
                     declared.add((owner, target, name))
-                    self.assertTrue((owner, target, name) in edges, f'{root} missing direct edge to {name}')
-        for owner, target, name in sorted(edges - declared):
+                    self.assertTrue((owner, target, name) in available, f'{root} missing direct edge to {name}')
+        self.assertCountEqual(build_edges, declared_build)
+        for owner, target, name in sorted(edges - declared_product):
             root = packages[owner]['root']
             with self.subTest(requester=root, dependency=name):
                 self.fail(f'{root} has an undeclared direct edge to {name}')
@@ -469,6 +493,10 @@ class ConstructionInputTests(unittest.TestCase):
                              ((('app', 'app', 0),), []))
             self.assertEqual(construct.package_graph(snapshot=repo, revision=second),
                              ((('app', 'app', 0), ('psi', 'psi', 0)), [(0, 1, 'psi')]))
+            scoped = commit(declarations + "CLI_PACKAGES = (('app','app',0),('psi','psi',0))\n"
+                            "CLI_DEPENDENCIES = {('app', 'build'): ('psi',)}\n")
+            self.assertEqual(construct.scoped_graph(snapshot=repo, revision=scoped)[1:], ([], [(0, 1, 'psi')]))
+            self.assertEqual(construct.scoped_graph(snapshot=repo, revision=second)[2], [])
             dynamic = commit("CLI_PACKAGES = list()\nCLI_DEPENDENCIES = {}\n")
             with self.assertRaises(ValueError):
                 construct.package_graph(snapshot=repo, revision=dynamic)
