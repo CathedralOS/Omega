@@ -149,6 +149,64 @@ machine copy_component_bytes_loop(
     }
 }
 
+machine validate_windows_components_loop(
+    raw_bytes: @[u8],
+    trimmed_end: u64,
+    component_start: u64,
+    remaining_capacity: u64,
+    has_written_component: bool
+) -> u32
+    requires trimmed_end <= raw_bytes.length
+    requires component_start <= trimmed_end
+    terminates by trimmed_end - component_start {
+    let component_end: u64 = find_next_separator_loop(raw_bytes, trimmed_end, component_start);
+    let component_length: u64 = component_end - component_start;
+    match component_start >= component_end {
+        true -> WIN32_ERROR_INVALID_NAME,
+        false -> {
+            let is_dot: bool = component_length == 1u64 && raw_bytes[component_start] == 46u8;
+            let is_dot_dot: bool = component_length == 2u64 && component_start + 1u64 < component_end && raw_bytes[component_start] == 46u8 && raw_bytes[component_start + 1u64] == 46u8;
+            match is_dot_dot {
+                true -> WIN32_ERROR_ACCESS_DENIED,
+                false ->
+                    match is_dot {
+                        true ->
+                            match component_end < trimmed_end {
+                                true ->
+                                    validate_windows_components_loop(raw_bytes, trimmed_end, component_end + 1u64, remaining_capacity, has_written_component),
+                                false ->
+                                    match !has_written_component {
+                                        true ->
+                                            match remaining_capacity >= 1u64 {
+                                                true -> WIN32_ERROR_NONE,
+                                                false -> WIN32_ERROR_INVALID_NAME
+                                            },
+                                        false -> WIN32_ERROR_NONE
+                                    }
+                            },
+                        false ->
+                            match remaining_capacity >= 1u64 {
+                                false -> WIN32_ERROR_INVALID_NAME,
+                                true -> {
+                                    let after_slash: u64 = remaining_capacity - 1u64;
+                                    match component_length <= after_slash {
+                                        false -> WIN32_ERROR_INVALID_NAME,
+                                        true -> {
+                                            let next_remaining: u64 = after_slash - component_length;
+                                            match component_end < trimmed_end {
+                                                true -> validate_windows_components_loop(raw_bytes, trimmed_end, component_end + 1u64, next_remaining, true),
+                                                false -> WIN32_ERROR_NONE
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine normalize_windows_components_loop(
     raw_bytes: @[u8],
     trimmed_end: u64,
@@ -202,13 +260,8 @@ machine normalize_windows_components_loop(
                                         output_length + 1u64
                                     );
                                     match component_end < trimmed_end {
-                                        true -> {
-                                            let next_start: u64 = component_end + 1u64;
-                                            match trimmed_end - next_start < trimmed_end - component_start {
-                                                true -> normalize_windows_components_loop(raw_bytes, trimmed_end, next_start, output_buffer, next_output_length),
-                                                false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
-                                            }
-                                        },
+                                        true ->
+                                            normalize_windows_components_loop(raw_bytes, trimmed_end, component_end + 1u64, output_buffer, next_output_length),
                                         false -> WindowsPathNormResult {
                                                 error_code: WIN32_ERROR_NONE,
                                                 output_length: next_output_length
@@ -252,7 +305,13 @@ public machine normalize_windows_guest_path(
                                 },
                                 false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
                             },
-                        false -> normalize_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, output_buffer, 0u64)
+                        false -> {
+                            let precheck_err: u32 = validate_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, output_buffer.length, false);
+                            match precheck_err != WIN32_ERROR_NONE {
+                                true -> WindowsPathNormResult { error_code: precheck_err, output_length: 0u64 },
+                                false -> normalize_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, output_buffer, 0u64)
+                            }
+                        }
                     }
                 }
             }

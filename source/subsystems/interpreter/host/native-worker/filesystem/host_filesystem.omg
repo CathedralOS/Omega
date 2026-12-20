@@ -107,7 +107,7 @@ machine translate_guest_descriptor(
                                 status: SyscallPackStatus::PackedOk,
                                 native_descriptor: -1i64
                             },
-                        entry.slot_state == |mhf|::MAPPED_SLOT_OPEN_READ_ONLY || entry.slot_state == |mhf|::MAPPED_SLOT_OPEN_READ_WRITE ->
+                        (entry.slot_state == |mhf|::MAPPED_SLOT_OPEN_READ_ONLY || entry.slot_state == |mhf|::MAPPED_SLOT_OPEN_READ_WRITE) && entry.native_descriptor >= 0i32 ->
                             TranslatedDescriptorResult {
                                 status: SyscallPackStatus::PackedOk,
                                 native_descriptor: entry.native_descriptor as i64
@@ -354,7 +354,7 @@ public machine validate_darwin_existing_object_open(
                 },
                 MappedObjectKind::DirectoryObject -> {
                     transition {
-                        (flags & DARWIN_O_TRUNC) != 0u32 -> DARWIN_EISDIR,
+                        (flags & (DARWIN_O_TRUNC | DARWIN_O_ACCMODE)) != 0u32 -> DARWIN_EISDIR,
                         _ -> DARWIN_OK
                     }
                 },
@@ -509,7 +509,7 @@ public machine map_darwin_io_error_to_errno(
     raw_os_error: i32,
     io_error_kind: u8
 ) -> i32 {
-    match has_raw_os_error {
+    match has_raw_os_error && raw_os_error > 0i32 {
         true -> raw_os_error,
         false -> {
             transition {
@@ -613,7 +613,7 @@ public machine lookup_darwin_guest_descriptor(
                 true -> DarwinDescriptorLookupResult { errno: DARWIN_EBADF, native_fd: -1i32, is_read_write: false },
                 false -> {
                     let entry: DarwinDescriptorSlot = slots[slot_idx];
-                    match entry.state != DARWIN_FD_SLOT_OPEN {
+                    match entry.state != DARWIN_FD_SLOT_OPEN || entry.native_fd < 0i32 {
                         true -> DarwinDescriptorLookupResult { errno: DARWIN_EBADF, native_fd: -1i32, is_read_write: false },
                         false ->
                             match require_writable && !entry.is_read_write {
@@ -690,33 +690,42 @@ public machine issue_darwin_guest_descriptor(
     requires table_state.first_free_slot <= slots.length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= slots.length {
-    let free_idx: u64 = find_free_darwin_fd_loop(@slots[..], table_state.modeled_standard_mask, table_state.active_length, table_state.first_free_slot);
-    match free_idx >= slots.length || free_idx > 2147483647u64 {
+    match native_fd < 0i32 {
         true -> DarwinDescriptorIssueResult {
-                errno: DARWIN_EMFILE,
+                errno: DARWIN_EBADF,
                 guest_fd: -1i32,
                 table_state: table_state
             },
         false -> {
-            let next_active: u64 = match free_idx >= table_state.active_length {
-                true -> {
-                    init_darwin_free_gap_loop(slots, table_state.active_length, free_idx);
-                    free_idx + 1u64
-                },
-                false -> table_state.active_length
-            };
-            slots[free_idx] = DarwinDescriptorSlot {
-                state: DARWIN_FD_SLOT_OPEN,
-                native_fd: native_fd,
-                is_read_write: is_read_write
-            };
-            DarwinDescriptorIssueResult {
-                errno: DARWIN_OK,
-                guest_fd: free_idx as i32,
-                table_state: DarwinDescriptorTableState {
-                    modeled_standard_mask: table_state.modeled_standard_mask,
-                    active_length: next_active,
-                    first_free_slot: free_idx + 1u64
+            let free_idx: u64 = find_free_darwin_fd_loop(@slots[..], table_state.modeled_standard_mask, table_state.active_length, table_state.first_free_slot);
+            match free_idx >= slots.length || free_idx > 2147483647u64 {
+                true -> DarwinDescriptorIssueResult {
+                        errno: DARWIN_EMFILE,
+                        guest_fd: -1i32,
+                        table_state: table_state
+                    },
+                false -> {
+                    let next_active: u64 = match free_idx >= table_state.active_length {
+                        true -> {
+                            init_darwin_free_gap_loop(slots, table_state.active_length, free_idx);
+                            free_idx + 1u64
+                        },
+                        false -> table_state.active_length
+                    };
+                    slots[free_idx] = DarwinDescriptorSlot {
+                        state: DARWIN_FD_SLOT_OPEN,
+                        native_fd: native_fd,
+                        is_read_write: is_read_write
+                    };
+                    DarwinDescriptorIssueResult {
+                        errno: DARWIN_OK,
+                        guest_fd: free_idx as i32,
+                        table_state: DarwinDescriptorTableState {
+                            modeled_standard_mask: table_state.modeled_standard_mask,
+                            active_length: next_active,
+                            first_free_slot: free_idx + 1u64
+                        }
+                    }
                 }
             }
         }
@@ -897,7 +906,7 @@ machine bytes_contain_slash_loop(
     match idx >= bytes.length {
         true -> false,
         false ->
-            match bytes[idx] == 47u8 {
+            match bytes[idx] == 47u8 || bytes[idx] == 0u8 {
                 true -> true,
                 false -> bytes_contain_slash_loop(bytes, idx + 1u64)
             }

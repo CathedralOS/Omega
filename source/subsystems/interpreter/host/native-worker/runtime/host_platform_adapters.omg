@@ -344,32 +344,47 @@ public machine validate_stretch_dibits_inputs(
                     let header_size: u32 = |cb|::u32_at(info_bytes, 0u64).value;
                     let width_signed: i32 = |cb|::i32_from_u32_bits(|cb|::u32_at(info_bytes, 4u64).value);
                     let height_signed: i32 = |cb|::i32_from_u32_bits(|cb|::u32_at(info_bytes, 8u64).value);
+                    let planes: u16 = |cb|::u16_at(info_bytes, 12u64).value;
                     let bit_count: u16 = |cb|::u16_at(info_bytes, 14u64).value;
+                    let compression: u32 = |cb|::u32_at(info_bytes, 16u64).value;
+                    let colors_used: u32 = |cb|::u32_at(info_bytes, 32u64).value;
                     let header_size_u64: u64 = header_size as u64;
-                    match header_size_u64 < BITMAP_INFO_HEADER_MIN_BYTES || header_size_u64 > info_bytes.length {
+                    match header_size_u64 < BITMAP_INFO_HEADER_MIN_BYTES || header_size_u64 > info_bytes.length || (header_size_u64 & 3u64) != 0u64 {
                         true -> StretchDibitsValidationResult {
                                 status: GUI_ERR_HEADER_SIZE_INVALID,
                                 required_pixel_bytes: 0u64
                             },
                         false -> {
                             let abs_height: u64 = unsigned_abs_i32_to_u64(height_signed);
-                            match width_signed <= 0i32 || abs_height == 0u64 || bit_count != BITMAP_REQUIRED_BPP {
+                            match width_signed <= 0i32 || abs_height == 0u64 || planes != 1u16 || bit_count != BITMAP_REQUIRED_BPP || compression != 0u32
+                                    || colors_used != 0u32 {
                                 true -> StretchDibitsValidationResult {
                                         status: GUI_ERR_UNSUPPORTED_BITMAP_FORMAT,
                                         required_pixel_bytes: 0u64
                                     },
                                 false -> {
-                                    // Both width_u64 <= 2^31 - 1 and abs_height <= 2^31, so
-                                    // width_u64 * abs_height * 4 provably fits in u64.
                                     let width_u64: u64 = width_signed as u64;
-                                    let pixel_count: u64 = width_u64 * abs_height;
-                                    let required_bytes: u64 = pixel_count * 4u64;
-                                    match pixel_buffer_length < required_bytes {
+                                    let source_right: u64 = (source_x as u64) + (source_width as u64);
+                                    let source_bottom: u64 = (source_y as u64) + (source_height as u64);
+                                    match source_right > width_u64 || source_bottom > abs_height {
                                         true -> StretchDibitsValidationResult {
-                                                status: GUI_ERR_PIXEL_BUFFER_TOO_SMALL,
-                                                required_pixel_bytes: required_bytes
+                                                status: GUI_ERR_INVALID_SOURCE_RECT,
+                                                required_pixel_bytes: 0u64
                                             },
-                                        false -> StretchDibitsValidationResult { status: GUI_OK, required_pixel_bytes: required_bytes }
+                                        false -> {
+                                            // Both width_u64 <= 2^31 - 1 and abs_height <= 2^31, so
+                                            // width_u64 * abs_height * 4 provably fits in u64.
+                                            let pixel_count: u64 = width_u64 * abs_height;
+                                            let required_bytes: u64 = pixel_count * 4u64;
+                                            match pixel_buffer_length < required_bytes {
+                                                true ->
+                                                    StretchDibitsValidationResult {
+                                                        status: GUI_ERR_PIXEL_BUFFER_TOO_SMALL,
+                                                        required_pixel_bytes: required_bytes
+                                                    },
+                                                false -> StretchDibitsValidationResult { status: GUI_OK, required_pixel_bytes: required_bytes }
+                                            }
+                                        }
                                     }
                                 }
                             }

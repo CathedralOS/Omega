@@ -222,7 +222,7 @@ public machine cursor_byte(
     cursor: PacketCursor,
     bytes: @[u8]
 ) -> ByteReadResult {
-    transition cursor.offset < cursor.len && cursor.offset < bytes.length {
+    transition cursor.len <= bytes.length && cursor.offset < cursor.len {
         false -> ByteReadResult { err: WIRE_ERR_TRUNCATED, value: 0u8, cursor: cursor },
         true -> ByteReadResult {
                 err: WIRE_OK,
@@ -440,10 +440,13 @@ public machine validate_response_frame(
                         true -> ResponseFrameResult { err: r_bytes.err, payload_start: 0u64, payload_len: 0u64 },
                         false -> {
                             let fin: u8 = cursor_finish(r_bytes.cursor);
-                            ResponseFrameResult {
-                                err: fin,
-                                payload_start: r_bytes.start,
-                                payload_len: r_bytes.len
+                            match fin == WIRE_OK {
+                                true -> ResponseFrameResult {
+                                        err: WIRE_OK,
+                                        payload_start: r_bytes.start,
+                                        payload_len: r_bytes.len
+                                    },
+                                false -> ResponseFrameResult { err: fin, payload_start: 0u64, payload_len: 0u64 }
                             }
                         }
                     }
@@ -454,11 +457,17 @@ public machine validate_response_frame(
                             let r_err: BytesSpanResult = cursor_bytes(r_tag.cursor, frame);
                             transition r_err.err != WIRE_OK {
                                 true -> ResponseFrameResult { err: r_err.err, payload_start: 0u64, payload_len: 0u64 },
-                                false -> ResponseFrameResult {
-                                        err: WIRE_ERR_REMOTE,
-                                        payload_start: r_err.start,
-                                        payload_len: r_err.len
+                                false -> {
+                                    let fin: u8 = cursor_finish(r_err.cursor);
+                                    match fin == WIRE_OK {
+                                        true -> ResponseFrameResult {
+                                                err: WIRE_ERR_REMOTE,
+                                                payload_start: r_err.start,
+                                                payload_len: r_err.len
+                                            },
+                                        false -> ResponseFrameResult { err: fin, payload_start: 0u64, payload_len: 0u64 }
                                     }
+                                }
                             }
                         },
                         false -> ResponseFrameResult {
