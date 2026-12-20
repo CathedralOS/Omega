@@ -838,6 +838,75 @@ machine build(builder: @mutable BuildPlan) {
 }
 
 #[test]
+fn selected_provider_with_host_reach_checks_the_actual_record_through_a_helper() {
+    let declarations = DECLARATIONS
+        .replace("WRITERS", "[]")
+        .replace("amount: u32", "amount: Counter");
+    let source = r#"use {omega}/language/core/memory/unsafe.omg;
+DECLARATIONS
+public data Counter { value: u32; }
+public boundary trait Change {
+    machine update(counter: @mutable Counter) -> bool
+        reaches |unsafe|::ForeignCodeExecution;
+}
+
+public Provider satisfies Change {
+    machine update(counter: @mutable Counter) -> bool {
+        counter.value = 9;
+        true
+    }
+}
+
+machine forward(counter: @mutable Counter) -> bool
+    reaches |unsafe|::ForeignCodeExecution {
+    Change::update(counter)
+}
+
+public machine main()
+    reaches |unsafe|::ForeignCodeExecution
+    crashes? Trap {
+    mutable fixed: Ticket in Stamped = stamp(Ticket { amount: Counter { value: 1 } });
+    mutable scratch: Ticket = Ticket { amount: Counter { value: 0 } };
+    let changed: bool = forward(@mutable FIELD.amount);
+    transition changed && scratch.amount.value == 9 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    let build = r#"use main.omg as app;
+use {omega}/language/core/memory/unsafe.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "record_update" };
+    Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder);
+    Build::select_provider::<|app|::Change, |app|::Provider>(builder, windows_x86_64);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (label, field, allowed) in [
+        ("open-host-record", "scratch", true),
+        ("protected-host-record", "fixed", false),
+    ] {
+        let main = source
+            .replace("DECLARATIONS", &declarations)
+            .replace("FIELD", field);
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &main), ("build.omg", build)],
+            &["--check", "--target", "windows_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(
+                report.contains("not allowed to write")
+                    || report.contains("memory accesses are unresolved"),
+                "{label}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
 fn native_mutable_byte_view_checks_the_callers_backing() {
     // Native calls are checked only. No foreign routine is loaded or executed.
     let source = r#"use {omega}/language/core/memory/access.omg;

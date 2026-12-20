@@ -1843,6 +1843,45 @@ impl<'a> Permissions<'_, 'a> {
         }
         Ok(())
     }
+
+    // A selected, synchronous provider is checked independently. It can
+    // borrow a whole value without receiving a view into another backing.
+    // Keep descriptor arguments on the public effect path: their access
+    // also depends on the storage behind the view. The caller must still
+    // prove every actual ungoverned, without delegated boundary authority.
+    fn selected_value_call(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
+        let Some(header) = self.module.boundary_machine(boundary) else {
+            return false;
+        };
+        if header.service_reach_is_installation_bound
+            || !header.published_synchronous_entries.is_empty()
+            || header.declaration.as_ref().is_none_or(|declaration| {
+                declaration.source.published_may_suspend || declaration.source.published_may_block
+            })
+            || matches!(
+                header.result,
+                terminal_psi::BoundaryMachineResult::Structural(_)
+            )
+            || !header.structural_parameters.iter().all(|formal| {
+                formal.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
+                    && crate::borrowed_result_leaves(
+                        self.analysis.type_index(),
+                        formal.structural_type,
+                        formal.multiplicity,
+                        0,
+                    )
+                    .is_ok_and(|leaves| leaves.is_empty())
+            })
+        {
+            return false;
+        }
+        crate::descriptor_results::boundary_calls::selected_checked_provider_bodies(
+            self.module,
+            header,
+        )
+        .is_some_and(|bodies| !bodies.is_empty())
+    }
+
     fn accesses_through_public_calls(
         &mut self,
         machine: MachineId,
@@ -1893,12 +1932,12 @@ impl<'a> Permissions<'_, 'a> {
                             .any(|service| !self.module.is_core_operand_bounded_service(service))
                     })
             {
-                // A direct calling signature without callbacks can still lend
-                // entirely unrestricted storage. Prove this from every actual
-                // operand, independently of what the foreign code may write.
-                // Neither a routed body nor an authorized provider's access to
-                // a protected domain proves that for another service.
-                if !self.direct_calling_signature(*boundary)
+                // A direct native call or a selected provider over whole
+                // values can still have entirely unrestricted operands.
+                // Prove this from the caller's actual storage, independently
+                // of any authority the implementation holds.
+                if !(self.direct_calling_signature(*boundary)
+                    || self.selected_value_call(*boundary))
                     || !self.ungoverned_boundary_call(
                         machine,
                         *position,
