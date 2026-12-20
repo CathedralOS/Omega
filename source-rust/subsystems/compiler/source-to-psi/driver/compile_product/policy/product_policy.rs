@@ -385,7 +385,7 @@ data RawHandle { raw: u64; }
         assert_eq!(admitted.native_bindings.len(), 1);
         assert_eq!(
             admitted.native_bindings[0].resolved.identity(),
-            "Clock::now"
+            "lib.omg::Clock::now"
         );
         assert_eq!(admitted.exclusions.len(), 1);
         assert_eq!(
