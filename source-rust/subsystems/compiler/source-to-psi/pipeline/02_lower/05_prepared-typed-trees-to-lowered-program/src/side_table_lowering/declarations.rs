@@ -256,21 +256,41 @@ pub(crate) fn lower_declarations_and_signatures(
                         Item::Data(d) => d.name.source_span().source_id == syntax_source_id,
                         _ => false,
                     });
+            let item_source = |item_handle| match context.syntax.items.item(item_handle) {
+                Item::Machine(machine) => Some(machine.name.source_span().source_id),
+                Item::Data(data) => Some(data.name.source_span().source_id),
+                Item::Trait(trait_def) if declaration_roots => {
+                    Some(trait_def.name.source_span().source_id)
+                }
+                Item::Conformance(conformance) if declaration_roots => {
+                    Some(conformance.trait_name.source_span().source_id)
+                }
+                _ => None,
+            };
+            let is_user_product_source = |source_id| {
+                context.sources.is_some_and(|sources| {
+                    sources.get(source_id).is_some_and(|file| {
+                        file.origin == source_admission::SourceOrigin::User
+                            && file.dependency_scope == source_provenance::DependencyScope::Product
+                    })
+                })
+            };
             if syntax_owns_root {
                 Some(syntax_source_id)
             } else {
-                root_items.iter().find_map(|&h| {
-                    let source_id = match context.syntax.items.item(h) {
-                        Item::Machine(m) => Some(m.name.source_span().source_id),
-                        Item::Data(d) => Some(d.name.source_span().source_id),
-                        Item::Trait(t) if declaration_roots => Some(t.name.source_span().source_id),
-                        Item::Conformance(c) if declaration_roots => {
-                            Some(c.trait_name.source_span().source_id)
-                        }
-                        _ => None,
-                    }?;
-                    (!is_excluded_build(source_id)).then_some(source_id)
-                })
+                root_items
+                    .iter()
+                    .find_map(|&item_handle| {
+                        let source_id = item_source(item_handle)?;
+                        (!is_excluded_build(source_id) && is_user_product_source(source_id))
+                            .then_some(source_id)
+                    })
+                    .or_else(|| {
+                        root_items.iter().find_map(|&item_handle| {
+                            let source_id = item_source(item_handle)?;
+                            (!is_excluded_build(source_id)).then_some(source_id)
+                        })
+                    })
             }
         });
     let effective_entry = if !declaration_roots && context.prepared.specialization_count() > 0 {
@@ -991,7 +1011,12 @@ pub(crate) fn lower_declarations_and_signatures(
                     }
                     continue;
                 }
+                let is_indexed_theorem = !context.indexed.records.is_empty()
+                    && super::indexed::is_theorem(context, decl);
+                let is_abstract_law = super::structural_laws::is_abstract_trait_law(context, decl);
                 if entry.type_args.is_empty()
+                    && !is_indexed_theorem
+                    && !is_abstract_law
                     && (needs_static_arguments(context, decl)
                         || context.enclosing_machine_parameters(source).is_some()
                         || machine_has_uninstantiated_generic_param(context, decl, spec_type_args))
@@ -1059,7 +1084,8 @@ pub(crate) fn lower_declarations_and_signatures(
                     continue;
                 }
                 let is_callable_proof =
-                    super::structural_laws::is_callable_generic_proof_machine(context, decl);
+                    super::structural_laws::is_callable_generic_proof_machine(context, decl)
+                        || super::structural_laws::is_abstract_trait_law(context, decl);
                 if (!is_callable_proof && needs_static_arguments(context, decl))
                     || matches!(
                         source,
@@ -1118,7 +1144,8 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let is_callable_proof =
-                super::structural_laws::is_callable_generic_proof_machine(context, decl);
+                super::structural_laws::is_callable_generic_proof_machine(context, decl)
+                    || super::structural_laws::is_abstract_trait_law(context, decl);
             let is_proof_law = super::structural_laws::law_carrier(context, decl).is_some();
             let is_primary_monomorphic = seed_primary_file
                 && !declaration_roots
@@ -1164,7 +1191,8 @@ pub(crate) fn lower_declarations_and_signatures(
                     continue;
                 }
                 let is_callable_proof =
-                    super::structural_laws::is_callable_generic_proof_machine(context, decl);
+                    super::structural_laws::is_callable_generic_proof_machine(context, decl)
+                        || super::structural_laws::is_abstract_trait_law(context, decl);
                 if (!is_callable_proof && needs_static_arguments(context, decl))
                     || matches!(
                         source,

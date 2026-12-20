@@ -961,6 +961,10 @@ impl BoundFacts {
         self.family.contains_in_namespace(value)
     }
 
+    pub(in crate::proofs::prove) fn tracks_float_value(&self, value: ValueId) -> bool {
+        self.family.index(value).is_some()
+    }
+
     pub(in crate::proofs::prove) fn value_facts(&self, value: ValueId) -> &[usize] {
         self.by_value.get(&self.family, value)
     }

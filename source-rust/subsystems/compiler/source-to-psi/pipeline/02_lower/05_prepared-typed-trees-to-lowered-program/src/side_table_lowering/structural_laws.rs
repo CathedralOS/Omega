@@ -167,6 +167,9 @@ fn statement(
 
 use super::context::SideTableContext;
 mod pointwise;
+mod trait_laws;
+
+pub(in crate::side_table_lowering) use trait_laws::is_abstract_trait_law;
 pub(super) mod quotient_contracts;
 use crate::{Unserved, refuse};
 use semantic_vocabulary::MachineId;
@@ -365,6 +368,7 @@ enum Value {
     Family(usize),
     Partial { symbol: u32, arguments: Vec<Value> },
     Case { owner: u32, ordinal: u32 },
+    CarrierFunction(u32),
 }
 
 struct Reader<'a, 'syntax> {
@@ -645,6 +649,41 @@ impl Reader<'_, '_> {
                         arguments.push(self.proof_value(argument, bindings, depth + 1)?);
                     }
                     return self.apply_definition(symbol, arguments, depth);
+                }
+                // Direct call to an inherited trait operation override (e.g. `add(a, b)` -> `plus(a, b)`).
+                if !call.receiver.is_valid()
+                    && call.machine_arguments.is_empty()
+                    && let Some((_, Value::CarrierFunction(op_sym))) = bound
+                {
+                    let op_sym = *op_sym;
+                    let item_handle = context.item_for_symbol(op_sym)?;
+                    let Item::Machine(op_machine) = syntax.items.item(item_handle) else {
+                        return None;
+                    };
+                    let mut operand_args = Vec::new();
+                    for &argument in syntax.expressions.expression_handles(call.arguments) {
+                        let Value::Term(term) = self.proof_value(argument, bindings, depth + 1)?
+                        else {
+                            return None;
+                        };
+                        operand_args.push(term);
+                    }
+                    let decl = declare_carrier_function(
+                        context,
+                        self.carrier,
+                        self.signature,
+                        op_sym,
+                        op_machine,
+                        &mut Vec::new(),
+                    )?;
+                    if !self
+                        .declared_functions
+                        .iter()
+                        .any(|&(sym, _)| sym == op_sym)
+                    {
+                        self.declared_functions.push((op_sym, decl));
+                    }
+                    return Some(Value::Term(Operand::Apply(decl, operand_args)));
                 }
                 // Direct call to a bound callable parameter (e.g. `Step(a)` in a generic proof).
                 if !call.receiver.is_valid()
@@ -1347,7 +1386,8 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
         .iter()
         .any(|(kind, _)| *kind == CapabilityContractKind::Ensures)
     {
-        return None;
+        return trait_laws::inherited_trait_law(context, machine)
+            .map(|(carrier_sym, _, _)| carrier_sym);
     }
     let recursive_carrier = recursive_result(context, machine)
         .or_else(|| {
@@ -1599,6 +1639,10 @@ pub(super) fn lower<'syntax>(
     if owner == 0 || is_direct_proof_citation(context, machine) {
         return Ok(false);
     }
+    if is_abstract_trait_law(context, machine) {
+        context.structural_laws.push((machine, owner, id, 0));
+        return Ok(true);
+    }
     if has_proof_signature(machine)
         && !machine.boundary
         && machine.nested_machines.is_empty()
@@ -1646,6 +1690,7 @@ pub(super) fn lower<'syntax>(
 
 pub(super) fn append(
     context: &SideTableContext<'_>,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
     signature: &mut MathematicalSignature,
 ) -> Checked<()> {
     let has_quotient = context.syntax.root_items().any(|item| {
@@ -1671,6 +1716,10 @@ pub(super) fn append(
     let mut fuel_ctx = FuelContext::default();
 
     for &(machine, owner, id, symbol) in &context.structural_laws {
+        if symbol == 0 && is_abstract_trait_law(context, machine) {
+            trait_laws::append_abstract_trait_law(context, sources, signature, machine, owner, id)?;
+            continue;
+        }
         append_law(
             context,
             signature,
@@ -1688,7 +1737,7 @@ pub(super) fn has_mathematical_obligation(
     context: &SideTableContext<'_>,
     machine: &Machine,
 ) -> bool {
-    if law_carrier(context, machine).is_some() {
+    if law_carrier(context, machine).is_some() || is_abstract_trait_law(context, machine) {
         return true;
     }
     if has_proof_signature(machine)
@@ -2253,15 +2302,17 @@ fn ensure_quotient_declaration(
     if let Some(equivalence) = &quotient.equivalence {
         let conf_raw = equivalence.conformance_name.as_str(syntax);
         let conf_name = conf_raw.rsplit("::").next().unwrap_or(conf_raw);
-        if let Some(conformance) = syntax.root_items().find_map(|item| {
-            let Item::Conformance(conf) = item else {
-                return None;
-            };
-            conf.alias
-                .as_ref()
-                .is_some_and(|alias| alias.as_str(syntax) == conf_name)
-                .then_some(conf)
-        }) {
+        if let Some((conf_handle, conformance)) =
+            syntax.roots.items.iter().find_map(|&item_handle| {
+                let Item::Conformance(conf) = syntax.items.item(item_handle) else {
+                    return None;
+                };
+                conf.alias
+                    .as_ref()
+                    .is_some_and(|alias| alias.as_str(syntax) == conf_name)
+                    .then_some((item_handle, conf))
+            })
+        {
             let dummy_id = MachineId::new(1).expect("1 is nonzero");
             fn subst_operand(op: &Operand, first: usize, second: usize) -> Operand {
                 match op {
@@ -2307,16 +2358,32 @@ fn ensure_quotient_declaration(
                 let right = subst_operand(&rel_right_op, first, second);
                 carrier.equation(sig, &(left, right), formals_count)
             };
-            for member in syntax.items.conformance_members(conformance.members) {
+            let conf_symbol = context
+                .resolved
+                .item_symbol(context.dense_index, conf_handle);
+            for (member_index, member) in syntax
+                .items
+                .conformance_members(conformance.members)
+                .iter()
+                .enumerate()
+            {
                 if let syntax_trees::item::ConformanceMember::Machine(member_machine) = member {
                     let member_name = member_machine.name.as_str(syntax);
                     if find_stmt(signature, member_name).is_none() {
+                        let member_owner = conf_symbol
+                            .and_then(|sym| {
+                                context
+                                    .resolved
+                                    .conformance_member_symbol(sym.raw(), member_index)
+                            })
+                            .map(|sym| sym.raw())
+                            .unwrap_or_else(|| data_sym_raw.wrapping_add(member_index as u32 + 1));
                         let mut quotient_fuel_ctx = FuelContext::default();
                         let _ = append_law(
                             context,
                             signature,
                             member_machine,
-                            data_sym_raw,
+                            member_owner,
                             dummy_id,
                             carrier.symbol,
                             &mut quotient_fuel_ctx,
@@ -2805,9 +2872,18 @@ fn append_law(
         }
         return Ok(());
     }
-    if !facts
+    let inherited_law = if !facts
         .iter()
         .any(|(kind, _)| *kind == CapabilityContractKind::Ensures)
+    {
+        trait_laws::inherited_trait_law(context, machine)
+    } else {
+        None
+    };
+    if inherited_law.is_none()
+        && !facts
+            .iter()
+            .any(|(kind, _)| *kind == CapabilityContractKind::Ensures)
         && !machine.boundary
     {
         let decl = declare_carrier_function_with_fuel(
@@ -2966,6 +3042,46 @@ fn append_law(
             return Err(invalid());
         }
         value
+    };
+    let is_inherited_law = inherited_law.is_some();
+    let facts = if let Some((_, req_sig, sibling_ops)) = inherited_law {
+        let req_params = syntax.items.state_parameters(req_sig.parameters);
+        let machine_params = syntax.items.state_parameters(state.parameters);
+        if req_params.len() != machine_params.len() {
+            return Err(invalid());
+        }
+        for (idx, &req_param_h) in req_params.iter().enumerate() {
+            let req_param_name = syntax
+                .items
+                .state_parameter(req_param_h)
+                .name
+                .as_str(syntax)
+                .to_owned();
+            if let Some((_, existing_value)) = bindings.get(idx).cloned() {
+                bindings.push((req_param_name, existing_value));
+            }
+        }
+        for (op_name, op_sym) in sibling_ops {
+            bindings.push((op_name, Value::CarrierFunction(op_sym)));
+        }
+        let mut inherited_facts = facts;
+        for contract in syntax.items.capability_contracts(req_sig.contracts) {
+            if !matches!(
+                contract.kind,
+                CapabilityContractKind::Requires | CapabilityContractKind::Ensures
+            ) {
+                return Err(invalid());
+            }
+            for fact in syntax.items.proof_facts(contract.facts) {
+                let ProofFact::Expression(expression) = fact else {
+                    return Err(invalid());
+                };
+                inherited_facts.push((contract.kind.clone(), *expression));
+            }
+        }
+        inherited_facts
+    } else {
+        facts
     };
     let mut premises: Vec<LawClause> = Vec::new();
     let mut conclusions: Vec<(LawClause, ExpressionHandle)> = Vec::new();
@@ -3386,7 +3502,11 @@ fn append_law(
             proof: clause_proof,
             formal_names: formal_names.clone(),
             machine_name: name,
-            text: render_expr_text(syntax, *expr_handle),
+            text: if is_inherited_law {
+                String::new()
+            } else {
+                render_expr_text(syntax, *expr_handle)
+            },
             source: Some(machine.name.source_span()),
         });
         if !law_keys.is_empty()
