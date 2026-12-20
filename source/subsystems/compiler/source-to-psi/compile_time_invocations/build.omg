@@ -1,3 +1,5 @@
+// Compile-time invocation stages live in orchestration/. The package tests
+// exercise demand and frontier, constants, calls and fixed layouts directly.
 use {omega}/build/dependency.omg;
 use compile_time_invocations_test.omg as pkg_tests;
 

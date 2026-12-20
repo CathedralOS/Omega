@@ -252,6 +252,8 @@ public machine test_admit_record_array_runs_sum_and_clauses()
         |si|::SchemaFieldBinding { label_identity: 201u64, value_idx: 8u32 }
     ];
 
+    mutable work: [|si|::WorkEntry; 9];
+    mutable visited: [bool; 9];
     let ok_out: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
         @formals[..],
         @types[..],
@@ -261,7 +263,9 @@ public machine test_admit_record_array_runs_sum_and_clauses()
         @values[..],
         @array_items[..],
         @field_bindings[..],
-        0u32
+        0u32,
+        @mutable work[..],
+        @mutable visited[..]
     );
     require_true(ok_out.error == |si|::SCHEMA_OK);
     // Checked: root(0), sum(7), array(2), elem(6), elem(3) = 5 nodes; skipped 2 adjacent duplicates!
@@ -302,6 +306,8 @@ public machine test_admit_refusals()
     let array_items: [u32; 1] = [0u32];
     let bindings: [|si|::SchemaFieldBinding; 1] = [|si|::SchemaFieldBinding { label_identity: 10u64, value_idx: 1u32 }];
 
+    mutable work: [|si|::WorkEntry; 2];
+    mutable visited: [bool; 2];
     let r1: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
         @qualified_formals[..],
         @types[..],
@@ -311,7 +317,9 @@ public machine test_admit_refusals()
         @values[..],
         @array_items[0u64..0u64],
         @bindings[..],
-        0u32
+        0u32,
+        @mutable work[..],
+        @mutable visited[..]
     );
     require_true(r1.error == |si|::SCHEMA_ERR_FORMAL_QUALIFIED);
 
@@ -325,7 +333,9 @@ public machine test_admit_refusals()
         @values[..],
         @array_items[0u64..0u64],
         @bindings[..],
-        0u32
+        0u32,
+        @mutable work[..],
+        @mutable visited[..]
     );
     require_true(r2.error == |si|::SCHEMA_ERR_CLAUSE_FALSE);
 }
@@ -379,16 +389,7 @@ public machine test_admit_unbounded_array_and_scratch_reuse()
     crashes? Trap
 {
     let u8_spec: |si|::IntSpec = |si|::IntSpec { is_signed: false, width_bits: 8u8 };
-    let formals: [|si|::EntryFormalParam; 1] = [
-        |si|::EntryFormalParam {
-            position: 0u32,
-            access: |si|::ACCESS_OWNED,
-            structural_type: 0u32,
-            qualifications_len: 0u32,
-            projected_qualifications_len: 0u32,
-            additional_input_qualifications_len: 0u32
-        }
-    ];
+    let formals: [|si|::EntryFormalParam; 1] = [|si|::EntryFormalParam { position: 0u32, access: |si|::ACCESS_OWNED, structural_type: 0u32, qualifications_len: 0u32, projected_qualifications_len: 0u32, additional_input_qualifications_len: 0u32 }];
     let types: [|si|::SchemaTypeDecl; 2] = [
         |si|::SchemaTypeDecl {
             identity: 1u64,
@@ -451,7 +452,7 @@ public machine test_admit_unbounded_array_and_scratch_reuse()
     mutable visited: [bool; 101];
     dirty_visited_loop(@mutable visited[..], 0u64);
 
-    let ok_wide: |si|::SchemaAdmitOutcome = |si|::admit_schema_input_with_scratch(
+    let ok_wide: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
         @formals[..],
         @types[..],
         @cases[0u64..0u64],
@@ -470,7 +471,7 @@ public machine test_admit_unbounded_array_and_scratch_reuse()
 
     // Negative twin 1: out-of-range u8 at element 99 (past 64) is genuinely rejected.
     values[100u64].int_bits = 256i64;
-    let bad_elem: |si|::SchemaAdmitOutcome = |si|::admit_schema_input_with_scratch(
+    let bad_elem: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
         @formals[..],
         @types[..],
         @cases[0u64..0u64],
@@ -487,7 +488,7 @@ public machine test_admit_unbounded_array_and_scratch_reuse()
     values[100u64].int_bits = 99i64;
 
     // Negative twin 2: undersized worklist fails closed with SCHEMA_ERR_CAPACITY.
-    let small_work: |si|::SchemaAdmitOutcome = |si|::admit_schema_input_with_scratch(
+    let small_work: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
         @formals[..],
         @types[..],
         @cases[0u64..0u64],
@@ -503,7 +504,7 @@ public machine test_admit_unbounded_array_and_scratch_reuse()
     require_true(small_work.error == |si|::SCHEMA_ERR_CAPACITY);
 
     // Negative twin 3: undersized visited scratch fails closed with SCHEMA_ERR_CAPACITY.
-    let small_visited: |si|::SchemaAdmitOutcome = |si|::admit_schema_input_with_scratch(
+    let small_visited: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
         @formals[..],
         @types[..],
         @cases[0u64..0u64],
@@ -517,19 +518,4 @@ public machine test_admit_unbounded_array_and_scratch_reuse()
         @mutable visited[0u64..100u64]
     );
     require_true(small_visited.error == |si|::SCHEMA_ERR_CAPACITY);
-
-    // Legacy 64-node wrapper fails closed on the 101-node input.
-    let legacy_over: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
-        @formals[..],
-        @types[..],
-        @cases[0u64..0u64],
-        @fields[0u64..0u64],
-        @clauses[0u64..0u64],
-        @values[..],
-        @items[..],
-        @bindings[0u64..0u64],
-        0u32
-    );
-    require_true(legacy_over.error == |si|::SCHEMA_ERR_CAPACITY);
 }
-

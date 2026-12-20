@@ -1016,7 +1016,8 @@ machine check_worklist_loop(
             },
         false ->
             match steps_remaining == 0u64 {
-                true -> SchemaAdmitOutcome {
+                true ->
+                    SchemaAdmitOutcome {
                         error: SCHEMA_ERR_CAPACITY,
                         checked_nodes: checked_nodes,
                         skipped_array_runs: skipped_runs,
@@ -1119,7 +1120,7 @@ machine check_worklist_loop(
 // `visited[0..values.length]` on entry so caller scratch can be reused across
 // calls, and fails closed with `SCHEMA_ERR_CAPACITY` if `work` is empty or
 // `visited.length < values.length`.
-public machine admit_schema_input_with_scratch(
+public machine admit_schema_input(
     formals: @[EntryFormalParam],
     types: @[SchemaTypeDecl],
     cases: @[SchemaCaseDecl],
@@ -1184,35 +1185,4 @@ public machine admit_schema_input_with_scratch(
             }
         }
     }
-}
-
-// 1:1 port of `schema_input.rs::admit` (legacy 64-node fixed-stack wrapper).
-public machine admit_schema_input(
-    formals: @[EntryFormalParam],
-    types: @[SchemaTypeDecl],
-    cases: @[SchemaCaseDecl],
-    fields: @[SchemaFieldDecl],
-    clauses: @[SchemaClause],
-    values: @[SchemaValueNode],
-    array_items: @[u32],
-    field_bindings: @[SchemaFieldBinding],
-    root_value_idx: u32
-) -> SchemaAdmitOutcome
-    reaches none
-{
-    mutable work: [WorkEntry; 64];
-    mutable visited: [bool; 64];
-    admit_schema_input_with_scratch(
-        formals,
-        types,
-        cases,
-        fields,
-        clauses,
-        values,
-        array_items,
-        field_bindings,
-        root_value_idx,
-        @mutable work[..],
-        @mutable visited[..]
-    )
 }

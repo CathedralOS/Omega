@@ -188,7 +188,7 @@ machine copy_bit_spans(
 // facts & target installation, checked schema encoding, placement callback
 // closure & bit-span disjointness, and recast storage agreement over
 // caller-owned scratch slices.
-public machine orchestrate_fixed_layouts_with_scratch(
+public machine orchestrate_fixed_layouts(
     geometry_contract: FixedLayoutGeometryContract,
     constrained_nodes: @[|layout_inv_pkg|::ConstrainedTypeNode],
     target_scopes: @[|layout_inv_pkg|::TargetScopeRow],
@@ -328,88 +328,6 @@ public machine orchestrate_fixed_layouts_with_scratch(
             }
         }
     }
-}
-
-public machine orchestrate_fixed_layouts(
-    geometry_contract: FixedLayoutGeometryContract,
-    constrained_nodes: @[|layout_inv_pkg|::ConstrainedTypeNode],
-    target_scopes: @[|layout_inv_pkg|::TargetScopeRow],
-    existing_layouts: @[|layout_inv_pkg|::ExistingLayoutRow],
-    installed_targets: @[u32],
-    schema_input_fields: @[|layout_schema_pkg|::InputSchemaField],
-    schema_input_cases: @[|layout_schema_pkg|::InputSchemaCase],
-    schema_case_payload_fields: @[|layout_schema_pkg|::InputSchemaField],
-    schema_case_retired: @[u64],
-    schema_top_retired: @[u64],
-    emitted_calls: @[|layout_place_pkg|::EmittedCallRow],
-    source_calls: @[|layout_place_pkg|::SourceCallRow],
-    raw_field_plan: |layout_place_pkg|::RawFieldPlanInput,
-    placement_receipts: @[|layout_place_pkg|::ReceiptRow],
-    bit_spans: @[|layout_place_pkg|::BitSpanRow],
-    schema_recast_nodes: @[|layout_schema_pkg|::TypeRefNode],
-    schema_recast_members: @[|layout_schema_pkg|::DataMemberRef],
-    schema_recast_root: u64,
-    walker_recast_nodes: @[|layout_recast_pkg|::TypeRefNode],
-    walker_recast_members: @[|layout_recast_pkg|::MemberField],
-    walker_recast_root: u32
-) -> FixedLayoutsPipelineOutcome
-    reaches none
-{
-    mutable out_fields: [|layout_schema_pkg|::CheckedSchemaField; 64] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 64]>();
-    mutable out_field_retirements: [u64; 64] = zero_value::<[u64; 64]>();
-    mutable out_case_headers: [|layout_schema_pkg|::CheckedSchemaCaseHeader; 32] = zero_value::<[|layout_schema_pkg|::CheckedSchemaCaseHeader; 32]>();
-    mutable out_case_payloads: [|layout_schema_pkg|::CheckedSchemaField; 1024] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 1024]>();
-    mutable out_case_retirements: [u64; 1024] = zero_value::<[u64; 1024]>();
-    mutable out_top_case_retirements: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable matched_sites: [|layout_place_pkg|::MatchedSiteRow; 16] = zero_value::<[|layout_place_pkg|::MatchedSiteRow; 16]>();
-    mutable closed_groups: [|layout_place_pkg|::ClosedSlotGroup; 16] = zero_value::<[|layout_place_pkg|::ClosedSlotGroup; 16]>();
-    mutable closed_plans: [|layout_place_pkg|::FieldLayoutPlan; 32] = zero_value::<[|layout_place_pkg|::FieldLayoutPlan; 32]>();
-    mutable working_spans: [|layout_place_pkg|::BitSpanRow; 32] = zero_value::<[|layout_place_pkg|::BitSpanRow; 32]>();
-    mutable schema_pending: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable schema_visited: [|layout_schema_pkg|::VisitedTypeKey; 32] = zero_value::<[|layout_schema_pkg|::VisitedTypeKey; 32]>();
-    mutable schema_storage: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable walker_visited: [u8; 32] = zero_value::<[u8; 32]>();
-    mutable walker_pending: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable walker_storage: [u32; 32] = zero_value::<[u32; 32]>();
-    orchestrate_fixed_layouts_with_scratch(
-        geometry_contract,
-        constrained_nodes,
-        target_scopes,
-        existing_layouts,
-        installed_targets,
-        schema_input_fields,
-        schema_input_cases,
-        schema_case_payload_fields,
-        schema_case_retired,
-        schema_top_retired,
-        emitted_calls,
-        source_calls,
-        raw_field_plan,
-        placement_receipts,
-        bit_spans,
-        schema_recast_nodes,
-        schema_recast_members,
-        schema_recast_root,
-        walker_recast_nodes,
-        walker_recast_members,
-        walker_recast_root,
-        @mutable out_fields[..],
-        @mutable out_field_retirements[..],
-        @mutable out_case_headers[..],
-        @mutable out_case_payloads[..],
-        @mutable out_case_retirements[..],
-        @mutable out_top_case_retirements[..],
-        @mutable matched_sites[..],
-        @mutable closed_groups[..],
-        @mutable closed_plans[..],
-        @mutable working_spans[..],
-        @mutable schema_pending[..],
-        @mutable schema_visited[..],
-        @mutable schema_storage[..],
-        @mutable walker_visited[..],
-        @mutable walker_pending[..],
-        @mutable walker_storage[..]
-    )
 }
 
 machine orchestrate_placements_and_recasts_with_scratch(
@@ -598,7 +516,7 @@ machine empty_plan_validation_outcome(
 // (`reflection`), fixed-record plan validation (`validation`), and tagged-sum
 // layout resolution (`tagged`) over caller-owned scratch slices, failing closed
 // at the first violation.
-public machine orchestrate_fixed_layout_reflection_and_plans_with_scratch(
+public machine orchestrate_fixed_layout_reflection_and_plans(
     reflected_types: @[|layout_reflect_pkg|::ReflectedTypeRow],
     nested_fields: @[|layout_reflect_pkg|::NestedFieldRef],
     nested_cases: @[|layout_reflect_pkg|::NestedCaseRef],
@@ -739,86 +657,4 @@ public machine orchestrate_fixed_layout_reflection_and_plans_with_scratch(
             }
         }
     }
-}
-
-public machine orchestrate_fixed_layout_reflection_and_plans(
-    reflected_types: @[|layout_reflect_pkg|::ReflectedTypeRow],
-    nested_fields: @[|layout_reflect_pkg|::NestedFieldRef],
-    nested_cases: @[|layout_reflect_pkg|::NestedCaseRef],
-    root_type_index: u64,
-    target_facts: |layout_reflect_pkg|::LayoutTargetFacts,
-    raw_retirements: @[u64],
-    members: @mutable [|layout_reflect_pkg|::ReflectedMember],
-    members_len: u64,
-    record_header: |layout_validate_pkg|::ReturnedRecordHeader,
-    record_entries: @[|layout_validate_pkg|::ReturnedRecordEntry],
-    record_schema: @[|layout_validate_pkg|::RecordSchemaField],
-    little_endian: bool,
-    tagged_header: |layout_tagged_pkg|::ReturnedPlanHeader,
-    tagged_entries: @[|layout_tagged_pkg|::ReturnedPlanEntry],
-    tagged_common_fields: @[|layout_tagged_pkg|::SchemaFieldSpec],
-    tagged_cases: @[|layout_tagged_pkg|::SchemaCaseSpec],
-    tagged_payload_fields: @[|layout_tagged_pkg|::SchemaFieldSpec]
-) -> FixedLayoutPlanValidationOutcome
-    reaches none
-{
-    mutable normalized_retired: [u64; 64];
-    mutable record_key_index_scratch: [|layout_validate_pkg|::KeyIndex; 64];
-    mutable record_has_group_scratch: [bool; 64];
-    mutable record_groups_scratch: [u64; 64];
-    mutable record_field_entries_scratch: [|layout_validate_pkg|::FieldEntryRow; 64];
-    mutable record_spans_scratch: [|overlay_geom|::FieldBits; 512];
-    mutable record_out_offsets: [u64; 64];
-    mutable record_out_overlay_keys: [u64; 64];
-    mutable record_out_overlay_groups: [u64; 64];
-    mutable tagged_tags_scratch: [|layout_tagged_pkg|::KeyValuePair; 64];
-    mutable tagged_offsets_scratch: [|layout_tagged_pkg|::KeyValuePair; 64];
-    mutable tagged_used_tags_scratch: [bool; 64];
-    mutable tagged_used_offsets_scratch: [bool; 64];
-    mutable tagged_field_order_scratch: [u64; 64];
-    mutable tagged_case_order_scratch: [u64; 32];
-    mutable tagged_live_scratch: [|tagged_geom|::ByteRange; 128];
-    mutable tagged_tag_scratch: [u64; 32];
-    mutable tagged_out_common: [|tagged_geom|::FieldRegion; 64];
-    mutable tagged_out_cases: [|tagged_geom|::CaseLayoutSlice; 32];
-    mutable tagged_out_payloads: [|tagged_geom|::FieldRegion; 128];
-    orchestrate_fixed_layout_reflection_and_plans_with_scratch(
-        reflected_types,
-        nested_fields,
-        nested_cases,
-        root_type_index,
-        target_facts,
-        raw_retirements,
-        members,
-        members_len,
-        record_header,
-        record_entries,
-        record_schema,
-        little_endian,
-        tagged_header,
-        tagged_entries,
-        tagged_common_fields,
-        tagged_cases,
-        tagged_payload_fields,
-        @mutable normalized_retired[..],
-        @mutable record_key_index_scratch[..],
-        @mutable record_has_group_scratch[..],
-        @mutable record_groups_scratch[..],
-        @mutable record_field_entries_scratch[..],
-        @mutable record_spans_scratch[..],
-        @mutable record_out_offsets[..],
-        @mutable record_out_overlay_keys[..],
-        @mutable record_out_overlay_groups[..],
-        @mutable tagged_tags_scratch[..],
-        @mutable tagged_offsets_scratch[..],
-        @mutable tagged_used_tags_scratch[..],
-        @mutable tagged_used_offsets_scratch[..],
-        @mutable tagged_field_order_scratch[..],
-        @mutable tagged_case_order_scratch[..],
-        @mutable tagged_live_scratch[..],
-        @mutable tagged_tag_scratch[..],
-        @mutable tagged_out_common[..],
-        @mutable tagged_out_cases[..],
-        @mutable tagged_out_payloads[..]
-    )
 }
