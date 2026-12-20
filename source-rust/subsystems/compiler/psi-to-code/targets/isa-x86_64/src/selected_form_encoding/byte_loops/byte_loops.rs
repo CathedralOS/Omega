@@ -48,6 +48,9 @@ pub(super) mod copy_bytes;
 
 pub(super) mod zero_bytes;
 
+mod fixed_length;
+pub use fixed_length::specialize_x86_64_vector_byte_loop;
+
 pub(super) mod compare_byte_sequences;
 
 pub(super) mod scan_byte_sequence;

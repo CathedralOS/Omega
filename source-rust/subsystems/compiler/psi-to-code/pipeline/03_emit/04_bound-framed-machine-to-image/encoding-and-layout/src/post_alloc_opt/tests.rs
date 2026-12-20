@@ -3122,6 +3122,48 @@ fn aarch64_fail_closed_encoders_and_unallocated_immediate_and_bitfield_encodings
 }
 
 #[test]
+fn x86_vector_loops_reuse_only_proven_byte_counts() {
+    use selected_instructions::SelectedInstructionKind;
+    let physical = isa_x86_64::validated_x86_64_physical_register_model();
+    let operands = ["rdi", "rax", "rcx"].map(|name| physical.model().view_named(name).unwrap().id);
+    let key = MachineAlternativeKey {
+        family: MachineAlternativeFamily::VectorZeroBytes,
+        variant: 0,
+    };
+    let encoding = isa_x86_64::encode_x86_64_selected_form(
+        physical,
+        SelectedInstructionKind::VectorZeroBytes,
+        key,
+        &operands,
+    )
+    .unwrap();
+    let original = encoding.bytes();
+    let optimize = |intervening: &[u8]| {
+        let mut fragment = make_x86_single_block_fragment(&[
+            &[0xb8, 0, 8, 0, 0], // mov eax, 2048
+            original,
+            intervening,
+            original,
+            &[0x0f, 0x94, 0xc2], // sete dl consumes the final CMP
+        ]);
+        let rows = &mut fragment.blocks[0].instructions;
+        rows[1].alternative = key;
+        rows[3].alternative = key;
+        super::x86_peephole::optimize_x86_64_region(rows, false, u16::MAX);
+        assert!(rows[1].bytes.len() < original.len());
+        assert!(rows[1].bytes.ends_with(&[0x48, 0x39, 0xc1, 0x72, 0xdb]));
+        assert_eq!(rows[4].bytes, [0x0f, 0x94, 0xc2]);
+        rows[3].bytes.clone()
+    };
+    assert!(optimize(&[0x48, 0x8d, 0x7f, 0x10]).len() < original.len()); // lea rdi, [rdi+16]
+    assert_eq!(optimize(&[0x48, 0x89, 0xd0]), original); // unknown rdx -> rax
+    assert_eq!(optimize(&[0x0f, 0x94, 0xc0]), original); // sete al
+    assert_eq!(optimize(&[0x66, 0x89, 0xd0]), original); // mov ax, dx
+    assert_eq!(optimize(&[0x48, 0x8b, 0x04, 0x24]), original); // reload count
+    assert_eq!(optimize(&[0x0f, 0xa2]), original); // unknown effects
+}
+
+#[test]
 fn x86_single_span_folds_require_dead_flags_and_exact_operands() {
     use super::x86_peephole::optimize_x86_64_region;
 
