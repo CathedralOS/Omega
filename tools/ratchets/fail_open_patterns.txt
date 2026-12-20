@@ -489,7 +489,6 @@
 2 source/subsystems/compiler/psi/access/extents/extents.omg
 1 source/subsystems/compiler/psi/artifact/authorization/authorization.omg
 6 source/subsystems/compiler/psi/artifact/authorization/selection_questions.omg
-1 source/subsystems/compiler/psi/artifact/callable-encoding/machine_declarations.omg
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg
 3 source/subsystems/compiler/psi/artifact/codec/publication/closed_module.omg
 1 source/subsystems/compiler/psi/artifact/codec/publication/entry_receipt.omg

@@ -7,6 +7,7 @@
 // (64-bit non-zero little-endian). Decoder machines are total (no `crashes?`),
 // zero-allocation, and return zero counts and the original offset on any refusal.
 
+use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_callable_encoding}/result_and_proof_evidence.omg as rules;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -137,6 +138,7 @@ public data MachineContractSummary [copy] {
     contract_id: u64;
     has_declaration: bool;
     declaration_machine: u32;
+    declaration_target: u32;
     declaration_state: u32;
     declaration_semantic_declaration: u32;
     declaration_parameter_count: u64;
@@ -255,6 +257,7 @@ public machine zero_machine_contract_summary(
         contract_id: 0u64,
         has_declaration: false,
         declaration_machine: 0u32,
+        declaration_target: 0u32,
         declaration_state: 0u32,
         declaration_semantic_declaration: 0u32,
         declaration_parameter_count: 0u64,
@@ -332,43 +335,8 @@ machine failed_callable_catalog(
 }
 
 // =========================================================================
-// Low-level streaming primitives (64-bit IDs, digests, strings, lists)
+// Low-level streaming primitives (64-bit IDs, strings, lists)
 // =========================================================================
-
-machine digest_bytes_are_all_zero(
-    digest: @[u8],
-    byte_index: u64
-) -> bool
-    requires digest.length == 32u64 && byte_index <= 32u64
-    terminates by 32u64 - byte_index {
-    transition byte_index < 32u64 {
-        true ->
-            match digest[byte_index] != 0u8 {
-                true -> false,
-                false -> digest_bytes_are_all_zero(digest, byte_index + 1u64)
-            },
-        false -> true
-    }
-}
-
-machine read_digest_bytes(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    require_nonzero: bool
-) -> u8 {
-    let start_offset: u64 = reader.offset;
-    match start_offset <= bytes.length && 32u64 <= bytes.length - start_offset {
-        false -> |codec|::CODEC_ERR_UNEXPECTED_END,
-        true -> {
-            let all_zero: bool = digest_bytes_are_all_zero(@bytes[start_offset..start_offset + 32u64], 0u64);
-            reader.offset = start_offset + 32u64;
-            match require_nonzero && all_zero {
-                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                false -> |codec|::CODEC_OK
-            }
-        }
-    }
-}
 
 machine read_optional_u32(
     reader: @mutable |wire|::WireReader,
@@ -2251,15 +2219,15 @@ machine decode_closed_reach_application(
 //            `declaration_contracts` (`module_wire.rs:233`)
 // =========================================================================
 
-machine decode_crypto_round_tag(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> |wire|::ReadU8Result {
-    let round_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        round_result.status != |codec|::CODEC_OK -> round_result,
-        round_result.value >= 1u8 && round_result.value <= 7u8 -> round_result,
-        _ -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+public machine declaration_status(
+    status: u8
+) -> u8 {
+    match status {
+        |declarations|::CALLABLE_OK -> |codec|::CODEC_OK,
+        |declarations|::CALLABLE_ERR_UNEXPECTED_END -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        |declarations|::CALLABLE_ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
+        |declarations|::CALLABLE_ERR_INVALID_TAG -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
     }
 }
 
@@ -2268,136 +2236,27 @@ machine decode_checked_machine_declaration_into(
     bytes: @[u8],
     out_contract: @mutable MachineContractSummary
 ) -> u8 {
-    let machine_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-    let state_result: |wire|::ReadU32Result = match machine_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(reader, bytes),
-        false -> |wire|::ReadU32Result { status: machine_result.status, value: 0u32 }
-    };
-    let semantic_result: |wire|::ReadU32Result = match state_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(reader, bytes),
-        false -> |wire|::ReadU32Result { status: state_result.status, value: 0u32 }
-    };
-    let parameter_types_result: |wire|::ReadU64Result = match semantic_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32_list_count(reader, bytes),
-        false -> |wire|::ReadU64Result { status: semantic_result.status, value: 0u64 }
-    };
-    let callable_result: |wire|::ReadU32Result = match parameter_types_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(reader, bytes),
-        false -> |wire|::ReadU32Result { status: parameter_types_result.status, value: 0u32 }
-    };
-    let result_type_result: |wire|::ReadU32Result = match callable_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(reader, bytes),
-        false -> |wire|::ReadU32Result { status: callable_result.status, value: 0u32 }
-    };
-    let contract_digest_status: u8 = match result_type_result.status == |codec|::CODEC_OK {
-        true -> read_digest_bytes(reader, bytes, true),
-        false -> result_type_result.status
-    };
-    let may_suspend_result: |wire|::ReadBoolResult = match contract_digest_status == |codec|::CODEC_OK {
-        true -> |wire|::read_bool(reader, bytes),
-        false -> |wire|::ReadBoolResult { status: contract_digest_status, value: false }
-    };
-    let may_block_result: |wire|::ReadBoolResult = match may_suspend_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_bool(reader, bytes),
-        false -> |wire|::ReadBoolResult { status: may_suspend_result.status, value: false }
-    };
-    let extensions_result: |wire|::ReadU8Result = match may_block_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(reader, bytes),
-        false -> |wire|::ReadU8Result { status: may_block_result.status, value: 0u8 }
-    };
-    transition {
-        extensions_result.status != |codec|::CODEC_OK -> extensions_result.status,
-        extensions_result.value > 3u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> {
-            let has_specialization: bool = extensions_result.value == 1u8 || extensions_result.value == 3u8;
-            let has_crypto_round: bool = extensions_result.value == 2u8 || extensions_result.value == 3u8;
-            let specialization_status: u8 = match has_specialization {
-                false -> |codec|::CODEC_OK,
-                true -> decode_checked_machine_specialization(reader, bytes)
-            };
-            match specialization_status != |codec|::CODEC_OK {
-                true -> specialization_status,
-                false -> {
-                    let crypto_round_result: |wire|::ReadU8Result = match has_crypto_round {
-                        false -> |wire|::ReadU8Result { status: |codec|::CODEC_OK, value: 0u8 },
-                        true -> decode_crypto_round_tag(reader, bytes)
-                    };
-                    match crypto_round_result.status != |codec|::CODEC_OK {
-                        true -> crypto_round_result.status,
-                        false -> {
-                            out_contract.has_declaration = true;
-                            out_contract.declaration_machine = machine_result.value;
-                            out_contract.declaration_state = state_result.value;
-                            out_contract.declaration_semantic_declaration = semantic_result.value;
-                            out_contract.declaration_parameter_count = parameter_types_result.value;
-                            out_contract.declaration_callable = callable_result.value;
-                            out_contract.declaration_result_type = result_type_result.value;
-                            out_contract.declaration_has_specialization = has_specialization;
-                            out_contract.declaration_crypto_round = crypto_round_result.value;
-                            |codec|::CODEC_OK
-                        }
-                    }
-                }
-            }
+    let decoded: |declarations|::DecodeMachineDeclResult = |declarations|::read_machine_declaration(bytes, reader.offset);
+    transition decoded.status == |declarations|::CALLABLE_OK {
+        false -> declaration_status(decoded.status),
+        true -> {
+            let declaration: @|declarations|::CheckedMachineDeclaration = @decoded.declaration;
+            out_contract.has_declaration = true;
+            out_contract.declaration_machine = declaration.
+
+            machine;
+
+            out_contract.declaration_target = |declarations|::declaration_target(declaration);
+            out_contract.declaration_state = declaration.state;
+            out_contract.declaration_semantic_declaration = declaration.semantic_declaration;
+            out_contract.declaration_parameter_count = declaration.parameter_count;
+            out_contract.declaration_callable = declaration.callable;
+            out_contract.declaration_result_type = declaration.result_type;
+            out_contract.declaration_has_specialization = declaration.has_specialization;
+            out_contract.declaration_crypto_round = declaration.crypto_round;
+            reader.offset = decoded.next_offset;
+            |codec|::CODEC_OK
         }
-    }
-}
-
-machine decode_checked_machine_specialization_capture(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let capture_identity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-    let template_commitment_status: u8 = match capture_identity.status == |codec|::CODEC_OK {
-        true -> read_digest_bytes(reader, bytes, true),
-        false -> capture_identity.status
-    };
-    let specialization_commitment_status: u8 = match template_commitment_status == |codec|::CODEC_OK {
-        true -> read_digest_bytes(reader, bytes, true),
-        false -> template_commitment_status
-    };
-    transition {
-        specialization_commitment_status != |codec|::CODEC_OK -> specialization_commitment_status,
-        capture_identity.value == 0u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> |codec|::CODEC_OK
-    }
-}
-
-machine decode_checked_machine_specialization(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let template_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-    let template_entry_result: |wire|::ReadU32Result = match template_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(reader, bytes),
-        false -> |wire|::ReadU32Result { status: template_result.status, value: 0u32 }
-    };
-    let template_callable_result: |wire|::ReadU32Result = match template_entry_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(reader, bytes),
-        false -> |wire|::ReadU32Result { status: template_entry_result.status, value: 0u32 }
-    };
-    let template_semantic_result: |wire|::ReadU32Result = match template_callable_result.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(reader, bytes),
-        false -> |wire|::ReadU32Result { status: template_callable_result.status, value: 0u32 }
-    };
-    let commitment_status: u8 = match template_semantic_result.status == |codec|::CODEC_OK {
-        true -> read_digest_bytes(reader, bytes, true),
-        false -> template_semantic_result.status
-    };
-    let has_capture_result: |wire|::ReadBoolResult = match commitment_status == |codec|::CODEC_OK {
-        true -> |wire|::read_bool(reader, bytes),
-        false -> |wire|::ReadBoolResult { status: commitment_status, value: false }
-    };
-    let capture_status: u8 = match {
-        has_capture_result.status != |codec|::CODEC_OK -> has_capture_result.status,
-        !has_capture_result.value -> |codec|::CODEC_OK,
-        _ -> decode_checked_machine_specialization_capture(reader, bytes)
-    };
-    transition {
-        capture_status != |codec|::CODEC_OK -> capture_status,
-        template_entry_result.value == 0u32 || template_callable_result.value == 0u32 || template_semantic_result.value == 0u32 ->
-            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> |codec|::CODEC_OK
     }
 }
 

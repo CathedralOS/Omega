@@ -28,6 +28,52 @@ machine require_true(
     }
 }
 
+public machine test_declaration_view_and_parameter_output()
+    satisfies PsiCallableEncodingTests::run
+    crashes? Trap {
+    // A plain declaration at offset 3, with two parameter type identities.
+    mutable bytes: [u8; 70];
+    bytes[3] = 10;
+    bytes[15] = 2;
+    bytes[19] = 100;
+    bytes[23] = 200;
+    bytes[27] = 13;
+    bytes[31] = 14;
+    bytes[35] = 1;
+    let view: |md|::DecodeMachineDeclResult = |md|::read_machine_declaration(@bytes[..], 3);
+    require_true(view.status == |md|::CALLABLE_OK && view.next_offset == 70 && view.parameters_start == 19);
+    require_true(view.declaration.parameter_count == 2 && |md|::declaration_target(@view.declaration) == 10);
+    mutable output: [u32; 2] = [8, 9];
+    let short: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@bytes[..], 3, @mutable output[..1]);
+    require_true(short.status == |md|::CALLABLE_ERR_COLLECTION_TOO_LONG && short.next_offset == 3 && output[0] == 8);
+    bytes[68] = 2;
+    let invalid: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@bytes[..], 3, @mutable output[..]);
+    require_true(invalid.status == |md|::CALLABLE_ERR_INVALID_BOOLEAN && invalid.next_offset == 3);
+    require_true(output[0] == 8 && output[1] == 9);
+    bytes[68] = 0;
+    bytes[35] = 0;
+    require_true(|md|::read_machine_declaration(@bytes[..], 3).status == |md|::CALLABLE_ERR_EMPTY_COMMITMENT);
+    bytes[18] = 255;
+    require_true(|md|::read_machine_declaration(@bytes[..], 3).status == |md|::CALLABLE_ERR_UNEXPECTED_END);
+}
+
+machine require_truncated_declarations(
+    bytes: @[u8],
+    length: u64
+)
+    requires length <= bytes.length
+    terminates by bytes.length - length
+    crashes? Trap {
+    transition length == bytes.length {
+        true -> {},
+        false -> {
+            let decoded: |md|::DecodeMachineDeclResult = |md|::read_machine_declaration(@bytes[..length], 0);
+            require_true(decoded.status == |md|::CALLABLE_ERR_UNEXPECTED_END && decoded.next_offset == 0);
+            require_truncated_declarations(bytes, length + 1)
+        }
+    }
+}
+
 public machine test_machine_declaration_roundtrip_and_validation()
     satisfies PsiCallableEncodingTests::run
     crashes? Trap {
@@ -93,6 +139,9 @@ public machine test_machine_declaration_roundtrip_and_validation()
     require_true(enc_cr.status == |md|::CALLABLE_OK && enc_cr.next_offset == 185u64 && buf[66u64] == 3u8 && buf[184u64] == |md|::CRYPTO_ROUND_SHA256_ROUNDS2);
     let dec_cr: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@buf[0u64..185u64], 0u64, @mutable out_ptypes[..]);
     require_true(dec_cr.status == |md|::CALLABLE_OK && dec_cr.next_offset == 185u64 && dec_cr.declaration.crypto_round == |md|::CRYPTO_ROUND_SHA256_ROUNDS2);
+
+    require_true(|md|::declaration_target(@dec_cr.declaration) == 20);
+    require_truncated_declarations(@buf[..185], 0);
 
     // Invalid crypto_round tag (8) refused on decode.
     buf[184u64] = 8u8;
