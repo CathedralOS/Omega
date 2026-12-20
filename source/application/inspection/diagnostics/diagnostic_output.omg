@@ -69,14 +69,20 @@ machine fail_diag(
 machine append_byte_raw(
     out: @mutable [u8],
     pos: u64,
-    byte: u8
+    byte: u8,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
     match pos < out.length {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
         true -> {
-            out[pos] = byte;
+            match write_output {
+                true -> {
+                    out[pos] = byte;
+                },
+                false -> {}
+            };
             |sum|::SummaryWriteResult { ok: true, written: pos + 1u64 }
         }
     }
@@ -102,42 +108,73 @@ machine copy_bytes_loop(
 machine append_bytes_raw(
     out: @mutable [u8],
     pos: u64,
-    src: @[u8]
+    src: @[u8],
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
     match src.length <= out.length - pos {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
         true -> {
-            copy_bytes_loop(@mutable out[pos..pos + src.length], src, 0u64);
+            match write_output {
+                true -> copy_bytes_loop(@mutable out[pos..pos + src.length], src, 0u64),
+                false -> {}
+            };
             |sum|::SummaryWriteResult { ok: true, written: pos + src.length }
         }
+    }
+}
+
+machine count_u64_digits_dry_loop(
+    value: u64,
+    digits: u64
+) -> u64
+    requires digits >= 1u64
+    requires digits <= 20u64
+    ensures result >= 1u64
+    ensures result <= 20u64
+    terminates by 20u64 - digits {
+    match value >= 10u64 && digits < 20u64 {
+        false -> digits,
+        true -> count_u64_digits_dry_loop(value / 10u64, digits + 1u64)
     }
 }
 
 machine then_bytes(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
-    src: @[u8]
+    src: @[u8],
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
-        true -> append_bytes_raw(out, prev.written, src)
+        true -> append_bytes_raw(out, prev.written, src, write_output)
     }
 }
 
 machine then_u64(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
-    value: u64
+    value: u64,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
-        true -> |sum|::append_u64_dec(out, prev.written, value)
+        true ->
+            match write_output {
+                true -> |sum|::append_u64_dec(out, prev.written, value),
+                false -> {
+                    let digit_count: u64 = count_u64_digits_dry_loop(value, 1u64);
+                    match digit_count <= out.length - prev.written {
+                        false -> |sum|::SummaryWriteResult { ok: false, written: prev.written },
+                        true -> |sum|::SummaryWriteResult { ok: true, written: prev.written + digit_count }
+                    }
+                }
+            }
     }
 }
 
@@ -148,7 +185,8 @@ machine write_cause_of_loop(
     quoted: bool,
     digits: bool,
     out: @mutable [u8],
-    written: u64
+    written: u64,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires limit <= message.length
     requires idx <= limit
@@ -163,35 +201,35 @@ machine write_cause_of_loop(
                 true ->
                     match quoted {
                         false -> {
-                            let r: |sum|::SummaryWriteResult = append_byte_raw(out, written, 96u8);
+                            let r: |sum|::SummaryWriteResult = append_byte_raw(out, written, 96u8, write_output);
                             match r.ok {
                                 false -> r,
-                                true -> write_cause_of_loop(message, limit, idx + 1u64, true, false, out, r.written)
+                                true -> write_cause_of_loop(message, limit, idx + 1u64, true, false, out, r.written, write_output)
                             }
                         },
-                        true -> write_cause_of_loop(message, limit, idx + 1u64, false, false, out, written)
+                        true -> write_cause_of_loop(message, limit, idx + 1u64, false, false, out, written, write_output)
                     },
                 false ->
                     match quoted {
-                        true -> write_cause_of_loop(message, limit, idx + 1u64, true, digits, out, written),
+                        true -> write_cause_of_loop(message, limit, idx + 1u64, true, digits, out, written, write_output),
                         false ->
                             match |diag|::is_ascii_digit(b) {
                                 true ->
                                     match digits {
                                         false -> {
-                                            let r: |sum|::SummaryWriteResult = append_byte_raw(out, written, 35u8);
+                                            let r: |sum|::SummaryWriteResult = append_byte_raw(out, written, 35u8, write_output);
                                             match r.ok {
                                                 false -> r,
-                                                true -> write_cause_of_loop(message, limit, idx + 1u64, false, true, out, r.written)
+                                                true -> write_cause_of_loop(message, limit, idx + 1u64, false, true, out, r.written, write_output)
                                             }
                                         },
-                                        true -> write_cause_of_loop(message, limit, idx + 1u64, false, true, out, written)
+                                        true -> write_cause_of_loop(message, limit, idx + 1u64, false, true, out, written, write_output)
                                     },
                                 false -> {
-                                    let r: |sum|::SummaryWriteResult = append_byte_raw(out, written, b);
+                                    let r: |sum|::SummaryWriteResult = append_byte_raw(out, written, b, write_output);
                                     match r.ok {
                                         false -> r,
-                                        true -> write_cause_of_loop(message, limit, idx + 1u64, false, false, out, r.written)
+                                        true -> write_cause_of_loop(message, limit, idx + 1u64, false, false, out, r.written, write_output)
                                     }
                                 }
                             }
@@ -207,7 +245,11 @@ public machine write_cause_of(
 ) -> |sum|::SummaryWriteResult
     ensures result.written <= out.length {
     let end: u64 = |diag|::find_cause_cutoff(message);
-    write_cause_of_loop(message, end, 0u64, false, false, out, 0u64)
+    let check: |sum|::SummaryWriteResult = write_cause_of_loop(message, end, 0u64, false, false, out, 0u64, false);
+    match check.ok {
+        false -> |sum|::SummaryWriteResult { ok: false, written: 0u64 },
+        true -> write_cause_of_loop(message, end, 0u64, false, false, out, 0u64, true)
+    }
 }
 
 machine fnv1a_step(
@@ -241,11 +283,30 @@ public machine fnv1a_cause_hash(
     fnv1a_bytes_loop(h2, cause, 0u64)
 }
 
+machine append_hex_u8_2_maybe(
+    out: @mutable [u8],
+    pos: u64,
+    byte: u8,
+    write_output: bool
+) -> |sum|::SummaryWriteResult
+    requires pos <= out.length
+    ensures result.written <= out.length {
+    match write_output {
+        true -> |sum|::append_hex_u8_2(out, pos, byte),
+        false ->
+            match 2u64 <= out.length - pos {
+                false -> |sum|::SummaryWriteResult { ok: false, written: pos },
+                true -> |sum|::SummaryWriteResult { ok: true, written: pos + 2u64 }
+            }
+    }
+}
+
 machine write_escaped_literal_bytes_loop(
     out: @mutable [u8],
     pos: u64,
     bytes: @[u8],
-    idx: u64
+    idx: u64,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     requires idx <= bytes.length
@@ -257,27 +318,27 @@ machine write_escaped_literal_bytes_loop(
             let b: u8 = bytes[idx];
             let is_unescaped_ascii: bool = b >= 32u8 && b <= 126u8 && b != 92u8 && b != 34u8;
             let r: |sum|::SummaryWriteResult = match is_unescaped_ascii {
-                true -> append_byte_raw(out, pos, b),
+                true -> append_byte_raw(out, pos, b, write_output),
                 false ->
                     match b == 92u8 {
-                        true -> append_bytes_raw(out, pos, "\\\\"),
+                        true -> append_bytes_raw(out, pos, "\\\\", write_output),
                         false ->
                             match b == 34u8 {
-                                true -> append_bytes_raw(out, pos, "\\\""),
+                                true -> append_bytes_raw(out, pos, "\\\"", write_output),
                                 false ->
                                     match b == 10u8 {
-                                        true -> append_bytes_raw(out, pos, "\\n"),
+                                        true -> append_bytes_raw(out, pos, "\\n", write_output),
                                         false ->
                                             match b == 13u8 {
-                                                true -> append_bytes_raw(out, pos, "\\r"),
+                                                true -> append_bytes_raw(out, pos, "\\r", write_output),
                                                 false ->
                                                     match b == 9u8 {
-                                                        true -> append_bytes_raw(out, pos, "\\t"),
+                                                        true -> append_bytes_raw(out, pos, "\\t", write_output),
                                                         false -> {
-                                                            let p1: |sum|::SummaryWriteResult = append_bytes_raw(out, pos, "\\x");
+                                                            let p1: |sum|::SummaryWriteResult = append_bytes_raw(out, pos, "\\x", write_output);
                                                             match p1.ok {
                                                                 false -> p1,
-                                                                true -> |sum|::append_hex_u8_2(out, p1.written, b)
+                                                                true -> append_hex_u8_2_maybe(out, p1.written, b, write_output)
                                                             }
                                                         }
                                                     }
@@ -288,7 +349,57 @@ machine write_escaped_literal_bytes_loop(
             };
             match r.ok {
                 false -> r,
-                true -> write_escaped_literal_bytes_loop(out, r.written, bytes, idx + 1u64)
+                true -> write_escaped_literal_bytes_loop(out, r.written, bytes, idx + 1u64, write_output)
+            }
+        }
+    }
+}
+
+machine write_diagnostic_row_inner(
+    out: @mutable [u8],
+    pos: u64,
+    messages_pool: @[u8],
+    row: DiagnosticRow,
+    verbose: bool,
+    write_output: bool
+) -> |sum|::SummaryWriteResult
+    requires pos <= out.length
+    ensures result.written <= out.length {
+    match row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset {
+        false -> |sum|::SummaryWriteResult { ok: false, written: pos },
+        true -> {
+            let r_prefix: |sum|::SummaryWriteResult = match row.severity {
+                DiagnosticSeverityKind::Error -> append_bytes_raw(out, pos, "\n  error: ", write_output),
+                DiagnosticSeverityKind::Warning -> append_bytes_raw(out, pos, "\n  warning: ", write_output),
+                DiagnosticSeverityKind::Note -> append_bytes_raw(out, pos, "\n  note: ", write_output)
+            };
+            match r_prefix.ok {
+                false -> r_prefix,
+                true -> {
+                    let msg: @[u8] = @messages_pool[row.message_offset..row.message_offset + row.message_length];
+                    let display_len: u64 = match verbose {
+                        true -> msg.length,
+                        false ->
+                            match msg.length <= MAXIMUM_MESSAGE_BYTES {
+                                true -> msg.length,
+                                false -> MAXIMUM_MESSAGE_BYTES
+                            }
+                    };
+                    let r_msg: |sum|::SummaryWriteResult = write_escaped_literal_bytes_loop(out, r_prefix.written, @msg[0u64..display_len], 0u64, write_output);
+                    match r_msg.ok {
+                        false -> r_msg,
+                        true ->
+                            match display_len == row.message_length {
+                                true -> r_msg,
+                                false -> {
+                                    let omitted: u64 = row.message_length - display_len;
+                                    let r1: |sum|::SummaryWriteResult = then_bytes(out, r_msg, " [truncated; ", write_output);
+                                    let r2: |sum|::SummaryWriteResult = then_u64(out, r1, omitted, write_output);
+                                    then_bytes(out, r2, " message bytes omitted]", write_output)
+                                }
+                            }
+                    }
+                }
             }
         }
     }
@@ -303,43 +414,10 @@ public machine write_diagnostic_row(
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
-    match row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset {
+    let check: |sum|::SummaryWriteResult = write_diagnostic_row_inner(out, pos, messages_pool, row, verbose, false);
+    match check.ok {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
-        true -> {
-            let r_prefix: |sum|::SummaryWriteResult = match row.severity {
-                DiagnosticSeverityKind::Error -> append_bytes_raw(out, pos, "\n  error: "),
-                DiagnosticSeverityKind::Warning -> append_bytes_raw(out, pos, "\n  warning: "),
-                DiagnosticSeverityKind::Note -> append_bytes_raw(out, pos, "\n  note: ")
-            };
-            match r_prefix.ok {
-                false -> r_prefix,
-                true -> {
-                    let msg: @[u8] = @messages_pool[row.message_offset..row.message_offset + row.message_length];
-                    let display_len: u64 = match verbose {
-                        true -> msg.length,
-                        false ->
-                            match msg.length <= MAXIMUM_MESSAGE_BYTES {
-                                true -> msg.length,
-                                false -> MAXIMUM_MESSAGE_BYTES
-                            }
-                    };
-                    let r_msg: |sum|::SummaryWriteResult = write_escaped_literal_bytes_loop(out, r_prefix.written, @msg[0u64..display_len], 0u64);
-                    match r_msg.ok {
-                        false -> r_msg,
-                        true ->
-                            match display_len == row.message_length {
-                                true -> r_msg,
-                                false -> {
-                                    let omitted: u64 = row.message_length - display_len;
-                                    let r1: |sum|::SummaryWriteResult = then_bytes(out, r_msg, " [truncated; ");
-                                    let r2: |sum|::SummaryWriteResult = then_u64(out, r1, omitted);
-                                    then_bytes(out, r2, " message bytes omitted]")
-                                }
-                            }
-                    }
-                }
-            }
-        }
+        true -> write_diagnostic_row_inner(out, pos, messages_pool, row, verbose, true)
     }
 }
 
@@ -349,7 +427,8 @@ machine write_ordered_loop(
     messages_pool: @[u8],
     rows: @[DiagnosticRow],
     idx: u64,
-    verbose: bool
+    verbose: bool,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     requires idx <= rows.length
@@ -358,10 +437,10 @@ machine write_ordered_loop(
     match idx < rows.length {
         false -> |sum|::SummaryWriteResult { ok: true, written: pos },
         true -> {
-            let r: |sum|::SummaryWriteResult = write_diagnostic_row(out, pos, messages_pool, rows[idx], verbose);
+            let r: |sum|::SummaryWriteResult = write_diagnostic_row_inner(out, pos, messages_pool, rows[idx], verbose, write_output);
             match r.ok {
                 false -> r,
-                true -> write_ordered_loop(out, r.written, messages_pool, rows, idx + 1u64, verbose)
+                true -> write_ordered_loop(out, r.written, messages_pool, rows, idx + 1u64, verbose, write_output)
             }
         }
     }
@@ -374,8 +453,17 @@ public machine write_ordered_diagnostics(
     verbose: bool
 ) -> DiagnosticWriteResult
     ensures result.written <= out.length {
-    let r: |sum|::SummaryWriteResult = write_ordered_loop(out, 0u64, messages_pool, rows, 0u64, verbose);
-    DiagnosticWriteResult { ok: r.ok, written: r.written, group_count: rows.length }
+    let check: |sum|::SummaryWriteResult = write_ordered_loop(out, 0u64, messages_pool, rows, 0u64, verbose, false);
+    match check.ok {
+        false -> fail_diag(0u64, 0u64),
+        true -> {
+            let r: |sum|::SummaryWriteResult = write_ordered_loop(out, 0u64, messages_pool, rows, 0u64, verbose, true);
+            match r.ok {
+                false -> fail_diag(0u64, 0u64),
+                true -> DiagnosticWriteResult { ok: true, written: r.written, group_count: rows.length }
+            }
+        }
+    }
 }
 
 machine all_running_registered_tests_loop(
@@ -693,40 +781,52 @@ machine build_cause_groups_loop(
                             match found_idx < cause_count {
                                 true -> {
                                     let prev_group: CauseGroup = causes[found_idx];
-                                    match every && prev_group.last_position < next_member.length && position <= 4294967294u64 {
+                                    match prev_group.count < 18446744073709551615u64 {
+                                        false -> GroupBuildResult { ok: false, cause_count: cause_count },
                                         true -> {
-                                            next_member[prev_group.last_position] = position as u32;
-                                        },
-                                        false -> {}
-                                    };
-                                    let next_count: u64 = match prev_group.count < 18446744073709551615u64 {
-                                        true -> prev_group.count + 1u64,
-                                        false -> prev_group.count
-                                    };
-                                    causes[found_idx] = CauseGroup {
-                                        stage_byte: prev_group.stage_byte,
-                                        context_byte: prev_group.context_byte,
-                                        cause_hash: prev_group.cause_hash,
-                                        cause_offset: prev_group.cause_offset,
-                                        cause_length: prev_group.cause_length,
-                                        first_position: prev_group.first_position,
-                                        last_position: position,
-                                        count: next_count
-                                    };
-                                    build_cause_groups_loop(
-                                        messages_pool,
-                                        rows,
-                                        every,
-                                        causes,
-                                        cause_arena,
-                                        cause_buf,
-                                        cause_slots,
-                                        next_member,
-                                        cause_count,
-                                        arena_used,
-                                        active_slots,
-                                        position + 1u64
-                                    )
+                                            let linked_ok: bool = match every {
+                                                false -> true,
+                                                true ->
+                                                    match prev_group.last_position < next_member.length && position <= 4294967294u64 {
+                                                        false -> false,
+                                                        true -> {
+                                                            next_member[prev_group.last_position] = position as u32;
+                                                            true
+                                                        }
+                                                    }
+                                            };
+                                            match linked_ok {
+                                                false -> GroupBuildResult { ok: false, cause_count: cause_count },
+                                                true -> {
+                                                    let next_count: u64 = prev_group.count + 1u64;
+                                                    causes[found_idx] = CauseGroup {
+                                                        stage_byte: prev_group.stage_byte,
+                                                        context_byte: prev_group.context_byte,
+                                                        cause_hash: prev_group.cause_hash,
+                                                        cause_offset: prev_group.cause_offset,
+                                                        cause_length: prev_group.cause_length,
+                                                        first_position: prev_group.first_position,
+                                                        last_position: position,
+                                                        count: next_count
+                                                    };
+                                                    build_cause_groups_loop(
+                                                        messages_pool,
+                                                        rows,
+                                                        every,
+                                                        causes,
+                                                        cause_arena,
+                                                        cause_buf,
+                                                        cause_slots,
+                                                        next_member,
+                                                        cause_count,
+                                                        arena_used,
+                                                        active_slots,
+                                                        position + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 },
                                 false ->
                                     match cause_count < causes.length && cause_count < 4294967294u64 && c_res.written <= cause_arena.length - arena_used {
@@ -931,7 +1031,8 @@ machine write_verbose_chain_loop(
     rows: @[DiagnosticRow],
     next_member: @[u32],
     current: u64,
-    remaining: u64
+    remaining: u64,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     requires next_member.length >= rows.length
@@ -943,14 +1044,32 @@ machine write_verbose_chain_loop(
             match current < rows.length {
                 false -> |sum|::SummaryWriteResult { ok: false, written: pos },
                 true -> {
-                    let r: |sum|::SummaryWriteResult = write_diagnostic_row(out, pos, messages_pool, rows[current], true);
+                    let r: |sum|::SummaryWriteResult = write_diagnostic_row_inner(out, pos, messages_pool, rows[current], true, write_output);
                     match r.ok {
                         false -> r,
                         true -> {
                             let next_raw: u32 = next_member[current];
                             match next_raw == END_OF_CHAIN {
-                                true -> r,
-                                false -> write_verbose_chain_loop(out, r.written, messages_pool, rows, next_member, next_raw as u64, remaining - 1u64)
+                                true ->
+                                    match remaining == 1u64 {
+                                        true -> r,
+                                        false -> |sum|::SummaryWriteResult { ok: false, written: pos }
+                                    },
+                                false ->
+                                    match remaining == 1u64 {
+                                        true -> |sum|::SummaryWriteResult { ok: false, written: pos },
+                                        false ->
+                                            write_verbose_chain_loop(
+                                                out,
+                                                r.written,
+                                                messages_pool,
+                                                rows,
+                                                next_member,
+                                                next_raw as u64,
+                                                remaining - 1u64,
+                                                write_output
+                                            )
+                                    }
                             }
                         }
                     }
@@ -968,7 +1087,8 @@ machine write_sorted_groups_loop(
     cause_count: u64,
     next_member: @[u32],
     every: bool,
-    idx: u64
+    idx: u64,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     requires cause_count <= causes.length
@@ -981,21 +1101,28 @@ machine write_sorted_groups_loop(
         true -> {
             let group: CauseGroup = causes[idx];
             let r_group: |sum|::SummaryWriteResult = match every {
-                true -> write_verbose_chain_loop(out, pos, messages_pool, rows, next_member, group.first_position, group.count),
+                true -> write_verbose_chain_loop(out, pos, messages_pool, rows, next_member, group.first_position, group.count, write_output),
                 false ->
                     match group.first_position < rows.length {
                         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
                         true -> {
-                            let r_first: |sum|::SummaryWriteResult = write_diagnostic_row(out, pos, messages_pool, rows[group.first_position], false);
+                            let r_first: |sum|::SummaryWriteResult = write_diagnostic_row_inner(
+                                out,
+                                pos,
+                                messages_pool,
+                                rows[group.first_position],
+                                false,
+                                write_output
+                            );
                             match r_first.ok {
                                 false -> r_first,
                                 true ->
                                     match group.count > 1u64 {
                                         false -> r_first,
                                         true -> {
-                                            let r1: |sum|::SummaryWriteResult = then_bytes(out, r_first, "\n    and ");
-                                            let r2: |sum|::SummaryWriteResult = then_u64(out, r1, group.count - 1u64);
-                                            then_bytes(out, r2, " more with this cause; --verbose lists every one")
+                                            let r1: |sum|::SummaryWriteResult = then_bytes(out, r_first, "\n    and ", write_output);
+                                            let r2: |sum|::SummaryWriteResult = then_u64(out, r1, group.count - 1u64, write_output);
+                                            then_bytes(out, r2, " more with this cause; --verbose lists every one", write_output)
                                         }
                                     }
                             }
@@ -1004,7 +1131,7 @@ machine write_sorted_groups_loop(
             };
             match r_group.ok {
                 false -> r_group,
-                true -> write_sorted_groups_loop(out, r_group.written, messages_pool, rows, causes, cause_count, next_member, every, idx + 1u64)
+                true -> write_sorted_groups_loop(out, r_group.written, messages_pool, rows, causes, cause_count, next_member, every, idx + 1u64, write_output)
             }
         }
     }
@@ -1048,10 +1175,10 @@ public machine write_grouped_diagnostics(
                         0u64
                     );
                     match built.ok {
-                        false -> fail_diag(0u64, built.cause_count),
+                        false -> fail_diag(0u64, 0u64),
                         true -> {
                             sort_causes_desc_loop(causes_scratch, built.cause_count, 0u64);
-                            let rendered: |sum|::SummaryWriteResult = write_sorted_groups_loop(
+                            let check: |sum|::SummaryWriteResult = write_sorted_groups_loop(
                                 out,
                                 0u64,
                                 messages_pool,
@@ -1060,12 +1187,33 @@ public machine write_grouped_diagnostics(
                                 built.cause_count,
                                 @next_member_scratch[..],
                                 every,
-                                0u64
+                                0u64,
+                                false
                             );
-                            DiagnosticWriteResult {
-                                ok: rendered.ok,
-                                written: rendered.written,
-                                group_count: built.cause_count
+                            match check.ok {
+                                false -> fail_diag(0u64, 0u64),
+                                true -> {
+                                    let rendered: |sum|::SummaryWriteResult = write_sorted_groups_loop(
+                                        out,
+                                        0u64,
+                                        messages_pool,
+                                        rows,
+                                        @causes_scratch[..],
+                                        built.cause_count,
+                                        @next_member_scratch[..],
+                                        every,
+                                        0u64,
+                                        true
+                                    );
+                                    match rendered.ok {
+                                        false -> fail_diag(0u64, 0u64),
+                                        true -> DiagnosticWriteResult {
+                                                ok: true,
+                                                written: rendered.written,
+                                                group_count: built.cause_count
+                                            }
+                                    }
+                                }
                             }
                         }
                     }

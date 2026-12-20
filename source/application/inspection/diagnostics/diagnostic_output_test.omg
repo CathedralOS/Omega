@@ -451,6 +451,169 @@ public machine test_many_distinct_causes_promote_hash_index_and_fail_closed_twin
                 @mutable next_member[..]
             );
             assert_true(!failed_promote.ok);
+            assert_true(failed_promote.written == 0u64 && failed_promote.group_count == 0u64);
         }
     }
+}
+
+machine fill_byte_loop(
+    buf: @mutable [u8],
+    value: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    match idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = value;
+            fill_byte_loop(buf, value, idx + 1u64)
+        }
+    }
+}
+
+machine all_byte_loop(
+    buf: @[u8],
+    expected: u8,
+    idx: u64
+) -> bool
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    match idx < buf.length {
+        false -> true,
+        true ->
+            match buf[idx] == expected {
+                false -> false,
+                true -> all_byte_loop(buf, expected, idx + 1u64)
+            }
+    }
+}
+
+public machine test_diagnostic_writers_are_transactional_on_overflow_and_invalid_spans()
+    satisfies DiagnosticOutputGroupingTests::run
+    crashes? Trap {
+    // 1. write_cause_of: exact fit succeeds; 1-byte-short leaves sentinel buffer untouched.
+    // "err 42; tip" -> "err #" (5 bytes)
+    mutable cause_short: [u8; 4];
+    fill_byte_loop(@mutable cause_short[..], 204u8, 0u64);
+    let cause_fail: |sum|::SummaryWriteResult = |dout|::write_cause_of("err 42; tip", @mutable cause_short[..]);
+    assert_true(!cause_fail.ok && cause_fail.written == 0u64);
+    assert_true(all_byte_loop(@cause_short[..], 204u8, 0u64));
+
+    mutable cause_exact: [u8; 5];
+    let cause_ok: |sum|::SummaryWriteResult = |dout|::write_cause_of("err 42; tip", @mutable cause_exact[..]);
+    assert_true(cause_ok.ok && cause_ok.written == 5u64);
+    assert_bytes_eq(@cause_exact[..], "err #");
+
+    // 2. write_diagnostic_row at non-zero pos: 1-byte-short leaves prefix and tail sentinels untouched.
+    // "\n  error: a\x00" = 10 + 1 + 4 = 15 bytes; at pos=3 requires 18 bytes.
+    let hex_pool: [u8; 2] = [97u8, 0u8];
+    let hex_row: |dout|::DiagnosticRow = make_error_row(0u64, 2u64);
+    mutable row_short: [u8; 17];
+    fill_byte_loop(@mutable row_short[..], 187u8, 0u64);
+    let row_fail: |sum|::SummaryWriteResult = |dout|::write_diagnostic_row(@mutable row_short[..], 3u64, @hex_pool[..], hex_row, false);
+    assert_true(!row_fail.ok && row_fail.written == 3u64);
+    assert_true(all_byte_loop(@row_short[..], 187u8, 0u64));
+
+    mutable row_exact: [u8; 18];
+    fill_byte_loop(@mutable row_exact[..], 187u8, 0u64);
+    let row_ok: |sum|::SummaryWriteResult = |dout|::write_diagnostic_row(@mutable row_exact[..], 3u64, @hex_pool[..], hex_row, false);
+    assert_true(row_ok.ok && row_ok.written == 18u64);
+    assert_true(all_byte_loop(@row_exact[0u64..3u64], 187u8, 0u64));
+    assert_bytes_eq(@row_exact[3u64..18u64], "\n  error: a\\x00");
+
+    // 3. write_ordered_diagnostics: 1-byte-short and second-row out-of-bounds span both preserve sentinels.
+    // Two rows: "\n  error: one" (13) + "\n  error: two" (13) = 26 bytes.
+    let two_pool: [u8; 6] = "onetwo";
+    let two_rows: [|dout|::DiagnosticRow; 2] = [make_error_row(0u64, 3u64), make_error_row(3u64, 3u64)];
+    mutable ord_short: [u8; 25];
+    fill_byte_loop(@mutable ord_short[..], 221u8, 0u64);
+    let ord_fail: |dout|::DiagnosticWriteResult = |dout|::write_ordered_diagnostics(@mutable ord_short[..], @two_pool[..], @two_rows[..], false);
+    assert_true(!ord_fail.ok && ord_fail.written == 0u64 && ord_fail.group_count == 0u64);
+    assert_true(all_byte_loop(@ord_short[..], 221u8, 0u64));
+
+    let bad_second_rows: [|dout|::DiagnosticRow; 2] = [make_error_row(0u64, 3u64), make_error_row(4u64, 5u64)];
+    mutable ord_exact: [u8; 26];
+    fill_byte_loop(@mutable ord_exact[..], 221u8, 0u64);
+    let ord_bad_span: |dout|::DiagnosticWriteResult = |dout|::write_ordered_diagnostics(@mutable ord_exact[..], @two_pool[..], @bad_second_rows[..], false);
+    assert_true(!ord_bad_span.ok && ord_bad_span.written == 0u64 && ord_bad_span.group_count == 0u64);
+    assert_true(all_byte_loop(@ord_exact[..], 221u8, 0u64));
+
+    let ord_ok: |dout|::DiagnosticWriteResult = |dout|::write_ordered_diagnostics(@mutable ord_exact[..], @two_pool[..], @two_rows[..], false);
+    assert_true(ord_ok.ok && ord_ok.written == 26u64 && ord_ok.group_count == 2u64);
+    assert_bytes_eq(@ord_exact[..], "\n  error: one\n  error: two");
+
+    // 4. write_grouped_diagnostics (concise & verbose): exact-fit vs 1-byte-short leaves sentinels intact.
+    // Same cause "bad #": "\n  error: bad 1\n    and 1 more with this cause; --verbose lists every one"
+    // Concise length = 15 + 9 + 1 + 48 = 73 bytes.
+    // Verbose length = "\n  error: bad 1\n  error: bad 2" = 15 + 15 = 30 bytes.
+    let grp_pool: [u8; 10] = "bad 1bad 2";
+    let grp_rows: [|dout|::DiagnosticRow; 2] = [make_error_row(0u64, 5u64), make_error_row(5u64, 5u64)];
+    mutable causes: [|dout|::CauseGroup; 4];
+    mutable arena: [u8; 64];
+    mutable cbuf: [u8; 64];
+    mutable slots: [u32; 16];
+    mutable next_member: [u32; 4];
+
+    mutable grp_concise_short: [u8; 72];
+    fill_byte_loop(@mutable grp_concise_short[..], 238u8, 0u64);
+    let gc_fail: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable grp_concise_short[..],
+        @grp_pool[..],
+        @grp_rows[..],
+        false,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(!gc_fail.ok && gc_fail.written == 0u64 && gc_fail.group_count == 0u64);
+    assert_true(all_byte_loop(@grp_concise_short[..], 238u8, 0u64));
+
+    mutable grp_concise_exact: [u8; 73];
+    let gc_ok: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable grp_concise_exact[..],
+        @grp_pool[..],
+        @grp_rows[..],
+        false,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(gc_ok.ok && gc_ok.written == 73u64 && gc_ok.group_count == 1u64);
+    assert_bytes_eq(@grp_concise_exact[..], "\n  error: bad 1\n    and 1 more with this cause; --verbose lists every one");
+
+    mutable grp_verbose_short: [u8; 29];
+    fill_byte_loop(@mutable grp_verbose_short[..], 238u8, 0u64);
+    let gv_fail: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable grp_verbose_short[..],
+        @grp_pool[..],
+        @grp_rows[..],
+        true,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(!gv_fail.ok && gv_fail.written == 0u64 && gv_fail.group_count == 0u64);
+    assert_true(all_byte_loop(@grp_verbose_short[..], 238u8, 0u64));
+
+    mutable grp_verbose_exact: [u8; 30];
+    let gv_ok: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable grp_verbose_exact[..],
+        @grp_pool[..],
+        @grp_rows[..],
+        true,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(gv_ok.ok && gv_ok.written == 30u64 && gv_ok.group_count == 1u64);
+    assert_bytes_eq(@grp_verbose_exact[..], "\n  error: bad 1\n  error: bad 2");
 }
