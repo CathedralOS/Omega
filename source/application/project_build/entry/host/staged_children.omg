@@ -17,17 +17,19 @@ use {wire}/record_views.omg as views;
 use {pm_dependency_declarations_edit}/identity.omg;
 use {wire}/codec_bytes.omg as codec;
 
-// The name alone suffices for alias planning. Source selection additionally
-// needs the original directory in the pinned inventory, never a range in
-// the recyclable member list. Neither the key nor content admits a library.
+// Alias planning only needs the name. Bind sources against a stable
+// inventory owned by the caller. A hosted directory survives reuse of
+// acquisition scratch. Request members already have relative paths.
 public data Member [copy] {
     case Unavailable;
+    // The request owns a permanent, member-relative inventory per supplier.
+    case Snapshot(first: u64, end: u64, root: u64, limit: u64, package_key: [u8; 32]);
     case Installed(directory: u64, package_key: [u8; 32], content: [u8; 32]);
 }
 
 public data Captured [copy] {
     case Bundled(member: Member);
-    case Path(alias: |views|::FieldSpan, locator: |views|::FieldSpan, saved: |views|::FieldSpan, directory: |views|::FieldSpan);
+    case Path(member: Member, alias: |views|::FieldSpan, locator: |views|::FieldSpan, saved: |views|::FieldSpan, directory: |views|::FieldSpan);
 }
 
 public data Workspace {
@@ -97,7 +99,7 @@ public machine installed(
         _ ->
             match work.sources[slot] {
                 Captured::Bundled { member } -> member,
-                _ -> Member::Unavailable
+                Captured::Path { member,.. } -> member
             }
     }
 }
@@ -112,6 +114,7 @@ public machine retain_path(
     alias: |views|::FieldSpan,
     base_dir: @[u8],
     member: @[u8],
+    acquired: Member,
     child: |receiver|::Invocation,
     dependencies: u64,
     text: @[u8],
@@ -128,7 +131,7 @@ public machine retain_path(
             ),
         _ -> false
     };
-    retain_selected(host, slot, marker, alias, valid, member, child, dependencies, text, work)
+    retain_selected(host, slot, marker, alias, valid && !(acquired in Member::Installed), member, acquired, child, dependencies, text, work)
 }
 
 // The source host already checked the authored walk for links and retained
@@ -168,7 +171,7 @@ public machine retain_external(
         },
         _ -> false
     };
-    retain_selected(host, slot, marker, alias, valid, member, child, dependencies, text, work)
+    retain_selected(host, slot, marker, alias, valid, member, Member::Unavailable, child, dependencies, text, work)
 }
 
 machine ascii_upper(
@@ -260,6 +263,7 @@ machine retain_selected(
     alias: |views|::FieldSpan,
     valid: bool,
     member: @[u8],
+    acquired: Member,
     child: |receiver|::Invocation,
     dependencies: u64,
     text: @[u8],
@@ -295,6 +299,7 @@ machine retain_selected(
                         true -> {
                             work.used = directory.next_pos;
                             let source: Captured = Captured::Path {
+                                member: acquired,
                                 alias: alias,
                                 locator: locator,
                                 saved: |views|::FieldSpan { offset: start, length: end - first },
@@ -381,7 +386,7 @@ machine matches_source(
 ) -> bool {
     match source {
         Captured::Bundled { .. } -> row.source in |requests|::Source::Bundled,
-        Captured::Path { alias, locator, saved, directory } -> {
+        Captured::Path { alias, locator, saved, directory,.. } -> {
             let first: u64 = alias.offset;
             let end: u64 = locator.offset +| locator.length;
             row.source in |requests|::Source::Path && row.revision.length == 0 && row.package_name.length == 0 && row.alias.offset == first && row.alias.length == alias.length
@@ -443,31 +448,42 @@ machine retain_identity(
     selected: @mutable |planner|::DependencyIdentity
 ) -> bool {
     $selected = |planner|::DependencyIdentity::Provisional;
-    transition source {
-        Captured::Bundled { member } ->
-            match member {
-                Member::Installed { package_key,.. } -> {
-                    $selected = |planner|::DependencyIdentity::Acquired { digest: package_key };
-                    true
-                },
-                _ -> true
-            },
-        Captured::Path { directory,.. } -> {
-            let start: u64 = directory.offset;
-            let size: u64 = directory.length;
-            transition {
-                size == 0 || start >= names.length || size > names.length - start -> false,
-                name.length == 0 || name.offset >= names.length || name.length > names.length - name.offset -> false,
-                // Workspace-relative members await their workspace lineage.
-                |paths|::root_prefix_length(@names[start..start + size]) == 0 -> true,
-                _ -> {
-                    $selected = |planner|::DependencyIdentity::Acquired {
-                        digest: |identity|::package_key_identity_local_project(@names[name.offset..name.offset + name.length], @names[start..start + size])
-                    };
-                    true
+    let acquired: Member = match source {
+        Captured::Bundled { member } -> member,
+        Captured::Path { member,.. } -> member
+    };
+    transition acquired {
+        Member::Installed { package_key,.. } -> {
+            $selected = |planner|::DependencyIdentity::Acquired { digest: package_key };
+            true
+        },
+        Member::Snapshot { first, end, root, limit, package_key } -> {
+            $selected = |planner|::DependencyIdentity::Acquired { digest: package_key };
+            first < end && root < limit
+        },
+        Member::Unavailable ->
+            match source {
+                Captured::Bundled { .. } -> true,
+                Captured::Path { directory,.. } -> {
+                    let start: u64 = directory.offset;
+                    let size: u64 = directory.length;
+                    transition {
+                        size == 0 || start >= names.length || size > names.length - start -> false,
+                        name.length == 0 || name.offset >= names.length || name.length > names.length - name.offset -> false,
+                        // Workspace-relative members await their workspace lineage.
+                        |paths|::root_prefix_length(@names[start..start + size]) == 0 -> true,
+                        _ -> {
+                            $selected = |planner|::DependencyIdentity::Acquired {
+                                digest: |identity|::package_key_identity_local_project(
+                                    @names[name.offset..name.offset + name.length],
+                                    @names[start..start + size]
+                                )
+                            };
+                            true
+                        }
+                    }
                 }
             }
-        }
     }
 }
 

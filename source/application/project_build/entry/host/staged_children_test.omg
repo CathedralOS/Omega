@@ -428,6 +428,7 @@ machine collect_mixed(
         buffers.host.dependencies[1].alias,
         "source/application",
         member,
+        |children|::Member::Unavailable,
         named(|project|::PRODUCT_VARIANT_PACKAGE, 12),
         0,
         "compiler_psi",

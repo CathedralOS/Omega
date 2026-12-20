@@ -688,6 +688,8 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, other_snapshot, bytes, @inventory[..]));
             check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..0]));
             check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            let original: [|member|::Entry; 3] = members;
+            let installed: |libraries|::Catalog = |libraries|::Catalog::Installed { digest: digest };
             members = [
                 |member|::Entry { .. },
                 |member|::Entry { .. },
@@ -700,7 +702,7 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             check(request("use {clock}/build.omg;", 5, 17, 9, @mutable imports));
             check(request("use {clock}/missing.omg;", 5, 19, 10, @mutable imports));
             check(request("use {clock}/time_host.omg as again;", 5, 21, 11, @mutable imports));
-            let selected: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]);
+            let selected: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]);
             match selected {
                 |libraries|::Selection::Captured { slot as index, package_key as owner, file,.. } -> {
                     supplied_file(selected, bytes, owner);
@@ -711,26 +713,63 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
                     crash Trap;
                 }
             };
-            let second: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 1, 25, 26, 7, slot, @buffers.work, digest, bytes, @inventory[..]);
+            let second: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 1, 25, 26, 7, slot, @buffers.work, installed, bytes, @inventory[..]);
             check(second in |libraries|::Selection::Captured);
-            let repeated: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 5, 25, 26, 11, slot, @buffers.work, digest, bytes, @inventory[..]);
+            let repeated: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 5, 25, 26, 11, slot, @buffers.work, installed, bytes, @inventory[..]);
             supplied_pages(selected, repeated, second, bytes);
-            supplied_batch(@plan, @buffers.work, @imports, digest, bytes, @inventory[..]);
-            check(|libraries|::resolve(@plan, @imports, 2, 25, 26, 8, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, 1, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 4, 25, 26, 10, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Absent);
-            check(|libraries|::resolve(@plan, @imports, 0, 24, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 27, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 7, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            supplied_batch(@plan, @buffers.work, @imports, installed, bytes, @inventory[..]);
+            check(|libraries|::resolve(@plan, @imports, 2, 25, 26, 8, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, 1, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 4, 25, 26, 10, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Absent);
+            check(|libraries|::resolve(@plan, @imports, 0, 24, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 27, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 7, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             mutable changed: [u8; 32] = digest;
             changed[31] = 0;
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, changed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(
+                @plan,
+                @imports,
+                0,
+                25,
+                26,
+                6,
+                slot,
+                @buffers.work,
+                |libraries|::Catalog::Installed { digest: changed },
+                bytes,
+                @inventory[..]
+            ) in |libraries|::Selection::Refused);
+            // The same alias and occurrence bind only within the supplier range.
+            let request_catalog: |libraries|::Catalog = |libraries|::Catalog::Request;
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, request_catalog, bytes, @original[..]) in |libraries|::Selection::Refused);
+            let captured: |children|::Member = |children|::Member::Snapshot {
+                first: 0,
+                end: 3,
+                root: 0,
+                limit: 3,
+                package_key: package_key
+            };
+            |children|::reset(@mutable buffers.work);
+            check(plan_member(buffers, 3, "linux_x86_64", captured, @mutable plan) in |successor|::Result::Ready);
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, request_catalog, bytes, @original[..2]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @buffers.work, request_catalog, bytes, @original[..]) in |libraries|::Selection::Refused);
+            match |libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, request_catalog, bytes, @original[..]) {
+                |libraries|::Selection::Captured { file,.. } -> check(file.body == inventory[2].body && file.limit == inventory[2].limit),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            supplied_batch(@plan, @buffers.work, @imports, request_catalog, bytes, @original[..]);
+            plan.resolved_dependencies[0].package_digest.bytes[0] = package_key[0] ^ 1u8;
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, request_catalog, bytes, @original[..]) in |libraries|::Selection::Refused);
             check(!buffers.host.issued[0].prepared);
             |children|::reset(@mutable buffers.work);
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             check(plan_next(buffers, 3, "absent", @mutable plan) in |successor|::Result::InvalidPlan);
-            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, digest, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
             check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
             buffers.host.dependencies[0].alias.length = 0;
             check(plan_member(buffers, 3, "linux_x86_64", retained, @mutable plan) in |successor|::Result::Ready);
@@ -859,7 +898,7 @@ machine supplied_batch(
     plan: @|planner|::ValidatedBuildPlan,
     children: @|children|::Workspace,
     imports: @|authored|::EntryImports,
-    digest: [u8; 32],
+    catalog: |libraries|::Catalog,
     snapshot: @[u8],
     inventory: @[|member|::Entry]
 )
@@ -901,7 +940,7 @@ machine supplied_batch(
         plan,
         children,
         @pending,
-        digest,
+        catalog,
         snapshot,
         inventory,
         @roots[..],
@@ -919,7 +958,7 @@ machine supplied_batch(
             plan,
             children,
             @pending,
-            digest,
+            catalog,
             snapshot,
             inventory,
             @roots[..],
@@ -941,7 +980,7 @@ machine supplied_batch(
         plan,
         children,
         @pending,
-        digest,
+        catalog,
         snapshot,
         inventory,
         @roots[..],
@@ -960,7 +999,7 @@ machine supplied_batch(
         plan,
         children,
         @pending,
-        digest,
+        catalog,
         snapshot,
         inventory,
         @wrapped[..],
@@ -977,7 +1016,7 @@ machine supplied_batch(
         plan,
         children,
         @pending,
-        digest,
+        catalog,
         snapshot,
         inventory,
         @roots[..],
@@ -994,7 +1033,7 @@ machine supplied_batch(
         plan,
         children,
         @pending,
-        digest,
+        catalog,
         snapshot,
         inventory,
         @roots[..],
@@ -1015,7 +1054,7 @@ machine supplied_batch(
             plan,
             children,
             @pending,
-            digest,
+            catalog,
             snapshot,
             inventory,
             @roots[..],

@@ -43,7 +43,7 @@ public machine select(
                         ordinal,
                         slot,
                         children,
-                        digest,
+                        |libraries|::Catalog::Installed { digest: digest },
                         @workspace.bytes[..used],
                         @workspace.audit.records[..count]
                     )
@@ -89,7 +89,7 @@ public machine bind(
                         plan,
                         children,
                         @inputs.requests,
-                        digest,
+                        |libraries|::Catalog::Installed { digest: digest },
                         @workspace.bytes[..used],
                         @workspace.audit.records[..count],
                         @roots[..slots],
@@ -186,6 +186,7 @@ machine directory_root(
 ) -> bool {
     transition source {
         |children|::Member::Unavailable -> false,
+        |children|::Member::Snapshot { .. } -> false,
         |children|::Member::Installed { directory,.. } -> {
             transition directory < inventory.length {
                 false -> false,

@@ -114,6 +114,7 @@ machine matches_registration(
                         _ -> {
                             transition |children|::installed(work, index) {
                                 |children|::Member::Unavailable -> false,
+                                |children|::Member::Snapshot { .. } -> false,
                                 |children|::Member::Installed { directory, package_key,.. } ->
                                     directory < inventory.length && |views|::view_bytes_equal(
                                         @row.package_digest.bytes[..],
