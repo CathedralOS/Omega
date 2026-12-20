@@ -377,8 +377,30 @@ machine candidate(
     }
 }
 
+// Only the two input carriers participate in lookup. The receiving
+// Boolean width can select a built-in result but never an authored one.
+public machine local_operands(
+    pool: @|side|::TypePool,
+    operator: |exprs|::BinaryOperator,
+    left: u32,
+    right: u32
+) -> bool {
+    let op: u8 = operator_spelling(operator);
+    transition {
+        comparison(op) -> scalar(|side|::type_kind(pool, left)) && scalar(|side|::type_kind(pool, right)),
+        op <= |semantics|::OP_BIT_XOR -> |side|::is_int_type(pool, left) && |side|::is_int_type(pool, right),
+        _ -> false
+    }
+
+    machine scalar(
+        kind: u8
+    ) -> bool {
+        kind == |side|::TY_KIND_INT || kind == |side|::TY_KIND_FLOAT || kind == |side|::TY_KIND_BOOL
+    }
+}
+
 // A concrete operator has an ordinary machine signature. Its argument
-// carriers alone cannot distinguish two domains on the same integer.
+// carriers alone cannot distinguish two domains on the same scalar.
 data LocalPattern [copy] {
     spelling: u8;
     source_id: u64;
@@ -402,7 +424,7 @@ public machine select_local(
 ) -> u32 {
     let op: u8 = operator_spelling(expression.operator);
     transition {
-        left_domain == 0 || right_domain == 0 || op > |semantics|::OP_BIT_XOR || expression.policy != |numeric|::ARITH_EXACT -> 0,
+        left_domain == 0 || right_domain == 0 || expression.policy != |numeric|::ARITH_EXACT -> 0,
         _ -> {
             let pattern: LocalPattern = LocalPattern {
                 spelling: op,
