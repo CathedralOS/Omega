@@ -1232,7 +1232,10 @@ impl CoveredInvocationIntervals {
         function: &ObjectFunction,
         attributions: &[&ObjectCodeAttribution],
     ) -> Result<Self, &'static str> {
-        if attributions.is_empty() {
+        if !attributions
+            .iter()
+            .any(|row| row.attribution.byte_count != 0)
+        {
             return Err("normalized foreign call has no emitted attribution intervals");
         }
         let mut machine = Vec::with_capacity(attributions.len());
@@ -1241,9 +1244,20 @@ impl CoveredInvocationIntervals {
             let offset = attribution.attribution.code_offset;
             let count = attribution.attribution.byte_count;
             let object_offset = attribution.text_offset;
-            if count == 0
-                || function.text_offset.checked_add(offset) != Some(object_offset)
-                || offset.checked_add(count).is_none()
+            // The fragment verifies zero-length anchors against their instruction
+            // and site. They mark a position but own no bytes or relocations.
+            if count == 0 {
+                if offset > function.byte_count
+                    || function.text_offset.checked_add(offset) != Some(object_offset)
+                {
+                    return Err("normalized foreign call has a detached attribution anchor");
+                }
+                continue;
+            }
+            if function.text_offset.checked_add(offset) != Some(object_offset)
+                || offset
+                    .checked_add(count)
+                    .is_none_or(|end| end > function.byte_count)
                 || object_offset.checked_add(count).is_none()
                 || machine.last().is_some_and(|previous: &NativeByteSpan| {
                     previous
