@@ -1091,7 +1091,7 @@ public machine find_sh_executable(
     crashes? Abort {
     let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
     transition is_windows {
-        false -> blocks? push_sh_blocking(move output, "sh"),
+        false -> blocks? push_sh_blocking(move output, "/bin/sh"),
         true ->
             match blocks? |source_lib|::host_path_exists("C:\\Program Files\\Git\\bin\\sh.exe") {
                 true -> blocks? push_sh_blocking(move output, "C:\\Program Files\\Git\\bin\\sh.exe"),
