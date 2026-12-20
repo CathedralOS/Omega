@@ -21,8 +21,6 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 ## Target-adaptive loop optimization
 
-- **LOOP-OPT-PR4.** Add 2D strided row pairing (`Independent16`) and `InLanes` widening, packing, and shuffle support.
-  Acceptance: Representative FIR, transform, and clipping kernels emit paired-row AVX2 with zero cross-lane fixups.
 - **LOOP-OPT-PR5.** Implement the joint width/interleave selector, candidate-local simplifier, and Tier 1-3 register-allocation fidelity.
   Acceptance: Predicted vs actual register pressure, spills, and cycles are verified on Zen 4 and Apple M4 with zero unexpected steady-state spill regressions.
 - **LOOP-OPT-PR6.** Add opt-in hosted `SelectedLoopVersioning` and path-sensitive `vzeroupper` boundary verification.
