@@ -1758,6 +1758,42 @@ fn boolean_integer_casts_evaluate_the_operand_once() {
 }
 
 #[test]
+fn record_cleanup_checks_only_the_selected_sum_payload_and_all_its_siblings() {
+    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus};
+
+    let source =
+        include_str!("../../tests/fixtures/nested_case_disposition/run/active_payload/main.omg");
+    let artifact = publish_additive_portable_for_entry(source, "main", false)
+        .expect("the empty case holds no ticket and the issued ticket is consumed");
+    assert_eq!(
+        execute_sealed_psi_artifact(&artifact),
+        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
+            TerminalExecutionResult::Unit
+        ))
+    );
+
+    let skipped = source.replace(
+        "Outcome::Issued { ticket } -> consume(move ticket)",
+        "Outcome::Issued { .. } -> 0",
+    );
+    let sibling = source
+        .replace("priority: u64;", "other: Ticket;")
+        .replace("priority: 1", "other: Ticket { number: 1 }")
+        .replace("priority: 2", "other: Ticket { number: 2 }");
+    for unconsumed in [skipped, sibling] {
+        let errors = check_additive_pipeline(&unconsumed)
+            .err()
+            .expect("each live ticket needs its own consumption");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("a linear value is still held")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn stored_sum_dispatch_requires_the_selected_case_to_belong_to_the_referent() {
     use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus};
 
