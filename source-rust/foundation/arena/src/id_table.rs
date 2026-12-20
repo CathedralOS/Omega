@@ -129,8 +129,11 @@ impl<Id: NumericId, T> IdTable<Id, T> {
         if self.values.is_empty() {
             self.first = 1;
         }
-        let identity =
-            Id::new(self.first + self.values.len() as u64).expect("a pushed identity is nonzero");
+        let next_raw = self
+            .first
+            .checked_add(u64::try_from(self.values.len()).expect("table length exceeds u64"))
+            .expect("table identity overflow");
+        let identity = Id::new(next_raw).expect("a pushed identity is nonzero");
         self.values.push(value);
         identity
     }
@@ -717,5 +720,23 @@ mod tests {
         assert!(set.is_empty());
         assert_eq!(set.len(), 0);
         assert_eq!(set, IdSet::new());
+    }
+
+    #[test]
+    #[should_panic(expected = "table identity overflow")]
+    fn push_refuses_u64_identity_overflow_for_zero_based_identities() {
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        struct ZeroBased(u64);
+        impl NumericId for ZeroBased {
+            fn new(raw: u64) -> Option<Self> {
+                Some(Self(raw))
+            }
+            fn get(self) -> u64 {
+                self.0
+            }
+        }
+
+        let mut table = IdTable::from_rows([(ZeroBased(u64::MAX), 'a')]).unwrap();
+        let _ = table.push('b');
     }
 }
