@@ -107,8 +107,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             }),
             ExpressionNode::Integer(literal) => {
-                let target_type = result_type
-                    .or_else(|| literal.landing().is_none().then_some(expected).flatten());
+                let target_type = if literal.landing().is_none()
+                    && let Some(ValueType::Scalar(
+                        scalar @ (ScalarType::Integer(_) | ScalarType::IeeeFloat(_)),
+                        _,
+                    )) = expected
+                {
+                    Some(ValueType::plain(scalar))
+                } else {
+                    result_type
+                };
                 if literal.landing().is_none()
                     && let Some(ValueType::Scalar(ScalarType::IeeeFloat(format), _)) = target_type
                     && let Some(ieee) = float_value_from_integer_literal(&literal, format)
@@ -1672,7 +1680,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Cast(cast) => {
-                self.lower_cast_expression(handle, cast, result_type, source)
+                self.lower_cast_expression(handle, cast, result_type, expected, source)
             }
             ExpressionNode::Call(call) => self.lower_call_expression(
                 handle,

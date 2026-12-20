@@ -434,8 +434,8 @@ machine main() crashes? Trap {
         (
             "builtin_cmp_contract",
             "domain u16::Small requires self < 100u16;
-             machine check(a: u16 in Small) -> u16 requires a > 0u16 { a as -Small }
-             machine main() { let _v: u16 = check(5u16 as +Small); }",
+             machine check(a: u16 in Small, b: u16) -> u16 requires a > b { a as -Small }
+             machine main() { let _v: u16 = check(5u16 as +Small, 0u16); }",
         ),
     ] {
         let (output, report) = check_source(source);

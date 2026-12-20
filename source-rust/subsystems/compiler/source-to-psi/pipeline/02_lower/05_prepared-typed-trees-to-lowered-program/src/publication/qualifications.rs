@@ -1770,6 +1770,7 @@ impl Qualifications {
                     scalar_type,
                     qualification,
                 } => collect(carrier_id, scalar_type, qualification),
+
                 crate::StorageShape::FixedArray {
                     element,
                     qualification,
@@ -1788,6 +1789,21 @@ impl Qualifications {
                     }
                 }
                 _ => {}
+            }
+        }
+        for (_, record) in records.iter() {
+            if let crate::StorageShape::Reference { referent, .. } = record.shape
+                && let Some(ref_record) = records.get(referent)
+                && let crate::StorageShape::PrimitiveScalar { scalar_type, .. } = ref_record.shape
+            {
+                for &(instance, scalar_id) in &self.domains {
+                    if self
+                        .scalar_domain_row(scalar_id)
+                        .is_some_and(|row| row.carrier == scalar_type)
+                    {
+                        pending.push((referent, scalar_type, Some(instance), scalar_id));
+                    }
+                }
             }
         }
         // A cast on a loan qualifies the original storage path. Declare
@@ -1914,6 +1930,16 @@ impl Qualifications {
                     ensure_open_slots(&mut self.structural_domain_slots, entries.len(), |i| {
                         qualification_hash(&(entries[i].0, entries[i].1))
                     });
+                    let mirrored_issuers: Vec<_> = self
+                        .issuers
+                        .iter()
+                        .filter_map(|&(issuer_machine, dom, route)| {
+                            (dom == scalar_id).then_some((issuer_machine, route))
+                        })
+                        .collect();
+                    for (issuer_machine, route) in mirrored_issuers {
+                        self.push_structural_issuer(issuer_machine, struct_id, route);
+                    }
                 }
             }
         }

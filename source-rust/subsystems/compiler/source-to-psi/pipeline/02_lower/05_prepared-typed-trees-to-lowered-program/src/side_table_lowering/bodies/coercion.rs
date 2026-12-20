@@ -683,11 +683,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         scalar_type: ScalarType,
         selected: Option<&syntax_trees::item::DomainDefinition>,
     ) -> Checked<Option<Vec<semantic_vocabulary::Proposition>>> {
-        let domain_name = self
+        let path_members = self
             .context
             .syntax
             .expressions
-            .identifier_path_members(cast.semantic_domain)
+            .identifier_path_members(cast.semantic_domain);
+        let full_domain_name = path_members
+            .iter()
+            .map(|ident| ident.as_str(self.context.syntax))
+            .collect::<Vec<_>>()
+            .join("::");
+        let short_domain_name = path_members
             .last()
             .map(|ident| ident.as_str(self.context.syntax).to_owned())
             .unwrap_or_default();
@@ -695,8 +701,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(Some(application.clauses.clone()));
         }
         let Some(domain_def) = selected
-            .or_else(|| self.context.domain_for_subject(&domain_name, cast.value))
-            .or_else(|| self.context.domain_definition_by_name(&domain_name))
+            .or_else(|| {
+                self.context
+                    .domain_for_subject(&full_domain_name, cast.value)
+            })
+            .or_else(|| self.context.domain_definition_by_name(&full_domain_name))
+            .or_else(|| {
+                self.context
+                    .domain_for_subject(&short_domain_name, cast.value)
+            })
+            .or_else(|| self.context.domain_definition_by_name(&short_domain_name))
         else {
             return Ok(None);
         };
@@ -1014,10 +1028,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         };
                         if inner.result == Some(inner_target) && scalar_matches {
                             expr.result = Some(target_ty);
+                            let selected = self
+                                .context
+                                .dense_index
+                                .expression_slot(handle)
+                                .and_then(|slot| self.context.typed.carrier_domain(slot))
+                                .or_else(|| {
+                                    self.context
+                                        .effective_expression_symbol(self.active_spec, handle)
+                                        .map(symbol_resolved_trees::side_table::SymbolId::raw)
+                                })
+                                .and_then(|symbol| self.context.item_for_symbol(symbol))
+                                .and_then(|item| match self.context.syntax.items.item(item) {
+                                    syntax_trees::item::Item::Domain(domain) => Some(domain),
+                                    _ => None,
+                                });
                             if let Some(new_scalar) = target_ty.scalar()
                                 && old_scalar != Some(new_scalar)
-                                && let Ok(Some(relowered)) =
-                                    self.lower_domain_entry_clauses_for_cast(cast, new_scalar, None)
+                                && let Ok(Some(relowered)) = self
+                                    .lower_domain_entry_clauses_for_cast(cast, new_scalar, selected)
                             {
                                 *clauses = relowered;
                             }
