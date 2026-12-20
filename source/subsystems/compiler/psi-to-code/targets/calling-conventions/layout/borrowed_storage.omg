@@ -7,9 +7,6 @@ use vocabulary.omg as voc;
 use layout/aggregate_layout.omg as agg;
 use layout/terminal_layout.omg as tl;
 
-// Iterative DFS step bound (total, 0 `terminates?`).
-const DFS_STEP_LIMIT: u64 = 8192u64;
-
 // Iterative DFS frame kinds.
 const FRAME_ENTER_TYPE: u8 = 0u8;
 const FRAME_RECORD_FIELDS: u8 = 1u8;
@@ -366,7 +363,7 @@ machine copy_ranges_shifted(
 }
 
 // Compute packed sum field layout into the DFS sum pools over caller-owned
-// sum-layout scratch slices (lifting the legacy 16-case / 32-field / 64-pool caps).
+// sum-layout scratch slices.
 // Rejects zero-sentinel sums (only `SUM_DISC_TAGGED` produces a host discriminator recipe).
 machine prepare_sum_layout(
     decl: |tl|::StructuralDecl,
@@ -513,8 +510,8 @@ machine emit_case_tags(
 
 // Collect host-transferable physical leaves, sum discriminators, and opaque
 // regions for `root_idx` into caller-provided output slices using caller-owned
-// DFS and sum-layout scratch slices (lifting the legacy 16/32/64 stack caps).
-public machine collect_borrowed_storage_into(
+// DFS and sum-layout scratch slices.
+public machine collect_borrowed_storage(
     decls: @[|tl|::StructuralDecl],
     resolved: @[|tl|::ShapeResult],
     fields: @[|tl|::StructuralFieldDecl],
@@ -572,10 +569,9 @@ public machine collect_borrowed_storage_into(
                         paths: 0u64,
                         reps: 0u64
                     };
-                    let step_limit: u64 = match frames_scratch.length > 32u64 && frames_scratch.length <= 4194303u64 {
-                        true -> frames_scratch.length * 256u64,
-                        _ -> DFS_STEP_LIMIT
-                    };
+                    // Active ancestors catch cycles. A frame bounds depth only.
+                    // Count transitions separately so every representable walk
+                    // can finish, regardless of how often the same frame is reused.
                     run_dfs(
                         decls,
                         resolved,
@@ -611,7 +607,7 @@ public machine collect_borrowed_storage_into(
                         out_paths,
                         out_reps,
                         init_cnt,
-                        step_limit
+                        0u64
                     )
                 },
                 _ -> fail_summary()
@@ -655,7 +651,7 @@ public machine collect_borrowed_storage_into(
         out_p: @mutable [StoragePathSegment],
         out_r: @mutable [StorageRepetition],
         cnt: EmitCounts,
-        fuel: u64
+        steps: u64
     ) -> BorrowedStorageSummary
         requires r_idx < ds.length
             && ds.length <= res.length
@@ -671,7 +667,7 @@ public machine collect_borrowed_storage_into(
             && cnt.opaques <= out_o.length
             && cnt.paths <= out_p.length
             && cnt.reps <= out_r.length
-        terminates by fuel {
+        terminates by 18446744073709551615u64 - steps {
         transition {
             fsp == 0u64 ->
                 BorrowedStorageSummary {
@@ -686,7 +682,7 @@ public machine collect_borrowed_storage_into(
                     path_pool_used: cnt.paths,
                     rep_pool_used: cnt.reps
                 },
-            fuel == 0u64 -> fail_summary(),
+            steps == 18446744073709551615u64 -> fail_summary(),
             _ -> {
                 let top_idx: u64 = fsp - 1u64;
                 let fr: DfsFrame = frames[top_idx];
@@ -732,7 +728,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     cnt,
-                                    fuel - 1u64
+                                    steps + 1u64
                                 )
                             },
                             _ -> fail_summary()
@@ -776,7 +772,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     cnt,
-                                    fuel - 1u64
+                                    steps + 1u64
                                 ),
                             _ -> fail_summary()
                         }
@@ -819,7 +815,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     cnt,
-                                    fuel - 1u64
+                                    steps + 1u64
                                 ),
                             _ -> fail_summary()
                         }
@@ -861,7 +857,7 @@ public machine collect_borrowed_storage_into(
                             out_p,
                             out_r,
                             cnt,
-                            fuel - 1u64
+                            steps + 1u64
                         ),
                     fr.kind == FRAME_RECORD_FIELDS ->
                         step_member_frame(
@@ -901,7 +897,7 @@ public machine collect_borrowed_storage_into(
                             out_p,
                             out_r,
                             cnt,
-                            fuel - 1u64
+                            steps + 1u64
                         ),
                     fr.kind == FRAME_SUM_COMMON || fr.kind == FRAME_SUM_CASE_FIELDS ->
                         step_member_frame(
@@ -941,7 +937,7 @@ public machine collect_borrowed_storage_into(
                             out_p,
                             out_r,
                             cnt,
-                            fuel - 1u64
+                            steps + 1u64
                         ),
                     fr.kind == FRAME_SUM_CASES ->
                         step_sum_cases(
@@ -980,7 +976,7 @@ public machine collect_borrowed_storage_into(
                             out_p,
                             out_r,
                             cnt,
-                            fuel - 1u64
+                            steps + 1u64
                         ),
                     _ -> fail_summary()
                 }
@@ -1024,7 +1020,7 @@ public machine collect_borrowed_storage_into(
         out_p: @mutable [StoragePathSegment],
         out_r: @mutable [StorageRepetition],
         cnt: EmitCounts,
-        next_fuel: u64
+        next_step: u64
     ) -> BorrowedStorageSummary
         requires r_idx < ds.length
             && ds.length <= res.length
@@ -1103,7 +1099,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     ncnt,
-                                    next_fuel
+                                    next_step
                                 )
                             },
                             _ -> fail_summary()
@@ -1167,7 +1163,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     ncnt,
-                                    next_fuel
+                                    next_step
                                 )
                             },
                             _ -> fail_summary()
@@ -1242,7 +1238,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     cnt,
-                                    next_fuel
+                                    next_step
                                 )
                             },
                             _ -> fail_summary()
@@ -1346,7 +1342,7 @@ public machine collect_borrowed_storage_into(
                                             out_p,
                                             out_r,
                                             cnt,
-                                            next_fuel
+                                            next_step
                                         )
                                     },
                                     _ -> fail_summary()
@@ -1491,7 +1487,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     ncnt,
-                                    next_fuel
+                                    next_step
                                 )
                             },
                             _ -> fail_summary()
@@ -1540,7 +1536,7 @@ public machine collect_borrowed_storage_into(
         out_p: @mutable [StoragePathSegment],
         out_r: @mutable [StorageRepetition],
         cnt: EmitCounts,
-        next_fuel: u64
+        next_step: u64
     ) -> BorrowedStorageSummary
         requires r_idx < ds.length
             && ds.length <= res.length
@@ -1647,7 +1643,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     cnt,
-                                    next_fuel
+                                    next_step
                                 )
                             },
                             _ -> fail_summary()
@@ -1692,7 +1688,7 @@ public machine collect_borrowed_storage_into(
                     out_p,
                     out_r,
                     cnt,
-                    next_fuel
+                    next_step
                 )
         }
     }
@@ -1734,7 +1730,7 @@ public machine collect_borrowed_storage_into(
         out_p: @mutable [StoragePathSegment],
         out_r: @mutable [StorageRepetition],
         cnt: EmitCounts,
-        next_fuel: u64
+        next_step: u64
     ) -> BorrowedStorageSummary
         requires r_idx < ds.length
             && ds.length <= res.length
@@ -1806,7 +1802,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     cnt,
-                                    next_fuel
+                                    next_step
                                 )
                             },
                             _ -> {
@@ -1865,7 +1861,7 @@ public machine collect_borrowed_storage_into(
                                             out_p,
                                             out_r,
                                             cnt,
-                                            next_fuel
+                                            next_step
                                         )
                                     },
                                     _ ->
@@ -1907,7 +1903,7 @@ public machine collect_borrowed_storage_into(
                                             out_p,
                                             out_r,
                                             cnt,
-                                            next_fuel
+                                            next_step
                                         )
                                 }
                             }
@@ -1952,7 +1948,7 @@ public machine collect_borrowed_storage_into(
                     out_p,
                     out_r,
                     cnt,
-                    next_fuel
+                    next_step
                 )
         }
     }
@@ -1995,7 +1991,7 @@ public machine collect_borrowed_storage_into(
         out_p: @mutable [StoragePathSegment],
         out_r: @mutable [StorageRepetition],
         cnt: EmitCounts,
-        next_fuel: u64
+        next_step: u64
     ) -> BorrowedStorageSummary
         requires r_idx < ds.length
             && ds.length <= res.length
@@ -2109,7 +2105,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     ncnt,
-                                    next_fuel
+                                    next_step
                                 )
                             },
                             _ -> fail_summary()
@@ -2181,7 +2177,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     cnt,
-                                    next_fuel
+                                    next_step
                                 )
                             },
                             _ -> fail_summary()
@@ -2244,7 +2240,7 @@ public machine collect_borrowed_storage_into(
                                     out_p,
                                     out_r,
                                     ncnt,
-                                    next_fuel
+                                    next_step
                                 )
                             },
                             _ -> fail_summary()
@@ -2289,66 +2285,4 @@ public machine collect_borrowed_storage_into(
             _ -> fail
         }
     }
-}
-
-// Legacy fixed-stack facade delegating to `collect_borrowed_storage_into`.
-public machine collect_borrowed_storage(
-    decls: @[|tl|::StructuralDecl],
-    resolved: @[|tl|::ShapeResult],
-    fields: @[|tl|::StructuralFieldDecl],
-    cases: @[|tl|::StructuralCaseDecl],
-    root_idx: u64,
-    active_scratch: @mutable [bool],
-    out_fields: @mutable [BorrowedFieldRecipe],
-    out_discs: @mutable [BorrowedDiscriminatorRecipe],
-    out_tags: @mutable [BorrowedCaseTag],
-    out_opaques: @mutable [BorrowedOpaqueRecipe],
-    out_paths: @mutable [StoragePathSegment],
-    out_reps: @mutable [StorageRepetition]
-) -> BorrowedStorageSummary
-    requires decls.length <= resolved.length && decls.length <= active_scratch.length {
-    mutable frames: [DfsFrame; 32];
-    mutable path_stack: [StoragePathSegment; 32];
-    mutable rep_stack: [StorageRepetition; 16];
-    mutable packed_pool: [|agg|::PackedFieldLayout; 64];
-    mutable range_pool: [|geom|::U64SliceRange; 32];
-    mutable common_sh: [|voc|::ValueShape; 16];
-    mutable case_sh: [|voc|::ValueShape; 32];
-    mutable case_rng: [|geom|::U64SliceRange; 16];
-    mutable sc_common: [|geom|::StorageGeometry; 16];
-    mutable sc_case: [|geom|::StorageGeometry; 32];
-    mutable off_common: [u64; 16];
-    mutable off_case: [u64; 32];
-    mutable out_cf: [|agg|::PackedFieldLayout; 16];
-    mutable out_pf: [|agg|::PackedFieldLayout; 32];
-    mutable out_cr: [|geom|::U64SliceRange; 16];
-    collect_borrowed_storage_into(
-        decls,
-        resolved,
-        fields,
-        cases,
-        root_idx,
-        active_scratch,
-        out_fields,
-        out_discs,
-        out_tags,
-        out_opaques,
-        out_paths,
-        out_reps,
-        @mutable frames[..],
-        @mutable path_stack[..],
-        @mutable rep_stack[..],
-        @mutable packed_pool[..],
-        @mutable range_pool[..],
-        @mutable common_sh[..],
-        @mutable case_sh[..],
-        @mutable case_rng[..],
-        @mutable sc_common[..],
-        @mutable sc_case[..],
-        @mutable off_common[..],
-        @mutable off_case[..],
-        @mutable out_cf[..],
-        @mutable out_pf[..],
-        @mutable out_cr[..]
-    )
 }

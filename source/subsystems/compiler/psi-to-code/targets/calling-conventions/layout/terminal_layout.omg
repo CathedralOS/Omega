@@ -977,9 +977,9 @@ data CollectStatus [copy] {
 
 // Compute the resolved native `ShapeResult` for every declaration in `decls[0..N]`
 // via bounded dependency rounds (total, 0 `terminates?`) using caller-owned
-// sum-layout scratch slices (lifting the legacy 16-case / 32-field stack caps).
+// sum-layout scratch slices.
 // Unresolved cycles report `LAYOUT_ERR_RECURSIVE`.
-public machine resolve_all_structural_shapes_into(
+public machine resolve_all_structural_shapes(
     decls: @[StructuralDecl],
     fields: @[StructuralFieldDecl],
     cases: @[StructuralCaseDecl],
@@ -2000,50 +2000,6 @@ public machine resolve_all_structural_shapes_into(
             _ -> done()
         }
     }
-}
-
-// Legacy 16-case / 32-field facade delegating to `resolve_all_structural_shapes_into`.
-public machine resolve_all_structural_shapes(
-    decls: @[StructuralDecl],
-    fields: @[StructuralFieldDecl],
-    cases: @[StructuralCaseDecl],
-    seq_bounds: @[OwnedSeqBound],
-    exec_owners: @[ExecutionOwnerHome],
-    pkg_witnesses: @[u64],
-    out_states: @mutable [u8],
-    out_shapes: @mutable [ShapeResult]
-)
-    requires decls.length <= out_states.length && decls.length <= out_shapes.length {
-    mutable common_shapes: [|voc|::ValueShape; 16];
-    mutable case_shapes: [|voc|::ValueShape; 32];
-    mutable case_ranges: [|geom|::U64SliceRange; 16];
-    mutable sc_common: [|geom|::StorageGeometry; 16];
-    mutable sc_case: [|geom|::StorageGeometry; 32];
-    mutable off_common: [u64; 16];
-    mutable off_case: [u64; 32];
-    mutable out_cf: [|agg|::PackedFieldLayout; 16];
-    mutable out_pf: [|agg|::PackedFieldLayout; 32];
-    mutable out_cr: [|geom|::U64SliceRange; 16];
-    resolve_all_structural_shapes_into(
-        decls,
-        fields,
-        cases,
-        seq_bounds,
-        exec_owners,
-        pkg_witnesses,
-        out_states,
-        out_shapes,
-        @mutable common_shapes[..],
-        @mutable case_shapes[..],
-        @mutable case_ranges[..],
-        @mutable sc_common[..],
-        @mutable sc_case[..],
-        @mutable off_common[..],
-        @mutable off_case[..],
-        @mutable out_cf[..],
-        @mutable out_pf[..],
-        @mutable out_cr[..]
-    );
 }
 
 public machine field_shape_from_resolved(
