@@ -206,7 +206,7 @@ impl ProductStage<'_> {
         if checked.is_empty() {
             let mut source = self.source();
             source.product.realization_targets = &realization_targets;
-            if retained_typing.is_none() && self.is_side_table_eligible(&source) {
+            if retained_typing.is_none() {
                 let mut side_table_timings = if timings.is_enabled() {
                     source_compiler::CompileTimings::enabled()
                 } else {
@@ -304,7 +304,7 @@ impl ProductStage<'_> {
             } else {
                 retained_typing.clone()
             };
-            if partition_typing.is_none() && self.is_side_table_eligible(&part_source) {
+            if partition_typing.is_none() {
                 let mut side_table_timings = if enabled {
                     source_compiler::CompileTimings::enabled()
                 } else {
@@ -674,11 +674,6 @@ mod tests {
         .unwrap();
         let ok_product = open_standalone_product(&ok_path, target);
         let ok_stage = ok_product.product_stage(&[target]).unwrap();
-        let ok_source = ok_stage.source();
-        assert!(
-            ok_stage.is_side_table_eligible(&ok_source),
-            "standalone policy-free ProductStage should be eligible for side-table compilation"
-        );
         let mut check_timings = source_compiler::CompileTimings::enabled();
         let checked = ok_stage
             .check_targets(&[target], None, &mut check_timings)
@@ -751,10 +746,6 @@ mod tests {
         .expect("copy the abstract_signature_call/local sample");
         let sample_product = open_standalone_product(&sample_path, target);
         let sample_stage = sample_product.product_stage(&[target]).unwrap();
-        assert!(
-            sample_stage.is_side_table_eligible(&sample_stage.source()),
-            "standalone sample ProductStage should be eligible for side-table compilation"
-        );
         let mut sample_timings = source_compiler::CompileTimings::enabled();
         let sample_checked = sample_stage
             .check_targets(&[target], None, &mut sample_timings)
@@ -765,7 +756,7 @@ mod tests {
     }
 
     #[test]
-    fn boundary_trait_product_stage_is_eligible_and_publishes_via_side_table_gate() {
+    fn boundary_trait_product_stage_checks_and_publishes() {
         let target = TargetProfile::host();
         let project = TemporaryDirectory::create("product-side-table-boundary", false).unwrap();
         let console_path = project.path().join("console_app.omg");
@@ -782,11 +773,6 @@ mod tests {
         .unwrap();
         let product = open_standalone_product(&console_path, target);
         let stage = product.product_stage(&[target]).unwrap();
-        let source = stage.source();
-        assert!(
-            stage.is_side_table_eligible(&source),
-            "boundary-trait ProductStage should be eligible for side-table compilation"
-        );
         let mut check_timings = source_compiler::CompileTimings::enabled();
         let checked = stage
             .check_targets(&[target], None, &mut check_timings)

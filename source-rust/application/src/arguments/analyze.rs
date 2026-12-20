@@ -73,7 +73,7 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
             seen.push(flag.to_owned());
         }
         match flag {
-            "--help" | "-h" => return Ok(None),
+            "--help" => return Ok(None),
             "--artifact" => artifact = Some(PathBuf::from(take_value(arguments, flag)?)),
             "--max-psi-input-bytes" => parse_byte_limit(arguments, flag, &mut limit)?,
             "--wire" => wire = Some(PathBuf::from(take_value(arguments, flag)?)),
