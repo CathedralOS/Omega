@@ -18,7 +18,7 @@
 // bounds obligations over Terminal Psi. Runtime byte execution lives in the
 // interpreter, and native code emission lives in `psi-to-code`.
 
-mod fixed_arrays;
+pub(crate) mod fixed_arrays;
 
 #[cfg(test)]
 mod descriptor_predicate_tests;

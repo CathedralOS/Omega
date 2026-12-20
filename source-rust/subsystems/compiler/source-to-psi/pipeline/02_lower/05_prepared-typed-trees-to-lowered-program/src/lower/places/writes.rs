@@ -257,12 +257,13 @@ impl<'a> Lowering<'a> {
                     } else {
                         let storage =
                             self.storage_path(&steps, ExecutionSite::Operation(operation), source)?;
-                        let range_obligation =
-                            if self.primitive_store_has_restriction(root, &steps, expected)? {
-                                Some(self.safety(operation, source)?)
-                            } else {
-                                None
-                            };
+                        let range_obligation = if self
+                            .primitive_store_has_restriction(root, &steps, &storage, expected)?
+                        {
+                            Some(self.safety(operation, source)?)
+                        } else {
+                            None
+                        };
                         OperationKind::WriteOnlyPrimitiveStore {
                             destination: root,
                             path: storage,
@@ -774,15 +775,35 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Whether a `WriteOnlyPrimitiveStore` at `(root, steps)` targets a plain
-    /// primitive scalar place with a non-trivial structural domain predicate,
-    /// matching `terminal_semantics::primitive_store_restriction`.
+    /// Whether a `WriteOnlyPrimitiveStore` at `(root, storage)` requires a
+    /// receiving range obligation, matching `terminal_semantics::primitive_store_restriction`
+    /// (covering scalar refinements and enclosing fixed byte-array predicates).
     fn primitive_store_has_restriction(
         &self,
         root: PlaceId,
         steps: &[Step],
+        storage: &[StructuralPathSegment],
         expected: ValueType,
     ) -> Checked<bool> {
+        if !self.structural_types.is_empty()
+            && let Some((
+                destination_type,
+                qualifications,
+                projected_qualifications,
+                additional_input,
+            )) = self.root_store_memberships(root)
+            && let Some(restriction) = terminal_semantics::primitive_store_restriction(
+                self.structural_types.iter(),
+                self.qualifications.structural.iter(),
+                destination_type,
+                qualifications,
+                projected_qualifications,
+                additional_input,
+                storage,
+            )
+        {
+            return Ok(restriction.is_some());
+        }
         let ValueType::Scalar(_, qualification) = expected else {
             return Ok(false);
         };
@@ -839,5 +860,63 @@ impl<'a> Lowering<'a> {
             }
         }
         Ok(false)
+    }
+
+    fn root_store_memberships(
+        &self,
+        root: PlaceId,
+    ) -> Option<(
+        StructuralTypeId,
+        &[semantic_vocabulary::StructuralDomainId],
+        &[terminal_psi::StructuralPathQualification],
+        &[terminal_psi::StructuralPathQualification],
+    )> {
+        let (kind, _) = *self.roots.get(root)?;
+        match kind {
+            StructuralPlaceKind::Parameter { position } => {
+                let parameter = self
+                    .machine_structural_parameters
+                    .get(usize::try_from(position).ok()?)?;
+                Some((
+                    parameter.structural_type,
+                    parameter.qualifications.as_slice(),
+                    parameter.projected_qualifications.as_slice(),
+                    parameter.additional_input_qualifications.as_slice(),
+                ))
+            }
+            StructuralPlaceKind::BlockParameter { block, position } => {
+                let parameter = self
+                    .blocks
+                    .get(block)?
+                    .structural_parameters
+                    .get(usize::try_from(position).ok()?)?;
+                Some((
+                    parameter.structural_type,
+                    parameter.qualifications.as_slice(),
+                    parameter.projected_qualifications.as_slice(),
+                    parameter.additional_input_qualifications.as_slice(),
+                ))
+            }
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                let (block, index) = (*self.operation_locations.get(producer)?)?;
+                let result = self
+                    .blocks
+                    .get(block)?
+                    .operations
+                    .get(index)?
+                    .result
+                    .structural()?;
+                Some((
+                    result.structural_type,
+                    result.qualifications.as_slice(),
+                    result.projected_qualifications.as_slice(),
+                    result.additional_input_qualifications.as_slice(),
+                ))
+            }
+            StructuralPlaceKind::Result
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => None,
+        }
     }
 }

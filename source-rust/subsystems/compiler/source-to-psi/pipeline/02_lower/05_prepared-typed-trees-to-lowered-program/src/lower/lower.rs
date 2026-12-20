@@ -322,6 +322,7 @@ fn begin<'a>(
     lowering.structural_types = structural_types;
     let entry = lowering.block(SourceOrigin::Unpositioned(Unpositioned::MachineEntry));
     let (formals, result) = lowering.formals()?;
+    lowering.machine_structural_parameters = formals.records.clone();
     lowering.enter(entry);
     // Allocate one `PublishedGuarantee` ID per `ensures` clause for normal exits.
     for clause in 0..signature.ensures.len() + signature.content_ensures.len() {
@@ -468,6 +469,7 @@ impl<'a> Lowering<'a> {
             published: Vec::new(),
             heads: Vec::new(),
             invariants: Vec::new(),
+            machine_structural_parameters: Vec::new(),
             borrowed_roots: Vec::new(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
             assembly_hardware_entry: None,
@@ -885,6 +887,8 @@ struct Lowering<'a> {
     /// Loop heads for this machine's call cycle (empty if acyclic).
     heads: Vec<Head>,
     invariants: Vec<ScalarBlockInvariant>,
+    /// Machine structural parameters, retained for store restriction queries.
+    machine_structural_parameters: Vec<StructuralParameterDeclaration>,
     /// Sorted borrowed parameter roots; borrows beneath them reborrow the
     /// incoming borrow (`Lender::Incoming`) instead of owned storage.
     borrowed_roots: Vec<(PlaceId, StructuralAccess)>,

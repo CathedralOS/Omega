@@ -958,7 +958,8 @@ fn byte_change_judgments(
                         &parameter.qualifications,
                         &parameter.projected_qualifications,
                     ),
-                    Some((&mut *analysis, (block.id, position))),
+                    (block.id, position),
+                    Some(&mut *analysis),
                 )? {
                     judgments.push((edge, established));
                 }
