@@ -7603,6 +7603,42 @@ public machine main() -> f64 {
 }
 
 #[test]
+fn sibling_subslices_end_before_the_next_iteration() {
+    let source = r#"
+machine pair(name: @[u8], owner: @[u8]) -> bool {
+    transition name.length > 0 && owner.length > 0 {
+        true -> name[0] == 3u8 && owner[0] == 1u8,
+        false -> false
+    }
+}
+
+machine walk(text: @[u8], index: u64) -> bool
+    requires index <= text.length
+    terminates by text.length - index {
+    transition {
+        index == text.length -> true,
+        text.length - index < 3 -> false,
+        _ -> {
+            let row: @[u8] = @text[index..index + 3];
+            transition pair(@row[2..], @row[..1]) {
+                true -> walk(text, index + 3),
+                false -> false
+            }
+        }
+    }
+}
+
+machine main() -> bool {
+    let good: [u8; 6] = [1u8, 2u8, 3u8, 1u8, 2u8, 3u8];
+    let bad: [u8; 6] = [1u8, 2u8, 3u8, 1u8, 2u8, 4u8];
+    walk(@good[..], 0) && !walk(@bad[..], 0)
+}
+"#;
+    assert_main_returns_true(source);
+    assert_main_returns_true(&source.replace("u8", "u32"));
+}
+
+#[test]
 fn borrowed_field_view_survives_short_circuit_reslicing() {
     assert_main_returns_true(
         r#"
