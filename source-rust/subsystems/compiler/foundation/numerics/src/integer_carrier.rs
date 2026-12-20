@@ -17,6 +17,34 @@ pub struct FixedInteger {
     width: NonZeroU64, // Positive mathematical bit width; may exceed any machine word or host integer.
 }
 
+/// Decimal carrier widths are canonical positive u64 values for both
+/// integers and Booleans. Zero and leading zeros have no spelling.
+pub fn positive_decimal_width(digits: &str) -> Option<NonZeroU64> {
+    let bytes = digits.as_bytes();
+    if bytes.is_empty() || bytes.len() > 20 || bytes[0] == b'0' {
+        return None;
+    }
+    let mut width = 0u64;
+    // Any 19-digit decimal number is <= 10^19 - 1 < u64::MAX, so we only need
+    // checked arithmetic on the 20-digit boundary.
+    if bytes.len() <= 19 {
+        for &byte in bytes {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            width = width * 10 + u64::from(byte - b'0');
+        }
+    } else {
+        for &byte in bytes {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            width = width.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
+        }
+    }
+    NonZeroU64::new(width)
+}
+
 impl FixedInteger {
     /* The byte carrier of text, byte views and byte arrays. */
     pub const U8: Self = Self::unsigned(8);
@@ -76,29 +104,10 @@ impl FixedInteger {
 
     /// Parses a canonical positive decimal width with an already selected sign.
     pub fn from_decimal_digits(sign: IntegerSign, digits: &str) -> Option<Self> {
-        let bytes = digits.as_bytes();
-        if bytes.is_empty() || bytes.len() > 20 || bytes[0] == b'0' {
-            return None;
-        }
-        let mut width = 0u64;
-        // Any 19-digit decimal number is <= 10^19 - 1 < u64::MAX, so we only need
-        // checked arithmetic on the 20-digit boundary.
-        if bytes.len() <= 19 {
-            for &byte in bytes {
-                if !byte.is_ascii_digit() {
-                    return None;
-                }
-                width = width * 10 + u64::from(byte - b'0');
-            }
-        } else {
-            for &byte in bytes {
-                if !byte.is_ascii_digit() {
-                    return None;
-                }
-                width = width.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
-            }
-        }
-        Self::new(sign, width)
+        Some(Self {
+            sign,
+            width: positive_decimal_width(digits)?,
+        })
     }
 
     /*

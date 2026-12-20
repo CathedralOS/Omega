@@ -1,6 +1,6 @@
 // Source-free builtin types, their members, and fixed `core::*` mathematical declarations installed at exact root-child ordinals.
 
-use numerics::integer_carrier::{FixedInteger, IntegerSign};
+use numerics::integer_carrier::{FixedInteger, IntegerSign, positive_decimal_width};
 use std::borrow::Cow;
 
 // Core uninhabited data has an ordinary source declaration and predicate.
@@ -59,16 +59,32 @@ pub enum BuiltinTypeAtom {
 }
 
 impl BuiltinTypeAtom {
-    /// The integer and Boolean decimal families are reserved, including zero and overflowing
-    /// widths. Only valid carrier widths can be used to form a type.
+    fn width_suffix(name: &str) -> Option<&str> {
+        name.strip_prefix(['i', 'u'])
+            .or_else(|| name.strip_prefix("bool"))
+    }
+
+    fn is_roster_spelling(name: &str) -> bool {
+        Self::SPELLINGS
+            .iter()
+            .any(|&(_, _, spelling)| spelling == name)
+    }
+
+    /// Type declarations cannot claim even malformed widths in a decimal family.
     pub fn is_builtin_type_spelling(name: &str) -> bool {
-        match name.as_bytes() {
-            [b'i' | b'u', digits @ ..] | [b'b', b'o', b'o', b'l', digits @ ..] => {
-                digits.iter().all(u8::is_ascii_digit)
-            }
-            _ => Self::SPELLINGS
-                .iter()
-                .any(|&(_, _, spelling)| spelling == name),
+        match Self::width_suffix(name) {
+            Some(digits) => digits.as_bytes().iter().all(u8::is_ascii_digit),
+            None => Self::is_roster_spelling(name),
+        }
+    }
+
+    /// Lookup may install only canonical carrier names. Bare family heads
+    /// remain available for applications such as `bool<8>`.
+    pub fn is_resolvable_type_spelling(name: &str) -> bool {
+        match Self::width_suffix(name) {
+            Some("") => true,
+            Some(digits) => positive_decimal_width(digits).is_some(),
+            None => Self::is_roster_spelling(name),
         }
     }
 
