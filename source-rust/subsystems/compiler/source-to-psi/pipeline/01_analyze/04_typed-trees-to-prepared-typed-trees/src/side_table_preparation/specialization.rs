@@ -821,7 +821,44 @@ pub(super) fn close_specializations(
                                         .type_pool
                                         .arguments_slice(tag_row.data_second, tag_row.data_third);
                                     if applied.len() == conf_tparams.len() {
-                                        effective_args.extend_from_slice(applied);
+                                        // Only accept pre-applied conformance arguments when every
+                                        // parameter is already closed. When an outer generic
+                                        // forwards an open expression such as `Selected<Base + 4>`
+                                        // or `Selected<([Base, Base + 4])>`, Stage 03 leaves the
+                                        // operand's raw `TypeId` on the `GenericInstance`; copying
+                                        // it here leaks a type index as a constant value instead of
+                                        // matching against the specialized trait arguments below.
+                                        let all_closed =
+                                            conf_tparams.iter().zip(applied.iter()).all(
+                                                |(conf_tp, &arg)| match conf_tp.kind {
+                                                    TypeParameterKind::Const { .. }
+                                                    | TypeParameterKind::Value { .. } => {
+                                                        prepared_source::side_table::decode_spec_const_value(arg)
+                                                            .is_some()
+                                                            || TypeId::new(arg)
+                                                                .and_then(|ty| {
+                                                                    typed.type_pool.row(ty)
+                                                                })
+                                                                .is_some_and(|row| {
+                                                                    row.kind
+                                                                        == TypeKind::ConstInteger
+                                                                })
+                                                    }
+                                                    TypeParameterKind::Type => TypeId::new(arg)
+                                                        .and_then(|ty| typed.type_pool.row(ty))
+                                                        .is_some_and(|row| {
+                                                            row.kind != TypeKind::GenericParam
+                                                        }),
+                                                    TypeParameterKind::Implementation
+                                                    | TypeParameterKind::Proof { .. }
+                                                    | TypeParameterKind::Machine { .. }
+                                                    | TypeParameterKind::Proposition { .. }
+                                                    | TypeParameterKind::SomeType => true,
+                                                },
+                                            );
+                                        if all_closed {
+                                            effective_args.extend_from_slice(applied);
+                                        }
                                     }
                                 }
                                 if !conf_tparams.is_empty() && effective_args.is_empty() {
