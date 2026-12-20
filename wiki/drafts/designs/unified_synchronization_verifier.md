@@ -1,268 +1,175 @@
-# Unified Synchronization Verifier
+# Unified Synchronization Verifier (Linear Tokens + Token-Wait DAG)
 
-Omega's deadlock checker currently spans 19,480 lines across 37 files in
+Omega's legacy deadlock checker has grown to **28,966 lines across 65 files** in
 `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/`.
-Across 32 adversarial audit passes and 64 live deadlock test programs, almost
-every escape came from the same structural problem: five overlapping heuristic
-checkers each reinvent path identity, mix May-facts with Must-facts, and use
-existential shortcuts on cycles. This document replaces those five checkers
-with a three-layer architecture built around one canonical place algebra, one
-uniform May/Must participant summary, and a small (~500-line) universal
-witness-checking kernel that can be audited in `source-rust/` and proof-checked
-in the Omega-written compiler (`source/subsystems/compiler/`).
+Even after introducing `sync_model/` (~2,067 LOC), the trusted computing base
+remained ~29k LOC because five legacy extractors (`lock_order/`, `private_cells/`,
+`spin/`, `async_workers.rs`, `progress/`) stayed live to reverse-engineer
+arbitrary unannotated raw-atomic spinloops, modular orbits, and lock scopes out
+of lowered IR.
 
-This design implements the protocol-proof contract in
-[concurrency.md](../../spec/language/concurrency.md#protocol-proofs) and
-[interrupt_obligations.md](../../spec/build/interrupt_obligations.md) within
+This document replaces those 28,966 LOC of reverse-engineering extractors with
+a **data-first linear-token architecture**:
+
+1. **Five sealed linear primitive types in `omega::core`** (`Lock`/`Guard`,
+   `Obligation`/`Await`, `ChannelSender`/`ChannelReceiver`, `Permit`, and
+   `InterruptMaskGuard`), powered internally by `{omega}/system`'s existing
+   typed `AtomicWaitWake` and task-spawn boundary traits.
+2. **Ordinary Omega linearity + `terminates`**, which automatically enforces
+   release, fulfillment, channel closure, permit return, and interrupt restore
+   — and automatically rejects unranked raw-atomic spin cycles with zero
+   carve-outs.
+3. **One ~300–500 LOC Token-Wait DAG kernel** using `may_overlap` place
+   identity, plus three local soundness checks (no `crashes?` while holding a
+   token, no `terminates?` back-edge while holding a token, no escaping tokens
+   or forbidden `blocks?`/`suspends?`).
+
+This design implements the contract in
+[concurrency.md](../../spec/language/concurrency.md#linear-synchronization-primitives-and-the-token-wait-dag)
+and [interrupt_obligations.md](../../spec/build/interrupt_obligations.md) within
 the zero-copy side-table pipeline described in
 [compiler_pipeline_architecture.md](compiler_pipeline_architecture.md) and
 [check_on_lowered_form.md](check_on_lowered_form.md).
 
-## Why the current checker keeps leaking
+## Why the legacy checker kept blowing up
 
-### Current footprint
+### Current measured footprint (`source-rust/.../storage/synchronization/`)
 
-| Subsystem | Files | LOC | Role |
-| --- | ---: | ---: | --- |
-| `lock_order/` | 6 | 8,156 | Lock-order edges, protocol events, interrupt preemption, `enabled_by_handler` |
-| `private_cells/` | 14 | 4,359 | Private-cell orchestration, activation stepping, wait readiness |
-| `spin/` | 7 | 3,682 | Single-thread spin detection, scalar/control taint, modular orbits |
-| `async_workers.rs` | 1 | 939 | `os_spawn` / `WorkerTask` reachability and wait-field matching |
-| `progress/` | 3 | 716 | Wait comparison and condition extraction |
-| `composition.rs` | 1 | 706 | Protocol composition and capacity interleaving |
-| `component.rs`, `facts/`, `selected.rs`, `synchronization.rs` | 5 | 922 | Top-level glue and branch facts |
-| **Total** | **37** | **19,480** | |
+| Subsystem | Files | LOC | Role | Disposition |
+| --- | ---: | ---: | --- | --- |
+| `lock_order/` | 9 | 10,882 | Lock-order extraction, transfer, interrupt checks | Replace with Token-Wait DAG (~300 LOC) |
+| `private_cells/` | 26 | 9,327 | Symbolic execution of private atomic waits | **Delete** |
+| `spin/` | 13 | 5,874 | Raw atomic spin detection, scalar taint, `orbit.rs` | **Delete** |
+| `sync_model/` | 4 | 2,067 | Layer 3 kernel (mirrored in `source/`) | Shrink to `may_overlap` + Token-Wait DAG |
+| `async_workers*.rs` | 2 | 1,561 | `os_spawn` / `WorkerTask` wait matching | **Delete** |
+| `progress/` | 3 | 711 | Wait predicate/condition extraction | **Delete** |
+| `composition.rs` | 1 | 553 | Protocol composition wrapper | Fold into Token-Wait DAG |
+| Glue (`component.rs`, `selected.rs`, `facts/`, `sync_executable*.rs`, `synchronization.rs`) | 7 | 1,991 | Glue and serialization | Trim to ~300 LOC |
+| **Total** | **65** | **28,966** | | **Target: ~1,000–1,500 LOC (~95% reduction)** |
 
-### Four recurring failure modes
+**External caller surface is tiny:** Only two sites in the entire Rust compiler
+call `storage::synchronization`:
+- `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/examination.rs` (`private_wait_failure`, `check_installed_interrupts`)
+- `source-rust/subsystems/compiler/psi/execution-inputs/providers/component/component.rs` (`component_lock_order`, `component_normal_effects`, `component_spin_wait`, `private_wait_failure`)
 
-1. **Seams between five separate checkers.** Bugs repeatedly hid where one
-   analyzer bailed out or skipped an operation another analyzer relied on—for
-   example, `private_cells` returning early before `lock_order` checked
-   `os_spawn` callbacks (PR #9628), `spin/` skipping terminator invocations
-   that `lock_order` followed, and `async_workers.rs` maintaining a separate
-   place-origin tracker that aliased record fields on `EstablishRecord`.
-2. **May-facts used to prove Must-properties.** Escapes consistently arose when
-   a May summary ("this handler might write `wake_pending`", "this worker can
-   reach a store", "this block might unmask interrupts") was used to discharge
-   a Must requirement (PR #9472, PR #9628).
-3. **Lossy abstractions and existential (`∃`) shortcuts on cycles.**
-   - **Wrong wake bitmask (`R11_01b`):** A `StaticInterruptWork` handler calls
-     `wake_pending.fetch_or(2, Publish)` while `claim_pending` tests
-     `(prior & 1) == 1`. Collapsing `fetch_or` to "wrote a non-zero value"
-     throws away the bitmask and accepts an infinite deadlock.
-   - **Masked inner sub-cycle (`R11_02`):** An interrupt work loop runs
-     `asm { cli }` and cycles through `wait -> choose -> masked_spin -> wait`
-     without ever running `sti`, while a sibling branch `sleep` in the same SCC
-     runs `asm { sti; hlt }`. Checking whether *any* node in the SCC unmasks
-     misses the masked inner cycle.
-   - **Multi-wait workers:** Checking `waits.iter().any(...)` instead of
-     `waits.iter().all(...)` accepts a worker whose second wait is never
-     discharged.
-4. **Per-file equality (`==`) instead of overlap (`may_overlap`).** Whenever a
-   cycle or preemption check compared `LockSubject` or `LockResource` with `==`
-   instead of overlap, `locks[0]` vs `locks[lock_index]` or aliased `@Lock` references
-   slipped past cycle detection (PR #9628).
+### Root structural cause
+
+A small 500-line kernel fed by 27,000 lines of automatic IR extractors still has
+a 27,500-line TCB. Trying to auto-infer deadlock freedom for arbitrary raw
+atomic retry loops (`while x.load() != 69`, `compare_exchange` against
+arbitrary predicates, modular orbits) inevitably created four leak classes:
+1. Seams between five overlapping analyzers.
+2. May-facts accidentally discharging Must-obligations.
+3. Existential (`∃`) shortcuts on cycles (`waits.any(...)`, any-node `sti`).
+4. Syntactic `==` instead of `may_overlap` on indexed/aliased places.
+
+Moving synchronization obligations onto **linear types** eliminates automatic
+`MustWrite` / `spin/` / `private_cells/` inference entirely.
 
 ## Target architecture
 
 ```mermaid
 flowchart TD
-    TP["Terminal Psi Module<br/>(CFG, atomics, asm, spawns, handlers)"] --> L1
-    subgraph L1["Layer 1: Canonical Place & Overlap Algebra"]
-        PA["PlacePath (root + projections)<br/>may_overlap(left, right) / must_equal(left, right)"]
+    CORE["omega::core Linear Primitives<br/>Guard · Obligation/Await · ChannelSender/Receiver · Permit · InterruptMaskGuard"] --> CHECK
+    SYS["{omega}/system Typed Traits<br/>AtomicWaitWake · TaskRuntime spawn (Linux/Windows/macOS/Cathedral)"] --> CORE
+    subgraph CHECK["Small Compiler Checker (~300–500 LOC)"]
+        R1["1. Linearity + terminates (existing)<br/>Must consume token; no terminates? back-edge; no crashes?"]
+        R2["2. Escape & Blocking Discipline<br/>No shared-container/FFI escape;<br/>no blocks?/suspends? under InterruptMaskGuard;<br/>external blocks? allowed under Guard"]
+        R3["3. Unified Token-Wait DAG<br/>Held token X at wait on Y => edge X -> Y<br/>over may_overlap PlacePath; require DAG"]
     end
-    L1 --> L2
-    subgraph L2["Layer 2: Uniform CFG Dataflow Summarizer"]
-        SUM["ParticipantSummary (main, worker, os_spawn, handler)<br/>• Must-writes: (PlacePath, WriteEffect)<br/>• Wait obligations: (PlacePath, ValuePredicate, MaskReq)<br/>• May-actions: LockEdge, Acquire, Write, MaskChange<br/>• Explicit Unknown / Diverges / Crashes flags"]
-    end
-    L2 --> L3
-    subgraph L3["Layer 3: Small Universal (∀) Witness-Checking Kernel (~500 LOC)"]
-        K1["1. Lock Rank & Preemption<br/>Strict partial order over may_overlap"]
-        K2["2. Fixed-Point Wait Discharge<br/>MustWrite.implies(ValuePredicate)"]
-        K3["3. Masked-Subgraph Acyclicity<br/>Delete Must-sti edges; require DAG"]
-        K4["4. Capacity / Permit Rank<br/>Bounded resource acyclicity"]
-    end
-    L3 --> V["Verdict: Proved | Violated(witness) | Unproved(obligation)"]
+    CHECK --> V["Verdict: Proved | Violated(cycle/rule) | Unproved(alias/unknown)"]
 ```
 
-### Layer 1: Canonical place and overlap algebra
+### 1. Five sealed linear primitives in `omega::core`
 
-Define one storage-location representation shared by every synchronization
-check, grounded in Terminal Psi's storage, loan, and installed-context
-identities:
+| Primitive | Status in `source/library/core/` today | Action |
+| --- | --- | --- |
+| `InterruptMaskGuard` | **Exists** in `core/hardware/interrupt.omg` (linear + `Active` domain) | Reuse directly; require `@InterruptMaskGuard` for IRQ-shared `Lock` acquire |
+| `Obligation<T>` / `Await<T>` | Partial: `core/concurrency/reply.omg` has linear `Publication<'slot>` + `ReplyPair` | Add general linear `Obligation<T>` / `Await<T>` (`oneshot`, `fulfill`, `wait`) over `AtomicWaitWake` |
+| `Lock<T>` / `Guard<T>` | Missing (tests currently hand-roll raw `AtomicU64` guards) | Add sealed `Lock<T>` + linear `Guard<T>` (`acquire`, `release`) over `AtomicWaitWake` |
+| `ChannelSender<T>` / `ChannelReceiver<T>` | Missing (`generator.omg` is cooperative/single-threaded) | Add bounded linear `ChannelSender<T>` (`send`, mandatory `close`) + `ChannelReceiver<T>` (`receive -> Item(T) \| Closed`) |
+| `Permit<Pool>` | Partial: `StripPool` is linear; `WorkerPool` uses raw atomic slots | Add general linear `Permit<Pool>` (`acquire_permit`, `release_permit`) and wire `WorkerPool` |
 
-```rust
-enum PlaceRoot {
-    Local(MachineId, LocalId),
-    Formal(MachineId, ParamIndex),
-    InterruptContext(TypeId),
-    Static(GlobalId),
-}
+### 2. Four compiler rules (zero new keywords, zero `build.omg` enums)
 
-enum PlaceProjection {
-    Field(FieldIndex),
-    FixedIndex(u64),
-    RuntimeIndex,
-    Range(u64, u64),
-    AllElements,
-}
+1. **No crashing while holding a token:** A scope with a live `Guard`,
+   `Obligation`, `ChannelSender`, `Permit`, or `InterruptMaskGuard` must omit
+   `crashes?` (unless trapping aborts the entire process/domain). No poisoned
+   locks.
+2. **No `terminates?` back-edge while holding a token:** Bounded
+   `terminates by` recursion holding a token is legal; carrying a live token
+   across a `terminates?` back-edge is rejected.
+3. **No escaping tokens & blocking rules:**
+   - Linear sync tokens cannot be stored into shared containers or passed across
+     foreign FFI boundaries.
+   - Holding `InterruptMaskGuard` bans all `blocks?` and `suspends?`.
+   - Holding `Guard`, `Obligation`, `ChannelSender`, or `Permit` permits
+     external `blocks?` / `suspends?` I/O (foreign calls cannot receive Omega
+     sync tokens, and any Omega callback passed across FFI is checked by its
+     own contract), while all internal Omega waits (`acquire`, `wait`,
+     `receive`, `acquire_permit`) go straight into the Token-Wait DAG.
+4. **Unified Token-Wait DAG:**
+   - Keep `PlacePath` + `may_overlap` from `sync_model/`.
+   - For every point where a participant holds live token `X` and waits on `Y`
+     (`acquire`, `wait`, `receive`, `acquire_permit`), add edge `X -> Y`.
+   - For IRQ preemption, holding `Guard(A)` without `InterruptMaskGuard` when an
+     installed IRQ handler acquires `Guard(B)` adds `A -> B`.
+   - Accept iff the graph is a DAG (no cycles, no self-loops). Same-array
+     indexing (`locks[i]`, `locks[j]`) self-loops as `Unproved` unless ordered
+     (`requires i < j` or an ordered-acquire helper).
 
-struct PlacePath {
-    root: PlaceRoot,
-    projections: SmallVec<[PlaceProjection; 4]>,
-}
-```
+### 3. Raw `Atomic<T>` and foreign/OS boundaries
 
-Two relations are defined once and tested for algebraic laws:
+- **Raw `Atomic<T>`:** Zero carve-outs. One-shot reads, counters, unconditional
+  fresh-load CAS retries, and polling inside a `terminates?` loop holding no
+  sync tokens remain valid. Unranked raw-atomic retry cycles in a `terminates`
+  machine are rejected by ordinary `terminates by`—no `spin/` exemption.
+- **Foreign / OS boundaries:** No `ForeignSync` enum in `build.omg`, no integer
+  arg indices, no new `reaches` primitive. Ordinary non-blocking C calls need no
+  annotation; blocking OS I/O calls already carry `blocks?`/`suspends?`; and the
+  three OS sync operations (word wait, word wake, spawn) bind through their
+  existing typed boundary traits in `{omega}/system`. Works identically on
+  Linux, Windows, macOS, and Cathedral.
 
-- **`may_overlap(left, right) -> bool`** (reflexive, symmetric): returns `true`
-  whenever `left` and `right` can alias the same atomic cell at runtime (`locks[0]` and
-  `locks[lock_index]` return `true`; `pair.first` and `pair.second` return `false`; two `Formal`
-  parameters of the same call return `true` unless proved disjoint at the call
-  site).
-- **`must_equal(left, right) -> bool`** (implies `may_overlap(left, right)`): returns `true`
-  only when `left` and `right` denote the exact same cell (never `true` across
-  `RuntimeIndex`, `Range`, `AllElements`, or unproved aliases).
+## Audited migration plan (6 concrete tasks)
 
-Negative checks (lock cycles, preemption, interference, invalidation) always
-use `may_overlap`. Positive checks (discharging a wait or releasing a lock)
-always use `must_equal`.
+Audit of `source-rust/application/tests/runtime/` found **117 `#[test]` cases**
+across 25 files (`source/application/tests/` has 0 sync tests; `OWNER_QUESTIONS.md`
+and `TASKS.md` have 0 open sync items):
+- **15 tests (4 files)** — pure lock-order / guard-scope (`atomic_guard.rs`,
+  `independent_guard_*.rs`, `controlled_schedule.rs`): migrate to `Lock`/`Guard`.
+- **30 tests (5 files)** — worker pool / request-reply / task-generator
+  (`os_threads_worker_pool.rs`, `synchronization_execution.rs`,
+  `request_reply.rs`, `caller_owned_generators.rs`, `task_lifecycle_claims.rs`):
+  already mostly linear; migrate `request_reply.rs` to `Obligation`/`Await`.
+- **44 tests (12 files)** — raw atomic spin-wait / `private_cells` / `spin/orbit`
+  (`atomic_acquisition.rs`, `inspected_synchronization.rs`, `atomics_stress.rs`
+  spin subset, `independent_{atomic_store,compared_inputs,component,conditional_store,guarded_word,scalar_results,scalar_samples}.rs`,
+  `deferred_readiness.rs`): either flip to expect `Unproved` / `terminates`
+  rejection (for raw atomic waits) or rewrite to `Lock`/`Obligation`/`Channel`.
+- **28 tests** — non-deadlock atomic width/ordering/component/clock tests: untouched.
 
-### Layer 2: Uniform participant summary with strict May/Must separation
+### Ordered task sequence
 
-Every concurrent participant—`main`, an `OwnedActivation` worker, an
-`os_spawn` / `WorkerTask` callback, and a `StaticInterruptWork` handler—is
-summarized into one `ParticipantSummary` by a single fail-closed CFG dataflow
-pass.
-
-#### Value predicate and write effect algebra
-
-Wait exit conditions and atomic writes keep their exact predicate and bitmask
-meaning instead of collapsing to booleans:
-
-```rust
-enum ValuePredicate {
-    Eq(u64),
-    Ne(u64),
-    MaskEq { mask: u64, expected: u64 },   // (value & mask) == expected
-    MaskNe { mask: u64, forbidden: u64 },  // (value & mask) != forbidden
-    Unknown,                               // fail-closed: never discharged
-}
-
-enum WriteEffect {
-    StoreConst(u64),                       // next_value = constant
-    FetchOrConst(u64),                     // next_value = value | bits
-    FetchAndConst(u64),                    // next_value = value & bits
-    FetchAddNonZero,                       // monotonic increment when wrap is ruled out
-    Unknown,                               // fail-closed: never discharges a wait
-}
-```
-
-`WriteEffect::implies(&self, predicate: &ValuePredicate) -> bool` is pure and total:
-
-- `StoreConst(constant)` implies `Eq(target)` iff `constant == target`, `Ne(target)` iff `constant != target`,
-  `MaskEq { mask, expected }` iff `(constant & mask) == expected`, and
-  `MaskNe { mask, forbidden }` iff `(constant & mask) != forbidden`.
-- `FetchOrConst(bits)` implies `MaskEq { mask, expected }` iff
-  `(bits & mask) == expected && (expected & !bits) == 0`, and implies
-  `MaskNe { mask, forbidden: 0 }` iff `(bits & mask) != 0`. Under this rule,
-  `fetch_or(2)` returns `false` for `(prior & 1) == 1` (`R11_01b`).
-- `FetchAndConst(bits)` implies `Eq(0)` iff `bits == 0`, and implies
-  `MaskEq { mask, expected: 0 }` iff `(bits & mask) == 0`.
-- Anything involving `Unknown`, `CompareExchange`, or `FetchOrConst(0)` returns
-  `false`.
-
-#### Strict Must-lattice rules
-
-- **Branch join:** `Must` sets are intersected; a `MustWrite` survives only if
-  every incoming path executes it with a compatible `WriteEffect` and no
-  subsequent `may_overlap` write kills it.
-- **`Terminator::Crash`, divergence, or unknown calls:** clear outgoing `Must`
-  facts and set `may_crash` / `may_diverge` / `has_unknown_call`.
-- **No promotion:** a `May` fact never promotes into a `Must` fact (for
-  example, `Rflags` writes or May `enables_interrupts` never become
-  Must-unmasked).
-
-### Layer 3: Small universal (`∀`) witness-checking kernel
-
-Given `ParticipantSummary` records for a closed composition, one ~500-line
-kernel runs four universal checks:
-
-1. **Lock order and preemption.** Collect every `LockEdge(outer_lock -> inner_lock)` from nested
-   acquires and from interrupt preemption (holding `outer_lock` while `MayUnmasked` when
-   an installed handler acquires `inner_lock`). Reject if any cycle exists under
-   `may_overlap` adjacency (including self-edges where `may_overlap(outer_lock, inner_lock)`), or
-   if any participant holds a lock across an unknown call, return, or unrelated
-   wait.
-2. **Monotone fixed-point wait discharge.** Seed initial state from stores
-   proved to run before all concurrent participants start. Start `unblocked`
-   with participants that have zero unsatisfied waits and
-   `!may_diverge && !may_crash && !has_unknown_call`. At each step, discharge a
-   wait `(wait_place, exit_predicate)` only if initial state satisfies `exit_predicate` without
-   conflicting interference, or an `unblocked` participant (or an installed
-   handler when Check 3 passes) has a `MustWrite(write_place, effect)` with
-   `must_equal(wait_place, write_place)` and `effect.implies(exit_predicate)` and no conflicting
-   unprotocolled reset. A participant enters `unblocked` only when **all** of
-   its waits are discharged (`∀`). Reject if any wait remains undischarged at
-   fixed point.
-3. **Universal masked-subgraph acyclicity.** For any `StaticInterruptWork` loop
-   relying on an interrupt handler, build the intraprocedural + tail-call CFG
-   with edges labeled `MustUnmask` (executes `sti` or a
-   `definitely_enables_interrupts` callee without a trailing `cli`) vs.
-   `StaysMasked`. Delete all `MustUnmask` edges and run $O(V + E)$ cycle
-   detection on the remaining masked subgraph. Accept only if the masked
-   subgraph is a DAG (modulo strictly consumed wake-claim self-edges that
-   transition to the idle sleep path on the next iteration). This rejects
-   `R11_02` and every nested masked sub-cycle in one check.
-4. **Capacity and permit rank.** Check bounded pool permits
-   (`Capacity(pool, permit_count)`) in the same acyclicity kernel so cross-pool AB-BA
-   permit cycles and same-pool multi-permit exhaustion fail uniformly.
-
-## Guarantee and explicit boundaries
-
-Per [concurrency.md#default-admission-obligation](../../spec/language/concurrency.md#default-admission-obligation),
-this architecture is **100% sound (zero internal synchronization deadlock
-escapes)** for closed Omega programs under four explicit boundaries:
-
-1. **Completeness (false positives), not false negatives.** Deadlock freedom is
-   undecidable in general, so safe programs that rely on data-dependent
-   invariants outside `ValuePredicate` fail closed until the library publishes
-   an explicit checked protocol contract.
-2. **Non-synchronization hangs.** Pure `terminates?` scalar loops with no
-   synchronization waits, livelock, and OS scheduler starvation are outside
-   synchronization deadlock.
-3. **Admitted external and hardware premises.** Proofs rely on explicitly
-   admitted external contracts (for example, that hardware delivers an armed
-   interrupt after `sti`, or that a foreign provider obeys its declared
-   protocol).
-4. **Faithful Layer 2 extraction.** Shrinking the trusted extraction surface
-   from 19,480 LOC across five analyzers to one fail-closed CFG pass (where any
-   unrecognized operation emits `Unknown`) makes soundness auditable.
-
-## Why this pays off in the Omega-written compiler
-
-In `source-rust/`, the small kernel serves as the 1:1 differential oracle. In
-`source/subsystems/compiler/03_check/`, the ~500-line kernel is small and pure
-enough to carry Omega `requires` / `ensures` and `terminates` contracts on the
-checker itself:
-
-- `may_overlap` symmetry and reflexivity, and `must_equal(left, right) => may_overlap(left, right)`.
-- `WriteEffect::implies` soundness against bit-vector semantics.
-- Fixed-point loop termination via strictly growing `unblocked` cardinality.
-- Masked-subgraph DAG check termination over a finite vertex set.
-
-## Phased migration plan
-
-1. **Phase 0 + Phase 1 (Foundation & live-escape closure):** Introduce
-   `sync_model/` (`PlacePath`, `may_overlap`/`must_equal`, `ValuePredicate`,
-   `WriteEffect::implies`, and `masked_subgraph_acyclic`) in `source-rust/` and
-   wire it into `StaticInterruptWork` to close `R11_01b` and `R11_02` with
-   regression tests.
-2. **Phase 2 (Unified kernel adoption):** Implement the ~500-line universal
-   witness-checking kernel in `sync_model/kernel.rs` and route `lock_order`,
-   `async_workers`, `OwnedActivation`, and `composition` through it, eliminating
-   the remaining `async_workers` reachability-vs-must and `waits.iter().any`
-   gaps.
-3. **Phase 3 (Legacy deletion & Omega-compiler port):** Fold `private_cells/`
-   and `spin/` into the unified Layer 2 summarizer, delete the duplicated
-   checkers, and mirror `sync_model/` into `source/subsystems/compiler/03_check/`.
+1. **Task 1 — Core linear primitives (`source/library/core/concurrency/`):**
+   Implement sealed `Lock<T>`/`Guard<T>`, `Obligation<T>`/`Await<T>`,
+   `ChannelSender<T>`/`ChannelReceiver<T>`, and `Permit<Pool>` over
+   `AtomicWaitWake` and `TaskRuntime`, reusing existing `InterruptMaskGuard`.
+2. **Task 2 — Token-Wait DAG & 4-rule checker (`source-rust/.../sync_model/`):**
+   Slim `sync_model/` to `PlacePath`/`may_overlap` + the ~300–500 LOC Token-Wait
+   DAG and 4 local rules (no `crashes?`, no `terminates?` back-edge, no escape /
+   blocking discipline, DAG check).
+3. **Task 3 — Cut over the 2 Rust compiler callers:**
+   Rewire `examination.rs` and `component.rs` to the new checker.
+4. **Task 4 — Triage & migrate the 89 sync tests (15 + 30 + 44):**
+   Migrate lock/channel/obligation tests to the 5 core linear types, add negative
+   regression tests for all 4 rules (including IRQ preemption), and flip raw
+   atomic spin-wait tests to expect rejection.
+5. **Task 5 — Delete ~27,000 LOC of legacy analyzers:**
+   Remove `private_cells/` (9,327 LOC), `spin/` (5,874 LOC), `async_workers.rs`
+   (1,561 LOC), `progress/` (711 LOC), and the legacy `lock_order/` analyzer
+   (~10,500 LOC).
+6. **Task 6 — Mirror into `source/subsystems/compiler/03_check/`:**
+   Update `source/subsystems/compiler/psi/semantics/storage/synchronization/`
+   and `sync_and_borrows_verifier.omg` to match the ~400-LOC Token-Wait DAG 1:1
+   and verify Rust/Omega differential parity.

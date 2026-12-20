@@ -296,6 +296,69 @@ that argument—for example, via an initial message and checked request/reply
 ordering—so a blanket ban on cyclic topologies is too coarse. Ordinary
 synchronous-call and termination rules still apply.
 
+### Linear synchronization primitives and the Token-Wait DAG
+
+Blocking synchronization in terminating Omega code is expressed through five
+sealed linear primitive families in `omega::core` (plus concurrent `spawn` over
+the typed task-runtime boundary):
+
+| Primitive | Creation | Mandatory linear consumption | Waiting operation |
+| --- | --- | --- | --- |
+| Exclusive lock | `acquire(lock) -> Guard<T>` | `release(guard)` | `acquire(lock)` |
+| One-shot obligation | `oneshot() -> (Obligation<T>, Await<T>)` | `fulfill(obligation, value)` | `wait(awaiter) -> T` |
+| Bounded stream channel | `channel() -> (ChannelSender<T>, ChannelReceiver<T>)` | `close(sender)` | `receive(receiver) -> Item(T) \| Closed` |
+| Finite capacity permit | `acquire_permit(pool) -> Permit<Pool>` | `release_permit(permit)` | `acquire_permit(pool)` |
+| Interrupt exclusion | `save_and_mask() -> InterruptMaskGuard` | `restore(guard)` | *(excludes preemption; required to acquire IRQ-shared locks)* |
+
+Ordinary Omega linearity and module encapsulation enforce that every `Guard`,
+`Obligation`, `ChannelSender`, `Permit`, and `InterruptMaskGuard` is consumed
+along every normal return path. Four small compiler rules complete deadlock
+freedom without inventing a new source keyword or a new `reaches` primitive:
+
+1. **No crashing while holding a token.** A scope holding a live `Guard`,
+   `Obligation`, `ChannelSender`, `Permit`, or `InterruptMaskGuard` must omit
+   `crashes?`, unless the trap aborts the entire owning process or execution
+   domain. Omega does not rely on poisoned locks.
+2. **No `terminates?` back-edge while holding a token.** Bounded
+   `terminates by` recursion holding a live token is valid; carrying an
+   unconsumed token across a `terminates?` back-edge is rejected.
+3. **No escaping tokens, and blocking discipline.** Linear sync tokens cannot
+   be stored into shared containers or passed across foreign FFI boundaries.
+   Holding `InterruptMaskGuard` forbids all `blocks?` and `suspends?` calls.
+   Holding `Guard` permits external `blocks?` / `suspends?` I/O (such as
+   `write` to a locked file descriptor, because foreign calls cannot receive
+   Omega sync tokens and any Omega callback passed to foreign code is checked
+   by its own contract), while internal Omega waits (`acquire`, `wait`,
+   `receive`, `acquire_permit`) while holding a `Guard` are checked directly by
+   the Token-Wait DAG. Holding `Obligation`, `ChannelSender`, or `Permit`
+   likewise permits external `blocks?` I/O while checking internal Omega waits
+   in the Token-Wait DAG.
+4. **Unified Token-Wait DAG.** Whenever a participant holds a live token `X` at
+   a point where it waits on `Y`, the checker records a directed edge `X -> Y`
+   using `may_overlap` place identity (distinct fields are distinct nodes;
+   same-array indexing such as `locks[i]` and `locks[j]` requires an established
+   order such as `requires i < j` or an ordered-acquire helper). The closed
+   composition is admitted iff the resulting graph is acyclic.
+
+**Raw `Atomic<T>` discipline:** Raw `Atomic<T>` operations are for lock-free,
+non-waiting access (one-shot reads, counters, unconditional fresh-load
+compare-and-exchange retries, or polling inside a `terminates?` loop that holds
+no live synchronization tokens). Raw atomic retry cycles carry no special
+exemption from `terminates by`: a terminating machine that wants to wait on
+another participant uses `Obligation`/`Await`, `Channel`, `Lock`/`Guard`, or
+`Permit`.
+
+**Foreign and OS boundaries:** Ordinary non-blocking foreign calls require no
+synchronization annotation. Blocking OS I/O calls (`read`, `accept`, `sleep`)
+carry their ordinary `blocks?`/`suspends?` signature; because foreign calls
+cannot receive Omega synchronization tokens, no separate `build.omg` enum or
+`reaches` atom is required. The three low-level OS synchronization operations
+(atomic word wait, atomic word wake, and thread spawn) are bound once through
+their typed boundary traits in `{omega}/system` and used internally by
+`omega::core` to implement the five linear primitives above; on hosted targets
+(Linux, Windows, macOS) and on Cathedral alike, the same `blocks?` and
+Token-Wait DAG rules apply uniformly.
+
 ### Locks and protected computation
 
 The checker infers strict acquisition-order constraints for potentially waiting
@@ -306,12 +369,13 @@ one nonrecursive lock, while two instances of one type may be independent locks;
 neither variable names nor types settle aliasing. Read/write modes, upgrades,
 recursive acquisition, and queued-writer rules are part of the protocol.
 
-While holding an ordinary exclusion guard, code may not perform unrelated waits
-unless a checked protocol proves safety—for example through ordered nested
-acquisition or releasing the guard before waiting. Callbacks obey the same rule
+While holding an ordinary exclusion `Guard`, internal Omega waits (`acquire`,
+`wait`, `receive`, `acquire_permit`) are admitted only when they introduce no
+cycle in the Token-Wait DAG; external `blocks?` or `suspends?` I/O (which
+cannot touch Omega sync tokens) is permitted. Callbacks obey the same rule
 via their published contracts. Protected computation must prove local progress to
-release or to checked protocol/outcome transitions that account for continued
-retention; an unproved computation cannot hold an ordinary guard indefinitely.
+release (`terminates`, with no `crashes?` except whole-domain abort) and cannot
+carry a live `Guard` across a `terminates?` back-edge.
 These local rules do not force an enclosing server to terminate, and a may-wait
 summary alone never supplies the eventual-release premise another operation
 needs.
@@ -391,13 +455,13 @@ global sequential initialization nor a fixed task population is required.
 
 Automatic cleanup keeps its rule that it must return normally without blocking,
 suspending, or failing abnormally. Explicit waiting shutdown is ordinary checked
-protocol code. A crash or exit that terminates an entire owning execution domain
-may abandon internal state under the
-[survivor rules](process_exit.md#abandonment-and-survivors), but proves no
-release. Any surviving participant or external resource needs the applicable
-isolation, owner-death, recovery, or reset contract. Owner death never silently
-unlocks potentially invalid payload state. Having a permitted crash/exit route or
-the power to kill a domain does not prove that deadlock cannot happen first.
+protocol code. Holding a live linear synchronization token (`Guard`,
+`Obligation`, `ChannelSender`, `Permit`, `InterruptMaskGuard`) forbids
+recoverable `crashes?`: a trap is permitted only when it terminates the entire
+owning process or execution domain under the
+[survivor rules](process_exit.md#abandonment-and-survivors). Omega does not use
+poisoned locks, and having a permitted crash/exit route or the power to kill a
+domain does not prove that deadlock cannot happen first.
 
 ### Composition, evidence and checking cost
 
