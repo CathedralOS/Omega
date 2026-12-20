@@ -772,7 +772,74 @@ machine commit_staged_writes_slice_loop(
     }
 }
 
-// Mirrors `PrimitiveStorageWrites::commit` over unbounded caller-owned write and cell slices.
+machine earlier_active_write_matches_endpoint_loop(
+    writes: @[PrimitiveStorageWriteEntry],
+    endpoint: PrimitiveStorageEndpointRecord,
+    scan_index: u64,
+    limit_index: u64
+) -> bool
+    requires limit_index <= writes.length
+    requires scan_index <= limit_index
+    terminates by limit_index - scan_index {
+    match scan_index == limit_index {
+        true -> false,
+        false -> {
+            let entry: PrimitiveStorageWriteEntry = writes[scan_index];
+            match entry.active && endpoints_match(entry.endpoint, endpoint) {
+                true -> true,
+                false -> earlier_active_write_matches_endpoint_loop(writes, endpoint, scan_index + 1u64, limit_index)
+            }
+        }
+    }
+}
+
+machine staged_writes_fit_in_cells_slice_loop(
+    writes: @[PrimitiveStorageWriteEntry],
+    write_count: u64,
+    cells: @[PrimitiveStorageCell],
+    cell_count: u64,
+    entry_index: u64,
+    needed_new_cells: u64,
+    free_slots: u64
+) -> bool
+    requires write_count <= writes.length
+    requires cell_count <= cells.length
+    requires entry_index <= write_count
+    requires needed_new_cells <= free_slots
+    terminates by write_count - entry_index {
+    match entry_index == write_count {
+        true -> true,
+        false -> {
+            let entry: PrimitiveStorageWriteEntry = writes[entry_index];
+            match !entry.active {
+                true -> staged_writes_fit_in_cells_slice_loop(writes, write_count, cells, cell_count, entry_index + 1u64, needed_new_cells, free_slots),
+                false -> {
+                    let existing_slot: u64 = find_cell_slot_slice_loop(cells, cell_count, entry.endpoint, 0u64);
+                    match existing_slot < cell_count || earlier_active_write_matches_endpoint_loop(writes, entry.endpoint, 0u64, entry_index) {
+                        true -> staged_writes_fit_in_cells_slice_loop(writes, write_count, cells, cell_count, entry_index + 1u64, needed_new_cells, free_slots),
+                        false ->
+                            match needed_new_cells == free_slots {
+                                true -> false,
+                                false ->
+                                    staged_writes_fit_in_cells_slice_loop(
+                                        writes,
+                                        write_count,
+                                        cells,
+                                        cell_count,
+                                        entry_index + 1u64,
+                                        needed_new_cells + 1u64,
+                                        free_slots
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PrimitiveStorageWrites::commit` over unbounded caller-owned write and cell slices;
+// pre-checks new-cell capacity so capacity exhaustion leaves `cells` untouched.
 public machine primitive_storage_writes_commit_slices(
     writes: @[PrimitiveStorageWriteEntry],
     write_count: u64,
@@ -782,31 +849,31 @@ public machine primitive_storage_writes_commit_slices(
     requires write_count <= writes.length
     requires cell_count <= cells.length
     ensures result.count <= cells.length {
-    commit_staged_writes_slice_loop(writes, write_count, cells, cell_count, 0u64)
+    let free_slots: u64 = cells.length - cell_count;
+    match !staged_writes_fit_in_cells_slice_loop(writes, write_count, @cells[..], cell_count, 0u64, 0u64, free_slots) {
+        true -> SliceCountStatus { status: STORAGE_ERROR_CAPACITY_EXCEEDED, count: cell_count },
+        false -> commit_staged_writes_slice_loop(writes, write_count, cells, cell_count, 0u64)
+    }
 }
 
-// Mirrors `PrimitiveStorageWrites::commit`: applies staged writes in order and
+// Mirrors `PrimitiveStorageWrites::commit`: applies staged writes atomically and
 // clears the staged buffer on success.
 public machine primitive_storage_writes_commit(
     writes: @mutable PrimitiveStorageWrites,
     cells: @mutable PrimitiveStorageCells
 ) -> u8 {
-    let clamped_writes: u64 = match writes.write_count <= MAX_STAGED_WRITES {
-        true -> writes.write_count,
-        false -> MAX_STAGED_WRITES
-    };
-    match cells.cell_count > MAX_STORAGE_CELLS {
+    match writes.write_count > MAX_STAGED_WRITES || cells.cell_count > MAX_STORAGE_CELLS {
         true -> STORAGE_ERROR_CAPACITY_EXCEEDED,
         false -> {
             let commit_outcome: SliceCountStatus = primitive_storage_writes_commit_slices(
                 @writes.entries[..],
-                clamped_writes,
+                writes.write_count,
                 @mutable cells.cells[..],
                 cells.cell_count
             );
-            cells.cell_count = commit_outcome.count;
             match commit_outcome.status == STORAGE_OK {
                 true -> {
+                    cells.cell_count = commit_outcome.count;
                     writes.write_count = 0u64;
                     STORAGE_OK
                 },

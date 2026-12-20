@@ -655,6 +655,23 @@ public machine pending_storage_value(
     pending_storage_value_slices(@writes.entries[..], clamped_writes, @cells.cells[..], clamped_cells, endpoint, encoding)
 }
 
+machine clear_staged_writes_tail_loop(
+    writes: @mutable [|ps|::PrimitiveStorageWriteEntry],
+    clear_index: u64,
+    clear_end: u64
+)
+    requires clear_index <= clear_end
+    requires clear_end <= writes.length
+    terminates by clear_end - clear_index {
+    match clear_index == clear_end {
+        true -> {},
+        false -> {
+            writes[clear_index].active = false;
+            clear_staged_writes_tail_loop(writes, clear_index + 1u64, clear_end)
+        }
+    }
+}
+
 machine stage_projection_fragments_slice_loop(
     writes: @mutable [|ps|::PrimitiveStorageWriteEntry],
     write_count: u64,
@@ -679,7 +696,8 @@ machine stage_projection_fragments_slice_loop(
             let fragment: |ps|::PrimitiveStorageFragment = fragments[fragment_index];
             let mask_outcome: BitMaskOutcome = bit_mask_u64(fragment.bit_length);
             let stored_bits: u8 = |ps|::scalar_bit_width(fragment.stored_scalar_type);
-            match !mask_outcome.valid || stored_bits == 0u8 || fragment.source_bit_offset >= 64u8 || fragment.destination_bit_offset >= 64u8 {
+            match !mask_outcome.valid || stored_bits == 0u8 || fragment.source_bit_offset >= 64u8 || fragment.destination_bit_offset >= 64u8 || fragment.source_bit_offset > stored_bits
+                    || fragment.bit_length > stored_bits - fragment.source_bit_offset || fragment.bit_length > 64u8 - fragment.destination_bit_offset {
                 true -> SliceStageOutcome {
                         status: PROJECTION_INVALID_BIT_MASK,
                         write_count: write_count
@@ -743,7 +761,8 @@ machine stage_projection_fragments_slice_loop(
     }
 }
 
-// Mirrors `stage_projection` over unbounded caller-owned write, cell, and fragment slices.
+// Mirrors `stage_projection` over unbounded caller-owned write, cell, and fragment slices;
+// rolls back any partially staged fragments so failures leave `writes` unchanged.
 public machine stage_projection_slices(
     writes: @mutable [|ps|::PrimitiveStorageWriteEntry],
     write_count: u64,
@@ -768,25 +787,42 @@ public machine stage_projection_slices(
             match !|ps|::scalar_raw_bits_valid(stored_scalar_type, value_bits) {
                 true -> SliceStageOutcome { status: PROJECTION_SCALAR_MISMATCH, write_count: write_count },
                 false ->
-                    stage_projection_fragments_slice_loop(
-                        writes,
-                        write_count,
-                        cells,
-                        cell_count,
-                        fragments,
-                        fragment_count,
-                        value_bits,
-                        guest_mutable,
-                        array_length,
-                        0u64
-                    )
+                    match fragment_count > writes.length - write_count {
+                        true -> SliceStageOutcome { status: PROJECTION_STAGE_FAILED, write_count: write_count },
+                        false -> {
+                            let staged: SliceStageOutcome = stage_projection_fragments_slice_loop(
+                                writes,
+                                write_count,
+                                cells,
+                                cell_count,
+                                fragments,
+                                fragment_count,
+                                value_bits,
+                                guest_mutable,
+                                array_length,
+                                0u64
+                            );
+                            match staged.status == PROJECTION_OK {
+                                true -> staged,
+                                false -> {
+                                    match write_count < staged.write_count {
+                                        true -> {
+                                            clear_staged_writes_tail_loop(writes, write_count, staged.write_count);
+                                        },
+                                        false -> {}
+                                    };
+                                    SliceStageOutcome { status: staged.status, write_count: write_count }
+                                }
+                            }
+                        }
+                    }
             }
     }
 }
 
 // Mirrors `stage_projection`: splices `value_bits` into each fragment of `plan`
 // (skipping reads on full-width overwrites and honoring prior staged writes for
-// partial overwrites) and stages each resulting fragment write.
+// partial overwrites) and stages each resulting fragment write atomically.
 public machine stage_projection(
     writes: @mutable |ps|::PrimitiveStorageWrites,
     cells: @|ps|::PrimitiveStorageCells,
@@ -796,32 +832,29 @@ public machine stage_projection(
     guest_mutable: bool,
     array_length: u64
 ) -> u8 {
-    match writes.write_count > |ps|::MAX_STAGED_WRITES {
+    match writes.write_count > |ps|::MAX_STAGED_WRITES || cells.cell_count > |ps|::MAX_STORAGE_CELLS || plan.fragment_count > MAX_PROJECTION_FRAGMENTS {
         true -> PROJECTION_STAGE_FAILED,
         false -> {
-            let clamped_cells: u64 = match cells.cell_count <= |ps|::MAX_STORAGE_CELLS {
-                true -> cells.cell_count,
-                false -> |ps|::MAX_STORAGE_CELLS
-            };
-            let clamped_fragments: u64 = match plan.fragment_count <= MAX_PROJECTION_FRAGMENTS {
-                true -> plan.fragment_count,
-                false -> MAX_PROJECTION_FRAGMENTS
-            };
             let outcome: SliceStageOutcome = stage_projection_slices(
                 @mutable writes.entries[..],
                 writes.write_count,
                 @cells.cells[..],
-                clamped_cells,
+                cells.cell_count,
                 plan.stored_scalar_type,
                 plan.logical_scalar_type,
                 @plan.fragments[..],
-                clamped_fragments,
+                plan.fragment_count,
                 value_bits,
                 value_scalar_type,
                 guest_mutable,
                 array_length
             );
-            writes.write_count = outcome.write_count;
+            match outcome.status == PROJECTION_OK {
+                true -> {
+                    writes.write_count = outcome.write_count;
+                },
+                false -> {}
+            };
             outcome.status
         }
     }

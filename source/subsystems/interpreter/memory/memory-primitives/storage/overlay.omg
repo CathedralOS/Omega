@@ -246,6 +246,26 @@ public machine overlay_scalar_read(
     }
 }
 
+machine validate_field_bit_positions_loop(
+    backing_extent: u8,
+    field: @OverlayFieldDescriptor,
+    bit_index: u64
+) -> bool
+    requires bit_index <= MAX_OVERLAY_BITS
+    terminates by MAX_OVERLAY_BITS - bit_index {
+    let total_bits: u64 = field.bit_count as u64;
+    match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
+        true -> true,
+        false -> {
+            let position: u64 = field.bit_positions[bit_index] as u64;
+            match position >= (backing_extent as u64) || position >= MAX_OVERLAY_BITS {
+                true -> false,
+                false -> validate_field_bit_positions_loop(backing_extent, field, bit_index + 1u64)
+            }
+        }
+    }
+}
+
 machine overlay_scalar_write_loop(
     backing: @mutable OverlayBitBacking,
     field: @OverlayFieldDescriptor,
@@ -272,8 +292,9 @@ machine overlay_scalar_write_loop(
     }
 }
 
-// Mirrors `overlay_scalar_write`: validates range and scatters bits of `raw_value`
-// into the shared bit backing at `field.bit_positions`.
+// Mirrors `overlay_scalar_write`: validates range and all bit positions before
+// scattering bits of `raw_value` into the shared bit backing so out-of-range
+// failures leave `backing` untouched.
 public machine overlay_scalar_write(
     backing: @mutable OverlayBitBacking,
     field: @OverlayFieldDescriptor,
@@ -281,7 +302,11 @@ public machine overlay_scalar_write(
 ) -> u8 {
     match !overlay_scalar_value_in_range(field.scalar_type, raw_value, field.bit_count) {
         true -> OVERLAY_SCALAR_RANGE_INVALID,
-        false -> overlay_scalar_write_loop(backing, field, raw_value, 0u64)
+        false ->
+            match !validate_field_bit_positions_loop(backing.bit_extent, field, 0u64) {
+                true -> OVERLAY_BIT_OUT_OF_RANGE,
+                false -> overlay_scalar_write_loop(backing, field, raw_value, 0u64)
+            }
     }
 }
 
@@ -374,6 +399,27 @@ machine field_extent_loop(
                     };
                     field_extent_loop(field, bit_index + 1u64, next_extent)
                 }
+            }
+        }
+    }
+}
+
+machine validate_group_scalar_widths_slice_loop(
+    group_fields: @[OverlayFieldDescriptor],
+    group_field_count: u64,
+    field_index: u64
+) -> bool
+    requires group_field_count <= group_fields.length
+    requires field_index <= group_field_count
+    terminates by group_field_count - field_index {
+    match field_index == group_field_count {
+        true -> true,
+        false -> {
+            let field: OverlayFieldDescriptor = group_fields[field_index];
+            let type_width: u8 = overlay_scalar_bit_width(field.scalar_type);
+            match type_width == 0u8 || field.bit_count > type_width {
+                true -> false,
+                false -> validate_group_scalar_widths_slice_loop(group_fields, group_field_count, field_index + 1u64)
             }
         }
     }
@@ -711,81 +757,136 @@ public machine bind_overlay_group_slices(
                 backing_count: backing_count,
                 next_backing_id: next_backing_id
             },
-        false -> {
-            let resident_check: ResidentCheckOutcome = inspect_resident_cells_slice_loop(
-                @cells[..],
-                cell_count,
-                root_id,
-                parent_type_id,
-                group_fields,
-                group_field_count,
-                0u64,
-                false,
-                0u64
-            );
-            match resident_check.status != OVERLAY_OK {
+        false ->
+            match !validate_group_scalar_widths_slice_loop(group_fields, group_field_count, 0u64) {
                 true ->
                     OverlaySliceBindOutcome {
-                        status: resident_check.status,
+                        status: OVERLAY_SCALAR_RANGE_INVALID,
                         backing_id: 0u64,
                         bit_extent: 0u8,
                         backing_count: backing_count,
                         next_backing_id: next_backing_id
                     },
                 false -> {
-                    mutable bit_state: BitAccumulationState;
-                    let accum_status: u8 = accumulate_group_bits_slice_loop(
+                    let resident_check: ResidentCheckOutcome = inspect_resident_cells_slice_loop(
                         @cells[..],
                         cell_count,
                         root_id,
                         parent_type_id,
                         group_fields,
                         group_field_count,
-                        @mutable bit_state,
+                        0u64,
+                        false,
                         0u64
                     );
-                    match accum_status != OVERLAY_OK {
+                    match resident_check.status != OVERLAY_OK {
                         true ->
                             OverlaySliceBindOutcome {
-                                status: accum_status,
+                                status: resident_check.status,
                                 backing_id: 0u64,
                                 bit_extent: 0u8,
                                 backing_count: backing_count,
                                 next_backing_id: next_backing_id
                             },
-                        false ->
-                            match resident_check.has_inherited_backing {
-                                true -> {
-                                    let backing_slot: u64 = overlay_find_backing_slice(@backings[..], backing_count, resident_check.inherited_backing_id);
-                                    match backing_slot == backing_count {
-                                        true ->
-                                            OverlaySliceBindOutcome {
-                                                status: OVERLAY_BACKING_CONFLICT,
-                                                backing_id: 0u64,
-                                                bit_extent: 0u8,
-                                                backing_count: backing_count,
-                                                next_backing_id: next_backing_id
-                                            },
-                                        false -> {
-                                            mutable inherited_backing: OverlayBitBacking = backings[backing_slot];
-                                            match !verify_inherited_bits_loop(@inherited_backing, @bit_state, 0u64) {
+                        false -> {
+                            mutable bit_state: BitAccumulationState;
+                            let accum_status: u8 = accumulate_group_bits_slice_loop(
+                                @cells[..],
+                                cell_count,
+                                root_id,
+                                parent_type_id,
+                                group_fields,
+                                group_field_count,
+                                @mutable bit_state,
+                                0u64
+                            );
+                            match accum_status != OVERLAY_OK {
+                                true ->
+                                    OverlaySliceBindOutcome {
+                                        status: accum_status,
+                                        backing_id: 0u64,
+                                        bit_extent: 0u8,
+                                        backing_count: backing_count,
+                                        next_backing_id: next_backing_id
+                                    },
+                                false ->
+                                    match resident_check.has_inherited_backing {
+                                        true -> {
+                                            let backing_slot: u64 = overlay_find_backing_slice(
+                                                @backings[..],
+                                                backing_count,
+                                                resident_check.inherited_backing_id
+                                            );
+                                            match backing_slot == backing_count {
                                                 true ->
                                                     OverlaySliceBindOutcome {
-                                                        status: OVERLAY_STRUCTURAL_CONTENTS_INVALID,
+                                                        status: OVERLAY_BACKING_CONFLICT,
                                                         backing_id: 0u64,
                                                         bit_extent: 0u8,
                                                         backing_count: backing_count,
                                                         next_backing_id: next_backing_id
                                                     },
                                                 false -> {
-                                                    match bit_extent > inherited_backing.bit_extent {
-                                                        true -> {
-                                                            inherited_backing.bit_extent = bit_extent;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    commit_bits_into_backing_loop(@mutable inherited_backing, @bit_state, 0u64);
-                                                    backings[backing_slot] = inherited_backing;
+                                                    mutable inherited_backing: OverlayBitBacking = backings[backing_slot];
+                                                    match !verify_inherited_bits_loop(@inherited_backing, @bit_state, 0u64) {
+                                                        true ->
+                                                            OverlaySliceBindOutcome {
+                                                                status: OVERLAY_STRUCTURAL_CONTENTS_INVALID,
+                                                                backing_id: 0u64,
+                                                                bit_extent: 0u8,
+                                                                backing_count: backing_count,
+                                                                next_backing_id: next_backing_id
+                                                            },
+                                                        false -> {
+                                                            match bit_extent > inherited_backing.bit_extent {
+                                                                true -> {
+                                                                    inherited_backing.bit_extent = bit_extent;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            commit_bits_into_backing_loop(@mutable inherited_backing, @bit_state, 0u64);
+                                                            backings[backing_slot] = inherited_backing;
+                                                            bind_cells_to_backing_slice_loop(
+                                                                cells,
+                                                                cell_count,
+                                                                root_id,
+                                                                parent_type_id,
+                                                                group_fields,
+                                                                group_field_count,
+                                                                inherited_backing.backing_id,
+                                                                0u64
+                                                            );
+                                                            OverlaySliceBindOutcome {
+                                                                status: OVERLAY_OK,
+                                                                backing_id: inherited_backing.backing_id,
+                                                                bit_extent: inherited_backing.bit_extent,
+                                                                backing_count: backing_count,
+                                                                next_backing_id: next_backing_id
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            match backing_count == backings.length || next_backing_id == 18446744073709551615u64 {
+                                                true ->
+                                                    OverlaySliceBindOutcome {
+                                                        status: OVERLAY_CAPACITY_EXCEEDED,
+                                                        backing_id: 0u64,
+                                                        bit_extent: 0u8,
+                                                        backing_count: backing_count,
+                                                        next_backing_id: next_backing_id
+                                                    },
+                                                false -> {
+                                                    let backing_id: u64 = next_backing_id;
+                                                    let updated_next_id: u64 = next_backing_id + 1u64;
+                                                    mutable new_backing: OverlayBitBacking;
+                                                    new_backing.backing_id = backing_id;
+                                                    new_backing.bit_extent = bit_extent;
+                                                    new_backing.active = true;
+                                                    commit_bits_into_backing_loop(@mutable new_backing, @bit_state, 0u64);
+                                                    backings[backing_count] = new_backing;
                                                     bind_cells_to_backing_slice_loop(
                                                         cells,
                                                         cell_count,
@@ -793,67 +894,24 @@ public machine bind_overlay_group_slices(
                                                         parent_type_id,
                                                         group_fields,
                                                         group_field_count,
-                                                        inherited_backing.backing_id,
+                                                        backing_id,
                                                         0u64
                                                     );
                                                     OverlaySliceBindOutcome {
                                                         status: OVERLAY_OK,
-                                                        backing_id: inherited_backing.backing_id,
-                                                        bit_extent: inherited_backing.bit_extent,
-                                                        backing_count: backing_count,
-                                                        next_backing_id: next_backing_id
+                                                        backing_id: backing_id,
+                                                        bit_extent: bit_extent,
+                                                        backing_count: backing_count + 1u64,
+                                                        next_backing_id: updated_next_id
                                                     }
                                                 }
                                             }
-                                        }
-                                    }
-                                },
-                                false ->
-                                    match backing_count == backings.length {
-                                        true ->
-                                            OverlaySliceBindOutcome {
-                                                status: OVERLAY_CAPACITY_EXCEEDED,
-                                                backing_id: 0u64,
-                                                bit_extent: 0u8,
-                                                backing_count: backing_count,
-                                                next_backing_id: next_backing_id
-                                            },
-                                        false -> {
-                                            let backing_id: u64 = next_backing_id;
-                                            let updated_next_id: u64 = match next_backing_id < 18446744073709551615u64 {
-                                                true -> next_backing_id + 1u64,
-                                                false -> next_backing_id
-                                            };
-                                            mutable new_backing: OverlayBitBacking;
-                                            new_backing.backing_id = backing_id;
-                                            new_backing.bit_extent = bit_extent;
-                                            new_backing.active = true;
-                                            commit_bits_into_backing_loop(@mutable new_backing, @bit_state, 0u64);
-                                            backings[backing_count] = new_backing;
-                                            bind_cells_to_backing_slice_loop(
-                                                cells,
-                                                cell_count,
-                                                root_id,
-                                                parent_type_id,
-                                                group_fields,
-                                                group_field_count,
-                                                backing_id,
-                                                0u64
-                                            );
-                                            OverlaySliceBindOutcome {
-                                                status: OVERLAY_OK,
-                                                backing_id: backing_id,
-                                                bit_extent: bit_extent,
-                                                backing_count: backing_count + 1u64,
-                                                next_backing_id: updated_next_id
-                                            }
-                                        }
                                     }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -875,11 +933,7 @@ public machine bind_overlay_group(
         true -> limit_by_slice,
         false -> MAX_OVERLAY_GROUP_FIELDS
     };
-    let clamped_cells: u64 = match store.cell_count <= MAX_OVERLAY_CELLS {
-        true -> store.cell_count,
-        false -> MAX_OVERLAY_CELLS
-    };
-    match store.backing_count > MAX_OVERLAY_BACKINGS {
+    match store.backing_count > MAX_OVERLAY_BACKINGS || store.cell_count > MAX_OVERLAY_CELLS {
         true -> OverlayBindOutcome {
                 status: OVERLAY_CAPACITY_EXCEEDED,
                 backing_id: 0u64,
@@ -891,14 +945,19 @@ public machine bind_overlay_group(
                 store.backing_count,
                 store.next_backing_id,
                 @mutable store.cells[..],
-                clamped_cells,
+                store.cell_count,
                 root_id,
                 parent_type_id,
                 group_fields,
                 clamped_fields
             );
-            store.backing_count = outcome.backing_count;
-            store.next_backing_id = outcome.next_backing_id;
+            match outcome.status == OVERLAY_OK {
+                true -> {
+                    store.backing_count = outcome.backing_count;
+                    store.next_backing_id = outcome.next_backing_id;
+                },
+                false -> {}
+            };
             OverlayBindOutcome {
                 status: outcome.status,
                 backing_id: outcome.backing_id,
@@ -1198,9 +1257,294 @@ machine bind_collected_groups_slice_loop(
     }
 }
 
+machine group_fields_share_field_loop(
+    left_fields: @[OverlayFieldDescriptor],
+    left_count: u64,
+    right_fields: @[OverlayFieldDescriptor],
+    right_count: u64,
+    left_index: u64
+) -> bool
+    requires left_count <= left_fields.length
+    requires right_count <= right_fields.length
+    requires left_index <= left_count
+    terminates by left_count - left_index {
+    match left_index == left_count {
+        true -> false,
+        false -> {
+            let found_slot: u64 = find_field_in_group_slice_loop(right_fields, right_count, left_fields[left_index].field_id, 0u64);
+            match found_slot < right_count {
+                true -> true,
+                false -> group_fields_share_field_loop(left_fields, left_count, right_fields, right_count, left_index + 1u64)
+            }
+        }
+    }
+}
+
+machine group_conflicts_with_earlier_keys_loop(
+    cells: @[OverlayCell],
+    cell_count: u64,
+    root_id: u64,
+    group_defs: @[OverlayGroupDefinition],
+    group_def_count: u64,
+    keys: @[OverlayGroupKey],
+    current_group: @OverlayGroupDefinition,
+    current_field_count: u64,
+    has_inherited: bool,
+    inherited_backing_id: u64,
+    scan_index: u64,
+    limit_index: u64
+) -> bool
+    requires cell_count <= cells.length
+    requires group_def_count <= group_defs.length
+    requires limit_index <= keys.length
+    requires scan_index <= limit_index
+    requires current_field_count <= MAX_OVERLAY_GROUP_FIELDS
+    terminates by limit_index - scan_index {
+    match scan_index == limit_index {
+        true -> false,
+        false -> {
+            let earlier_key: OverlayGroupKey = keys[scan_index];
+            let earlier_slot: u64 = find_group_def_by_key_slice_loop(group_defs, group_def_count, earlier_key, 0u64);
+            match earlier_slot == group_def_count {
+                true ->
+                    group_conflicts_with_earlier_keys_loop(
+                        cells,
+                        cell_count,
+                        root_id,
+                        group_defs,
+                        group_def_count,
+                        keys,
+                        current_group,
+                        current_field_count,
+                        has_inherited,
+                        inherited_backing_id,
+                        scan_index + 1u64,
+                        limit_index
+                    ),
+                false -> {
+                    let earlier_def: OverlayGroupDefinition = group_defs[earlier_slot];
+                    let earlier_field_count: u64 = match earlier_def.field_count <= MAX_OVERLAY_GROUP_FIELDS {
+                        true -> earlier_def.field_count,
+                        false -> MAX_OVERLAY_GROUP_FIELDS
+                    };
+                    let shares_field: bool = earlier_def.parent_type_id == current_group.parent_type_id && group_fields_share_field_loop(
+                        @earlier_def.fields[..],
+                        earlier_field_count,
+                        @current_group.fields[..],
+                        current_field_count,
+                        0u64
+                    );
+                    match shares_field {
+                        true -> true,
+                        false -> {
+                            let shares_backing: bool = match has_inherited {
+                                false -> false,
+                                true -> {
+                                    let earlier_resident: ResidentCheckOutcome = inspect_resident_cells_slice_loop(
+                                        cells,
+                                        cell_count,
+                                        root_id,
+                                        earlier_def.parent_type_id,
+                                        @earlier_def.fields[..],
+                                        earlier_field_count,
+                                        0u64,
+                                        false,
+                                        0u64
+                                    );
+                                    earlier_resident.status == OVERLAY_OK && earlier_resident.has_inherited_backing && earlier_resident.inherited_backing_id == inherited_backing_id
+                                }
+                            };
+                            match shares_backing {
+                                true -> true,
+                                false ->
+                                    group_conflicts_with_earlier_keys_loop(
+                                        cells,
+                                        cell_count,
+                                        root_id,
+                                        group_defs,
+                                        group_def_count,
+                                        keys,
+                                        current_group,
+                                        current_field_count,
+                                        has_inherited,
+                                        inherited_backing_id,
+                                        scan_index + 1u64,
+                                        limit_index
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_collected_groups_slice_loop(
+    backings: @[OverlayBitBacking],
+    backing_count: u64,
+    cells: @[OverlayCell],
+    cell_count: u64,
+    root_id: u64,
+    group_defs: @[OverlayGroupDefinition],
+    group_def_count: u64,
+    keys: @[OverlayGroupKey],
+    key_count: u64,
+    key_index: u64,
+    needed_new_backings: u64,
+    max_new_backings: u64
+) -> u8
+    requires backing_count <= backings.length
+    requires cell_count <= cells.length
+    requires group_def_count <= group_defs.length
+    requires key_count <= keys.length
+    requires key_index <= key_count
+    requires needed_new_backings <= max_new_backings
+    terminates by key_count - key_index {
+    match key_index == key_count {
+        true -> OVERLAY_OK,
+        false -> {
+            let key: OverlayGroupKey = keys[key_index];
+            let def_slot: u64 = find_group_def_by_key_slice_loop(group_defs, group_def_count, key, 0u64);
+            match def_slot == group_def_count {
+                true ->
+                    validate_collected_groups_slice_loop(
+                        backings,
+                        backing_count,
+                        cells,
+                        cell_count,
+                        root_id,
+                        group_defs,
+                        group_def_count,
+                        keys,
+                        key_count,
+                        key_index + 1u64,
+                        needed_new_backings,
+                        max_new_backings
+                    ),
+                false -> {
+                    let group_def: OverlayGroupDefinition = group_defs[def_slot];
+                    let clamped_fields: u64 = match group_def.field_count <= MAX_OVERLAY_GROUP_FIELDS {
+                        true -> group_def.field_count,
+                        false -> MAX_OVERLAY_GROUP_FIELDS
+                    };
+                    let bit_extent: u8 = group_extent_slice_loop(@group_def.fields[..], clamped_fields, 0u64, 0u8);
+                    match bit_extent == 0u8 || bit_extent > 64u8 {
+                        true -> OVERLAY_BIT_OUT_OF_RANGE,
+                        false ->
+                            match !validate_group_scalar_widths_slice_loop(@group_def.fields[..], clamped_fields, 0u64) {
+                                true -> OVERLAY_SCALAR_RANGE_INVALID,
+                                false -> {
+                                    let resident_check: ResidentCheckOutcome = inspect_resident_cells_slice_loop(
+                                        cells,
+                                        cell_count,
+                                        root_id,
+                                        group_def.parent_type_id,
+                                        @group_def.fields[..],
+                                        clamped_fields,
+                                        0u64,
+                                        false,
+                                        0u64
+                                    );
+                                    match resident_check.status != OVERLAY_OK {
+                                        true -> resident_check.status,
+                                        false ->
+                                            match group_conflicts_with_earlier_keys_loop(
+                                                    cells,
+                                                    cell_count,
+                                                    root_id,
+                                                    group_defs,
+                                                    group_def_count,
+                                                    keys,
+                                                    @group_def,
+                                                    clamped_fields,
+                                                    resident_check.has_inherited_backing,
+                                                    resident_check.inherited_backing_id,
+                                                    0u64,
+                                                    key_index
+                                                ) {
+                                                true -> OVERLAY_BACKING_CONFLICT,
+                                                false -> {
+                                                    mutable bit_state: BitAccumulationState;
+                                                    let accum_status: u8 = accumulate_group_bits_slice_loop(
+                                                        cells,
+                                                        cell_count,
+                                                        root_id,
+                                                        group_def.parent_type_id,
+                                                        @group_def.fields[..],
+                                                        clamped_fields,
+                                                        @mutable bit_state,
+                                                        0u64
+                                                    );
+                                                    match accum_status != OVERLAY_OK {
+                                                        true -> accum_status,
+                                                        false ->
+                                                            match resident_check.has_inherited_backing {
+                                                                true -> {
+                                                                    let backing_slot: u64 = overlay_find_backing_slice(
+                                                                        backings,
+                                                                        backing_count,
+                                                                        resident_check.inherited_backing_id
+                                                                    );
+                                                                    match backing_slot == backing_count {
+                                                                        true -> OVERLAY_BACKING_CONFLICT,
+                                                                        false ->
+                                                                            match !verify_inherited_bits_loop(@backings[backing_slot], @bit_state, 0u64) {
+                                                                                true -> OVERLAY_STRUCTURAL_CONTENTS_INVALID,
+                                                                                false ->
+                                                                                    validate_collected_groups_slice_loop(
+                                                                                        backings,
+                                                                                        backing_count,
+                                                                                        cells,
+                                                                                        cell_count,
+                                                                                        root_id,
+                                                                                        group_defs,
+                                                                                        group_def_count,
+                                                                                        keys,
+                                                                                        key_count,
+                                                                                        key_index + 1u64,
+                                                                                        needed_new_backings,
+                                                                                        max_new_backings
+                                                                                    )
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match needed_new_backings == max_new_backings {
+                                                                        true -> OVERLAY_CAPACITY_EXCEEDED,
+                                                                        false ->
+                                                                            validate_collected_groups_slice_loop(
+                                                                                backings,
+                                                                                backing_count,
+                                                                                cells,
+                                                                                cell_count,
+                                                                                root_id,
+                                                                                group_defs,
+                                                                                group_def_count,
+                                                                                keys,
+                                                                                key_count,
+                                                                                key_index + 1u64,
+                                                                                needed_new_backings + 1u64,
+                                                                                max_new_backings
+                                                                            )
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `bind_overlay_subtree` over unbounded caller-owned backing, cell,
-// group-definition, and scratch key slices; fails closed with `OVERLAY_CAPACITY_EXCEEDED`
-// if `key_scratch` or `backings` cannot hold all discovered groups.
+// group-definition, and scratch key slices; pre-validates all discovered groups
+// and backing capacity before mutating any backing or cell so failures are atomic.
 public machine bind_overlay_subtree_slices(
     backings: @mutable [OverlayBitBacking],
     backing_count: u64,
@@ -1232,25 +1576,54 @@ public machine bind_overlay_subtree_slices(
                 backing_count: backing_count,
                 next_backing_id: next_backing_id
             },
-        false ->
-            bind_collected_groups_slice_loop(
-                backings,
+        false -> {
+            let free_backing_slots: u64 = backings.length - backing_count;
+            let available_backing_ids: u64 = 18446744073709551615u64 - next_backing_id;
+            let max_new_backings: u64 = match free_backing_slots <= available_backing_ids {
+                true -> free_backing_slots,
+                false -> available_backing_ids
+            };
+            let preflight_status: u8 = validate_collected_groups_slice_loop(
+                @backings[..],
                 backing_count,
-                next_backing_id,
-                cells,
+                @cells[..],
                 cell_count,
                 root_id,
                 group_defs,
                 group_def_count,
                 @key_scratch[..],
                 collected.key_count,
-                0u64
-            )
+                0u64,
+                0u64,
+                max_new_backings
+            );
+            match preflight_status != OVERLAY_OK {
+                true -> OverlaySubtreeBindOutcome {
+                        status: preflight_status,
+                        backing_count: backing_count,
+                        next_backing_id: next_backing_id
+                    },
+                false ->
+                    bind_collected_groups_slice_loop(
+                        backings,
+                        backing_count,
+                        next_backing_id,
+                        cells,
+                        cell_count,
+                        root_id,
+                        group_defs,
+                        group_def_count,
+                        @key_scratch[..],
+                        collected.key_count,
+                        0u64
+                    )
+            }
+        }
     }
 }
 
 // Mirrors `bind_overlay_subtree`: collects, sorts, and deduplicates all overlay
-// groups under `root_id`, then binds each group deterministically.
+// groups under `root_id`, then binds each group atomically.
 public machine bind_overlay_subtree(
     store: @mutable OverlayStore,
     root_id: u64,
@@ -1265,11 +1638,7 @@ public machine bind_overlay_subtree(
         true -> limit_by_slice,
         false -> MAX_OVERLAY_SUBTREE_GROUPS
     };
-    let clamped_cells: u64 = match store.cell_count <= MAX_OVERLAY_CELLS {
-        true -> store.cell_count,
-        false -> MAX_OVERLAY_CELLS
-    };
-    match store.backing_count > MAX_OVERLAY_BACKINGS {
+    match store.backing_count > MAX_OVERLAY_BACKINGS || store.cell_count > MAX_OVERLAY_CELLS {
         true -> OVERLAY_CAPACITY_EXCEEDED,
         false -> {
             mutable key_table: OverlayGroupKeyTable;
@@ -1278,14 +1647,19 @@ public machine bind_overlay_subtree(
                 store.backing_count,
                 store.next_backing_id,
                 @mutable store.cells[..],
-                clamped_cells,
+                store.cell_count,
                 root_id,
                 group_defs,
                 clamped_defs,
                 @mutable key_table.keys[..]
             );
-            store.backing_count = outcome.backing_count;
-            store.next_backing_id = outcome.next_backing_id;
+            match outcome.status == OVERLAY_OK {
+                true -> {
+                    store.backing_count = outcome.backing_count;
+                    store.next_backing_id = outcome.next_backing_id;
+                },
+                false -> {}
+            };
             outcome.status
         }
     }
