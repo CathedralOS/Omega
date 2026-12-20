@@ -596,6 +596,22 @@ fn first_unreviewed_with(
     rejected
 }
 
+/// A reentrant service may execute in Psi only when the entire synchronous
+/// surface closes over selected local bodies. The installation must still
+/// match the returned machine before it can issue a provider fact.
+pub fn checked_synchronous_provider(
+    module: &TerminalModule,
+    boundary: BoundaryMachineId,
+) -> Option<semantic_vocabulary::MachineId> {
+    let declaration = module.boundary_machine(boundary)?;
+    if declaration.published_synchronous_entries.is_empty()
+        || !local_provider_choice(module, boundary, Admission::Native, false)
+    {
+        return None;
+    }
+    terminal_semantics::descriptor_results::selected_checked_provider_body(module, declaration)
+}
+
 /// Check every body before Psi execution. The caller selects the actual root.
 /// Typed boundary calls and completion sites still require separate
 /// installation and provider checks.
@@ -603,7 +619,15 @@ pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, reviewed, |_| false, false, false, true)
+    first_unreviewed_with(
+        module,
+        root,
+        reviewed,
+        |boundary| checked_synchronous_provider(module, boundary).is_some(),
+        false,
+        false,
+        true,
+    )
 }
 
 /// Check every body before native lowering. Checked hardware assembly,

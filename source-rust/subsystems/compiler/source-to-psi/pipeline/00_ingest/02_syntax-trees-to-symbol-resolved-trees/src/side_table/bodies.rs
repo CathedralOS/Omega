@@ -2172,7 +2172,13 @@ fn resolve_named_or_generic_base(
             );
         }
         Err(parent) => {
-            symbols.missing_type(sink.side_table, scope, handle, name.source_span(), parent)
+            if let Some(refusal) = with_str_path_segments(text, |segments| {
+                private_import(sink, symbols, source_id, segments, name.source_span())
+            }) {
+                sink.side_table.record_refusal(refusal);
+            } else {
+                symbols.missing_type(sink.side_table, scope, handle, name.source_span(), parent);
+            }
         }
     }
     result.ok()
@@ -2532,6 +2538,47 @@ fn resolve_applied_member(
 
     Some(selected)
 }
+/// Diagnose an inaccessible owner without granting access to its members.
+fn private_import(
+    sink: &ResolveSink<'_>,
+    symbols: &SideTableSymbolIndex,
+    source_id: SourceId,
+    segments: &[&str],
+    span: SourceSpan,
+) -> Option<ResolveRefusal> {
+    let [qualifier, owner, ..] = segments else {
+        return None;
+    };
+    let alias = semantic_vocabulary::SourceLocator::alias_component(qualifier)?;
+    let binding = symbols.lookup_file_alias(sink.side_table, source_id, alias)?;
+    let symbol = symbols.find_direct_child_in_namespace(
+        binding.target_scope,
+        symbols.names.lookup(owner)?,
+        NS_VALUE | NS_TYPE,
+    )?;
+    let record = symbols.record(symbol)?;
+    if record.is_public {
+        return None;
+    }
+    let type_lookup = if record.kind == SideTableSymbolKind::Data {
+        Some(TypeLookup::PrivateData(record.item_handle?))
+    } else if matches!(
+        record.kind,
+        SideTableSymbolKind::Machine | SideTableSymbolKind::Trait
+    ) {
+        None
+    } else {
+        return None;
+    };
+    Some(ResolveRefusal {
+        kind: ResolveRefusalKind::PrivateInterface,
+        span,
+        existing_symbol: Some(symbol),
+        related_symbol: None,
+        type_lookup,
+    })
+}
+
 fn resolve_static_machine_argument(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -2713,6 +2760,16 @@ fn resolve_static_machine_argument(
                 None
             }
             QualifiedNameLookup::NotFound => {
+                if let Some(refusal) = private_import(
+                    sink,
+                    symbols,
+                    source_id,
+                    segments,
+                    argument.path[0].source_span(),
+                ) {
+                    sink.side_table.record_refusal(refusal);
+                    return None;
+                }
                 let span = argument
                     .path
                     .first()
@@ -3365,40 +3422,14 @@ fn resolve_expression_inner(
                         None
                     }
                     QualifiedNameLookup::NotFound => {
-                        let private_cross_package = (segments.len() >= 2)
-                            .then(|| {
-                                let alias_name =
-                                    semantic_vocabulary::SourceLocator::alias_component(
-                                        segments[0],
-                                    )?;
-                                let alias_entry = symbols.lookup_file_alias(
-                                    sink.side_table,
-                                    source_id,
-                                    alias_name,
-                                )?;
-                                let member_name_id = symbols.names.lookup(segments[1])?;
-                                let child = symbols.find_direct_child_in_namespace(
-                                    alias_entry.target_scope,
-                                    member_name_id,
-                                    NS_VALUE | NS_TYPE,
-                                )?;
-                                let rec = symbols.record(child)?;
-                                (!rec.is_public
-                                    && matches!(
-                                        rec.kind,
-                                        SideTableSymbolKind::Machine | SideTableSymbolKind::Trait
-                                    ))
-                                .then_some(child)
-                            })
-                            .flatten();
-                        if let Some(private_symbol) = private_cross_package {
-                            sink.side_table.record_refusal(ResolveRefusal {
-                                kind: ResolveRefusalKind::PrivateInterface,
-                                span: member_idents[0].source_span(),
-                                existing_symbol: Some(private_symbol),
-                                related_symbol: None,
-                                type_lookup: None,
-                            });
+                        if let Some(refusal) = private_import(
+                            sink,
+                            symbols,
+                            source_id,
+                            segments,
+                            member_idents[0].source_span(),
+                        ) {
+                            sink.side_table.record_refusal(refusal);
                             return None;
                         }
                         let captured = if member_idents.len() == 1 {

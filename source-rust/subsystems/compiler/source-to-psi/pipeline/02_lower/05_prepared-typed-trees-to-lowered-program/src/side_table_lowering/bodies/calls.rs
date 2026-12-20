@@ -308,12 +308,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if let Some(detail) = self.context.direct_boundary_call_error(machine_id) {
                         return Err(crate::reject(self.machine_id, source, detail));
                     }
-                    self.context.check_reflect_schema_visibility(
-                        self.machine_id,
-                        self.source,
-                        machine_id,
-                        source,
-                    )?;
                     if let Some(field_expr) = self.try_lower_reflect_field_query(
                         machine_id,
                         handle,
@@ -322,51 +316,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source,
                     )? {
                         return Ok(field_expr);
-                    }
-                    if let Some(schema_bytes) = self
-                        .context
-                        .build_reflect_schema_bytes(self.source, machine_id)
-                    {
-                        let schema_result = result_type
-                            .or_else(|| self.signatures.get(machine_id).and_then(|s| s.result));
-                        let storage_type = match schema_result {
-                            Some(ValueType::Record(rec_id, _, _)) => self
-                                .context
-                                .records
-                                .get(rec_id)
-                                .and_then(|rec| match &rec.shape {
-                                    StorageShape::Record(fields) => {
-                                        fields.first().map(|f| f.value_type)
-                                    }
-                                    _ => None,
-                                }),
-                            _ => None,
-                        };
-                        let storage_type = match storage_type {
-                            Some(ty) => Some(ty),
-                            None => self.context.lower_type(
-                                self.machine_id,
-                                TypeId::STR,
-                                self.spec_type_args,
-                            )?,
-                        };
-                        let storage_expr = Expression {
-                            call_context: None,
-                            kind: ExpressionKind::ByteLiteral(schema_bytes),
-                            result: storage_type,
-                            source,
-                        };
-                        return Ok(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Record {
-                                mutable_omission: None,
-                                package_witnesses: Vec::new(),
-                                fields: vec![(0, storage_expr)],
-                                erased: Vec::new(),
-                            },
-                            result: schema_result,
-                            source,
-                        });
                     }
                     CallTarget::Machine(machine_id)
                 }

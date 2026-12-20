@@ -397,6 +397,7 @@ pub enum TypeLookup {
         declaration: ItemHandle,
     },
     PrivateInterface(ItemHandle),
+    PrivateData(ItemHandle),
     ConformanceTrait(ItemHandle),
     ConformanceSelection {
         conformance: ItemHandle,
@@ -1638,6 +1639,15 @@ impl ResolvedSyntaxProgram {
                     "named implementation `{}` has no operation `{}` (UndeclaredIdentifier)",
                     owner.as_str(&self.ast),
                     operation.as_str(&self.ast)
+                ));
+            }
+            TypeLookup::PrivateData(handle) => {
+                let Item::Data(data) = self.ast.root_item(handle) else {
+                    return None;
+                };
+                return Some(format!(
+                    "type `{}` is not public to a foreign package",
+                    data.name.as_str(&self.ast)
                 ));
             }
             TypeLookup::PrivateInterface(handle) => {

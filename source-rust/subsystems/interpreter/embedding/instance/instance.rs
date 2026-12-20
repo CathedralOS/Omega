@@ -221,7 +221,16 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                     if !declaration
                         .is_some_and(|decl| decl.published_synchronous_entries.is_empty())
                     {
-                        254
+                        if !exit
+                            && let Some(Supply::CheckedProvider(machine)) = supply
+                            && terminal_codec::checked_synchronous_provider(module, id)
+                                == Some(machine)
+                        {
+                            provider = Some(machine);
+                            2
+                        } else {
+                            254
+                        }
                     } else if module.activation_operation(id).is_some() {
                         if !exit
                             && supply.is_none()

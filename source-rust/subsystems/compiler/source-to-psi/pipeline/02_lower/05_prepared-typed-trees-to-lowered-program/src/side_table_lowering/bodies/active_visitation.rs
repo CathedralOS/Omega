@@ -438,6 +438,16 @@ impl Description<'_> {
         record: ValueType,
         field: Option<(&str, &str, bool)>,
     ) -> Expression {
+        self.applied_record(record, field, self.owner, &[])
+    }
+
+    pub(super) fn applied_record(
+        &self,
+        record: ValueType,
+        field: Option<(&str, &str, bool)>,
+        application: &str,
+        revision: &[u8],
+    ) -> Expression {
         let expression = |kind, result| Expression {
             call_context: None,
             source: self.source,
@@ -468,7 +478,7 @@ impl Description<'_> {
         if let Some((case, _, _)) = field {
             members.push(text(case));
         }
-        members.extend([text(self.owner), text(self.owner), text(self.name)]);
+        members.extend([text(self.owner), text(application), text(self.name)]);
         if let Some((_, qualified, _)) = field {
             members.push(text(qualified));
         }
@@ -478,7 +488,10 @@ impl Description<'_> {
         }
         members.push(number(self.number.unwrap_or(0)));
         if field.is_some() {
-            members.push(text(""));
+            members.push(expression(
+                ExpressionKind::ByteLiteral(revision.to_vec()),
+                self.bytes,
+            ));
         }
         expression(
             ExpressionKind::Record {

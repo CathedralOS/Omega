@@ -124,147 +124,31 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    /// Enforce lexical author visibility for `|reflect|::schema::<T>()`:
-    /// inspecting a private `data` declaration from a different source module
-    /// than the lexical author of the `schema::<T>()` call must be refused
-    /// (`wiki/spec/language/reflection.md#access-owner-and-delegation`).
-    pub(crate) fn check_reflect_schema_visibility(
-        &self,
-        caller_machine_id: MachineId,
-        caller_source: MachineSource,
-        callee_machine_id: MachineId,
-        origin: crate::SourceOrigin,
-    ) -> terminal_check_tables::Checked<()> {
-        let Some(callee_plan) = self
-            .machine_plans
-            .iter()
-            .find(|plan| plan.machine_id == callee_machine_id)
-        else {
-            return Ok(());
-        };
-        let MachineSource::Item(callee_item) = callee_plan.source else {
-            return Ok(());
-        };
-        let syntax_trees::item::Item::Machine(callee_decl) = self.syntax.items.item(callee_item)
-        else {
-            return Ok(());
-        };
-        if callee_decl.name.as_str(self.syntax) != "schema" {
-            return Ok(());
-        }
-        let callee_source_id = callee_decl.name.source_span().source_id;
-        let is_reflect_module = self.syntax.root_items().any(|item| {
-            matches!(
-                item,
-                syntax_trees::item::Item::Data(def)
-                    if def.name.source_span().source_id == callee_source_id
-                        && def.name.as_str(self.syntax) == "TypeSchema"
-            )
-        });
-        if !is_reflect_module {
-            return Ok(());
-        }
-        let Some(spec_id) = callee_plan.spec_id else {
-            return Ok(());
-        };
-        let type_args = self.prepared.specialization_type_args(spec_id);
-        let Some(&raw_selected) = type_args.first() else {
-            return Ok(());
-        };
-        let Some(selected_ty) = typed_trees::side_table::TypeId::new(raw_selected) else {
-            return Ok(());
-        };
-        let carrier = self.typed.type_pool.peel_references(selected_ty);
-        let Some(row) = self.typed.type_pool.row(carrier) else {
-            return Ok(());
-        };
-        if !matches!(
-            row.kind,
-            typed_trees::side_table::TypeKind::Data
-                | typed_trees::side_table::TypeKind::GenericInstance
-        ) {
-            return Ok(());
-        }
-        let Some(data_item) = self.item_for_symbol(row.data_first) else {
-            return Ok(());
-        };
-        let syntax_trees::item::Item::Data(data_def) = self.syntax.items.item(data_item) else {
-            return Ok(());
-        };
-        if data_def.is_public {
-            return Ok(());
-        }
-        let caller_source_id = self.reflection_caller_source_id(caller_source);
-        if Some(data_def.name.source_span().source_id) != caller_source_id {
-            return Err(crate::reject(
-                caller_machine_id,
-                origin,
-                "cannot reflect a private type outside its lexical author's scope",
-            ));
-        }
-        Ok(())
-    }
-
-    #[inline]
-    // Synthesizes the canonical `schema_reflection::SemanticSchemaGraph::runtime_image()`
-    // bytes for a specialized `|reflect|::schema::<T>()` call.
-    // @Cleanup: The callee-validation and `DataDefinition` lookup prefix mirrors
-    // `check_reflect_schema_visibility` above; factoring a shared helper would keep
-    // visibility and schema emission from drifting.
-    pub(crate) fn build_reflect_schema_bytes(
+    /// Use one graph for schema, collection and member queries so identities,
+    /// declaration positions and the source revision cannot drift.
+    pub(crate) fn reflect_graph(
         &self,
         caller_source: MachineSource,
-        callee_machine_id: MachineId,
-    ) -> Option<Vec<u8>> {
+        data_def: &syntax_trees::item::DataDefinition,
+        arguments: &[String],
+    ) -> Option<schema_reflection::SemanticSchemaGraph> {
         use schema_reflection::{
             CaseDescription, DeclarationDescription, FieldDescription, SchemaNode,
             SchemaNodeHandle, SchemaQueryAuthority, SchemaShape, SemanticSchemaGraph,
             TypeParameterDescription,
         };
-        let callee_plan = self
-            .machine_plans
-            .iter()
-            .find(|plan| plan.machine_id == callee_machine_id)?;
-        let MachineSource::Item(callee_item) = callee_plan.source else {
-            return None;
-        };
-        let syntax_trees::item::Item::Machine(callee_decl) = self.syntax.items.item(callee_item)
-        else {
-            return None;
-        };
-        if callee_decl.name.as_str(self.syntax) != "schema" {
+        let parameters = self.syntax.items.type_parameters(data_def.type_parameters);
+        if parameters.len() != arguments.len() {
             return None;
         }
-        let callee_source_id = callee_decl.name.source_span().source_id;
-        let is_reflect_module = self.syntax.root_items().any(|item| {
-            matches!(
-                item,
-                syntax_trees::item::Item::Data(def)
-                    if def.name.source_span().source_id == callee_source_id
-                        && def.name.as_str(self.syntax) == "TypeSchema"
-            )
-        });
-        if !is_reflect_module {
-            return None;
-        }
-        let spec_id = callee_plan.spec_id?;
-        let type_args = self.prepared.specialization_type_args(spec_id);
-        let &raw_selected = type_args.first()?;
-        let selected_ty = typed_trees::side_table::TypeId::new(raw_selected)?;
-        let carrier = self.typed.type_pool.peel_references(selected_ty);
-        let row = self.typed.type_pool.row(carrier)?;
-        if !matches!(
-            row.kind,
-            typed_trees::side_table::TypeKind::Data
-                | typed_trees::side_table::TypeKind::GenericInstance
-        ) {
-            return None;
-        }
-        let data_item = self.item_for_symbol(row.data_first)?;
-        let syntax_trees::item::Item::Data(data_def) = self.syntax.items.item(data_item) else {
-            return None;
+        let qualify = |reference| {
+            let name = self.format_schema_type_reference(reference);
+            parameters
+                .iter()
+                .zip(arguments)
+                .find(|(parameter, _)| parameter.name.as_str(self.syntax) == name)
+                .map_or(name, |(_, argument)| argument.clone())
         };
-
         let caller_source_id = self.reflection_caller_source_id(caller_source);
         let data_source_id = data_def.name.source_span().source_id;
         let data_name = data_def.name.as_str(self.syntax).to_owned();
@@ -297,7 +181,7 @@ impl<'a> SideTableContext<'a> {
                     has_fields = true;
                     let field_name = field.name.as_str(self.syntax).to_owned();
                     let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-                    let qualified_type = self.format_schema_type_reference(field.type_reference);
+                    let qualified_type = qualify(field.type_reference);
                     nodes.push(SchemaNode::Field(FieldDescription {
                         member_identity: format!(
                             "{owner_identity}::field::{field_name}#{field_position}"
@@ -330,8 +214,7 @@ impl<'a> SideTableContext<'a> {
                     {
                         let payload_name = payload_field.name.as_str(self.syntax).to_owned();
                         let payload_handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-                        let qualified_type =
-                            self.format_schema_type_reference(payload_field.type_reference);
+                        let qualified_type = qualify(payload_field.type_reference);
                         nodes.push(SchemaNode::Field(FieldDescription {
                             member_identity: format!(
                                 "{case_identity}::payload::{payload_name}#{payload_index}"
@@ -414,20 +297,55 @@ impl<'a> SideTableContext<'a> {
             multiplicity,
             type_parameters,
             lifetime_parameters,
-            application_identity: Some(owner_identity),
+            application_identity: Some(if arguments.is_empty() {
+                owner_identity
+            } else {
+                format!("{owner_identity}<{}>", arguments.join(","))
+            }),
             parameter_references: Vec::new(),
             members: member_handles,
             retired_identities,
         });
 
-        let graph = SemanticSchemaGraph::from_nodes(
-            nodes,
-            root_handle,
-            authority,
-            b"side-table-v1".to_vec(),
+        let revision = source_provenance::source_content_digest(
+            self.sources?.get(data_source_id)?.source.as_bytes(),
+        );
+        SemanticSchemaGraph::from_nodes(nodes, root_handle, authority, revision.to_vec()).ok()
+    }
+
+    pub(in super::super) fn primitive_graph(
+        &self,
+        atom: symbols::BuiltinTypeAtom,
+    ) -> Option<schema_reflection::SemanticSchemaGraph> {
+        use application_identity::type_identity::{compiler_type_identity, compiler_type_name};
+        use schema_reflection::{
+            DeclarationDescription, SchemaNode, SchemaNodeHandle, SchemaQueryAuthority,
+            SchemaShape, SemanticSchemaGraph,
+        };
+        let identity = atom.identity();
+        let declaration = DeclarationDescription {
+            owner_identity: compiler_type_name(&identity),
+            identity_is_hermetic: true,
+            name: atom.symbol_name().into_owned(),
+            shape: SchemaShape::Primitive(atom),
+            supply: String::new(),
+            multiplicity: "Copy".into(),
+            type_parameters: Vec::new(),
+            lifetime_parameters: Vec::new(),
+            application_identity: Some(compiler_type_identity(&identity)),
+            parameter_references: Vec::new(),
+            members: Vec::new(),
+            retired_identities: Vec::new(),
+        };
+        SemanticSchemaGraph::from_nodes(
+            vec![SchemaNode::Invalid, SchemaNode::Declaration(declaration)],
+            SchemaNodeHandle::from_index(1),
+            SchemaQueryAuthority::ForeignScope {
+                requester_identity: compiler_type_name(&identity),
+            },
+            Vec::new(),
         )
-        .ok()?;
-        Some(graph.runtime_image())
+        .ok()
     }
 
     pub(in super::super) fn format_schema_type_reference(

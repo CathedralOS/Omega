@@ -266,6 +266,22 @@ impl Projection {
                         {
                             complete = false;
                         }
+                        if module
+                            .boundary_machine(boundary_id)
+                            .is_some_and(|declaration| {
+                                !declaration.published_synchronous_entries.is_empty()
+                            })
+                            && (key.1
+                                || fact != 2
+                                || terminal_codec::checked_synchronous_provider(
+                                    module,
+                                    boundary_id,
+                                )
+                                .map(|machine| machine.get())
+                                    != Some(target))
+                        {
+                            complete = false;
+                        }
                         if !resolution(key.1, fact, target) {
                             complete = false;
                         }
