@@ -1,0 +1,53 @@
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+
+machine exercise<'storage>(
+    first: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
+    second: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
+    slot: @'storage mutable |synchronization|::Slot<u64>
+)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let outer: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(first);
+    let inner: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(second);
+    |synchronization|::release::<u64>(move inner);
+    |synchronization|::release::<u64>(move outer);
+}
+
+public machine main()
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let first: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(7u64);
+    let second: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(9u64);
+    mutable slot: |synchronization|::Slot<u64>;
+    blocks? exercise(@first, @second, @mutable slot);
+}
+
+// All calls are uncontended. Parking would mean the protocol is stuck.
+public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
+    machine wait(
+        word: @AtomicU64,
+        expected: u64
+    ) -> |wait_wake|::WaitOutcome
+        reaches |wait_wake|::WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort {
+        crash Trap;
+    }
+
+    machine wake_one(
+        word: @AtomicU64
+    ) -> u64
+        reaches |wait_wake|::WaitWake
+        crashes? Trap
+        crashes? Abort {
+        0u64
+    }
+}

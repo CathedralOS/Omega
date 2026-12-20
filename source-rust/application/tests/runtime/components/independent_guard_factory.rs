@@ -1,119 +1,55 @@
-// We verify that a separately checked guard-factory provider returns the exact
-// borrowed lock identity and keeps its cleanup obligation alive until the
-// consumer drops the guard.
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use super::{components, project};
+use super::linear_component::verify;
 
-use psi_provider_selections::invocation_progress_failure;
-use std::fs;
-use std::path::Path;
-use terminal_semantics::synchronization::{ProgressFailure, ProgressScope};
-
-const FACTORY: &str = r#"public data Lock { held: AtomicU32; }
-
-machine acquire(lock: @Lock) terminates? {
-    let prior: u32 = lock.held.swap(1, ReceivePublish);
-    transition prior == 1 {
-        true -> acquire(lock),
-        _ -> acquired()
-    }
-    machine acquired() {}
-}
-
-public data Guard<'storage> dropped by unlock { lock: @'storage Lock; }
-
-machine unlock<'storage>(guard: Guard<'storage>) {
-    let { lock } = move guard;
-    lock.held.store(0, Publish);
-}
+const PROVIDER: &str = r#"
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
 
 public boundary trait Protect {
-    machine hold_guard<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> terminates? reaches none;
+    machine hold<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>) -> |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>
+        reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort;
 }
-
-public GuardedPair satisfies Protect {
-    machine hold_guard<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> terminates? {
-        acquire(lock);
-        Guard { lock: home }
+public Factory satisfies Protect {
+    machine hold<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>) -> |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>
+        reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+        blocks? |synchronization|::acquire::<u64>(lock)
     }
 }
 "#;
 
-const CALLER: &str = r#"use {signals}/main.omg as locks;
-
-machine main() reaches |locks|::Protect terminates? { work(); }
-
-machine work() reaches |locks|::Protect terminates? {
-    mutable first: |locks|::Lock;
-    mutable second: |locks|::Lock;
-    let outer: |locks|::Guard = |locks|::Protect::hold_guard(@first, @first);
-    let inner: |locks|::Guard = |locks|::Protect::hold_guard(@second, @second);
-    let kept: |locks|::Guard = move outer;
-}
-"#;
+const CALLER: &str = r#"
+    let outer: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |signals|::Protect::hold(first);
+    let kept: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = move outer;
+    let inner: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(second);
+    |synchronization|::release::<u64>(move inner);
+    |synchronization|::release::<u64>(move kept);"#;
 
 #[test]
-fn checked_factory_returns_the_exact_borrow_until_its_consumer_drops_it() {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/synchronization/run/independent_wait");
-    let package = fs::read_to_string(fixtures.join("supplier/build.omg")).unwrap();
-    let build = fs::read_to_string(fixtures.join("application/build.omg"))
-        .unwrap()
-        .replace("::Wait,", "::Protect,")
-        .replace("::ObservedWait>", "::GuardedPair>");
-    let reacquire = CALLER.replace("(@second, @second)", "(@first, @first)");
-    let released = reacquire.replace("let kept: |locks|::Guard = move outer;", "");
-    let sibling = released.replacen("(@first, @first)", "(@first, @second)", 1);
-    let scratch = project::stage(
-        "independent-guard-factory",
-        &[
-            ("supplier/main.omg", FACTORY),
-            ("supplier/build.omg", &package),
-            ("application/main.omg", CALLER),
-            ("application/build.omg", &build),
-        ],
+fn fused_guard_factory_returns_on_both_engines() {
+    check_protocol("Fused");
+}
+
+#[test]
+fn a_returned_guard_keeps_its_lock_identity_until_release() {
+    check_protocol("Independent");
+}
+
+fn check_protocol(mode: &str) {
+    let caller = CALLER;
+    verify(mode, "Protect", "Factory", PROVIDER, caller, None);
+    let same = caller.replace("acquire::<u64>(second)", "acquire::<u64>(first)");
+    verify(
+        mode,
+        "Protect",
+        "Factory",
+        PROVIDER,
+        &same,
+        Some("deadlock"),
     );
-    let supplier_dir = scratch.path().join("supplier");
-    let (ok, report) = project::status(&project::omega(
-        &supplier_dir,
-        &["--emit-psi", "factory.psi", "build.omg"],
-    ));
-    assert!(ok, "{report}");
-    let supplier = terminal_codec::CanonicalTerminalArtifact::from_bytes(
-        &fs::read(supplier_dir.join("factory.psi")).unwrap(),
-    )
-    .unwrap();
-    let [factory] = supplier
-        .semantic_module()
-        .interfaces
-        .provider_candidates
-        .as_slice()
-    else {
-        panic!("expected one checked factory");
-    };
-    let app = scratch.path().join("application");
-    for (name, source, expected) in [
-        ("distinct", CALLER, None),
-        ("reacquire", &reacquire, Some(ProgressFailure::Deadlock)),
-        ("released", &released, None),
-        (
-            "cleanup of sibling",
-            &sibling,
-            Some(ProgressFailure::Deadlock),
-        ),
-    ] {
-        project::write(&app, &[("main.omg", source)]);
-        let receiver = components::inspect(&app, "work");
-        let Some(terminal_psi::TargetMachineCallable::Machine(entry)) =
-            receiver.semantic_module().entry
-        else {
-            panic!("expected the consumer's checked work entry");
-        };
-        let admitted = components::admit(&receiver, &supplier, factory);
-        for scope in [ProgressScope::Executable, ProgressScope::OpenInterface] {
-            let failure =
-                invocation_progress_failure(receiver.view(), entry, scope, [&admitted], |_| None);
-            assert_eq!(failure.map(|failure| failure.cause), expected, "{name}");
-        }
-    }
+    let release = "|synchronization|::release::<u64>(move kept);";
+    let early = same
+        .replace(release, "")
+        .replace("let inner:", &format!("{release}\n    let inner:"));
+    verify(mode, "Protect", "Factory", PROVIDER, &early, None);
 }

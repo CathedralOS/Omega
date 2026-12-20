@@ -1,88 +1,108 @@
-// We verify request-reply handoff ordering across distinct atomic words and a
-// shared mailbox where publishing the reply overwrites the pending request.
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use super::project;
-use std::{fs, path::Path};
+use super::linear_component::verify;
+
+const FALLIBLE_PROVIDER: &str = r#"
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+
+public boundary trait Respond {
+    machine run<'storage>(
+        request: |synchronization|::Await<'storage, u64> in |synchronization|::Await::Waiting<u64>,
+        reply: |synchronization|::Obligation<'storage, u64> in |synchronization|::Obligation::Pending<u64>
+    )
+        reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort;
+}
+public Answer satisfies Respond {
+    machine run<'storage>(
+        request: |synchronization|::Await<'storage, u64> in |synchronization|::Await::Waiting<u64>,
+        reply: |synchronization|::Obligation<'storage, u64> in |synchronization|::Obligation::Pending<u64>
+    )
+        reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+        let value: u64 = blocks? |synchronization|::wait::<u64>(move request);
+        |synchronization|::fulfill::<u64>(move reply, value +% 1u64);
+    }
+}
+"#;
+
+const FALLIBLE_CALLER: &str = r#"
+    mutable response_slot: |synchronization|::Slot<u64>;
+    let request: |synchronization|::Completion<'storage, u64> = |synchronization|::oneshot::<u64>(slot);
+    let response: |synchronization|::Completion<u64> = |synchronization|::oneshot::<u64>(@mutable response_slot);
+    |synchronization|::fulfill::<u64>(move request.obligation, 41u64);
+    blocks? |signals|::Respond::run(move request.awaiter, move response.obligation);
+    let result: u64 = blocks? |synchronization|::wait::<u64>(move response.awaiter);
+    transition result == 42u64 { true -> {}, false -> { crash Trap; } }"#;
+
+// The boundary advertises a recoverable trap while taking ownership of
+// the reply obligation. The caller cannot rely on a particular implementation.
+#[test]
+fn fallible_reply_provider_cannot_take_an_outstanding_obligation() {
+    for mode in ["Independent", "Fused"] {
+        verify(
+            mode,
+            "Respond",
+            "Answer",
+            FALLIBLE_PROVIDER,
+            FALLIBLE_CALLER,
+            Some("recoverable crash"),
+        );
+    }
+}
+
+// Keep both halves of the handoff in checked Omega. The selected provider
+// computes the response under a crash-free contract while the debt is live.
+const PROVIDER: &str = r#"
+public boundary trait Respond {
+    machine answer(request: u64) -> u64 reaches none;
+}
+public Answer satisfies Respond {
+    machine answer(request: u64) -> u64 { request +% 1u64 }
+}
+"#;
+const CALLER: &str = r#"
+    mutable response_slot: |synchronization|::Slot<u64>;
+    let request: |synchronization|::Completion<'storage, u64> = |synchronization|::oneshot::<u64>(slot);
+    let response: |synchronization|::Completion<u64> = |synchronization|::oneshot::<u64>(@mutable response_slot);
+    |synchronization|::fulfill::<u64>(move request.obligation, 41u64);
+    blocks? run(move request.awaiter, move response.obligation);
+    let result: u64 = blocks? |synchronization|::wait::<u64>(move response.awaiter);
+    transition result == 42u64 { true -> {}, false -> { crash Trap; } }
+    machine run<'handoff>(
+        request: |synchronization|::Await<'handoff, u64> in |synchronization|::Await::Waiting<u64>,
+        reply: |synchronization|::Obligation<'handoff, u64> in |synchronization|::Obligation::Pending<u64>
+    )
+        reaches |wait_wake|::WaitWake + |signals|::Respond blocks? terminates? crashes? Trap crashes? Abort {
+        let value: u64 = blocks? |synchronization|::wait::<u64>(move request);
+        |synchronization|::fulfill::<u64>(move reply, |signals|::Respond::answer(value));
+    }"#;
+
+#[test]
+fn fused_request_reply_returns_on_both_engines() {
+    verify("Fused", "Respond", "Answer", PROVIDER, CALLER, None);
+}
+
+#[test]
+fn independent_request_reply_returns_on_both_engines() {
+    verify("Independent", "Respond", "Answer", PROVIDER, CALLER, None);
+}
 
 #[test]
 fn request_and_reply_require_the_request_before_the_blocking_handoff() {
-    let fixtures =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synchronization/run");
-    let read = |file: &str| fs::read_to_string(fixtures.join(file)).unwrap();
-    let provider = read("request_reply/responder.omg");
-    let requester = read("request_reply/requester.omg");
-    let release = "request.word.store(1, Publish);";
-    let handoff = "|signals|::Respond::run(@request, @reply);";
-    let late = requester.replace(
-        &format!("{release}\n    {handoff}"),
-        &format!("{handoff}\n    {release}"),
-    );
-    let shared = requester.replace("@reply", "@request");
-    let reversed = provider.replace(
-        "await_message(request, 1);\n        reply.word.store(2, Publish);",
-        "reply.word.store(2, Publish);\n        await_message(request, 1);",
-    );
-    assert_ne!(reversed, provider);
-    assert_ne!(late, requester);
-    let target = target::TargetProfile::host().target_name();
-    let supplier_build = read("independent_wait/supplier/build.omg");
-    let app_build = read("independent_wait/application/build.omg")
-        .replace("::Wait,", "::Respond,")
-        .replace("::ObservedWait>", "::Answer>")
-        .replace("linux_x86_64", target);
-
-    for (case, caller, answer, deadlock) in [
-        ("distinct words", &requester, &provider, false),
-        ("request after handoff", &late, &provider, true),
-        ("shared mailbox", &shared, &provider, false),
-        ("reversed, distinct words", &requester, &reversed, false),
-        ("reversed, shared mailbox", &shared, &reversed, true),
-    ] {
-        let scratch = project::stage(
-            "request-reply",
-            &[
-                ("supplier/main.omg", answer),
-                ("supplier/build.omg", &supplier_build),
-                ("application/main.omg", caller),
-                ("application/build.omg", &app_build),
-            ],
+    let caller = CALLER;
+    let publish = "|synchronization|::fulfill::<u64>(move request.obligation, 41u64);";
+    let late = caller
+        .replace(publish, "")
+        .replace("let result:", &format!("{publish}\n    let result:"));
+    for mode in ["Fused", "Independent"] {
+        verify(mode, "Respond", "Answer", PROVIDER, &late, Some("deadlock"));
+        verify(
+            mode,
+            "Respond",
+            "Answer",
+            PROVIDER,
+            &caller.replace(publish, ""),
+            Some("component disposition needs an established active case"),
         );
-        let app = scratch.path().join("application");
-        let psi = project::omega(
-            &app,
-            &[
-                "run",
-                "--target",
-                target,
-                "--psi-work-budget",
-                "10000",
-                "build.omg",
-            ],
-        );
-        let build = project::omega(
-            &app,
-            &[
-                "build",
-                "--target",
-                target,
-                "--build-dir",
-                "out",
-                "build.omg",
-            ],
-        );
-        for (engine, output) in [("Psi", &psi), ("native build", &build)] {
-            let (ok, diagnostic) = project::status(output);
-            assert_eq!(ok, !deadlock, "{case}, {engine}: {diagnostic}");
-            if deadlock {
-                assert!(
-                    diagnostic.contains("synchronization deadlock"),
-                    "{case}, {engine}: {diagnostic}"
-                );
-            }
-        }
-        if !deadlock {
-            let executable = format!("omega-program{}", std::env::consts::EXE_SUFFIX);
-            project::assert_native_returns(&app.join("out").join(executable), case);
-        }
     }
 }
