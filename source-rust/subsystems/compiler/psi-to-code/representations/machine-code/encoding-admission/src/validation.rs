@@ -320,7 +320,16 @@ pub fn validate_row(
             if row.address.is_some() {
                 return Err(Error::ArtifactMismatch);
             }
-            validate_scalar_call(target, selected.id, kind, machine, physical, row, encoded)
+            validate_scalar_call(
+                target,
+                selected.constraint,
+                selected.id,
+                kind,
+                machine,
+                physical,
+                row,
+                encoded,
+            )
         }
         kind @ SelectedInstructionKind::NormalizedForeignCall { .. } => {
             if row.address.is_some() {
@@ -916,6 +925,7 @@ fn operand_accesses(
 
 fn validate_scalar_call(
     target: NativeTarget,
+    constraint: register_model::RegisterConstraintKey,
     instruction: SelectedInstructionId,
     kind: SelectedInstructionKind,
     machine: &PostAllocationMachineInstruction,
@@ -990,6 +1000,7 @@ fn validate_scalar_call(
             };
             let validated = validate_x86_64_selected_scalar_call_template(
                 target,
+                constraint,
                 physical,
                 kind,
                 machine.alternative.key,

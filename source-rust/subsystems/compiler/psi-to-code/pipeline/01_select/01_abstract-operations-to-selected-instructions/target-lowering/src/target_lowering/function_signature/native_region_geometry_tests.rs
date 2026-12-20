@@ -73,8 +73,34 @@ fn direct_byte_views_use_one_descriptor_address_including_x9() {
         )
     });
     let layouts = StructuralLayouts::new(&views).unwrap();
+    let x64 = StructuralCallSignature::derive(
+        &[],
+        [
+            (id(1), StructuralAccess::SharedBorrow),
+            (id(2), StructuralAccess::MutableBorrow),
+        ],
+        None,
+        &layouts,
+        CallingPolicy::SystemVAMD64,
+    )
+    .unwrap();
+    let windows = x64.plan(target::NativeTarget::windows_x64(), true).unwrap();
+    let linux = x64.plan(target::NativeTarget::linux_x64(), true).unwrap();
+    assert!(windows.parameters.iter().all(|parameter| {
+        parameter.shape == ValueShape::integer(16, 8)
+            && parameter.locations.len() == 2
+            && parameter
+                .locations
+                .iter()
+                .all(|location| location.direct_register().is_some())
+    }));
+    assert!(
+        linux
+            .parameters
+            .iter()
+            .all(|parameter| parameter.shape == ValueShape::borrowed_reference(16, 8))
+    );
     let word = ValueShape::integer(8, 8);
-    let target = target::NativeTarget::linux_arm64();
     let signature = StructuralCallSignature::derive(
         &[word; 6],
         [
@@ -87,8 +113,12 @@ fn direct_byte_views_use_one_descriptor_address_including_x9() {
         CallingPolicy::Aapcs64,
     )
     .unwrap();
-    let ordinary = signature.plan(target, false).unwrap();
-    let private = signature.plan(target, true).unwrap();
+    let ordinary = signature
+        .plan(target::NativeTarget::linux_arm64(), false)
+        .unwrap();
+    let private = signature
+        .plan(target::NativeTarget::linux_arm64(), true)
+        .unwrap();
     assert_eq!(ordinary.parameters[..6], private.parameters[..6]);
     assert!(private.uses_extended_aarch64_inputs());
     assert!(

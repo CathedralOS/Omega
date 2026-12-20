@@ -7,6 +7,66 @@ use crate::plans::{
 };
 
 #[test]
+fn windows_private_calls_pass_three_pairs_and_eight_floats_before_using_the_stack() {
+    let target = target::NativeTarget::windows_x64();
+    let pair = ValueShape::integer(16, 8);
+    let signature = call_signature(
+        [pair; 4]
+            .into_iter()
+            .chain([ValueShape::float(8); 8])
+            .collect(),
+        Some(pair),
+    );
+    let private =
+        crate::evaluate_direct_only_call_plan(CallingPolicy::for_machine(target, true), &signature)
+            .unwrap();
+    assert_eq!(private.shadow_bytes, 0);
+    assert_eq!(private.stack_alignment, 16);
+    assert_eq!(
+        private.parameters[0].locations,
+        [
+            ValueLocation::register(MachineRegister::X86Rdi, 0, 8),
+            ValueLocation::register(MachineRegister::X86Rsi, 8, 8),
+        ]
+    );
+    assert_eq!(
+        private.parameters[2].locations,
+        [
+            ValueLocation::register(MachineRegister::X86R8, 0, 8),
+            ValueLocation::register(MachineRegister::X86R9, 8, 8),
+        ]
+    );
+    assert_eq!(
+        private.parameters[3].locations,
+        [
+            ValueLocation::stack(0, 0, 8, 8),
+            ValueLocation::stack(8, 8, 8, 8),
+        ]
+    );
+    assert_eq!(
+        private.parameters[11].locations,
+        [ValueLocation::register(MachineRegister::X86Xmm(7), 0, 8)]
+    );
+    assert_eq!(private.result.as_ref().unwrap().locations.len(), 2);
+    let native = evaluate_call_plan(CallingPolicy::for_machine(target, false), &signature).unwrap();
+    assert_eq!(native.policy, CallingPolicy::MicrosoftX64);
+    assert_eq!(native.shadow_bytes, 32);
+    assert!(matches!(
+        native.parameters[0].locations.as_slice(),
+        [ValueLocation::Indirect { .. }]
+    ));
+    for register in [
+        MachineRegister::X86Rdi,
+        MachineRegister::X86Rsi,
+        MachineRegister::X86Xmm(6),
+        MachineRegister::X86Xmm(15),
+    ] {
+        assert!(private.ordinary_clobbers.as_slice().contains(&register));
+        assert!(!native.ordinary_clobbers.as_slice().contains(&register));
+    }
+}
+
+#[test]
 fn microsoft_x64_places_four_registers_then_shadow_relative_stack() {
     let plan = evaluate_call_plan(CallingPolicy::MicrosoftX64, &integer_signature(6))
         .expect("MS x64 plan");

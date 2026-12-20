@@ -66,7 +66,23 @@ pub fn accepts_graph(
         {
             return false;
         }
-        shapes.push(shape);
+        let physical = parameter.target.placement.shape;
+        if physical != shape
+            && !(call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
+                && physical == calling_conventions::ValueShape::integer(16, 8)
+                && structural_types
+                    .declaration(semantic.structural_type)
+                    .is_ok_and(|declaration| {
+                        calling_conventions::terminal_layout::direct_slice_parameter(
+                            &declaration.shape,
+                            semantic.access,
+                            shape,
+                        )
+                    }))
+        {
+            return false;
+        }
+        shapes.push(physical);
     }
     // Lowering has selected the convention for this entry. Replay the entire
     // plan, including spills and results, against the selected convention.

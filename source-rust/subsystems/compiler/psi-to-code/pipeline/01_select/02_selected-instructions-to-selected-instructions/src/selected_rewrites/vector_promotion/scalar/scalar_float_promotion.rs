@@ -3347,6 +3347,20 @@ pub(super) fn promote_scalar_floats(
                     );
                 }
             }
+            // Direct SysV calls preserve no XMM registers. Reuse the integer bits
+            // after the call instead of extending a fixed call result across
+            // another call that needs the same register.
+            if sf.bits_use_vec128
+                && inst.kind.machine_callee().is_some()
+                && environment
+                    .call_keys(calling_conventions::CallingPolicy::SystemVAMD64, true)
+                    .is_some_and(|bank| bank.invoke_no_normal.contains(&inst.constraint))
+            {
+                gpr_to_xmm.clear();
+                local_vec128_stores.clear();
+                pending_vec_lanes.clear();
+                pending_lane_add.clear();
+            }
             if !inst.kind.preserves_external_loads() {
                 pending_loads.clear();
                 for op in &inst.operands {

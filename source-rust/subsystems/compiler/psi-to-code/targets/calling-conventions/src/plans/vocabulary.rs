@@ -543,6 +543,16 @@ impl CallingPolicy {
         }
     }
 
+    /// Only the verified direct-only roster can opt a machine into private
+    /// transport. Stack commitment, unwind format and red zone remain OS facts.
+    pub fn for_machine(target: target::NativeTarget, direct_only: bool) -> Self {
+        if direct_only && target == target::NativeTarget::windows_x64() {
+            Self::SystemVAMD64
+        } else {
+            Self::native_for_target(target)
+        }
+    }
+
     pub const fn native_for_target(target: target::NativeTarget) -> Self {
         use language_core::native_call::NativeCallingConvention as Native;
         match Native::for_target(target.architecture, target.object_format) {

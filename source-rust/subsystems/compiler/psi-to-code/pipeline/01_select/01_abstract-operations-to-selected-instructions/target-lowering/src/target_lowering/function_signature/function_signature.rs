@@ -94,7 +94,8 @@ pub(crate) fn prepare_function_signature(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let policy = calling_conventions::CallingPolicy::native_for_target(target);
+    let direct_only = structural_types.permits_extended_arguments(function.machine);
+    let policy = calling_conventions::CallingPolicy::for_machine(target, direct_only);
     let signature = StructuralCallSignature::derive(
         &scalar_parameter_shapes,
         function
@@ -133,13 +134,10 @@ pub(crate) fn prepare_function_signature(
         policy,
     )?;
     let call_plan = match scalar_abi {
-        Some(abi) => signature.bind_scalar_plan(&abi.call_plan, target).ok_or(
+        Some(abi) => signature.bind_scalar_plan(&abi.call_plan).ok_or(
             LoweringError::UnitScalarCallTargetAbiMismatch(function.machine),
         )?,
-        None => signature.plan(
-            target,
-            structural_types.permits_extended_arguments(function.machine),
-        )?,
+        None => signature.plan(target, direct_only)?,
     };
     let expected_parameter_count = function.parameters.len() + function.structural_parameters.len();
     if call_plan.parameters.len() != expected_parameter_count {

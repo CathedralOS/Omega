@@ -193,21 +193,6 @@ fn canonical_tail_fixup(callee: MachineId) -> X86_64ScalarCallFixup {
     }
 }
 
-fn expected_tail_call_mechanics(
-    abi: X86_64SelectedAbi,
-    physical: &ValidatedPhysicalRegisterModel,
-    operand_views: &[RegisterViewId],
-) -> Result<MachineEncodedEffects, X86_64ScalarCallTemplateError> {
-    let keys = &cached_call_key_sets(abi).tail_and_unit;
-    let catalog = x86_64_register_constraint_catalog_for(physical);
-    let row = catalog
-        .constraints
-        .iter()
-        .find(|r| row_matches_views(r, operand_views) && keys.binary_search(&r.key).is_ok())
-        .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
-    Ok(crate::machine_effects::user_direct_tail_call_effects(row))
-}
-
 fn matches_ordinary_scalar_operand_views(
     abi: X86_64SelectedAbi,
     physical: &ValidatedPhysicalRegisterModel,
@@ -251,31 +236,6 @@ fn expected_effects(
     effects.external_operand_reads = (0..arity as u16).collect();
     effects.external_operand_writes = vec![arity as u16];
     effects
-}
-
-fn expected_no_normal_mechanics(
-    abi: X86_64SelectedAbi,
-    physical: &ValidatedPhysicalRegisterModel,
-    operand_views: &[RegisterViewId],
-    effects: &MachineEncodedEffects,
-) -> Result<MachineEncodedEffects, X86_64ScalarCallTemplateError> {
-    let keys = &cached_call_key_sets(abi).no_normal;
-    let catalog = x86_64_register_constraint_catalog_for(physical);
-    let rsp = physical
-        .model()
-        .view_named("rsp")
-        .ok_or(X86_64ScalarCallTemplateError::NonCanonicalPhysicalModel)?
-        .id;
-    for row in &catalog.constraints {
-        if !row_matches_views(row, operand_views) || keys.binary_search(&row.key).is_err() {
-            continue;
-        }
-        let expected = crate::machine_effects::user_direct_call_effects(row, rsp);
-        if &expected == effects {
-            return Ok(expected);
-        }
-    }
-    Err(X86_64ScalarCallTemplateError::EffectMismatch)
 }
 
 fn expected_call_mechanics(
@@ -333,6 +293,7 @@ fn expected_call_mechanics(
 
 pub fn encode_x86_64_selected_scalar_call_template(
     target: NativeTarget,
+    constraint: RegisterConstraintKey,
     physical: &ValidatedPhysicalRegisterModel,
     kind: SelectedInstructionKind,
     alternative: MachineAlternativeKey,
@@ -355,6 +316,7 @@ pub fn encode_x86_64_selected_scalar_call_template(
     };
     validate_x86_64_selected_scalar_call_template(
         target,
+        constraint,
         physical,
         kind,
         alternative,
@@ -367,6 +329,7 @@ pub fn encode_x86_64_selected_scalar_call_template(
 
 pub fn validate_x86_64_selected_scalar_call_template(
     target: NativeTarget,
+    constraint: RegisterConstraintKey,
     physical: &ValidatedPhysicalRegisterModel,
     kind: SelectedInstructionKind,
     alternative: MachineAlternativeKey,
@@ -392,13 +355,49 @@ pub fn validate_x86_64_selected_scalar_call_template(
         effects,
     )
     .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
+    // A zero-argument call has identical operand views in both banks. Use
+    // the selected constraint to identify the ABI before checking its effects.
+    let abi = if abi == X86_64SelectedAbi::Microsoft
+        && cached_call_key_sets(X86_64SelectedAbi::SystemV)
+            .no_normal
+            .binary_search(&constraint)
+            .is_ok()
+    {
+        X86_64SelectedAbi::SystemV
+    } else {
+        abi
+    };
+    let keys = target_x86_64::x86_64_call_bank(abi);
+    let admitted = matches!(kind, SelectedInstructionKind::CallScalar { .. })
+        && keys.call_scalar.contains(&constraint)
+        || matches!(kind, SelectedInstructionKind::CallAggregate { .. })
+            && keys.call_aggregate.contains(&constraint)
+        || matches!(
+            kind,
+            SelectedInstructionKind::CallUnit { .. } | SelectedInstructionKind::TailCall { .. }
+        ) && (keys.call_unit.contains(&constraint)
+            || keys.call_unit_mixed.contains(&constraint))
+        || matches!(kind, SelectedInstructionKind::InvokeNoNormal { .. })
+            && keys.invoke_no_normal.contains(&constraint);
+    if !admitted {
+        return Err(X86_64ScalarCallTemplateError::InstructionKindMismatch);
+    }
+    let catalog = x86_64_register_constraint_catalog_for(physical);
+    let row = catalog
+        .constraints
+        .iter()
+        .find(|row| row.key == constraint && row_matches_views(row, &abi_views))
+        .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
     let is_tail = matches!(kind, SelectedInstructionKind::TailCall { .. });
     let expected = if is_tail {
-        expected_tail_call_mechanics(abi, physical, &abi_views)?
-    } else if matches!(kind, SelectedInstructionKind::InvokeNoNormal { .. }) {
-        expected_no_normal_mechanics(abi, physical, &abi_views, &abi_effects)?
+        crate::machine_effects::user_direct_tail_call_effects(row)
     } else {
-        expected_call_mechanics(abi, physical, kind, &abi_views)?
+        let stack_pointer = physical
+            .model()
+            .view_named("rsp")
+            .ok_or(X86_64ScalarCallTemplateError::NonCanonicalPhysicalModel)?
+            .id;
+        crate::machine_effects::user_direct_call_effects(row, stack_pointer)
     };
     if *abi_effects != expected {
         return Err(X86_64ScalarCallTemplateError::EffectMismatch);

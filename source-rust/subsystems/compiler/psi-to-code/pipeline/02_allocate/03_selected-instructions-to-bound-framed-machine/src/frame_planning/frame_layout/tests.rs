@@ -45,7 +45,11 @@ fn frame_with_saves(
         abi,
         TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
         semantic_vocabulary::MachineId::new(1).unwrap(),
-        contains_call,
+        contains_call.then_some(if abi == FrameAbiPreservationConvention::MicrosoftX64 {
+            32
+        } else {
+            0
+        }),
         writes_link_register,
         false,
         outgoing_arguments,
@@ -333,7 +337,11 @@ fn compiler_spill_slots_expand_final_frame_without_aliasing_outgoing_or_other_lo
             abi,
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
             semantic_vocabulary::MachineId::new(1).unwrap(),
-            true,
+            Some(if abi == FrameAbiPreservationConvention::MicrosoftX64 {
+                32
+            } else {
+                0
+            }),
             false,
             false,
             &[],
@@ -361,7 +369,11 @@ fn compiler_spill_slots_expand_final_frame_without_aliasing_outgoing_or_other_lo
                 abi,
                 TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
                 semantic_vocabulary::MachineId::new(1).unwrap(),
-                true,
+                Some(if abi == FrameAbiPreservationConvention::MicrosoftX64 {
+                    32
+                } else {
+                    0
+                }),
                 false,
                 false,
                 &[],
@@ -875,7 +887,7 @@ fn red_zone_residency_requires_leaf_spill_only_sysv_storage() {
         FrameAbiPreservationConvention::SystemVAMD64,
         TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
         semantic_vocabulary::MachineId::new(1).unwrap(),
-        false,
+        None,
         false,
         true,
         &[],
@@ -958,6 +970,32 @@ fn unwind_matrix_fails_closed_on_conventions_the_pair_does_not_declare() {
             "{target:?} must refuse the foreign convention {abi:?}"
         );
     }
+}
+
+#[test]
+fn private_windows_calls_align_the_stack_without_shadow_space_or_a_red_zone() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let layout = function_layout(
+        &environment,
+        FrameAbiPreservationConvention::MicrosoftX64,
+        TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
+        semantic_vocabulary::MachineId::new(1).unwrap(),
+        Some(0),
+        false,
+        false,
+        &[],
+        &[],
+        &[],
+        Vec::new(),
+        0,
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(layout.frame_size_bytes, 8);
+    assert_eq!(layout.outgoing_abi_area.shadow_bytes, 0);
+    assert_eq!(layout.red_zone_resident_bytes, 0);
 }
 
 #[test]
@@ -1152,7 +1190,7 @@ fn aligned_local_padding_is_consumed_once_and_skips_overlays() {
             abi,
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
             semantic_vocabulary::MachineId::new(1).unwrap(),
-            false,
+            None,
             false,
             false,
             &[],
@@ -1225,7 +1263,7 @@ fn arm64_disjoint_arrays_use_one_reservation() {
             abi,
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
             semantic_vocabulary::MachineId::new(1).unwrap(),
-            false,
+            None,
             false,
             false,
             &[],

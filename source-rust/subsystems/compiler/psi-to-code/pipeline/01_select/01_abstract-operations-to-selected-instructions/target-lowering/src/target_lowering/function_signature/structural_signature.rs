@@ -6,7 +6,6 @@ use std::ops::Deref;
 
 use calling_conventions::{CallPlan, CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
 use semantic_vocabulary::StructuralTypeId;
-use target::NativeTarget;
 use terminal_psi::StructuralAccess;
 
 use crate::target_lowering::LoweringError;
@@ -19,8 +18,10 @@ pub(crate) enum ParameterLane {
 }
 
 pub(crate) struct StructuralCallSignature {
+    policy: CallingPolicy,
     signature: CallSignature, // Flat parameter list: scalar shapes in `[..scalar_parameter_count]`, structural shapes in `[scalar_parameter_count..]`.
     scalar_parameter_count: usize,
+    slice_parameters: Vec<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +80,7 @@ impl StructuralCallSignature {
         let formals = formals.into_iter();
         let mut shapes = Vec::with_capacity(scalar_shapes.len() + formals.size_hint().0);
         shapes.extend_from_slice(scalar_shapes);
+        let mut slice_parameters = Vec::new();
         for (structural_type, access) in formals {
             let referent = declarations
                 .formal_storage_shape(structural_type, access)
@@ -95,14 +97,29 @@ impl StructuralCallSignature {
             } else {
                 shape
             };
+            if policy == CallingPolicy::SystemVAMD64
+                && declarations
+                    .get(structural_type)
+                    .is_some_and(|declaration| {
+                        calling_conventions::terminal_layout::direct_slice_parameter(
+                            &declaration.shape,
+                            access,
+                            shape,
+                        )
+                    })
+            {
+                slice_parameters.push(shapes.len());
+            }
             shapes.push(shape);
         }
         Ok(Self {
+            policy,
             signature: CallSignature {
                 parameters: shapes,
                 result,
             },
             scalar_parameter_count: scalar_shapes.len(),
+            slice_parameters,
         })
     }
 
@@ -110,13 +127,9 @@ impl StructuralCallSignature {
         &self.signature.parameters[self.scalar_parameter_count..]
     }
 
-    pub(crate) fn bind_scalar_plan(
-        &self,
-        plan: &CallPlan,
-        target: NativeTarget,
-    ) -> Option<StructuralCallPlan> {
+    pub(crate) fn bind_scalar_plan(&self, plan: &CallPlan) -> Option<StructuralCallPlan> {
         (self.structural_shapes().is_empty()
-            && plan.policy == CallingPolicy::native_for_target(target)
+            && plan.policy == self.policy
             && plan
                 .parameters
                 .iter()
@@ -128,16 +141,29 @@ impl StructuralCallSignature {
 
     pub(crate) fn plan(
         &self,
-        target: NativeTarget,
+        target: target::NativeTarget,
         direct_only: bool,
     ) -> Result<StructuralCallPlan, LoweringError> {
-        let policy = CallingPolicy::native_for_target(target);
         let evaluate = if direct_only {
             calling_conventions::evaluate_direct_only_call_plan
         } else {
             evaluate_call_plan
         };
-        evaluate(policy, &self.signature)
+        // Keep the source geometry of each loan. Only its ABI carrier changes.
+        let mut physical;
+        let signature = if direct_only
+            && target == target::NativeTarget::windows_x64()
+            && !self.slice_parameters.is_empty()
+        {
+            physical = self.signature.clone();
+            for &index in &self.slice_parameters {
+                physical.parameters[index] = ValueShape::integer(16, 8);
+            }
+            &physical
+        } else {
+            &self.signature
+        };
+        evaluate(self.policy, signature)
             .map(StructuralCallPlan)
             .map_err(LoweringError::AbiPlan)
     }

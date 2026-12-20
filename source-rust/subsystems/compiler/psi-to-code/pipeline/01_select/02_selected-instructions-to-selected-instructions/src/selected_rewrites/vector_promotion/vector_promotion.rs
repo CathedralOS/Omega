@@ -4362,7 +4362,11 @@ fn insert_module_late_vzeroupper(
             let is_asm_entry = contracts.function_abi(func.machine).is_some_and(|abi| {
                 abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
             });
-            if is_root || is_asm_entry {
+            let win64_entry = environment.target() == target::NativeTarget::windows_x64()
+                && contracts.function_abi(func.machine).is_some_and(|abi| {
+                    abi.call_plan.policy == calling_conventions::CallingPolicy::MicrosoftX64
+                });
+            if is_root || is_asm_entry || win64_entry {
                 returns_to_foreign[i] = true;
             }
         }
@@ -4427,7 +4431,19 @@ fn insert_module_late_vzeroupper(
                 .virtual_registers
                 .iter()
                 .any(|vr| gpr_class.is_none_or(|gpr| vr.class != gpr));
-            if touches_non_gpr {
+            // A Win64 caller of a private machine saves XMM6..15 even
+            // when its own body has no vector values. Without an AVX entry
+            // proof those prologue stores are legacy SSE instructions.
+            let saves_xmm_for_call = environment.target() == target::NativeTarget::windows_x64()
+                && contracts
+                    .and_then(|program| program.function_abi(functions[i].machine))
+                    .is_some_and(|abi| {
+                        abi.call_plan.policy == calling_conventions::CallingPolicy::MicrosoftX64
+                    })
+                && functions[i].calls.iter().any(|site| {
+                    site.call.call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
+                });
+            if touches_non_gpr || saves_xmm_for_call {
                 return true;
             }
             functions[i]

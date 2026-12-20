@@ -21,7 +21,9 @@ pub const NO_LOCAL_OVERLAY: u32 = u32::MAX;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionFrameDemands {
     pub machine: semantic_vocabulary::MachineId,
-    pub contains_call: bool,
+    /// None for leaves, otherwise the maximum shadow space across calls.
+    pub call_shadow_bytes: Option<u16>,
+    pub private_windows_x64: bool,
     pub writes_link_register: bool,
     /// True when any instruction writes below or modifies the stack pointer while
     /// the function body is live (e.g. temporary stack bytes or stack-modifying

@@ -33,6 +33,7 @@ macro_rules! intern_unresolved_fixup {
 
 pub(super) fn encode_scalar_call(
     target: NativeTarget,
+    constraint: register_model::RegisterConstraintKey,
     instruction: SelectedInstructionId,
     kind: SelectedInstructionKind,
     machine: &PostAllocationMachineInstruction,
@@ -84,6 +85,7 @@ pub(super) fn encode_scalar_call(
         Architecture::X86_64 => {
             let encoded = encode_x86_64_selected_scalar_call_template(
                 target,
+                constraint,
                 physical,
                 kind,
                 machine.alternative.key,

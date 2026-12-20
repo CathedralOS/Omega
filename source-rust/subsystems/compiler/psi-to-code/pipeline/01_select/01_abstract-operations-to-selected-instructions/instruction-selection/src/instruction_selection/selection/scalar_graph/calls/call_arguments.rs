@@ -501,7 +501,14 @@ pub(crate) fn structural_argument(
         && source.structural.as_ref().is_some_and(|signature| {
             signature
                 .structural_type(target.structural_type)
-                .is_some_and(|declaration| declaration.shape.is_borrowed_byte_carrier())
+                .is_some_and(|declaration| {
+                    declaration.shape.is_borrowed_byte_carrier()
+                        || calling_conventions::terminal_layout::direct_slice_parameter(
+                            &declaration.shape,
+                            semantic.access,
+                            target.shape,
+                        )
+                })
         })
     {
         if !matches!(target.shape.byte_size, 8 | 16)
@@ -648,6 +655,19 @@ fn referent_pointer(
             scalar,
             target.shape.byte_size,
         )?;
+    }
+    if semantic.path.is_empty() && target.shape != target.destination.shape {
+        if let Some(words) = builder.transport.slice_words(semantic.place) {
+            return Ok(structural::PresentedDescriptor::Words(words));
+        }
+        if (builder.transport.view(semantic.place).is_some()
+            || builder.transport.element_view(semantic.place).is_some())
+            && let Some(words) = structural::descriptor_operands::completed_view_words(
+                source, builder, operation, semantic, indices,
+            )?
+        {
+            return Ok(structural::PresentedDescriptor::Words(words));
+        }
     }
     let pointer_place = semantic.place;
     let pointer = if let Some(address) = &reference {

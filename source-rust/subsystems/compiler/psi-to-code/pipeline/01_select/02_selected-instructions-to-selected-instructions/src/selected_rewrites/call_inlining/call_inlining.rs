@@ -1441,6 +1441,10 @@ fn check_inline_eligibility(
             SelectedTerminator::TailCall { instruction, .. } if allow_demote_tail_calls => {
                 let spec = build_demoted_tail_call_spec(
                     instruction,
+                    callee
+                        .calls
+                        .iter()
+                        .find(|contract| contract.instruction == instruction.id)?,
                     callee.machine,
                     &call_inst.kind,
                     &call_defs,
@@ -1891,6 +1895,7 @@ fn check_inline_eligibility(
 
 fn build_demoted_tail_call_spec(
     tail_inst: &SelectedInstruction,
+    contract: &selected_instructions::SelectedCallContract,
     callee_machine: MachineId,
     caller_call_kind: &SelectedInstructionKind,
     call_defs: &[&SelectedOperand],
@@ -1912,7 +1917,7 @@ fn build_demoted_tail_call_spec(
     {
         return None;
     }
-    let keys = environment.selected_keys();
+    let keys = environment.call_keys(contract.call.call_plan.policy, true)?;
     let (demoted_kind, def_operand, constraint_key) =
         if matches!(caller_call_kind, SelectedInstructionKind::CallUnit { .. })
             && call_defs.is_empty()

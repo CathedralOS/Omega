@@ -320,17 +320,46 @@ fn function_writes_units(
         .any(|unit| units.contains(unit))
 }
 
-pub fn contains_call(function: &post_allocation_machine::PostAllocationMachineFunction) -> bool {
-    function.instructions().any(|instruction| {
-        matches!(
-            instruction.alternative.key.family,
-            MachineAlternativeFamily::CallScalar
-                | MachineAlternativeFamily::InvokeNoNormal
-                | MachineAlternativeFamily::CallUnit
-                | MachineAlternativeFamily::CallAggregate
-                | MachineAlternativeFamily::NormalizedForeignCall
-        )
-    })
+fn call_shadow_bytes(
+    function: &post_allocation_machine::PostAllocationMachineFunction,
+    selected: &selected_instructions::SelectedInstructionPlan,
+) -> Option<u16> {
+    let mut calls = function
+        .instructions()
+        .filter(|instruction| {
+            matches!(
+                instruction.alternative.key.family,
+                MachineAlternativeFamily::CallScalar
+                    | MachineAlternativeFamily::InvokeNoNormal
+                    | MachineAlternativeFamily::CallUnit
+                    | MachineAlternativeFamily::CallAggregate
+                    | MachineAlternativeFamily::NormalizedForeignCall
+            )
+        })
+        .peekable();
+    calls.peek()?;
+    if selected.target != NativeTarget::windows_x64() {
+        return Some(0);
+    }
+    // Missing contracts, indirect calls and foreign calls all need Win64
+    // home space. A private call can reuse that same area for stack arguments.
+    let caller = selected.function(function.machine);
+    for instruction in calls {
+        let private = caller
+            .and_then(|caller| caller.call(instruction.instruction))
+            .is_some_and(|contract| {
+                contract.call.call_plan.shadow_bytes == 0
+                    && contract
+                        .call
+                        .target
+                        .machine()
+                        .is_some_and(|callee| selected.uses_private_windows_x64(callee))
+            });
+        if !private {
+            return Some(32);
+        }
+    }
+    Some(0)
 }
 
 pub fn uses_uncommitted_stack(
@@ -782,7 +811,10 @@ pub fn prepare_frame_demands(
             .map(|function| {
                 Ok(FunctionFrameDemands {
                     machine: function.machine,
-                    contains_call: contains_call(function),
+                    call_shadow_bytes: call_shadow_bytes(function, &machine.selected),
+                    private_windows_x64: machine
+                        .selected
+                        .uses_private_windows_x64(function.machine),
                     writes_link_register: link_units
                         .is_some_and(|units| function_writes_units(function, units)),
                     uses_uncommitted_stack: stack_pointer_units
@@ -946,12 +978,8 @@ fn validate_frame_layout_plan(
         if source.machine != requirement.machine || source.machine != storage.machine {
             return Err(Error::FunctionRosterMismatch);
         }
-        let calls = source.contains_call;
-        let shadow = if calls && required.abi == FrameAbiPreservationConvention::MicrosoftX64 {
-            32_u64
-        } else {
-            0
-        };
+        let calls = source.call_shadow_bytes.is_some();
+        let shadow = u64::from(source.call_shadow_bytes.unwrap_or(0));
         let mut outgoing = shadow;
         let mut outgoing_entries = if source.outgoing_arguments.len() > 1 {
             Vec::with_capacity(source.outgoing_arguments.len())
@@ -968,7 +996,7 @@ fn validate_frame_layout_plan(
             // Each call's own calling policy validates its stack offsets against
             // its own `shadow_bytes`; an authored policy on Windows x86-64 may
             // place outgoing arguments below 32 while `outgoing` still reserves
-            // at least the caller ABI's shadow area.
+            // the maximum shadow space of the function's calls.
             if !calls
                 || slot.byte_size == 0
                 || !slot.alignment.is_power_of_two()

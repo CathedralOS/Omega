@@ -332,6 +332,26 @@ impl ValidatedTargetRegisterEnvironment {
         self.constraint(key)
     }
 
+    /// Pick constraints by the callee's plan. Only statically bound machines
+    /// can use the private bank on Windows.
+    pub fn call_keys(
+        &self,
+        policy: calling_conventions::CallingPolicy,
+        direct: bool,
+    ) -> Option<&SelectedConstraintKeys> {
+        use calling_conventions::CallingPolicy;
+        use target_x86_64::{X86_64SelectedAbi, x86_64_call_bank};
+        if self.target() == NativeTarget::windows_x64() {
+            if policy == CallingPolicy::MicrosoftX64 {
+                return Some(x86_64_call_bank(X86_64SelectedAbi::Microsoft));
+            }
+            return (direct && policy == CallingPolicy::SystemVAMD64)
+                .then(|| x86_64_call_bank(X86_64SelectedAbi::SystemV));
+        }
+        (policy == CallingPolicy::native_for_target(self.target()))
+            .then_some(&self.parts.selected_keys)
+    }
+
     pub fn selected_keys(&self) -> SelectedConstraintKeys {
         self.parts.selected_keys.clone()
     }
@@ -459,6 +479,17 @@ pub const fn frame_abi_preservation_convention(
             | ObjectFormat::AlphaTape,
         ) => None,
     }
+}
+
+/// Only register preservation comes from System V. In particular its red
+/// zone and stack commitment policy are never used for a Windows frame.
+pub fn private_x64_saved_units(
+    physical: &ValidatedPhysicalRegisterModel,
+) -> Option<&[register_model::RegisterUnitId]> {
+    physical
+        .model()
+        .convention_named("system-v-amd64")
+        .map(|convention| convention.callee_saved.as_slice())
 }
 
 pub fn selected_abi_preservation(

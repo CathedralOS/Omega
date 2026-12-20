@@ -147,7 +147,16 @@ fn shared_library_emits_pe_elf_and_macho_and_loads_on_windows() {
     .expect("create source temp dir");
     let main_source = r#"
 machine get_magic() -> i32 reaches none {
-    42i32
+    magic_from_parts(19i32, 23i32)
+}
+
+// On Windows both exports must keep the platform ABI, even when the
+// intervening direct-only helper receives its arguments in private registers.
+machine magic_from_parts(left: i32, right: i32) -> i32
+    reaches none
+    requires left >= 0i32 && left <= 1000i32 && right >= 0i32 && right <= 1000i32
+{
+    add_pair(left, right)
 }
 
 machine add_pair(a: i32, b: i32) -> i32

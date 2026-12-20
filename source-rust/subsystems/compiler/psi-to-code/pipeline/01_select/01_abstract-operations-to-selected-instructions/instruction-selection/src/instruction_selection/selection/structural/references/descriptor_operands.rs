@@ -78,6 +78,9 @@ fn completed_view_words_for_shape(
     if !source.path.is_empty() {
         return Ok(None);
     }
+    if let Some(words) = builder.transport.slice_words(source.place) {
+        return Ok(Some(words));
+    }
     let length = if element_descriptor(function, source, shape) {
         builder
             .transport

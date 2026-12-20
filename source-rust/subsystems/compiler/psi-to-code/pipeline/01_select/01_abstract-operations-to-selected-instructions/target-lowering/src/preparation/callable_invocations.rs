@@ -31,7 +31,7 @@ impl PreparedCallableInvocations {
         let invocations =
             terminal_semantics::callable_values::reachable_callable_invocations_with_roots(
                 &program,
-                [unit.entry],
+                bindings.roots(unit.entry),
                 roots,
             )?;
         // Each activated callback, interrupt or selected-body root is a real

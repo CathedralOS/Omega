@@ -16,6 +16,7 @@ pub(crate) struct PreparedScalarCallFormal {
 }
 
 pub(crate) struct PreparedStructuralCallFormal {
+    pub(crate) policy: calling_conventions::CallingPolicy,
     pub(crate) shape: ValueShape, // ABI transport shape (owned value or borrow pointer/view).
     pub(crate) placement: ValuePlacement, // ABI register/stack slot assigned by the call plan.
 }
@@ -59,7 +60,11 @@ pub(crate) fn prepare(
             })?;
         formals.push((parameter.structural_type, parameter.access));
     }
-    let policy = calling_conventions::CallingPolicy::native_for_target(target);
+    let direct_only = match declaration {
+        AbstractCallSignature::Machine(callee) => types.permits_extended_arguments(callee.machine),
+        AbstractCallSignature::Callable(_) => false,
+    };
+    let policy = calling_conventions::CallingPolicy::for_machine(target, direct_only);
     let result = if let Some(result) = declaration.structural_result() {
         let storage =
             super::aggregate_results::value_home_layout(result.structural_type, types)?.shape();
@@ -77,16 +82,13 @@ pub(crate) fn prepare(
         StructuralCallSignature::derive(&scalar_shapes, formals, result, types, policy)?;
     let call_plan = match (declaration, abi) {
         (AbstractCallSignature::Machine(callee), Some(abi)) => {
-            signature.bind_scalar_plan(&abi.call_plan, target).ok_or(
+            signature.bind_scalar_plan(&abi.call_plan).ok_or(
                 LoweringError::UnitScalarCallTargetAbiMismatch(callee.machine),
             )?
         }
-        (AbstractCallSignature::Machine(callee), None) => {
-            signature.plan(target, types.permits_extended_arguments(callee.machine))?
+        (AbstractCallSignature::Machine(_), None) | (AbstractCallSignature::Callable(_), _) => {
+            signature.plan(target, direct_only)?
         }
-        // Indirect callables must obey the uniform calling convention without
-        // machine-specific extended-argument overrides.
-        (AbstractCallSignature::Callable(_), _) => signature.plan(target, false)?,
     };
     let structural_shapes = signature.structural_shapes();
     let total_parameters = scalar_shapes.len() + structural_shapes.len();
@@ -109,6 +111,7 @@ pub(crate) fn prepare(
         .copied()
         .zip(&call_plan.parameters[scalar_count..])
         .map(|(shape, placement)| PreparedStructuralCallFormal {
+            policy,
             shape,
             placement: placement.clone(),
         })
@@ -126,6 +129,7 @@ impl From<crate::target_lowering::function_signature::PreparedFunctionSignature>
     fn from(
         signature: crate::target_lowering::function_signature::PreparedFunctionSignature,
     ) -> Self {
+        let policy = signature.call_plan.policy;
         Self {
             call_plan: signature.call_plan,
             scalar_parameters: signature
@@ -140,6 +144,7 @@ impl From<crate::target_lowering::function_signature::PreparedFunctionSignature>
                 .parameters
                 .into_iter()
                 .map(|parameter| PreparedStructuralCallFormal {
+                    policy,
                     shape: parameter.shape,
                     placement: parameter.placement,
                 })

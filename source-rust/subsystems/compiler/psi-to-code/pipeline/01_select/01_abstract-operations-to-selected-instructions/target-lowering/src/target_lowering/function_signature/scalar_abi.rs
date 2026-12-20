@@ -88,7 +88,7 @@ pub(crate) fn derive_fixed_scalar_function_abi(
                 evaluate_call_plan
             };
             evaluate(
-                CallingPolicy::native_for_target(target),
+                CallingPolicy::for_machine(target, direct_only),
                 &CallSignature {
                     parameters: parameter_types_and_shapes
                         .iter()

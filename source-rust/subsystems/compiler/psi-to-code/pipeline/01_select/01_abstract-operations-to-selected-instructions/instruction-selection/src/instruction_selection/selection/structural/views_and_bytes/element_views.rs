@@ -253,6 +253,9 @@ pub(crate) fn element_backing_pointer(
     row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
     source: PlaceId,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if let Some([data, _]) = builder.transport.slice_words(source) {
+        return Ok(data);
+    }
     if let Some(view) = builder.transport.element_view(source) {
         return Ok(view.backing_pointer);
     }

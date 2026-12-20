@@ -260,6 +260,7 @@ pub(super) fn encode_row(
             reject_unrouted_address(address)?;
             encode_scalar_call(
                 target,
+                selected.constraint,
                 selected.id,
                 selected.kind,
                 machine,

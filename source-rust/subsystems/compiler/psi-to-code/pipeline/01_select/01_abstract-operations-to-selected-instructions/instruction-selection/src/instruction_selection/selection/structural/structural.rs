@@ -108,6 +108,7 @@ pub(crate) struct TransportFragment {
 #[derive(Default)]
 pub(crate) struct Transport {
     // Per-function ABI and place-to-register homes.
+    pub(crate) direct_slices: Vec<(PlaceId, [VirtualRegisterId; 2])>,
     pub(crate) parameter_homes: Vec<bool>, // Indexed by parameter; true if spilled to a home slot.
     pub(crate) result_pointer: Option<VirtualRegisterId>, // Indirect return-value pointer, if any.
     pub pointers: Vec<(PlaceId, VirtualRegisterId)>, // Materialized base pointers by place.
@@ -141,6 +142,13 @@ pub(crate) struct OwnedCopy {
 }
 
 impl Transport {
+    pub(crate) fn slice_words(&self, place: PlaceId) -> Option<[VirtualRegisterId; 2]> {
+        self.direct_slices
+            .iter()
+            .find(|entry| entry.0 == place)
+            .map(|entry| entry.1)
+    }
+
     pub(crate) fn push_structural_local_slot(
         &mut self,
         operation: OperationId,

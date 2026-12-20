@@ -278,9 +278,13 @@ fn recover_over_unsealed(
                     && home_reuse.ipra().get(sel.machine).is_none()
                     && let Some(homes) = home_reuse.cached_homes(index).cloned()
                 {
-                    home_reuse
-                        .ipra_mut()
-                        .record_function(sel, &homes, physical, ctx);
+                    home_reuse.ipra_mut().record_function(
+                        sel,
+                        &homes,
+                        physical,
+                        ctx,
+                        selected_plan.uses_private_windows_x64(sel.machine),
+                    );
                 }
                 return Ok(());
             }
@@ -319,7 +323,7 @@ fn recover_over_unsealed(
                         {
                             home_reuse
                                 .ipra_mut()
-                                .record_function(sel, &homes, physical, ctx);
+                                .record_function(sel, &homes, physical, ctx, selected_plan.uses_private_windows_x64(sel.machine));
                         }
                         home_reuse.insert_cached(
                             env_id,

@@ -9,11 +9,19 @@ use verified_optimization_input::AdmittedLoweringFacts;
 
 #[derive(Debug, Default)]
 pub struct NativeCallableBindings {
+    additional_exports: Vec<semantic_vocabulary::MachineId>,
     private_entries: CallableInvocationRoots, // Host-entered callbacks and interrupt roots installed by machines in the target plan.
     checked_bodies: Vec<CallableBoundaryImplementation>, // Sorted, deduplicated `(boundary, machine)` pairs for admitted checked-body calls.
 }
 
 impl NativeCallableBindings {
+    pub(super) fn roots(
+        &self,
+        entry: semantic_vocabulary::MachineId,
+    ) -> impl Iterator<Item = semantic_vocabulary::MachineId> {
+        std::iter::once(entry).chain(self.additional_exports.iter().copied())
+    }
+
     /// Independent callbacks and interrupt entries start with inputs from the host.
     pub fn private_entries(&self) -> &CallableInvocationRoots {
         &self.private_entries
@@ -33,6 +41,7 @@ impl NativeCallableBindings {
             return Err("callable roots belong to another Terminal program or entry".into());
         }
         Ok(Self {
+            additional_exports: lowering.additional_exports().to_vec(),
             private_entries: lowering.private_entry_roots_for_machines(
                 target.functions.iter().map(|function| function.machine),
             )?,

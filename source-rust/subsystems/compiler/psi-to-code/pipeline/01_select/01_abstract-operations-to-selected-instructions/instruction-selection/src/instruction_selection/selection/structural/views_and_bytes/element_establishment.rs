@@ -386,18 +386,6 @@ pub(crate) fn establish(
         builder.transport.pointers.push((*destination, base));
         return Ok(());
     }
-    let slot = LocalStorageSlotId::Structural {
-        operation: row.operation,
-        place: *destination,
-    };
-    builder
-        .transport
-        .local_slots
-        .push(SelectedLocalStorageSlot {
-            id: slot,
-            byte_size: descriptor_size,
-            alignment: 8,
-        });
     let backing = if let Some([backing, _]) = completed {
         backing
     } else {
@@ -585,6 +573,31 @@ pub(crate) fn establish(
             (selected_backing, length)
         }
     };
+    if descriptor_size == 16
+        && builder.environment.target() == target::NativeTarget::windows_x64()
+        && !crate::instruction_selection::selection::established_view_input::requires_descriptor(
+            function,
+            *destination,
+        )
+    {
+        builder
+            .transport
+            .direct_slices
+            .push((*destination, [backing, length]));
+        return Ok(());
+    }
+    let slot = LocalStorageSlotId::Structural {
+        operation: row.operation,
+        place: *destination,
+    };
+    builder
+        .transport
+        .local_slots
+        .push(SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: descriptor_size,
+            alignment: 8,
+        });
     store(builder, row, slot, 0, backing)?;
     if descriptor == terminal_semantics::CollectionViewDescriptor::StoredLength {
         store(builder, row, slot, 8, length)?;

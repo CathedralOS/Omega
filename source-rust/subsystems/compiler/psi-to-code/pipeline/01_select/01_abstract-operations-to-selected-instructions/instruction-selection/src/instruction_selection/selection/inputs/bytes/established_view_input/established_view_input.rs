@@ -29,15 +29,18 @@ use terminal_psi::StructuralTypeShape;
 pub(crate) mod access;
 pub(crate) use access::view_access;
 
+fn needs_address(argument: &LegalizedScalarArgument, place: PlaceId) -> bool {
+    matches!(argument, LegalizedScalarArgument::Structural { semantic, target, .. }
+        if semantic.place == place && (!semantic.path.is_empty() || target.shape == target.destination.shape))
+}
+
 pub(crate) fn requires_descriptor(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     place: PlaceId,
 ) -> bool {
     transferred(source, place)
         || source.blocks.iter().any(|block| matches!(&block.terminator,
-            LegalizedScalarTerminator::InvokeNoNormal { call, .. } if call.arguments.iter().any(|argument|
-                matches!(argument, LegalizedScalarArgument::Structural { semantic, .. }
-                    if semantic.place == place))))
+            LegalizedScalarTerminator::InvokeNoNormal { call, .. } if call.arguments.iter().any(|argument| needs_address(argument, place))))
         || source.blocks.iter().any(|block| matches!(&block.terminator,
             LegalizedScalarTerminator::Return(returned) | LegalizedScalarTerminator::ReturnCleanup { returned, .. } if matches!(&returned.value,
                 legalized_operations::LegalizedScalarReturnValue::SharedDescriptor { place: returned } if *returned == place)
@@ -49,9 +52,7 @@ pub(crate) fn requires_descriptor(
                 reason = "subset query over full 110+ variant LegalizedScalarInstructionKind catalog for view descriptor uses"
             )]
             match &row.kind {
-                LegalizedScalarInstructionKind::Call(call) => call.arguments.iter().any(|argument|
-                    matches!(argument, LegalizedScalarArgument::Structural { semantic, .. }
-                        if semantic.place == place)),
+                LegalizedScalarInstructionKind::Call(call) => call.arguments.iter().any(|argument| needs_address(argument, place)),
                 LegalizedScalarInstructionKind::NormalizedForeignCall(call) => call
                     .structural_arguments.iter().any(|argument| argument.place == place),
                 LegalizedScalarInstructionKind::EstablishReference { source: argument, .. }
