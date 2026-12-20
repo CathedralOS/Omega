@@ -127,6 +127,7 @@ machine plan_candidates(
 data EdgeScanResult [copy] {
     edge_count: u64;
     incomplete: bool;
+    may_invoke: bool;
     crash_mask: u64;
 }
 
@@ -187,7 +188,7 @@ machine build_effect_nodes(
                 may_block: scanned.incomplete,
                 all_crashes: scanned.incomplete,
                 crash_mask: scanned.crash_mask,
-                all_invokes: scanned.incomplete,
+                all_invokes: scanned.incomplete || scanned.may_invoke,
                 service_mask: 0u64
             };
             build_effect_nodes(program, machine_index + 1u64, machine_count, nodes, edges, scanned.edge_count)
@@ -209,7 +210,22 @@ machine local_effects(
     EdgeScanResult {
         edge_count: state.edge_count,
         incomplete: state.incomplete,
+        may_invoke: state.may_invoke,
         crash_mask: state.crash_mask | cause
+    }
+}
+
+// A callee's contract can admit entry even when its current body is
+// empty. Parameter entries set authored without adding service symbols.
+machine direct_call_may_invoke(
+    program: @|lowered_ir|::LoweredProgram,
+    caller: u64,
+    callee: u64
+) -> bool {
+    match {
+        callee >= program.machines.length || callee >= program.entries.counts.length || caller >= program.callback_symbols.length -> true,
+        program.entries.authored[callee] || program.entries.counts[callee] != 0 -> true,
+        _ -> program.callback_symbols[caller] != 0 && program.callback_symbols[caller] == program.machines[callee].sym_id
     }
 }
 
@@ -247,14 +263,12 @@ machine scan_block_instructions(
                             transition callee == |lowered_ir|::MACHINE_NONE || callee > program.machine_count {
                                 true -> incomplete_scan(state.edge_count),
                                 false -> {
-                                    edges[state.edge_count] = |rw_analysis|::CallEdge {
-                                        caller: caller_index,
-                                        callee: (callee as u64) - 1,
-                                        unresolved: false
-                                    };
+                                    let callee_slot: u64 = (callee as u64) - 1;
+                                    edges[state.edge_count] = |rw_analysis|::CallEdge { caller: caller_index, callee: callee_slot, unresolved: false };
                                     EdgeScanResult {
                                         edge_count: state.edge_count + 1,
                                         incomplete: false,
+                                        may_invoke: state.may_invoke || direct_call_may_invoke(program, caller_index, callee_slot),
                                         crash_mask: state.crash_mask
                                     }
                                 }
@@ -299,6 +313,7 @@ machine scan_machine_blocks(
                     let with_crash: EdgeScanResult = EdgeScanResult {
                         edge_count: state.edge_count,
                         incomplete: kind == |lowered_ir|::TERM_TAIL_CALL || kind == |lowered_ir|::TERM_NONE || (crashes && cause == 0),
+                        may_invoke: state.may_invoke,
                         crash_mask: state.crash_mask | cause
                     };
                     let after_insts: EdgeScanResult = scan_block_instructions(
@@ -372,6 +387,7 @@ data EditableHeader [copy] {
     clauses: |spans|::PageHandleSpan;
     may_suspend: bool;
     may_block: bool;
+    has_type_parameters: bool;
 }
 
 // A unique short name alone cannot identify a declaration. Bind the checked
@@ -408,7 +424,8 @@ machine editable_header(
                                         slot: machine_slot,
                                         clauses: declaration.clauses,
                                         may_suspend: declaration.suspend_modality == |semantics|::MODALITY_MAY,
-                                        may_block: declaration.block_modality == |semantics|::MODALITY_MAY
+                                        may_block: declaration.block_modality == |semantics|::MODALITY_MAY,
+                                        has_type_parameters: declaration.generics.type_parameters.count != 0
                                     }
                             },
                         _ -> none
@@ -479,7 +496,7 @@ machine append_clause(
             candidates[candidate_count] = clause_candidate(keyword, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_CRASHES);
             true
         },
-        clause.kind in |machines|::ClauseKind::Invokes && (rule_mask & |src|::REWRITE_MASK_INVOKES) != 0 && !node.all_invokes && node.service_mask == 0 -> {
+        clause.kind in |machines|::ClauseKind::Invokes && (rule_mask & |src|::REWRITE_MASK_INVOKES) != 0 && !header.has_type_parameters && !node.all_invokes && node.service_mask == 0 -> {
             candidates[candidate_count] = clause_candidate(keyword, |rw_rules|::RULE_REDUNDANT_INVOKES, |rw_plan|::TARGET_MACHINE_INVOKES);
             true
         },
