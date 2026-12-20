@@ -36,7 +36,7 @@ pub(crate) use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
 pub use boundary_calls::{
     BoundaryCompletionResult, boundary_call_preserves_descriptor_storage,
     boundary_call_write_effect, boundary_completion_preserves_descriptor_storage,
-    selected_checked_provider_body,
+    selected_checked_provider_bodies, selected_checked_provider_body,
 };
 pub(crate) use semantic_vocabulary::Proposition;
 pub(crate) use semantic_vocabulary::PropositionContext;

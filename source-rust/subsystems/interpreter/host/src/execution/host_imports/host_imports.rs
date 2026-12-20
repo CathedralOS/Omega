@@ -1069,24 +1069,33 @@ pub(super) fn bind<'host>(
                         application,
                     )
                 );
-                bind_admitted!(integer_division::IntegerDivisionImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    application,
-                ));
-                bind_admitted!(integer_parsing::IntegerParsingImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
-                bind_admitted!(c_string_length::CStringLengthImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    integer_division::IntegerDivisionImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        application,
+                    )
+                );
+                bind_reviewed!(
+                    synchronous,
+                    integer_parsing::IntegerParsingImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
+                bind_reviewed!(
+                    synchronous,
+                    c_string_length::CStringLengthImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
                 bind_reviewed!(
                     synchronous,
                     network_address::NetworkAddressImport::admit(

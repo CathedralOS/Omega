@@ -224,8 +224,8 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                     {
                         if !exit
                             && let Some(Supply::CheckedProvider(machine)) = supply
-                            && terminal_codec::checked_synchronous_provider(module, id)
-                                == Some(machine)
+                            && terminal_codec::checked_synchronous_providers(module, id)
+                                .is_some_and(|bodies| bodies.contains(&machine))
                         {
                             provider = Some(machine);
                             2
