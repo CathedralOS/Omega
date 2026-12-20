@@ -569,9 +569,10 @@ public machine boundary_parameter(
 
 public data TypeMap {
     ids: [u64; |typed_table|::MAX_TYPES];
+    pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
 }
 
-data Frame [copy] {
+public data Frame [copy] {
     ty: u32;
     next: u64;
 }
@@ -622,11 +623,10 @@ public machine declare(
             }
         },
         _ -> {
-            mutable pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
-            pending[0] = Frame { ty: ty, next: 0 };
+            map.pending[0] = Frame { ty: ty, next: 0 };
             // One completion and at most one descent per type, plus its fields.
             let budget: u64 = (input.structural_types.length *| 2) +| input.structural_fields.length;
-            visit(resolved, typed, program, map, input, @mutable pending[..], 1, budget)
+            visit(resolved, typed, program, map, input, 1, budget)
         }
     }
 }
@@ -712,15 +712,14 @@ machine visit(
     program: @|lowered_ir|::LoweredProgram,
     map: @mutable TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput,
-    pending: @mutable [Frame],
     depth: u64,
     fuel: u64
 ) -> Declaration
     terminates by fuel {
     transition {
-        depth == 0 || depth > pending.length || fuel == 0 -> Declaration::Full,
+        depth == 0 || depth > map.pending.length || fuel == 0 -> Declaration::Full,
         _ -> {
-            let frame: Frame = pending[depth - 1];
+            let frame: Frame = map.pending[depth - 1];
             let ty: u64 = frame.ty as u64;
             let kind: u8 = |typed_table|::type_kind(@typed.pool, frame.ty);
             let slice: bool = kind == |typed_table|::TY_KIND_SLICE;
@@ -751,11 +750,11 @@ machine visit(
                         map.ids[index] == 0 -> {
                             transition needs_layout(resolved, typed, owner, false) {
                                 true -> {
-                                    transition depth < pending.length {
+                                    transition depth < map.pending.length {
                                         false -> Declaration::Full,
                                         true -> {
-                                            pending[depth] = Frame { ty: owner, next: 0 };
-                                            visit(resolved, typed, program, map, input, pending, depth + 1, fuel - 1)
+                                            map.pending[depth] = Frame { ty: owner, next: 0 };
+                                            visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
                                         }
                                     }
                                 },
@@ -764,7 +763,7 @@ machine visit(
                                     transition inner {
                                         Declaration::Ready { id } -> {
                                             map.ids[index] = id;
-                                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                                            visit(resolved, typed, program, map, input, depth, fuel - 1)
                                         },
                                         _ -> inner
                                     }
@@ -783,7 +782,7 @@ machine visit(
                                     map.ids[ty - 1] = id;
                                     transition depth == 1 {
                                         true -> Declaration::Ready { id: id },
-                                        false -> visit(resolved, typed, program, map, input, pending, depth - 1, fuel - 1)
+                                        false -> visit(resolved, typed, program, map, input, depth - 1, fuel - 1)
                                     }
                                 }
                             }
@@ -804,15 +803,15 @@ machine visit(
                     transition {
                         child == 0 || key >= map.ids.length -> Declaration::Unsupported,
                         map.ids[key] != 0 || scalar_field(typed, child) -> {
-                            pending[depth - 1].next = frame.next +| 1;
-                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                            map.pending[depth - 1].next = frame.next +| 1;
+                            visit(resolved, typed, program, map, input, depth, fuel - 1)
                         },
                         needs_layout(resolved, typed, child, false) -> {
-                            transition depth < pending.length {
+                            transition depth < map.pending.length {
                                 false -> Declaration::Full,
                                 true -> {
-                                    pending[depth] = Frame { ty: child, next: 0 };
-                                    visit(resolved, typed, program, map, input, pending, depth + 1, fuel - 1)
+                                    map.pending[depth] = Frame { ty: child, next: 0 };
+                                    visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
                                 }
                             }
                         },
@@ -823,8 +822,8 @@ machine visit(
                                     transition result {
                                         Declaration::Ready { id } -> {
                                             map.ids[key] = id;
-                                            pending[depth - 1].next = frame.next +| 1;
-                                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                                            map.pending[depth - 1].next = frame.next +| 1;
+                                            visit(resolved, typed, program, map, input, depth, fuel - 1)
                                         },
                                         _ -> result
                                     }
@@ -834,8 +833,8 @@ machine visit(
                                     transition view != 0 {
                                         true -> {
                                             map.ids[key] = view;
-                                            pending[depth - 1].next = frame.next +| 1;
-                                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                                            map.pending[depth - 1].next = frame.next +| 1;
+                                            visit(resolved, typed, program, map, input, depth, fuel - 1)
                                         },
                                         false -> {
                                             let referent: u32 = |typed_table|::type_data_a(@typed.pool, child);
@@ -850,11 +849,11 @@ machine visit(
                                             transition {
                                                 referent == 0 || ref_key >= map.ids.length || ref_access == 0u8 -> Declaration::Unsupported,
                                                 map.ids[ref_key] == 0 && needs_layout(resolved, typed, referent, false) ->
-                                                    match depth < pending.length {
+                                                    match depth < map.pending.length {
                                                         false -> Declaration::Full,
                                                         true -> {
-                                                            pending[depth] = Frame { ty: referent, next: 0 };
-                                                            visit(resolved, typed, program, map, input, pending, depth + 1, fuel - 1)
+                                                            map.pending[depth] = Frame { ty: referent, next: 0 };
+                                                            visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
                                                         }
                                                     },
                                                 map.ids[ref_key] == 0 -> Declaration::Unsupported,
@@ -864,8 +863,8 @@ machine visit(
                                                         true -> Declaration::Unsupported,
                                                         false -> {
                                                             map.ids[key] = ref_id;
-                                                            pending[depth - 1].next = frame.next +| 1;
-                                                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                                                            map.pending[depth - 1].next = frame.next +| 1;
+                                                            visit(resolved, typed, program, map, input, depth, fuel - 1)
                                                         }
                                                     }
                                                 }
@@ -894,7 +893,7 @@ machine visit(
                             map.ids[ty - 1] = id;
                             transition depth == 1 {
                                 true -> result,
-                                false -> visit(resolved, typed, program, map, input, pending, depth - 1, fuel - 1)
+                                false -> visit(resolved, typed, program, map, input, depth - 1, fuel - 1)
                             }
                         },
                         _ -> result

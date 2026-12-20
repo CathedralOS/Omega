@@ -36,6 +36,7 @@ public data Declaration {
     count: u64;
     parameters: [|commitment|::TextSpan; |canon|::CANONICAL_MAX_ARGS];
     arity: u64;
+    indices: [u32; |canon|::CANONICAL_MAX_ARGS];
 }
 
 public machine reset(
@@ -115,12 +116,11 @@ public machine publish_fused(
     owner: @[u8],
     key: [u8; 32],
     provider: @[u8],
-    work: @Declaration,
+    work: @mutable Declaration,
     encoded: @mutable [u8]
 ) -> bool {
-    mutable indices: [u32; |canon|::CANONICAL_MAX_ARGS];
     transition {
-        work.arity > work.parameters.length || work.used > work.text.length || work.count > work.methods.length -> false,
+        work.arity > work.parameters.length || work.arity > work.indices.length || work.used > work.text.length || work.count > work.methods.length -> false,
         _ -> {
             let used: u64 = encode(
                 encoded,
@@ -128,7 +128,7 @@ public machine publish_fused(
                 key,
                 @work.text[..work.used],
                 @work.parameters[..work.arity],
-                @mutable indices[..],
+                @mutable work.indices[..],
                 @work.methods[..work.count]
             );
             transition {

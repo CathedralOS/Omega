@@ -262,7 +262,15 @@ machine publish_one(
                     },
                 _ -> key
             };
-            |surface|::publish_fused(input, target, name(resolved, owner), package, name(resolved, provider), @work.declaration, @mutable work.encoded[..])
+            |surface|::publish_fused(
+                input,
+                target,
+                name(resolved, owner),
+                package,
+                name(resolved, provider),
+                @mutable work.declaration,
+                @mutable work.encoded[..]
+            )
         }
     }
 }
