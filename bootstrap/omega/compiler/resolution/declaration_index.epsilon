@@ -3,6 +3,10 @@
 // source inventory and uses the ordinary scan while this index is inactive.
 data OmegaDeclarationIndex {
     active: i32;
+    // Scratch for validate_imports, bounded by OmegaParser.uses. Each
+    // link points to an earlier import or -1, independent of active.
+    alias_heads: [i32; 16384];
+    alias_links: [i32; 16384];
     // Groups 0..4 use declaration chains. Group 5 holds a single
     // candidate per bucket for wide records, without reserving links.
     heads: [i32; 24576];

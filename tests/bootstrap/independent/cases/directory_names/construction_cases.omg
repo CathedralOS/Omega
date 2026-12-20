@@ -19,8 +19,29 @@ public machine populate_construction(
 
     let live_caller: @[u8] = "use {lib}/answer.omg; machine main() -> u8 { let kept: u8 = 42; let got: u8 = |answer|::answer(); transition got == 7 { true -> kept, _ -> got } }";
     let stores_local: @[u8] = "public machine answer() -> u8 { let temp: u8 = 7; temp }";
-    let s01: |run|::StoreAndEncoderOutcome = add_two_pkg_two_unit(
+    // All three aliases share a bucket. The repeated a0 is behind a3.
+    let distinct: |run|::StoreAndEncoderOutcome = add_two_pkg_two_unit(
         move state,
+        "distinct-import-aliases-in-one-bucket",
+        "use {lib}/answer.omg as a0; use {lib}/answer.omg as a3; use {lib}/answer.omg as a6; machine main() -> u8 { |a0|::answer() }",
+        provider,
+        true,
+        42i32,
+        0u64,
+        0u64
+    );
+    let duplicate: |run|::StoreAndEncoderOutcome = add_two_pkg_two_unit(
+        move distinct,
+        "duplicate-import-behind-collision",
+        "use {lib}/answer.omg as a0; use {lib}/answer.omg as a3; use {lib}/answer.omg as a0; machine main() -> u8 { |a0|::answer() }",
+        provider,
+        false,
+        1i32,
+        0u64,
+        56u64
+    );
+    let s01: |run|::StoreAndEncoderOutcome = add_two_pkg_two_unit(
+        move duplicate,
         "caller-local-survives-forward-call",
         live_caller,
         stores_local,
