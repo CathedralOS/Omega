@@ -742,4 +742,58 @@ public machine test_unbounded_slice_tree_auth_and_48_entry_flat_dir()
     // Clearing the index drops open-addressed buckets while linear lookup still finds entry 0.
     |goat|::flat_git_dir_slice_clear_index(@mutable hdr, @mutable buckets[..]);
     assert_eq_u64(|goat|::flat_git_dir_slice_lookup(@hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @pool[0u64..24u64]), 0u64);
+
+    // Empty path component fails closed with COMP_ERR_FORBIDDEN_CHAR.
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@name_a[0u64..0u64]), |goat|::COMP_ERR_FORBIDDEN_CHAR);
+
+    // Corrupt full bucket table fails closed atomically without incrementing entry_count.
+    mutable full_hdr: |goat|::FlatGitDirectoryHeader = |goat|::FlatGitDirectoryHeader { entry_count: 10u64, index_active: true };
+    mutable full_buckets: [u64; 16];
+    fill_u64_loop(@mutable full_buckets[..], 0u64, 0u64);
+    let fresh_entry: |goat|::GitDirectorySpanEntry = |goat|::GitDirectorySpanEntry { name_start: 1152u64, name_len: 24u64, is_tree: false };
+    let full_push_ok: u64 = match |goat|::flat_git_dir_slice_push_unique(
+            @mutable full_hdr,
+            @pool[..],
+            @mutable entries[..],
+            @mutable hashes[..],
+            @mutable full_buckets[..],
+            fresh_entry
+        ) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(full_push_ok, 0u64);
+    assert_eq_u64(full_hdr.entry_count, 10u64);
+
+    mutable fixed_dir: |goat|::FlatGitDirectoryIndex = zero_value::<|goat|::FlatGitDirectoryIndex>();
+    |goat|::flat_git_dir_reset(@mutable fixed_dir);
+    push_entries_loop(@mutable fixed_dir, 0u64, 10u64);
+    fill_u64_loop(@mutable fixed_dir.buckets[..], 0u64, 0u64);
+    let fresh_fixed: |goat|::GitDirectoryEntrySummary = |goat|::GitDirectoryEntrySummary {
+        name: make_indexed_name(90u8),
+        name_length: 7u64,
+        is_tree: false
+    };
+    let fixed_full_ok: u64 = match |goat|::flat_git_dir_push_unique(@mutable fixed_dir, fresh_fixed) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(fixed_full_ok, 0u64);
+    assert_eq_u64(fixed_dir.entry_count, 10u64);
+
+    machine fill_u64_loop(
+        buf: @mutable [u64],
+        idx: u64,
+        val: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx {
+        transition idx >= buf.length {
+            true -> {},
+            false -> {
+                buf[idx] = val;
+                fill_u64_loop(buf, idx + 1u64, val)
+            }
+        }
+    }
 }

@@ -542,4 +542,96 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     let prefix_z: [u8; 2] = [122u8, 47u8];
     let proj_z: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree_slice(@pool[..], @rows[..], @prefix_z[..], 32u64, 4u64);
     assert_true(proj_z.err == |gp|::GIT_OK && proj_z.projected_count == 30u64 && proj_z.entries_scanned == 30u64);
+
+    // Malformed symlink link paths ("///a", "a//b", "a/b/") cannot inflate depth to bypass escape checks.
+    let bad_slashes: [u8; 4] = [47u8, 47u8, 47u8, 97u8];
+    let double_slash: [u8; 4] = [97u8, 47u8, 47u8, 98u8];
+    let escape_two: [u8; 7] = [46u8, 46u8, 47u8, 46u8, 46u8, 47u8, 120u8];
+    assert_true(|ep|::tree_objects_validate_git_symlink_target_slice(@bad_slashes[..], @escape_two[..]) == |gp|::ERR_EMPTY_OR_EDGE_SLASH);
+    assert_true(|ep|::tree_objects_validate_git_symlink_target_slice(@double_slash[..], @escape_two[..]) == |gp|::ERR_TRAVERSAL_COMPONENT);
+
+    // .gitmodules path component rejected in WholeTree ingest and member projection, allowed in SelectedOnly ingest.
+    let gm_path: [u8; 13] = "m/.GiTmOdUlEs";
+    let gm_rows: [|gp|::GitEntrySpanRow; 1] = [|gp|::GitEntrySpanRow { path_offset: 0u64, path_len: 13u64, kind: |gp|::KIND_FILE, size: 4u64, oid_tag: 1u64 }];
+    assert_true(|ep|::tree_objects_ingest_git_tree_entries_slice(
+        @gm_path[..],
+        @gm_rows[..],
+        16u64,
+        1000u64,
+        4u64,
+        true,
+        @mutable uentries[..],
+        @mutable uslots[..]
+    ).err == |gp|::ERR_SUBMODULE_UNSUPPORTED);
+    assert_true(|ep|::tree_objects_ingest_git_tree_entries_slice(
+        @gm_path[..],
+        @gm_rows[..],
+        16u64,
+        1000u64,
+        4u64,
+        false,
+        @mutable uentries[..],
+        @mutable uslots[..]
+    ).err == |gp|::GIT_OK);
+    assert_true(|ep|::tree_objects_project_member_subtree_slice(@gm_path[..], @gm_rows[..], @prefix_m[..], 16u64, 4u64).err == |gp|::ERR_SUBMODULE_UNSUPPORTED);
+
+    // UniquePathSliceHeader: dirty slots cleared on promotion, stale slots >= entry_count ignored, full slots fail atomically.
+    mutable dirty_hdr: |gp|::UniquePathSliceHeader = |ep|::tree_objects_unique_path_slice_header_empty();
+    mutable dirty_slots: [u64; 256];
+    fill_dirty_u64_loop(@mutable dirty_slots[..], 0u64, 99u64);
+    // Insert 18 entries without resetting dirty_slots; promotion at 17 must clear dirty_slots and retain all entries.
+    insert_18_spans_loop(@mutable dirty_hdr, @mutable uentries[..], @mutable dirty_slots[..], @pool[..], @rows[..], 0u64);
+    assert_true(dirty_hdr.use_slots && dirty_hdr.entry_count == 18u64);
+    assert_true(|ep|::tree_objects_unique_path_slice_contains(@dirty_hdr, @uentries[..], @dirty_slots[..], @pool[..], @pool[0u64..7u64]));
+    // Corrupt all slots to non-zero: next insert must fail atomically without bumping entry_count.
+    fill_dirty_u64_loop(@mutable dirty_slots[..], 0u64, 1u64);
+    assert_true(!|ep|::tree_objects_unique_path_slice_insert(@mutable dirty_hdr, @mutable uentries[..], @mutable dirty_slots[..], @pool[..], 18u64 * 8u64, 7u64));
+    assert_true(dirty_hdr.entry_count == 18u64);
+    // Stale slot pointing to entry_index >= entry_count must not match.
+    dirty_hdr.entry_count = 1u64;
+    fill_dirty_u64_loop(@mutable dirty_slots[..], 0u64, 2u64);
+    assert_true(!|ep|::tree_objects_unique_path_slice_contains(@dirty_hdr, @uentries[..], @dirty_slots[..], @pool[..], @pool[8u64..15u64]));
+
+    // Fixed UniquePathSet rejects corrupt path.len > 32.
+    mutable fixed_set: |gp|::UniquePathSet = |gp|::unique_path_set_empty();
+    let over_path: |gp|::GitPath32 = gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 33u64);
+    assert_true(!|gp|::unique_path_set_insert(@mutable fixed_set, over_path));
+    assert_true(fixed_set.entry_count == 0u64);
+
+    machine fill_dirty_u64_loop(
+        buf: @mutable [u64],
+        idx: u64,
+        val: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx {
+        transition idx >= buf.length {
+            true -> {},
+            false -> {
+                buf[idx] = val;
+                fill_dirty_u64_loop(buf, idx + 1u64, val)
+            }
+        }
+    }
+
+    machine insert_18_spans_loop(
+        header: @mutable |gp|::UniquePathSliceHeader,
+        entries: @mutable [|gp|::UniquePathSpanEntry],
+        slots: @mutable [u64],
+        pool: @[u8],
+        rows: @[|gp|::GitEntrySpanRow],
+        idx: u64
+    )
+        requires rows.length >= 18u64 && idx <= 18u64
+        crashes? Trap
+        terminates by 18u64 - idx {
+        transition idx >= 18u64 {
+            true -> {},
+            false -> {
+                let row: |gp|::GitEntrySpanRow = rows[idx];
+                assert_true(|ep|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
+                insert_18_spans_loop(header, entries, slots, pool, rows, idx + 1u64)
+            }
+        }
+    }
 }

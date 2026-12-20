@@ -625,6 +625,19 @@ public machine test_trusted_slice_ops_and_heapsort_directory_builder()
     let t_dup: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(@mutable trusted_slots[..], t3.header, 20u64, true);
     assert_eq(t_dup.err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
 
+    // Parent key 0 fails closed with INSERT_ERR_EMPTY_ENTRY even if a corrupt zero-keyed tree slot exists.
+    mutable zero_key_slots: [|auth|::DirectorySlot; 2] = zero_value::<[|auth|::DirectorySlot; 2]>();
+    zero_key_slots[0u64] = |auth|::DirectorySlot { key: 0u64, is_tree: true };
+    let zero_hdr: |auth|::DirectoryTableHeader = |auth|::DirectoryTableHeader {
+        len: 1u64,
+        fast_append_hits: 0u64,
+        fast_parent_hits: 0u64,
+        binary_search_hits: 0u64
+    };
+    assert_eq(|auth|::resolve_parent_directory_in_slice_trusted(@zero_key_slots[..], zero_hdr, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
+    assert_eq(|auth|::resolve_parent_directory_in_slice(@zero_key_slots[..], zero_hdr, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
+    assert_eq(|auth|::resolve_parent_directory_in_slice_trusted(@trusted_slots[..], t3.header, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
+
     machine seed_rev_40(
         dst: @mutable [|auth|::DirectorySlot],
         i: u64,

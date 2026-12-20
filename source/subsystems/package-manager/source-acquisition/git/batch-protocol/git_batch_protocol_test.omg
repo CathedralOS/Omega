@@ -527,4 +527,20 @@ public machine test_unbounded_slice_batch_protocol_and_u64_max()
     avail[89u64] = 54u8;
     let max_over: |proto|::AvailabilityResult = |proto|::parse_availability_response_slice(@oid64[..], true, @avail[0u64..91u64], 0u64);
     assert_true(max_over.err == |proto|::ERR_INVALID_AVAILABILITY);
+
+    // Non-canonical OIDs (short, uppercase, newline-injected) fail closed across limit, request, header, and assign.
+    mutable bad_oid_entries: [|proto|::BatchEntry; 2];
+    bad_oid_entries[0u64] = entries[1u64];
+    bad_oid_entries[1u64] = entries[2u64];
+    bad_oid_entries[0u64].oid[5u64] = 10u8; // newline injection
+    assert_true(|proto|::git_batch_output_limit_in_slice(@bad_oid_entries[..], 2u64, 100u64).err == |proto|::ERR_INVALID_OID);
+    assert_true(|proto|::git_batch_request_bytes_into(@bad_oid_entries[..], 2u64, @mutable req_buf[..]).err == |proto|::ERR_INVALID_OID);
+    assert_true(!|proto|::matches_blob_header_slice(@out_buf[0u64..out_len], 0u64, 47u64, @bad_oid_entries[0u64].oid[0u64..40u64], 4u64));
+    assert_true(|proto|::assign_git_batch_output_in_slice(@mutable bad_oid_entries[..], 2u64, @out_buf[0u64..out_len]).err == |proto|::ERR_INVALID_OID);
+
+    bad_oid_entries[0u64].oid = make_oid(65u8, 40u64); // uppercase hex
+    assert_true(|proto|::git_batch_request_bytes_into(@bad_oid_entries[..], 2u64, @mutable req_buf[..]).err == |proto|::ERR_INVALID_OID);
+    bad_oid_entries[0u64].oid = make_oid(97u8, 12u64);
+    bad_oid_entries[0u64].oid_len = 12u64; // non-40/64 length
+    assert_true(|proto|::git_batch_output_limit_in_slice(@bad_oid_entries[..], 2u64, 100u64).err == |proto|::ERR_INVALID_OID);
 }

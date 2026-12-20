@@ -148,6 +148,37 @@ public machine is_dot_gitmodules(
     }
 }
 
+machine has_dot_gitmodules_component_loop(
+    src: @[u8],
+    cursor: u64
+) -> bool
+    requires cursor <= src.length
+    terminates by src.length - cursor {
+    transition cursor >= src.length {
+        true -> false,
+        false -> {
+            let seg_end: u64 = find_slash_slice_loop(src, cursor);
+            let seg: @[u8] = @src[cursor..seg_end];
+            transition (is_dot_gitmodules_slice(seg)) {
+                true -> true,
+                false -> {
+                    let next_cur: u64 = advance_cursor_slice(seg_end, src.length);
+                    transition (src.length - next_cur < src.length - cursor) {
+                        true -> has_dot_gitmodules_component_loop(src, next_cur),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine has_dot_gitmodules_component_slice(
+    path: @[u8]
+) -> bool {
+    has_dot_gitmodules_component_loop(path, 0u64)
+}
+
 machine find_dot_slice_loop(
     src: @[u8],
     idx: u64
@@ -586,14 +617,20 @@ public machine validate_git_symlink_target_slice(
     link: @[u8],
     target: @[u8]
 ) -> u64 {
-    transition (link.length == 0u64 || target.length == 0u64 || target [0u64] == 47u8 || has_byte_slice_loop(target, 0u8, 0u64)) {
-        true -> ERR_EMPTY_OR_EDGE_SLASH,
+    let link_err: u64 = validate_git_path_slice(link, 18446744073709551615u64);
+    transition (link_err != GIT_OK) {
+        true -> link_err,
         false -> {
-            transition (has_byte_slice_loop(target, 92u8, 0u64)) {
-                true -> ERR_BACKSLASH,
+            transition (target.length == 0u64 || target [0u64] == 47u8 || has_byte_slice_loop(target, 0u8, 0u64)) {
+                true -> ERR_EMPTY_OR_EDGE_SLASH,
                 false -> {
-                    let start_depth: u64 = count_slashes_slice(link);
-                    validate_symlink_slice_loop(target, 0u64, start_depth)
+                    transition (has_byte_slice_loop(target, 92u8, 0u64)) {
+                        true -> ERR_BACKSLASH,
+                        false -> {
+                            let start_depth: u64 = count_slashes_slice(link);
+                            validate_symlink_slice_loop(target, 0u64, start_depth)
+                        }
+                    }
                 }
             }
         }
@@ -784,10 +821,10 @@ machine ingest_entries_loop(
                                         empty_arc_allocs: 0u64
                                     },
                                 false -> {
-                                    transition has_prior_git_path(rows, 0u64, idx, row.path) {
+                                    transition (whole_tree && row.path.len <= 32u64 && has_dot_gitmodules_component_slice(@row.path.bytes[0u64..row.path.len])) {
                                         true ->
                                             TreeIngestResult {
-                                                err: ERR_DUPLICATE_PATH,
+                                                err: ERR_SUBMODULE_UNSUPPORTED,
                                                 entry_count: idx,
                                                 total_blob_bytes: blob_bytes,
                                                 already_sorted: sorted,
@@ -796,10 +833,10 @@ machine ingest_entries_loop(
                                                 empty_arc_allocs: 0u64
                                             },
                                         false -> {
-                                            transition (idx + 1u64 > max_entries) {
+                                            transition has_prior_git_path(rows, 0u64, idx, row.path) {
                                                 true ->
                                                     TreeIngestResult {
-                                                        err: ERR_TOO_MANY_FILES,
+                                                        err: ERR_DUPLICATE_PATH,
                                                         entry_count: idx,
                                                         total_blob_bytes: blob_bytes,
                                                         already_sorted: sorted,
@@ -808,11 +845,10 @@ machine ingest_entries_loop(
                                                         empty_arc_allocs: 0u64
                                                     },
                                                 false -> {
-                                                    let add_size: u64 = blob_add_size(whole_tree, row.kind, row.size);
-                                                    transition (add_size > max_bytes || blob_bytes > max_bytes - add_size) {
+                                                    transition (idx + 1u64 > max_entries) {
                                                         true ->
                                                             TreeIngestResult {
-                                                                err: ERR_TOO_MANY_BYTES,
+                                                                err: ERR_TOO_MANY_FILES,
                                                                 entry_count: idx,
                                                                 total_blob_bytes: blob_bytes,
                                                                 already_sorted: sorted,
@@ -821,18 +857,33 @@ machine ingest_entries_loop(
                                                                 empty_arc_allocs: 0u64
                                                             },
                                                         false -> {
-                                                            let next_sorted: bool = check_next_sorted(rows, idx, sorted, row.path);
-                                                            ingest_entries_loop(
-                                                                rows,
-                                                                idx + 1u64,
-                                                                count,
-                                                                max_entries,
-                                                                max_bytes,
-                                                                max_depth,
-                                                                whole_tree,
-                                                                blob_bytes + add_size,
-                                                                next_sorted
-                                                            )
+                                                            let add_size: u64 = blob_add_size(whole_tree, row.kind, row.size);
+                                                            transition (add_size > max_bytes || blob_bytes > max_bytes - add_size) {
+                                                                true ->
+                                                                    TreeIngestResult {
+                                                                        err: ERR_TOO_MANY_BYTES,
+                                                                        entry_count: idx,
+                                                                        total_blob_bytes: blob_bytes,
+                                                                        already_sorted: sorted,
+                                                                        sort_calls: 0u64,
+                                                                        header_vec_allocs: 0u64,
+                                                                        empty_arc_allocs: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    let next_sorted: bool = check_next_sorted(rows, idx, sorted, row.path);
+                                                                    ingest_entries_loop(
+                                                                        rows,
+                                                                        idx + 1u64,
+                                                                        count,
+                                                                        max_entries,
+                                                                        max_bytes,
+                                                                        max_depth,
+                                                                        whole_tree,
+                                                                        blob_bytes + add_size,
+                                                                        next_sorted
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -955,11 +1006,13 @@ machine unique_path_linear_contains(
 
 machine unique_path_probe_contains(
     set: @UniquePathSet,
+    entry_count: u64,
     key_hash: u64,
     path: GitPath32,
     slot_position: u64,
     probes_left: u64
 ) -> bool
+    requires entry_count <= UNIQUE_PATH_MAX_ENTRIES
     requires slot_position < UNIQUE_PATH_SLOT_COUNT
     reaches none
     terminates by probes_left {
@@ -971,13 +1024,21 @@ machine unique_path_probe_contains(
                 false -> false,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index >= UNIQUE_PATH_MAX_ENTRIES {
+                    match entry_index >= entry_count {
                         true -> false,
                         false -> {
                             let entry: UniquePathEntry = set.entries[entry_index];
                             match entry.path_hash == key_hash && cmp_git_path(entry.path, path) == 1u64 {
                                 true -> true,
-                                false -> unique_path_probe_contains(set, key_hash, path, (slot_position + 1u64) & UNIQUE_PATH_SLOT_MASK, probes_left - 1u64)
+                                false ->
+                                    unique_path_probe_contains(
+                                        set,
+                                        entry_count,
+                                        key_hash,
+                                        path,
+                                        (slot_position + 1u64) & UNIQUE_PATH_SLOT_MASK,
+                                        probes_left - 1u64
+                                    )
                             }
                         }
                     }
@@ -993,16 +1054,32 @@ machine unique_path_contains_with_hash(
     path: GitPath32
 ) -> bool
     reaches none {
-    match set.entry_count > UNIQUE_PATH_MAX_ENTRIES {
+    match path.len > 32u64 || set.entry_count > UNIQUE_PATH_MAX_ENTRIES {
         true -> false,
         false ->
             match set.use_slots {
                 false -> unique_path_linear_contains(set, key_hash, path, 0u64, set.entry_count),
                 true -> {
                     let start_slot: u64 = key_hash & UNIQUE_PATH_SLOT_MASK;
-                    unique_path_probe_contains(set, key_hash, path, start_slot, UNIQUE_PATH_SLOT_COUNT)
+                    unique_path_probe_contains(set, set.entry_count, key_hash, path, start_slot, UNIQUE_PATH_SLOT_COUNT)
                 }
             }
+    }
+}
+
+machine clear_u16_slots_loop(
+    set: @mutable UniquePathSet,
+    slot_index: u64
+)
+    requires slot_index <= UNIQUE_PATH_SLOT_COUNT
+    reaches none
+    terminates by UNIQUE_PATH_SLOT_COUNT - slot_index {
+    match slot_index >= UNIQUE_PATH_SLOT_COUNT {
+        true -> {},
+        false -> {
+            set.slots[slot_index] = 0u16;
+            clear_u16_slots_loop(set, slot_index + 1u64)
+        }
     }
 }
 
@@ -1011,17 +1088,18 @@ machine unique_path_place_slot(
     entry_index: u64,
     slot_position: u64,
     probes_left: u64
-)
+) -> bool
     requires entry_index < UNIQUE_PATH_MAX_ENTRIES
     requires slot_position < UNIQUE_PATH_SLOT_COUNT
     reaches none
     terminates by probes_left {
     match probes_left == 0u64 {
-        true -> {},
+        true -> false,
         false ->
             match set.slots[slot_position] == 0u16 {
                 true -> {
                     set.slots[slot_position] = (entry_index + 1u64) as u16;
+                    true
                 },
                 false -> unique_path_place_slot(set, entry_index, (slot_position + 1u64) & UNIQUE_PATH_SLOT_MASK, probes_left - 1u64)
             }
@@ -1042,7 +1120,7 @@ machine unique_path_rehash_loop(
         false -> {
             let entry_hash: u64 = set.entries[entry_index].path_hash;
             let start_slot: u64 = entry_hash & UNIQUE_PATH_SLOT_MASK;
-            unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT);
+            let _placed: bool = unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT);
             unique_path_rehash_loop(set, entry_index + 1u64, limit)
         }
     }
@@ -1053,34 +1131,43 @@ public machine unique_path_set_insert(
     path: GitPath32
 ) -> bool
     reaches none {
-    let key_hash: u64 = hash_git_path(path);
-    match unique_path_contains_with_hash(set, key_hash, path) {
+    match path.len > 32u64 || set.entry_count >= UNIQUE_PATH_MAX_ENTRIES {
         true -> false,
-        false ->
-            match set.entry_count >= UNIQUE_PATH_MAX_ENTRIES {
+        false -> {
+            let key_hash: u64 = hash_git_path(path);
+            match unique_path_contains_with_hash(set, key_hash, path) {
                 true -> false,
                 false -> {
                     let entry_index: u64 = set.entry_count;
                     let next_count: u64 = entry_index + 1u64;
                     set.entries[entry_index] = UniquePathEntry { path_hash: key_hash, path: path };
-                    set.entry_count = next_count;
                     match set.use_slots {
                         true -> {
                             let start_slot: u64 = key_hash & UNIQUE_PATH_SLOT_MASK;
-                            unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT);
+                            match unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT) {
+                                false -> false,
+                                true -> {
+                                    set.entry_count = next_count;
+                                    true
+                                }
+                            }
                         },
-                        false ->
+                        false -> {
+                            set.entry_count = next_count;
                             match next_count > UNIQUE_PATH_INLINE_LIMIT {
                                 true -> {
+                                    clear_u16_slots_loop(set, 0u64);
                                     set.use_slots = true;
                                     unique_path_rehash_loop(set, 0u64, next_count);
                                 },
                                 false -> {}
-                            }
-                    };
-                    true
+                            };
+                            true
+                        }
+                    }
                 }
             }
+        }
     }
 }
 
@@ -1168,6 +1255,7 @@ machine unique_path_slice_linear_contains(
 
 machine unique_path_slice_probe_contains(
     entries: @[UniquePathSpanEntry],
+    entry_count: u64,
     slots: @[u64],
     path_pool: @[u8],
     key_hash: u64,
@@ -1175,6 +1263,7 @@ machine unique_path_slice_probe_contains(
     start_slot: u64,
     probe: u64
 ) -> bool
+    requires entry_count <= entries.length
     requires slots.length > 0u64
     requires start_slot < slots.length
     requires probe <= slots.length
@@ -1193,13 +1282,13 @@ machine unique_path_slice_probe_contains(
                 true -> false,
                 false -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index >= entries.length {
+                    match entry_index >= entry_count {
                         true -> false,
                         false -> {
                             let entry: UniquePathSpanEntry = entries[entry_index];
                             match entry.path_hash == key_hash && span_equals_path_slice(path_pool, entry.path_offset, entry.path_len, target) {
                                 true -> true,
-                                false -> unique_path_slice_probe_contains(entries, slots, path_pool, key_hash, target, start_slot, probe + 1u64)
+                                false -> unique_path_slice_probe_contains(entries, entry_count, slots, path_pool, key_hash, target, start_slot, probe + 1u64)
                             }
                         }
                     }
@@ -1225,7 +1314,7 @@ public machine unique_path_slice_contains(
                 false -> unique_path_slice_linear_contains(entries, path_pool, key_hash, target, 0u64, header.entry_count),
                 true -> {
                     let start_slot: u64 = key_hash % slots.length;
-                    unique_path_slice_probe_contains(entries, slots, path_pool, key_hash, target, start_slot, 0u64)
+                    unique_path_slice_probe_contains(entries, header.entry_count, slots, path_pool, key_hash, target, start_slot, 0u64)
                 }
             }
     }
@@ -1236,7 +1325,7 @@ machine unique_path_slice_place_slot(
     entry_index: u64,
     start_slot: u64,
     probe: u64
-)
+) -> bool
     requires entry_index < 18446744073709551615u64
     requires slots.length > 0u64
     requires start_slot < slots.length
@@ -1244,7 +1333,7 @@ machine unique_path_slice_place_slot(
     reaches none
     terminates by slots.length - probe {
     match probe >= slots.length {
-        true -> {},
+        true -> false,
         false -> {
             let rem: u64 = slots.length - start_slot;
             let slot_pos: u64 = match probe < rem {
@@ -1254,6 +1343,7 @@ machine unique_path_slice_place_slot(
             match slots[slot_pos] == 0u64 {
                 true -> {
                     slots[slot_pos] = entry_index + 1u64;
+                    true
                 },
                 false -> unique_path_slice_place_slot(slots, entry_index, start_slot, probe + 1u64)
             }
@@ -1276,7 +1366,7 @@ machine unique_path_slice_rehash_loop(
         true -> {},
         false -> {
             let start_slot: u64 = entries[entry_index].path_hash % slots.length;
-            unique_path_slice_place_slot(slots, entry_index, start_slot, 0u64);
+            let _placed: bool = unique_path_slice_place_slot(slots, entry_index, start_slot, 0u64);
             unique_path_slice_rehash_loop(entries, slots, entry_index + 1u64, limit)
         }
     }
@@ -1296,47 +1386,56 @@ public machine unique_path_slice_insert(
         true -> {
             let target: @[u8] = @path_pool[path_offset..path_offset + path_len];
             let key_hash: u64 = hash_git_path_slice(target);
-            match header.entry_count > entries.length {
+            match header.entry_count >= entries.length {
                 true -> false,
                 false -> {
-                    let already_present: bool = match header.use_slots && slots.length > 0u64 {
-                        false -> unique_path_slice_linear_contains(@entries[..], path_pool, key_hash, target, 0u64, header.entry_count),
-                        true -> {
-                            let start_slot: u64 = key_hash % slots.length;
-                            unique_path_slice_probe_contains(@entries[..], @slots[..], path_pool, key_hash, target, start_slot, 0u64)
-                        }
-                    };
-                    match already_present {
+                    let entry_index: u64 = header.entry_count;
+                    let next_count: u64 = entry_index + 1u64;
+                    match header.use_slots && slots.length < next_count {
                         true -> false,
-                        false ->
-                            match header.entry_count >= entries.length {
+                        false -> {
+                            let already_present: bool = match header.use_slots && slots.length > 0u64 {
+                                false -> unique_path_slice_linear_contains(@entries[..], path_pool, key_hash, target, 0u64, entry_index),
+                                true -> {
+                                    let start_slot: u64 = key_hash % slots.length;
+                                    unique_path_slice_probe_contains(@entries[..], entry_index, @slots[..], path_pool, key_hash, target, start_slot, 0u64)
+                                }
+                            };
+                            match already_present {
                                 true -> false,
                                 false -> {
-                                    let entry_index: u64 = header.entry_count;
-                                    let next_count: u64 = entry_index + 1u64;
                                     entries[entry_index] = UniquePathSpanEntry {
                                         path_hash: key_hash,
                                         path_offset: path_offset,
                                         path_len: path_len
                                     };
-                                    header.entry_count = next_count;
                                     match header.use_slots && slots.length > 0u64 {
                                         true -> {
                                             let start_slot: u64 = key_hash % slots.length;
-                                            unique_path_slice_place_slot(slots, entry_index, start_slot, 0u64);
+                                            match unique_path_slice_place_slot(slots, entry_index, start_slot, 0u64) {
+                                                false -> false,
+                                                true -> {
+                                                    header.entry_count = next_count;
+                                                    true
+                                                }
+                                            }
                                         },
-                                        false ->
+                                        false -> {
+                                            header.entry_count = next_count;
                                             match next_count > UNIQUE_PATH_INLINE_LIMIT && slots.length > entries.length {
                                                 true -> {
+                                                    clear_u64_slots_loop(slots, 0u64);
                                                     header.use_slots = true;
                                                     unique_path_slice_rehash_loop(@entries[..], slots, 0u64, next_count);
                                                 },
                                                 false -> {}
-                                            }
-                                    };
-                                    true
+                                            };
+                                            true
+                                        }
+                                    }
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -1452,17 +1551,10 @@ machine ingest_entries_span_loop(
                                                 empty_arc_allocs: 0u64
                                             },
                                         false -> {
-                                            let is_dup: bool = unique_path_slice_contains(
-                                                unique_header,
-                                                @unique_entries[..],
-                                                @unique_slots[..],
-                                                path_pool,
-                                                cur_path
-                                            );
-                                            transition (is_dup) {
+                                            transition (whole_tree && has_dot_gitmodules_component_slice(cur_path)) {
                                                 true ->
                                                     TreeIngestResult {
-                                                        err: ERR_DUPLICATE_PATH,
+                                                        err: ERR_SUBMODULE_UNSUPPORTED,
                                                         entry_count: idx,
                                                         total_blob_bytes: blob_bytes,
                                                         already_sorted: sorted,
@@ -1471,10 +1563,17 @@ machine ingest_entries_span_loop(
                                                         empty_arc_allocs: 0u64
                                                     },
                                                 false -> {
-                                                    transition (idx + 1u64 > max_entries || unique_header.entry_count >= unique_entries.length) {
+                                                    let is_dup: bool = unique_path_slice_contains(
+                                                        unique_header,
+                                                        @unique_entries[..],
+                                                        @unique_slots[..],
+                                                        path_pool,
+                                                        cur_path
+                                                    );
+                                                    transition (is_dup) {
                                                         true ->
                                                             TreeIngestResult {
-                                                                err: ERR_TOO_MANY_FILES,
+                                                                err: ERR_DUPLICATE_PATH,
                                                                 entry_count: idx,
                                                                 total_blob_bytes: blob_bytes,
                                                                 already_sorted: sorted,
@@ -1483,11 +1582,10 @@ machine ingest_entries_span_loop(
                                                                 empty_arc_allocs: 0u64
                                                             },
                                                         false -> {
-                                                            let add_size: u64 = blob_add_size(whole_tree, row.kind, row.size);
-                                                            transition (add_size > max_bytes || blob_bytes > max_bytes - add_size) {
+                                                            transition (idx + 1u64 > max_entries || unique_header.entry_count >= unique_entries.length) {
                                                                 true ->
                                                                     TreeIngestResult {
-                                                                        err: ERR_TOO_MANY_BYTES,
+                                                                        err: ERR_TOO_MANY_FILES,
                                                                         entry_count: idx,
                                                                         total_blob_bytes: blob_bytes,
                                                                         already_sorted: sorted,
@@ -1496,29 +1594,64 @@ machine ingest_entries_span_loop(
                                                                         empty_arc_allocs: 0u64
                                                                     },
                                                                 false -> {
-                                                                    let _inserted: bool = unique_path_slice_insert(
-                                                                        unique_header,
-                                                                        unique_entries,
-                                                                        unique_slots,
-                                                                        path_pool,
-                                                                        row.path_offset,
-                                                                        row.path_len
-                                                                    );
-                                                                    let next_sorted: bool = check_next_span_sorted(path_pool, rows, idx, sorted, cur_path);
-                                                                    ingest_entries_span_loop(
-                                                                        path_pool,
-                                                                        rows,
-                                                                        idx + 1u64,
-                                                                        max_entries,
-                                                                        max_bytes,
-                                                                        max_depth,
-                                                                        whole_tree,
-                                                                        blob_bytes + add_size,
-                                                                        next_sorted,
-                                                                        unique_header,
-                                                                        unique_entries,
-                                                                        unique_slots
-                                                                    )
+                                                                    let add_size: u64 = blob_add_size(whole_tree, row.kind, row.size);
+                                                                    transition (add_size > max_bytes || blob_bytes > max_bytes - add_size) {
+                                                                        true ->
+                                                                            TreeIngestResult {
+                                                                                err: ERR_TOO_MANY_BYTES,
+                                                                                entry_count: idx,
+                                                                                total_blob_bytes: blob_bytes,
+                                                                                already_sorted: sorted,
+                                                                                sort_calls: 0u64,
+                                                                                header_vec_allocs: 0u64,
+                                                                                empty_arc_allocs: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            let inserted: bool = unique_path_slice_insert(
+                                                                                unique_header,
+                                                                                unique_entries,
+                                                                                unique_slots,
+                                                                                path_pool,
+                                                                                row.path_offset,
+                                                                                row.path_len
+                                                                            );
+                                                                            transition (!inserted) {
+                                                                                true ->
+                                                                                    TreeIngestResult {
+                                                                                        err: ERR_TOO_MANY_FILES,
+                                                                                        entry_count: idx,
+                                                                                        total_blob_bytes: blob_bytes,
+                                                                                        already_sorted: sorted,
+                                                                                        sort_calls: 0u64,
+                                                                                        header_vec_allocs: 0u64,
+                                                                                        empty_arc_allocs: 0u64
+                                                                                    },
+                                                                                false -> {
+                                                                                    let next_sorted: bool = check_next_span_sorted(
+                                                                                        path_pool,
+                                                                                        rows,
+                                                                                        idx,
+                                                                                        sorted,
+                                                                                        cur_path
+                                                                                    );
+                                                                                    ingest_entries_span_loop(
+                                                                                        path_pool,
+                                                                                        rows,
+                                                                                        idx + 1u64,
+                                                                                        max_entries,
+                                                                                        max_bytes,
+                                                                                        max_depth,
+                                                                                        whole_tree,
+                                                                                        blob_bytes + add_size,
+                                                                                        next_sorted,
+                                                                                        unique_header,
+                                                                                        unique_entries,
+                                                                                        unique_slots
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
