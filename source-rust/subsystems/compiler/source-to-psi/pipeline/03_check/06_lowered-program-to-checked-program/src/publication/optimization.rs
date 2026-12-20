@@ -135,8 +135,9 @@ fn refresh_suspension_frontiers(
     let mut demands = std::mem::take(&mut module.execution.task_activation_demands);
     for demand in &mut demands {
         if let terminal_psi::TerminalActivationOrigin::Caller(selection) = &demand.origin {
-            *demand = terminal_semantics::calls::owned_activation::caller_demand(module, *selection)
-                .map_err(super::optimization_publication_failure)?;
+            *demand =
+                terminal_semantics::calls::owned_activation::caller_demand(module, *selection)
+                    .map_err(super::optimization_publication_failure)?;
         }
     }
     demands.sort_by_key(|demand| {
