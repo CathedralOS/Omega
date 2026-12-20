@@ -603,7 +603,8 @@ machine audit_machine_cfg(
                     |scalar_body|::ScalarExit::ReturnUnit { .. } -> true,
                     |scalar_body|::ScalarExit::ReturnStructural { .. } -> true,
                     |scalar_body|::ScalarExit::StructuralCase { .. } -> true,
-                    |scalar_body|::ScalarExit::Crash { .. } -> true
+                    |scalar_body|::ScalarExit::Crash { .. } -> true,
+                    |scalar_body|::ScalarExit::ExternalCompletion { .. } -> true
                 };
                 transition valid {
                     true -> known_targets(blocks, body, rows, i + 1),

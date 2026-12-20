@@ -51,6 +51,26 @@ public machine view_subslice(
     limit: |integer|::OperandFact,
     extent: |integer|::OperandFact
 ) -> u64 {
+    view_subslice_guarded(input, machine_id, producer, byte_view, source, storage, descriptor, obligation, start, end, length, offset, limit, extent, false)
+}
+
+public machine view_subslice_guarded(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    producer: u64,
+    byte_view: bool,
+    source: u64,
+    storage: u64,
+    descriptor: u64,
+    obligation: u64,
+    start: u64,
+    end: u64,
+    length: u64,
+    offset: |integer|::OperandFact,
+    limit: |integer|::OperandFact,
+    extent: |integer|::OperandFact,
+    guarded: bool
+) -> u64 {
     let op: u64 = input.op_count;
     let item: u64 = input.struct_op_count;
     let expected_measure: u8 = match byte_view {
@@ -93,7 +113,7 @@ public machine view_subslice(
                 _ -> {
                     let count: u64 = input.evidence_seal_count;
                     let used: u64 = input.evidence_payload_len;
-                    transition push_range(input, machine_id, obligation, start, end, length, offset, limit, extent) {
+                    transition push_range_guarded(input, machine_id, obligation, start, end, length, offset, limit, extent, guarded) {
                         false -> 0,
                         true -> {
                             let id: u64 = |publish|::push_structural_home(
@@ -219,11 +239,25 @@ public machine push_suffix(
     offset: |integer|::OperandFact,
     extent: |integer|::OperandFact
 ) -> bool {
+    push_suffix_guarded(input, machine_id, obligation, start, length, offset, extent, false)
+}
+
+public machine push_suffix_guarded(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    obligation: u64,
+    start: u64,
+    length: u64,
+    offset: |integer|::OperandFact,
+    extent: |integer|::OperandFact,
+    guarded: bool
+) -> bool {
     let upper: |integer|::Witness = |integer|::checked_endpoint(offset, true, 0, 18446744073709551615i128);
     let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+    let interval_ok: bool = upper.known && lower.known && !lower.constant && upper.endpoint <= lower.endpoint;
     transition {
         machine_id == 0 || obligation == 0 || start == 0 || length == 0 || start == length -> false,
-        !upper.known || !lower.known || lower.constant || upper.endpoint > lower.endpoint -> false,
+        !interval_ok && !guarded -> false,
         input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
         _ -> {
             mutable payload: |integer|::Payload;
@@ -231,7 +265,10 @@ public machine push_suffix(
             payload.carrier = |scalar|::unsigned_type(64);
             payload.left = start;
             payload.right = length;
-            encode(@mutable payload, input.evidence_seal_count + 1, upper, lower);
+            match interval_ok {
+                true -> encode(@mutable payload, input.evidence_seal_count + 1, upper, lower),
+                false -> encode_guarded_suffix(@mutable payload, input.evidence_seal_count + 1)
+            };
             let used: u64 = payload.cursor.next_pos;
             transition payload.cursor.ok && used <= payload.bytes.length {
                 true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
@@ -252,14 +289,30 @@ public machine push_range(
     limit: |integer|::OperandFact,
     extent: |integer|::OperandFact
 ) -> bool {
+    push_range_guarded(input, machine_id, obligation, start, end, length, offset, limit, extent, false)
+}
+
+public machine push_range_guarded(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    obligation: u64,
+    start: u64,
+    end: u64,
+    length: u64,
+    offset: |integer|::OperandFact,
+    limit: |integer|::OperandFact,
+    extent: |integer|::OperandFact,
+    guarded: bool
+) -> bool {
     transition {
-        end == length -> push_suffix(input, machine_id, obligation, start, length, offset, extent),
+        end == length -> push_suffix_guarded(input, machine_id, obligation, start, length, offset, extent, guarded),
         machine_id == 0 || obligation == 0 || start == 0 || end == 0 || length == 0 || start == length -> false,
         input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
         start == end -> {
             let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0, 18446744073709551615i128);
             let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
-            transition !end_upper.known || !len_lower.known || len_lower.constant || end_upper.endpoint > len_lower.endpoint {
+            let interval_ok: bool = end_upper.known && len_lower.known && !len_lower.constant && end_upper.endpoint <= len_lower.endpoint;
+            transition !interval_ok && !guarded {
                 true -> false,
                 false -> {
                     mutable payload: |integer|::Payload;
@@ -267,7 +320,10 @@ public machine push_range(
                     payload.carrier = |scalar|::unsigned_type(64);
                     payload.left = start;
                     payload.right = length;
-                    encode_empty_range(@mutable payload, input.evidence_seal_count + 1, end_upper, len_lower);
+                    match interval_ok {
+                        true -> encode_empty_range(@mutable payload, input.evidence_seal_count + 1, end_upper, len_lower),
+                        false -> encode_guarded_empty_range(@mutable payload, input.evidence_seal_count + 1)
+                    };
                     let used: u64 = payload.cursor.next_pos;
                     transition payload.cursor.ok && used <= payload.bytes.length {
                         true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
@@ -281,16 +337,20 @@ public machine push_range(
             let end_lower: |integer|::Witness = |integer|::checked_endpoint(limit, false, 0, 18446744073709551615i128);
             let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0, 18446744073709551615i128);
             let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
-            transition {
-                !start_upper.known || !end_lower.known || !end_upper.known || !len_lower.known || len_lower.constant -> false,
-                end_lower.constant != end_upper.constant || start_upper.endpoint > end_lower.endpoint || end_upper.endpoint > len_lower.endpoint -> false,
-                _ -> {
+            let interval_ok: bool = start_upper.known && end_lower.known && end_upper.known && len_lower.known && !len_lower.constant && end_lower.constant == end_upper.constant
+                && start_upper.endpoint <= end_lower.endpoint && end_upper.endpoint <= len_lower.endpoint;
+            transition !interval_ok && !guarded {
+                true -> false,
+                false -> {
                     mutable payload: |integer|::Payload;
                     payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
                     payload.carrier = |scalar|::unsigned_type(64);
                     payload.left = start;
                     payload.right = length;
-                    encode_range(@mutable payload, input.evidence_seal_count + 1, start, end, length, start_upper, end_lower, end_upper, len_lower);
+                    match interval_ok {
+                        true -> encode_range(@mutable payload, input.evidence_seal_count + 1, start, end, length, start_upper, end_lower, end_upper, len_lower),
+                        false -> encode_guarded_range(@mutable payload, input.evidence_seal_count + 1, start, end, length)
+                    };
                     let used: u64 = payload.cursor.next_pos;
                     transition payload.cursor.ok && used <= payload.bytes.length {
                         true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
@@ -300,6 +360,115 @@ public machine push_range(
             }
         }
     }
+}
+
+machine encode_guarded_suffix(
+    payload: @mutable |integer|::Payload,
+    identity: u64
+) {
+    let start: u64 = payload.left;
+    let length: u64 = payload.right;
+    slice_goal(payload, length);
+    |integer|::count(payload, 1);
+    |integer|::count(payload, 1);
+    comparison(payload, start, length, false);
+    |integer|::count(payload, 0);
+    |integer|::word(payload, identity);
+    |integer|::short(payload, 11);
+    |integer|::count(payload, 4);
+    // Node 0: assumption start <= length.
+    |integer|::tag(payload, 4);
+    |integer|::word(payload, 0);
+    |integer|::count(payload, 1);
+    comparison(payload, start, length, false);
+    // Nodes 1..2: length == length -> length <= length.
+    |integer|::tag(payload, 2);
+    |integer|::tag(payload, 1);
+    |integer|::count(payload, 1);
+    comparison(payload, length, length, true);
+    |integer|::tag(payload, 13);
+    |integer|::count(payload, 1);
+    comparison(payload, length, length, false);
+    |integer|::count(payload, 1);
+    // Node 3: start <= length && length <= length.
+    |integer|::tag(payload, 5);
+    |integer|::count(payload, 2);
+    slice_goal(payload, length);
+    |integer|::count(payload, 0);
+    |integer|::count(payload, 2);
+}
+
+machine encode_guarded_empty_range(
+    payload: @mutable |integer|::Payload,
+    identity: u64
+) {
+    let start: u64 = payload.left;
+    let length: u64 = payload.right;
+    slice_goal(payload, start);
+    |integer|::count(payload, 1);
+    |integer|::count(payload, 1);
+    comparison(payload, start, length, false);
+    |integer|::count(payload, 0);
+    |integer|::word(payload, identity);
+    |integer|::short(payload, 11);
+    |integer|::count(payload, 4);
+    // Nodes 0..1: start == start -> start <= start.
+    |integer|::tag(payload, 2);
+    |integer|::tag(payload, 1);
+    |integer|::count(payload, 1);
+    comparison(payload, start, start, true);
+    |integer|::tag(payload, 13);
+    |integer|::count(payload, 1);
+    comparison(payload, start, start, false);
+    |integer|::count(payload, 0);
+    // Node 2: assumption start <= length.
+    |integer|::tag(payload, 4);
+    |integer|::word(payload, 0);
+    |integer|::count(payload, 1);
+    comparison(payload, start, length, false);
+    // Node 3: start <= start && start <= length.
+    |integer|::tag(payload, 5);
+    |integer|::count(payload, 2);
+    slice_goal(payload, start);
+    |integer|::count(payload, 1);
+    |integer|::count(payload, 2);
+}
+
+machine encode_guarded_range(
+    payload: @mutable |integer|::Payload,
+    identity: u64,
+    start: u64,
+    end: u64,
+    length: u64
+) {
+    payload.left = start;
+    payload.right = length;
+    slice_goal(payload, end);
+    |integer|::count(payload, 2);
+    |integer|::count(payload, 1);
+    comparison(payload, start, end, false);
+    |integer|::count(payload, 1);
+    comparison(payload, end, length, false);
+    |integer|::count(payload, 0);
+    |integer|::word(payload, identity);
+    |integer|::short(payload, 11);
+    |integer|::count(payload, 3);
+    // Node 0: assumption start <= end.
+    |integer|::tag(payload, 4);
+    |integer|::word(payload, 0);
+    |integer|::count(payload, 1);
+    comparison(payload, start, end, false);
+    // Node 1: assumption end <= length.
+    |integer|::tag(payload, 4);
+    |integer|::word(payload, 1);
+    |integer|::count(payload, 1);
+    comparison(payload, end, length, false);
+    // Node 2: start <= end && end <= length.
+    |integer|::tag(payload, 5);
+    |integer|::count(payload, 2);
+    slice_goal(payload, end);
+    |integer|::count(payload, 0);
+    |integer|::count(payload, 1);
 }
 
 machine comparison(

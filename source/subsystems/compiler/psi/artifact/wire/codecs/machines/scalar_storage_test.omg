@@ -100,7 +100,7 @@ public machine test_forwarded_writes_translate_by_place_and_field()
     |fixtures|::require_true(|inputs|::append(@mutable table, @mutable parameters, |inputs|::Input { place: 1, access: loan, count: 3,.. }));
     |fixtures|::require_true(|inputs|::append(@mutable table, @mutable parameters, |inputs|::Input { place: 2, access: loan, count: 2,.. }));
     |fixtures|::require_true(|inputs|::append(@mutable table, @mutable arguments, |inputs|::Input { place: 2, access: loan, count: 2,.. }));
-    let starts: [u8; 2] = [0, 3];
+    let starts: [u16; 2] = [0, 3];
     let callee: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 2, .. };
     mutable caller: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 0, .. };
     |fixtures|::require_true(!|frames|::covers_call(@table, arguments, parameters, caller, callee, @starts[..]));

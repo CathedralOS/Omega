@@ -167,6 +167,7 @@ public machine admit_operation(
             body.has_data_obligations = body.has_data_obligations || |obligations|::pending(@op.data_domain);
             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
             body.has_indirect_call = body.has_indirect_call || boundary || op.kind == |scalar|::CALL_MACHINE;
+            body.has_opaque_local_write = body.has_opaque_local_write || op.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || op.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
             body.has_guarded_call = body.has_guarded_call || !|crash_routes|::unconditional(op.routes);
             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
             // EstablishReference creates one Loan before the operation.

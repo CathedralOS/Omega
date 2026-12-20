@@ -4896,9 +4896,9 @@ public machine test_byte_sequence_literal_lowering(
 
     // Place 1: byte_view (fields 0..2: addr, u64). Place 2: byte_view (fields 2..4: addr, u64).
     // Place 3: non-view record (fields 4..6: addr, u64) for negative twin.
-    locals.layout.first[0] = 0u8;
-    locals.layout.first[1] = 2u8;
-    locals.layout.first[2] = 4u8;
+    locals.layout.first[0] = 0u16;
+    locals.layout.first[1] = 2u16;
+    locals.layout.first[2] = 4u16;
     locals.layout.fields[0] = addr_type;
     locals.layout.fields[1] = u64_type;
     locals.layout.fields[2] = addr_type;

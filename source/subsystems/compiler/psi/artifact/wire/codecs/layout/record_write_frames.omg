@@ -128,7 +128,7 @@ public machine covers_call(
     parameters: |inputs|::Span,
     caller: Frame,
     callee: Frame,
-    starts: @[u8]
+    starts: @[u16]
 ) -> bool {
     !caller.precise || !caller.writable || !callee.writable || walk(table, actual.first as u64, parameters, caller, callee, starts, 0, actual.count as u64)
 
@@ -138,7 +138,7 @@ public machine covers_call(
         parameters: |inputs|::Span,
         caller: Frame,
         callee: Frame,
-        starts: @[u8],
+        starts: @[u16],
         first: u64,
         remaining: u64
     ) -> bool
@@ -164,7 +164,7 @@ public machine covers_call(
         caller: Frame,
         callee: Frame,
         first: u64,
-        starts: @[u8]
+        starts: @[u16]
     ) -> bool {
         let place: u64 = row.place;
         let slot: u64 = (parameters.first as u64) +| (place -| 1);

@@ -222,7 +222,8 @@ machine block_requirements(
                     let tag: u8 = row.op_tag;
                     measured_access(tag) || ((tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED)
                         && indexed(input, row.first_a as u64, row.count_a as u64)) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0
-                        || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64)))) || tag == |sop_enc|::OP_TRAPPING_INTEGER
+                        || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64)))) || (tag == |sop_enc|::OP_BOUNDARY_CALL
+                        && (row.count_b != 0 || has_loan(input, row.first_a as u64, row.count_a as u64))) || tag == |sop_enc|::OP_TRAPPING_INTEGER
                         || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
                 },
                 false -> scalar_call_obligations(input, op)

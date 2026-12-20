@@ -91,7 +91,7 @@ machine intern_boundary(
     let used: u64 = input.boundary_service_id_count;
     transition {
         slot >= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES || at >= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES -> false,
-        spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || spec.kind != |acall|::BOUNDARY_REQUIREMENT_TRAIT || spec.completion != |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN || spec.require_count != 0 ->
+        spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || (spec.kind != |acall|::BOUNDARY_REQUIREMENT_TRAIT && spec.kind != |acall|::BOUNDARY_REQUIREMENT_MACHINE) || (spec.completion != |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && spec.completion != |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT) || spec.require_count != 0 ->
             false,
         |machine_decl|::is_zero_digest(@row.package_key) -> false,
         input.name_len > input.name_pool.length || size == 0 || start > input.name_len || size > input.name_len - start -> false,

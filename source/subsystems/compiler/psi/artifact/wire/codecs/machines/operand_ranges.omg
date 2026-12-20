@@ -182,7 +182,8 @@ public machine matching(
                     |scalar|::ScalarExit::Return { .. } -> true,
                     |scalar|::ScalarExit::ReturnUnit { .. } -> true,
                     |scalar|::ScalarExit::ReturnStructural { .. } -> true,
-                    |scalar|::ScalarExit::Crash { .. } -> true
+                    |scalar|::ScalarExit::Crash { .. } -> true,
+                    |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                 };
                 transition ok {
                     false -> false,

@@ -4573,6 +4573,39 @@ public machine encode_boundary_machine_minimal(
     published_service_ceiling: @[u64],
     published_synchronous_entries: @[u64]
 ) -> u8 {
+    let empty_requires: [u8; 0] = [];
+    encode_boundary_machine_with_scalar_requires(
+        writer,
+        buffer,
+        header,
+        declaration,
+        parameter_types,
+        parameter_order,
+        scalar_parameters,
+        structural_parameters,
+        requires,
+        @empty_requires[..],
+        fixed_service_reach,
+        published_service_ceiling,
+        published_synchronous_entries
+    )
+}
+
+public machine encode_boundary_machine_with_scalar_requires(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    header: @BoundaryMachineMinimalWire,
+    declaration: @BoundarySource,
+    parameter_types: @[u32],
+    parameter_order: @[u8],
+    scalar_parameters: @[|places|::ScalarTypeWire],
+    structural_parameters: @[BoundaryStructuralParamWire],
+    requires: @[BoundaryDomainReqWire],
+    scalar_requires_bytes: @[u8],
+    fixed_service_reach: @[u64],
+    published_service_ceiling: @[u64],
+    published_synchronous_entries: @[u64]
+) -> u8 {
     let start_offset: u64 = writer.offset;
     let s0: u8 = match declaration.present && parameter_types.length != parameter_order.length {
         true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -4584,7 +4617,16 @@ public machine encode_boundary_machine_minimal(
     };
     let s2: u8 = match s1 == |codec|::CODEC_OK {
         true ->
-            encode_boundary_contracts_and_reach(writer, buffer, requires, fixed_service_reach, header, published_service_ceiling, published_synchronous_entries),
+            encode_boundary_contracts_and_reach(
+                writer,
+                buffer,
+                requires,
+                scalar_requires_bytes,
+                fixed_service_reach,
+                header,
+                published_service_ceiling,
+                published_synchronous_entries
+            ),
         false -> s1
     };
     match s2 == |codec|::CODEC_OK {
@@ -4742,6 +4784,7 @@ machine encode_boundary_contracts_and_reach(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     requires: @[BoundaryDomainReqWire],
+    scalar_requires_bytes: @[u8],
     fixed_service_reach: @[u64],
     header: @BoundaryMachineMinimalWire,
     published_service_ceiling: @[u64],
@@ -4749,7 +4792,21 @@ machine encode_boundary_contracts_and_reach(
 ) -> u8 {
     let s0: u8 = write_domain_req_list(writer, buffer, requires);
     let s1: u8 = match s0 == |codec|::CODEC_OK {
-        true -> write_zero_u32_count(writer, buffer, 9u64),
+        true ->
+            match scalar_requires_bytes.length == 0 {
+                true -> write_zero_u32_count(writer, buffer, 9u64),
+                false -> {
+                    let s1a: u8 = write_zero_u32_count(writer, buffer, 4u64);
+                    let s1b: u8 = match s1a == |codec|::CODEC_OK {
+                        true -> |wire|::write_bytes(writer, buffer, scalar_requires_bytes),
+                        false -> s1a
+                    };
+                    match s1b == |codec|::CODEC_OK {
+                        true -> write_zero_u32_count(writer, buffer, 4u64),
+                        false -> s1b
+                    }
+                }
+            },
         false -> s0
     };
     let s2: u8 = match s1 == |codec|::CODEC_OK {

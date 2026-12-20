@@ -132,7 +132,7 @@ public machine record_declarations(
         true -> {
             let ok: bool = |local_records|::declarations(bytes, pos, records, locals, @mutable table.rows[first..end]);
             let fields: u64 = locals.parameter_fields;
-            transition !ok || fields > 64 {
+            transition !ok || fields > 320 {
                 true -> false,
                 false -> {
                     formals.span.fields = fields as u16;

@@ -212,7 +212,7 @@ machine retain_sources(
                     may_suspend: row.may_suspend,
                     may_block: row.may_block
                 };
-                input.boundary_machines[slot].unconditional_termination = row.terminates_guarantee;
+                input.boundary_machines[slot].unconditional_termination = input.boundary_machines[slot].unconditional_termination || row.terminates_guarantee;
                 true
             }
         }

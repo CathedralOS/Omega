@@ -150,6 +150,22 @@ public machine inspect_program(
     ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
+    let empty_externals: [u64; 0] = [];
+    inspect_program_with_externals(bytes, limits, target, @empty_externals[..], parameters, operations, arguments, native_admission, ids, scratch)
+}
+
+public machine inspect_program_with_externals(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    target: @[u8],
+    external_boundaries: @[u64],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    native_admission: bool,
+    ids: @mutable [|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace
+) -> InspectionStatus {
     match |mod_insp|::read_indexed(
             bytes,
             limits,
@@ -160,7 +176,7 @@ public machine inspect_program(
             @mutable scratch.goals[..]
         ) {
         |mod_insp|::ModuleInspection::Module { summary } ->
-            inspect_bodies(bytes, @summary, target, parameters, operations, arguments, native_admission, @ids[..], scratch),
+            inspect_bodies_with_externals(bytes, @summary, target, external_boundaries, parameters, operations, arguments, native_admission, @ids[..], scratch),
         |mod_insp|::ModuleInspection::RecordRefusal { reason } -> InspectionStatus::RecordRefusal { reason: reason },
         _ -> InspectionStatus::UnsupportedShape
     }
@@ -173,6 +189,22 @@ public machine inspect_bodies(
     artifact: @[u8],
     module: @|mod_insp|::ModuleSummary,
     target: @[u8],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    native_admission: bool,
+    ids: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace
+) -> InspectionStatus {
+    let empty_externals: [u64; 0] = [];
+    inspect_bodies_with_externals(artifact, module, target, @empty_externals[..], parameters, operations, arguments, native_admission, ids, scratch)
+}
+
+public machine inspect_bodies_with_externals(
+    artifact: @[u8],
+    module: @|mod_insp|::ModuleSummary,
+    target: @[u8],
+    external_boundaries: @[u64],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
@@ -197,6 +229,7 @@ public machine inspect_bodies(
                 scratch,
                 module,
                 target,
+                external_boundaries,
                 parameters,
                 operations,
                 arguments,
@@ -213,6 +246,7 @@ machine close_scalar(
     scratch: @mutable InspectionWorkspace,
     module: @|mod_insp|::ModuleSummary,
     target: @[u8],
+    external_boundaries: @[u64],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
@@ -231,7 +265,7 @@ machine close_scalar(
     };
     let root: u64 = contract.entry;
     mutable bindings: [|scope|::ProviderBody; 512];
-    let installed: u64 = match native_admission && target.length != 0 && module.counts.provider_candidate_count != 0 {
+    let installed: u64 = match native_admission && target.length != 0 && module.counts.boundary_machine_count != 0 {
         true -> module.counts.boundary_machine_count,
         false -> 0
     };
@@ -249,7 +283,7 @@ machine close_scalar(
         !native_admission && module.counts.scalar_domain_count != 0 -> InspectionStatus::UnsupportedShape,
         record_count > scratch.tables.structural_types.length -> InspectionStatus::UnsupportedShape,
         installed > bindings.length -> InspectionStatus::UnsupportedShape,
-        installed != 0 && !|selected_providers|::install(bytes, target, identities, @module.counts, @scratch.tables, @mutable bindings[..installed]) ->
+        installed != 0 && !|selected_providers|::install_with_externals(bytes, target, identities, @module.counts, @scratch.tables, external_boundaries, @mutable bindings[..installed]) ->
             InspectionStatus::UnsupportedShape,
         !|scope|::bind_program_graph(bytes, module.next_semantic_table, identities, @mutable scratch.types[..], @scratch.tables, @module.counts, root, keys, @scratch.goals[..checked], @mutable scratch.graph, record_count != 0, @bindings[..installed]) ->
             InspectionStatus::UnsupportedShape,
@@ -269,7 +303,7 @@ machine close_scalar(
                 module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
                 module.counts.callable_contract_count > scratch.tables.callable_contracts.length || module.counts.callable_descriptor_count > scratch.tables.callable_descriptors.length ->
                     InspectionStatus::UnsupportedShape,
-                !match native_admission { true -> |report|::matches_execution_calls(bytes, module, @scratch.tables, scratch.graph.boundary_call_count), false -> |report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) } ->
+                !match native_admission { true -> |report|::matches_execution_calls_with_exits(bytes, module, @scratch.tables, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) } ->
                     InspectionStatus::UnsupportedShape,
                 !bodies(bytes, @scratch.tables.qualifications, @scratch.tables.callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
@@ -329,8 +363,11 @@ machine bodies(
             let owner: u64 = (machine_row.decl.machine);
             let first: u64 = machine_row.first_call;
             let count: u64 = machine_row.call_count;
+            let exit_first: u64 = machine_row.first_exit_edge;
+            let exit_count: u64 = machine_row.exit_edge_count;
             transition {
                 first > graph.sites.length || count > graph.sites.length - first -> false,
+                exit_first > graph.exit_edges.length || exit_count > graph.exit_edges.length - exit_first -> false,
                 owner == 0 || owner > invariants.length || (invariants[owner - 1].end != 0 && !machine_row.owns_obligations) -> false,
                 _ -> {
                     let body: |scalar|::ScalarBodyResult = checked_body(
@@ -342,6 +379,7 @@ machine bodies(
                         machine_row.decl,
                         machine_row.decl.machine_start,
                         @graph.sites[first..first + count],
+                        @graph.exit_edges[exit_first..exit_first + exit_count],
                         identities,
                         @mutable parameters[first_parameter..pc],
                         @mutable operations[first_operation..oc],
@@ -491,6 +529,7 @@ machine checked_body(
     decl: |scope|::ScalarDeclarationLayout,
     start: u64,
     sites: @[|scalar|::CallSite],
+    exit_edges: @[u64],
     identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
@@ -500,7 +539,7 @@ machine checked_body(
     heads: @mutable [u64]
 ) -> |scalar|::ScalarBodyResult {
     mutable types: [u32; 1024];
-    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_with_records(
+    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_with_records_and_exits(
         bytes,
         qualifications,
         identities,
@@ -512,6 +551,7 @@ machine checked_body(
         parameters,
         operations,
         sites,
+        exit_edges,
         arguments,
         first_argument,
         blocks,
@@ -710,78 +750,88 @@ machine check_calls(
             };
             let op: |scalar|::ScalarOperation = caller_ops[operation_index];
             mutable resolved: |inputs|::Origins = origins;
-            let target: u64 = |scope|::machine_index(graph, op.callee);
             let source: u64 = |scope|::machine_index(graph, caller.id);
 
             transition {
-                source >= graph.rows.length || target >= graph.count || target >= summary.machines.length -> false,
+                source >= graph.rows.length -> false,
+                !runtime && op.external_import != 0 -> {
+                    caller_ops[operation_index].preserves_inputs = false;
+                    caller_ops[operation_index].result_interval = |ranges|::full_range(op.result.scalar_type);
+                    check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, resolved, operation_index + 1, ordinal +| 1)
+                },
                 _ -> {
-                    let callee: MachineSummary = summary.machines[target];
-                    let recursive: bool = reaches_machine(reach.rows[target], source);
-                    let row: |scope|::GraphMachine = graph.rows[source];
-                    let site: u64 = row.first_call +| ordinal;
-                    let covered: bool = !runtime && ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
-                    transition (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length && |scalar|::call_at(
-                            bytes,
-                            caller.body,
-                            callee.body,
-                            @summary.blocks,
-                            caller_params,
-                            @caller_ops[..],
-                            @params[callee.first_parameter..params.length],
-                            arguments,
-                            operation_index,
-                            recursive
-                        ) && |inputs|::forward_origins(
-                            @mutable resolved,
-                            @summary.blocks.records,
-                            caller.body.layout.parameters.span,
-                            op.record_result,
-                            op.record_arguments,
-                            callee.body.origins
-                        ) && |inputs|::link_loans(
-                            @mutable reach.loans,
-                            @summary.blocks.records,
-                            caller.body.layout.parameters.span,
-                            op.record_arguments,
-                            callee.body.layout.parameters.span,
-                            op.record_arguments.count as u64
-                        ) {
-                        true -> {
-                            // Use a postcondition only after validating this invocation.
-                            // The whole graph must close, without circular guarantees.
-                            let linked: |scalar|::ScalarOperation = link_result(
-                                op,
-                                recursive,
-                                @callee,
-                                @summary.blocks,
-                                @caller.body,
-                                params,
-                                caller_params,
-                                arguments,
-                                @caller_ops[..operation_index]
-                            );
-                            caller_ops[operation_index] = linked;
-                            caller_ops[operation_index].callable_argument = callee.callable_parameter;
-                            check_calls(
-                                bytes,
-                                graph,
-                                reach,
-                                summary,
-                                params,
-                                caller_params,
-                                caller_ops,
-                                arguments,
-                                caller,
-                                resolved,
-                                operation_index + 1,
-                                match runtime {
-                                    true -> ordinal,
-                                    false -> ordinal +| 1
-                                }
-                            )
-                        },
-                        _ -> false
+                    let target: u64 = |scope|::machine_index(graph, op.callee);
+                    transition {
+                        target >= graph.count || target >= summary.machines.length -> false,
+                        _ -> {
+                            let callee: MachineSummary = summary.machines[target];
+                            let recursive: bool = reaches_machine(reach.rows[target], source);
+                            let row: |scope|::GraphMachine = graph.rows[source];
+                            let site: u64 = row.first_call +| ordinal;
+                            let covered: bool = !runtime && ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
+                            transition (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length && |scalar|::call_at(
+                                    bytes,
+                                    caller.body,
+                                    callee.body,
+                                    @summary.blocks,
+                                    caller_params,
+                                    @caller_ops[..],
+                                    @params[callee.first_parameter..params.length],
+                                    arguments,
+                                    operation_index,
+                                    recursive
+                                ) && |inputs|::forward_origins(
+                                    @mutable resolved,
+                                    @summary.blocks.records,
+                                    caller.body.layout.parameters.span,
+                                    op.record_result,
+                                    op.record_arguments,
+                                    callee.body.origins
+                                ) && |inputs|::link_loans(
+                                    @mutable reach.loans,
+                                    @summary.blocks.records,
+                                    caller.body.layout.parameters.span,
+                                    op.record_arguments,
+                                    callee.body.layout.parameters.span,
+                                    op.record_arguments.count as u64
+                                ) {
+                                true -> {
+                                    // Use a postcondition only after validating this invocation.
+                                    // The whole graph must close, without circular guarantees.
+                                    let linked: |scalar|::ScalarOperation = link_result(
+                                        op,
+                                        recursive,
+                                        @callee,
+                                        @summary.blocks,
+                                        @caller.body,
+                                        params,
+                                        caller_params,
+                                        arguments,
+                                        @caller_ops[..operation_index]
+                                    );
+                                    caller_ops[operation_index] = linked;
+                                    caller_ops[operation_index].callable_argument = callee.callable_parameter;
+                                    check_calls(
+                                        bytes,
+                                        graph,
+                                        reach,
+                                        summary,
+                                        params,
+                                        caller_params,
+                                        caller_ops,
+                                        arguments,
+                                        caller,
+                                        resolved,
+                                        operation_index + 1,
+                                        match runtime {
+                                            true -> ordinal,
+                                            false -> ordinal +| 1
+                                        }
+                                    )
+                                },
+                                _ -> false
+                            }
+                        }
                     }
                 }
             }
@@ -976,38 +1026,49 @@ machine call_rows(
             _ -> {
                 let runtime: bool = ops[index].kind == |scalar|::CALL_MACHINE;
                 let site: u64 = row.first_call +| ordinal;
-                let callee: u64 = match runtime {
-                    true ->
-                        match formal.value != 0 && formal.value == ops[index].left {
-                            true -> formal.target,
-                            false -> |callbacks|::selected_target(@ops[..], descriptors, ops[index].left, ops[index].callee, 0)
-                        },
-                    false -> ops[index].callee
-                };
-                let target: u64 = |scope|::machine_index(graph, callee);
-                transition {
-                    callee == 0 || target >= graph.count || target >= graph.rows.length || target >= 128 -> false,
-                    runtime && graph.rows[target].decl.invoked_parameter != 0 -> false,
-                    row.decl.envelope_terminates && !graph.rows[target].decl.envelope_terminates -> false,
-                    !runtime && (ordinal >= row.call_count || site >= graph.sites.length || graph.sites[site].callee != callee) -> false,
-                    graph.rows[target].decl.may_block && (runtime || !row.decl.may_block) -> false,
-                    !runtime && site < graph.sites.length && graph.sites[site].may_block != graph.rows[target].decl.may_block -> false,
-                    _ -> {
-                        add_target(targets, target);
-                        ops[index].callee = callee;
-                        calls(
-                            graph,
-                            targets,
-                            formal,
-                            row,
-                            ops,
-                            descriptors,
-                            index + 1,
-                            match runtime {
-                                true -> ordinal,
-                                false -> ordinal +| 1
+                transition !runtime && ops[index].external_import != 0 {
+                    true -> {
+                        transition ordinal < row.call_count && site < graph.sites.length && graph.sites[site].external_import == ops[index].external_import
+                                && (!graph.sites[site].may_block || row.decl.may_block) {
+                            true -> calls(graph, targets, formal, row, ops, descriptors, index + 1, ordinal +| 1),
+                            false -> false
+                        }
+                    },
+                    false -> {
+                        let callee: u64 = match runtime {
+                            true ->
+                                match formal.value != 0 && formal.value == ops[index].left {
+                                    true -> formal.target,
+                                    false -> |callbacks|::selected_target(@ops[..], descriptors, ops[index].left, ops[index].callee, 0)
+                                },
+                            false -> ops[index].callee
+                        };
+                        let target: u64 = |scope|::machine_index(graph, callee);
+                        transition {
+                            callee == 0 || target >= graph.count || target >= graph.rows.length || target >= 128 -> false,
+                            runtime && graph.rows[target].decl.invoked_parameter != 0 -> false,
+                            row.decl.envelope_terminates && !graph.rows[target].decl.envelope_terminates -> false,
+                            !runtime && (ordinal >= row.call_count || site >= graph.sites.length || graph.sites[site].callee != callee) -> false,
+                            graph.rows[target].decl.may_block && (runtime || !row.decl.may_block) -> false,
+                            !runtime && site < graph.sites.length && graph.sites[site].may_block != graph.rows[target].decl.may_block -> false,
+                            _ -> {
+                                add_target(targets, target);
+                                ops[index].callee = callee;
+                                calls(
+                                    graph,
+                                    targets,
+                                    formal,
+                                    row,
+                                    ops,
+                                    descriptors,
+                                    index + 1,
+                                    match runtime {
+                                        true -> ordinal,
+                                        false -> ordinal +| 1
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
                 }
             }

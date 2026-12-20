@@ -1530,7 +1530,7 @@ public machine test_canonical_native_pipeline_entrypoints(
 
     // 5. zeroed_record_fields: valid binding passes; zero register fails closed.
     mutable locals: |zrf|::LocalFields;
-    locals.layout.first[0u64] = 0u8;
+    locals.layout.first[0u64] = 0u16;
     locals.layout.fields[0u64] = |scalar_body|::unsigned_type(64u16);
     locals.layout.fields[1u64] = |scalar_body|::unsigned_type(64u16);
     require_ok(|entry|::bind_zeroed_record(@mutable locals, 1u64, 1u64, 2u64));

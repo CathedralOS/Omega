@@ -78,8 +78,7 @@ machine checked_row(
             let decl: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, parameters);
             let header: @|declaration|::CheckedMachineDeclaration = @decl.declaration;
             transition {
-                decl.status != |declaration|::CALLABLE_OK || (!supplies_body && header.published_may_block) || !|body|::supports_declaration(bytes, identities, header) ->
-                    false,
+                decl.status != |declaration|::CALLABLE_OK || !|body|::supports_declaration(bytes, identities, header) -> false,
                 !known(header.machine, identities.length) || !known(header.state, identities.length) || !known(header.semantic_declaration, identities.length) || !known(header.callable, identities.length) || !known(header.result_type, identities.length) ->
                     false,
                 header.parameter_count > parameters.length || !known_parameters(parameters, identities.length, header.parameter_count, 0) -> false,
@@ -301,7 +300,7 @@ machine evaluation_flags(
     let suspend: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     let blocking: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     transition {
-        !suspend.ok || suspend.value != 0 || !blocking.ok || blocking.value > 1 || (!supplies_body && blocking.value != 0) -> CallableHeader::OtherShape,
+        !suspend.ok || suspend.value != 0 || !blocking.ok || blocking.value > 1 -> CallableHeader::OtherShape,
         _ -> {
             let local: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             let entry: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
@@ -532,6 +531,8 @@ public data GraphMachine [copy] {
     owns_obligations: bool;
     first_call: u64;
     call_count: u64;
+    first_exit_edge: u64;
+    exit_edge_count: u64;
 }
 
 // Before entry selection, declarations and proof ordinals index the entire
@@ -545,10 +546,16 @@ public data ProviderBody [copy] {
     boundary: u64;
     callee: u64;
     callable: u32;
+    external_import: u64;
+    is_process_exit: bool;
 }
 
 public data ScalarGraph {
     boundary_call_count: u64;
+    external_exit_count: u64;
+    exit_edges: [u64; 32];
+    process_exit_boundary_count: u64;
+    process_exit_boundaries: [u64; 8];
     count: u64;
     call_count: u64;
     has_entry_requirements: bool;
@@ -583,17 +590,18 @@ machine admissible_tables(
         && c.structural_domain_count == 0 && c.qualification_change_count == 0 && c.service_parent_count == 0 && c.calling_abi_signature_count == 0
         && c.calling_policy_request_count == 0 && c.program_entry_contract_count == 0 && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0
         && c.closed_conformance_count == 0 && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && c.native_layout_record_count <= c.structural_type_count;
-    supported_prelude(c, selected) && (declarations || (selected && c.program_entry_contract_count != 0 && c.service_schema_count != 0)) && c.qualification_establishment_count == 0
+    supported_prelude(c, selected) && (declarations || (selected && c.program_entry_contract_count != 0)) && c.qualification_establishment_count == 0
         && (c.concrete_reach_count == 0 || (selected && installed && c.service_parent_count == 0)) && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0
         && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0 && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0
-        && c.calling_signature_count == 0 && (installed || (c.provider_selection_count == 0 && c.provider_candidate_count == 0)) && c.provider_export_count == 0
-        && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count && c.external_provider_count == 0 && c.provider_instance_requirements_count == 0
-        && (selected || (c.callable_contract_count == 0 && c.callable_descriptor_count == 0)) && c.machine_envelope_count == c.machine_count && c.float_meaning_projection_count == 0
-        && c.float_meaning_equality_count == 0 && c.proposition_declaration_count == 0 && c.proposition_application_count == 0 && c.evidence_term_count == 0
-        && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0 && c.proof_recursive_component_catalog_count == 0 && c.suspension_call_plan_declared_count == 0
-        && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0 && c.operation_crash_contract_count == 0 && c.target_layout_application_count == 0
-        && c.boundary_demand_count == 0 && c.callback_application_count == 0 && c.installed_interrupt_count == 0 && c.boundary_candidate_count == 0
-        && c.task_activation_demand_count == 0 && c.package_schema_count == 0 && c.package_opening_count == 0 && c.package_site_count == 0 && c.assembly_linear_disposal_count == 0
+        && (c.calling_signature_count == 0 || (selected && installed)) && (installed || (c.provider_selection_count == 0 && c.provider_candidate_count == 0))
+        && c.provider_export_count == 0 && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count && c.external_provider_count == 0
+        && c.provider_instance_requirements_count == 0 && (selected || (c.callable_contract_count == 0 && c.callable_descriptor_count == 0)) && c.machine_envelope_count == c.machine_count
+        && c.float_meaning_projection_count == 0 && c.float_meaning_equality_count == 0 && c.proposition_declaration_count == 0 && c.proposition_application_count == 0
+        && c.evidence_term_count == 0 && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0 && c.proof_recursive_component_catalog_count == 0
+        && c.suspension_call_plan_declared_count == 0 && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0 && c.operation_crash_contract_count == 0
+        && c.target_layout_application_count == 0 && c.boundary_demand_count == 0 && c.callback_application_count == 0 && c.installed_interrupt_count == 0
+        && c.boundary_candidate_count == 0 && c.task_activation_demand_count == 0 && c.package_schema_count == 0 && c.package_opening_count == 0
+        && c.package_site_count == 0 && c.assembly_linear_disposal_count == 0
 }
 
 // The selected native reader checks integer policy memberships against
@@ -691,6 +699,8 @@ public machine bind_program_graph(
     let count: u64 = counts.machine_count;
     mutable all: Selection;
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: tables.proof_scope_start };
+    graph.external_exit_count = 0;
+    graph.process_exit_boundary_count = 0;
     transition {
         bodies.length != 0 && bodies.length != counts.boundary_machine_count -> false,
         !admissible_tables(counts, root != 0, bodies.length != 0, local_records) || count > graph.rows.length -> false,
@@ -811,6 +821,7 @@ machine visit(
         transition {
             left == 0 -> true,
             site >= graph.sites.length -> false,
+            graph.sites[site].external_import != 0 -> append_calls(selection, graph, site + 1, left - 1),
             !enqueue(selection, graph.sites[site].callee, graph.count) -> false,
             _ -> append_calls(selection, graph, site + 1, left - 1)
         }
@@ -1213,7 +1224,7 @@ public machine boundary_index(
 // The provider table is in boundary catalog order. Verify the checked
 // declaration against the proof owner, including unused installations.
 machine checked_installation(
-    graph: @ScalarGraph,
+    graph: @mutable ScalarGraph,
     rows: @[|access|::BoundaryMachineRow],
     bodies: @[ProviderBody],
     i: u64
@@ -1224,11 +1235,35 @@ machine checked_installation(
         true -> true,
         false -> {
             let body: ProviderBody = bodies[i];
-            transition {
-                i >= rows.length || body.boundary != rows[i].boundary_id || body.boundary == 0 -> false,
-                body.callee == 0 || body.callee > graph.count || body.callee > graph.rows.length -> false,
-                body.callable == 0 || graph.rows[body.callee - 1].callable != body.callable -> false,
-                _ -> checked_installation(graph, rows, bodies, i + 1)
+            transition i >= rows.length || body.boundary != rows[i].boundary_id || body.boundary == 0 {
+                true -> false,
+                false -> {
+                    let exit_ok: bool = match rows[i].completion == |access|::BOUNDARY_COMPLETION_PROCESS_EXIT {
+                        false -> true,
+                        true -> {
+                            let slot: u64 = graph.process_exit_boundary_count;
+                            transition slot < graph.process_exit_boundaries.length {
+                                false -> false,
+                                true -> {
+                                    graph.process_exit_boundaries[slot] = body.boundary;
+                                    graph.process_exit_boundary_count = slot + 1;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    transition {
+                        !exit_ok -> false,
+                        body.is_process_exit && (rows[i].completion != |access|::BOUNDARY_COMPLETION_PROCESS_EXIT || body.callee != 0 || body.external_import != 0) ->
+                            false,
+                        body.is_process_exit -> checked_installation(graph, rows, bodies, i + 1),
+                        body.external_import != 0 && body.callee != 0 -> false,
+                        body.external_import != 0 -> checked_installation(graph, rows, bodies, i + 1),
+                        body.callee == 0 || body.callee > graph.count || body.callee > graph.rows.length -> false,
+                        body.callable == 0 || graph.rows[body.callee - 1].callable != body.callable -> false,
+                        _ -> checked_installation(graph, rows, bodies, i + 1)
+                    }
+                }
             }
         }
     }
@@ -1250,11 +1285,13 @@ machine link_calls(
         graph.sites[i].boundary == 0 -> link_calls(graph, rows, bodies, i + 1),
         _ -> {
             let slot: u64 = boundary_index(rows, graph.sites[i].boundary, 0);
-            transition slot < bodies.length && graph.sites[i].callee == 0 {
+            transition slot < bodies.length && slot < rows.length && graph.sites[i].callee == 0 && !bodies[slot].is_process_exit {
                 false -> false,
                 true -> {
                     graph.sites[i].callee = bodies[slot].callee;
+                    graph.sites[i].external_import = bodies[slot].external_import;
                     graph.sites[i].boundary_crash_mask = bodies[slot].crash_mask;
+                    graph.sites[i].may_block = rows[slot].declaration_blocks;
                     graph.boundary_call_count = graph.boundary_call_count +| 1;
                     link_calls(graph, rows, bodies, i + 1)
                 }
@@ -1660,7 +1697,7 @@ machine bind_machines(
                         behavior.machine_id != row.decl.machine || behavior.operation_count < row.call_count -> false,
                         row.first_call > graph.sites.length || row.call_count > graph.sites.length - row.first_call -> false,
                         behavior.end > bytes.length -> false,
-                        !behavior_rows(@bytes[..behavior.end], @mutable p, graph, row.first_call, row.first_call + row.call_count, behavior.operation_count) || p.offset != behavior.end ->
+                        !behavior_rows(@bytes[..behavior.end], @mutable p, graph, index, row.first_call, row.first_call + row.call_count, behavior.operation_count) || p.offset != behavior.end ->
                             false,
                         row.call_count > 1 && !|body|::distinct_call_sites(@graph.sites[row.first_call..row.first_call + row.call_count]) -> false,
                         _ -> {
@@ -1693,15 +1730,30 @@ machine bind_machines(
     }
 }
 
+machine has_process_exit_boundary(
+    graph: @ScalarGraph,
+    boundary_id: u64,
+    at: u64
+) -> bool
+    requires at <= graph.process_exit_boundaries.length
+    terminates by graph.process_exit_boundaries.length - at {
+    transition {
+        at >= graph.process_exit_boundary_count || at >= graph.process_exit_boundaries.length -> false,
+        graph.process_exit_boundaries[at] == boundary_id -> true,
+        _ -> has_process_exit_boundary(graph, boundary_id, at + 1)
+    }
+}
+
 machine behavior_rows(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
+    machine_row: u64,
     site_index: u64,
     end: u64,
     remaining: u64
 ) -> bool
-    requires site_index <= end
+    requires site_index <= end && machine_row < graph.rows.length
     terminates by remaining {
     transition {
         remaining == 0 -> (site_index == end),
@@ -1710,22 +1762,41 @@ machine behavior_rows(
             transition {
                 !tag.ok -> false,
                 tag.value == 0 || tag.value == 1 -> {
-                    transition site_index >= end || site_index >= graph.sites.length {
-                        true -> false,
+                    let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
+                    mutable reader: |record|::WireReader = |record|::WireReader { offset: p.offset };
+                    let decoded: |invocations|::ReadInvocationSiteResult = |invocations|::decode_invocation_site(@mutable reader, bytes);
+                    p.offset = reader.offset;
+                    let id: u64 = decoded.value.identity;
+                    transition {
+                        !block.ok || block.value == 0 || decoded.status != |error|::CODEC_OK || id == 0 -> false,
+                        tag.value == 1 && decoded.value.tag == |invocations|::ISITE_EXTERNAL_COMPLETION -> {
+                            let target_boundary: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
+                            let exit_slot: u64 = graph.external_exit_count;
+                            transition target_boundary.ok && has_process_exit_boundary(graph, target_boundary.value, 0) && exit_slot < graph.exit_edges.length {
+                                false -> false,
+                                true -> {
+                                    match graph.rows[machine_row].exit_edge_count == 0 {
+                                        true -> {
+                                            graph.rows[machine_row].first_exit_edge = exit_slot;
+                                        },
+                                        false -> {}
+                                    };
+                                    graph.exit_edges[exit_slot] = id;
+                                    graph.external_exit_count = exit_slot + 1;
+                                    graph.rows[machine_row].exit_edge_count = graph.rows[machine_row].exit_edge_count +| 1;
+                                    behavior_rows(bytes, p, graph, machine_row, site_index, end, remaining - 1)
+                                }
+                            }
+                        },
+                        site_index >= end || site_index >= graph.sites.length -> false,
                         _ -> {
-                            let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
-                            mutable reader: |record|::WireReader = |record|::WireReader { offset: p.offset };
-                            let decoded: |invocations|::ReadInvocationSiteResult = |invocations|::decode_invocation_site(@mutable reader, bytes);
-                            p.offset = reader.offset;
                             let site: |body|::CallSite = graph.sites[site_index];
                             let target: u64 = match site.boundary != 0 {
                                 true -> site.boundary,
                                 false -> site.callee
                             };
-                            let id: u64 = decoded.value.identity;
                             let edge: bool = decoded.value.tag == |invocations|::ISITE_INVOKE_NO_NORMAL;
                             transition {
-                                !block.ok || block.value == 0 || decoded.status != |error|::CODEC_OK || id == 0 -> false,
                                 (tag.value == 1) != (site.boundary != 0) || target == 0 || !id_is(bytes, p, target) -> false,
                                 edge && site.boundary != 0 -> false,
                                 !edge && decoded.value.tag != |invocations|::ISITE_OPERATION -> false,
@@ -1739,7 +1810,7 @@ machine behavior_rows(
                                         },
                                         id: id
                                     };
-                                    behavior_rows(bytes, p, graph, site_index + 1, end, remaining - 1)
+                                    behavior_rows(bytes, p, graph, machine_row, site_index + 1, end, remaining - 1)
                                 }
                             }
                         }
@@ -1749,7 +1820,7 @@ machine behavior_rows(
                     let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
                     let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, p);
                     transition block.ok && block.value != 0 && cause.ok && cause.value <= 1 {
-                        true -> behavior_rows(bytes, p, graph, site_index, end, remaining - 1),
+                        true -> behavior_rows(bytes, p, graph, machine_row, site_index, end, remaining - 1),
                         _ -> false
                     }
                 },

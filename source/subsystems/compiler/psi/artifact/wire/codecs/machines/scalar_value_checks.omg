@@ -282,6 +282,8 @@ public machine check_values(
                             ),
                         |scalar|::ScalarExit::StructuralCase { dispatch } ->
                             native_admission && valid_arms(table, body, dispatch.source, dispatch.first, dispatch.count),
+                        |scalar|::ScalarExit::ExternalCompletion { edge as _, boundary as _, value } ->
+                            native_admission && |scalar|::same_type(visible_type(table, block_slot, params, body, ops, at, value), |scalar|::signed_type(32)),
                         |scalar|::ScalarExit::Crash { edge as _, cause } ->
                             match guards.first.value == 0 {
                                 true -> |crash_guards|::route_permits(table, body, ops, row.id, cause),

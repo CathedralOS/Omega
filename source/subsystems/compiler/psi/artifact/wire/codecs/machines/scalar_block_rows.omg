@@ -233,7 +233,7 @@ machine block_formals(
                 let fields: u64 = (span.fields as u64) +| parameter.count;
                 let place: u64 = parameter.place;
                 transition {
-                    fields > 64 || place == 0 || place > layout.first.length || place > locals.slots.length -> false,
+                    fields > 320 || place == 0 || place > layout.first.length || place > locals.slots.length -> false,
                     _ -> {
                         let first: u64 = locals.slots[place - 1].first;
                         transition first <= layout.fields.length && parameter.count <= layout.fields.length - first {
@@ -241,11 +241,11 @@ machine block_formals(
                             true -> {
                                 match parameter.array_extent != 0 {
                                     true -> {
-                                        layout.first[place - 1] = layout.fields.length as u8;
+                                        layout.first[place - 1] = layout.fields.length as u16;
                                         layout.array_elements[place - 1] = |scalar|::admitted_type(locals.slots[place - 1].element);
                                     },
                                     false -> {
-                                        layout.first[place - 1] = first as u8;
+                                        layout.first[place - 1] = first as u16;
                                     }
                                 };
                                 span.fields = fields as u16;
@@ -509,6 +509,8 @@ machine read_exit(
     transition {
         offset >= bytes.length || end > ops.length || |local_records|::has_open_views(locals) -> false,
         bytes[offset] == |terminator|::TAG_CRASH -> |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, pos, body, row, guards),
+        bytes[offset] == |terminator|::TAG_EXTERNAL_COMPLETION ->
+            locals.discard == 0 && locals.open_reference == 0 && read_external_completion_exit(bytes, pos, row),
         bytes[offset] == |terminator|::TAG_STRUCTURAL_CASE -> {
             // Payload projections do not create ArrivalInvariant obligations.
             let dispatch: |cases|::Dispatch = |cases|::read(bytes, pos, locals, dispatches);
@@ -528,6 +530,35 @@ machine read_exit(
 // Keep the call executable even though it has no normal successor.
 // call_at checks the callee's must-crash contract and exact route before
 // the native bridge may emit this call and its unreachable crash exit.
+machine read_external_completion_exit(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    row: @mutable |scalar|::ScalarBlock
+) -> bool {
+    let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_terminator_head(bytes, pos.offset);
+    let head: |terminator|::TerminatorHead = decoded.head;
+    pos.offset = decoded.offset;
+    transition {
+        decoded.code != |terminator|::OK || head.tag != |terminator|::TAG_EXTERNAL_COMPLETION || head.primary_id == 0 || head.secondary_id == 0 || head.aux_tag != |terminator|::COMPLETION_PROCESS_EXIT ->
+            false,
+        !|row_fields|::count_is(bytes, pos, 1) -> false,
+        _ -> {
+            let arg: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            transition arg.ok && arg.value != 0 && |row_fields|::empty_lists(bytes, pos, 3) && |row_fields|::byte_is(bytes, pos, 0) {
+                false -> false,
+                true -> {
+                    row.exit = |scalar|::ScalarExit::ExternalCompletion {
+                        edge: head.primary_id,
+                        boundary: head.secondary_id,
+                        value: arg.value
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine read_invoke(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
