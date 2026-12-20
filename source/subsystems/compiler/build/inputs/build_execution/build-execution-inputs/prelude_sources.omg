@@ -2,6 +2,7 @@
 // Bind the Build declarations and namespace sources by their virtual paths.
 // A matching path alone never grants toolchain origin.
 use installed/installed_prelude.omg as installed;
+use source_bytes.omg;
 use build_imports.omg as imports;
 use {build_inputs_import_resolution}/import_bindings.omg as bindings;
 use {source_admission}/custody.omg;
@@ -37,11 +38,10 @@ machine unit_slot(
     slot: u64
 ) -> u64
     requires slot <= PRELUDE_UNIT_COUNT
-    terminates by PRELUDE_UNIT_COUNT - slot
-{
+    terminates by PRELUDE_UNIT_COUNT - slot {
     transition {
         slot == PRELUDE_UNIT_COUNT -> slot,
-        |imports|::same_bytes(path, |imports|::unit_path(slot), 0) -> slot,
+        |source_bytes|::equal(path, |imports|::unit_path(slot)) -> slot,
         _ -> unit_slot(path, slot + 1)
     }
 }
@@ -54,7 +54,7 @@ machine matches_source(
     transition {
         span.start > bytes.length -> false,
         span.len > bytes.length - span.start -> false,
-        _ -> |imports|::same_bytes(@bytes[span.start..span.start + span.len], |imports|::unit_source(slot), 0)
+        _ -> |source_bytes|::equal(@bytes[span.start..span.start + span.len], |imports|::unit_source(slot))
     }
 }
 
@@ -69,8 +69,7 @@ machine collect(
     result: @mutable PreludeSources
 ) -> u8
     requires index <= files.length && PRELUDE_UNIT_COUNT <= seen.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition index == files.length {
         true -> PRELUDE_OK,
         false -> {
@@ -172,8 +171,7 @@ machine copy_bools(
     len: u64
 )
     requires idx <= len && len <= dst.length && len <= src.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             dst[idx] = src[idx];
@@ -190,8 +188,7 @@ machine fill_bools(
     end: u64
 )
     requires idx <= end && end <= dst.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             dst[idx] = val;
@@ -223,8 +220,7 @@ public machine prelude_selected_slices(
         slot: u64
     ) -> bool
         requires slot <= PRELUDE_UNIT_COUNT
-        terminates by PRELUDE_UNIT_COUNT - slot
-    {
+        terminates by PRELUDE_UNIT_COUNT - slot {
         transition slot == PRELUDE_UNIT_COUNT {
             true -> true,
             false -> {
@@ -307,8 +303,7 @@ machine activate_units_slices(
         slot: u64
     ) -> bool
         requires slot <= PRELUDE_UNIT_COUNT
-        terminates by PRELUDE_UNIT_COUNT - slot
-    {
+        terminates by PRELUDE_UNIT_COUNT - slot {
         transition slot == PRELUDE_UNIT_COUNT {
             true -> true,
             false -> {
@@ -404,8 +399,7 @@ machine retain_supplied_core_core(
         index: u64
     ) -> u8
         requires index <= edges.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         let at: u64 = start +| index;
         transition {
             index == edges.length -> PRELUDE_OK,
@@ -450,8 +444,7 @@ machine retain_supplied_core_core(
         index: u64
     ) -> bool
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition {
             index == rows.length -> false,
             rows[index].importer_source_id == id && rows[index].import_ordinal == ordinal -> true,
@@ -529,8 +522,7 @@ machine retain_namespaces(
     slot: u64
 ) -> bool
     requires slot <= |installed|::UNIT_COUNT
-    terminates by |installed|::UNIT_COUNT - slot
-{
+    terminates by |installed|::UNIT_COUNT - slot {
     transition {
         slot == |installed|::UNIT_COUNT -> true,
         slot == 0 || slot >= units.source_ids.length || slot > roots.namespaces.length -> false,
@@ -618,8 +610,7 @@ machine retain_imports_slices(
         index: u64
     ) -> bool
         requires slot <= CATALOG_COUNT && CATALOG_COUNT <= ids.length && CATALOG_COUNT <= active.length
-        terminates by CATALOG_COUNT - slot
-    {
+        terminates by CATALOG_COUNT - slot {
         transition {
             slot == CATALOG_COUNT -> index == PRELUDE_UNIT_COUNT +| additional,
             slot >= PRELUDE_UNIT_COUNT && !active[slot] -> select_units(units, additional, active, first, selected, ids, slot + 1, index),
@@ -651,8 +642,7 @@ machine retain_imports_slices(
         end: u64
     ) -> bool
         requires start <= end && end <= selected.length
-        terminates by end - start
-    {
+        terminates by end - start {
         transition start == end {
             true -> true,
             false -> {
@@ -687,8 +677,7 @@ machine retain_imports_slices(
         i: u64
     ) -> bool
         requires i <= edge_count && edge_count <= chosen_edges.length && edge_count <= rows.length
-        terminates by edge_count - i
-    {
+        terminates by edge_count - i {
         transition i < edge_count {
             false -> true,
             true -> {
@@ -746,8 +735,7 @@ machine retain_imports_slices(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= rows.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -783,8 +771,7 @@ machine retain_imports_slices(
         remaining_roots: u64
     )
         requires remaining_roots <= heap_size && heap_size <= rows.length
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             false -> {},
             true -> {
@@ -800,8 +787,7 @@ machine retain_imports_slices(
         heap_size: u64
     )
         requires heap_size <= rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -833,8 +819,7 @@ machine retain_imports_slices(
         idx: u64
     )
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> {},
             true -> {
@@ -850,8 +835,7 @@ machine retain_imports_slices(
         i: u64
     )
         requires i <= rows.length && rows.length <= imports_out.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> {},
             true -> {
@@ -873,8 +857,7 @@ machine fits_slices(
     slot: u64
 ) -> bool
     requires slot <= CATALOG_COUNT && CATALOG_COUNT <= active.length
-    terminates by CATALOG_COUNT - slot
-{
+    terminates by CATALOG_COUNT - slot {
     transition {
         slot == CATALOG_COUNT -> true,
         (slot < admitted.length && admitted[slot]) || (slot >= PRELUDE_UNIT_COUNT && !active[slot]) -> fits_slices(admitted, active, available, slot + 1),
@@ -902,7 +885,7 @@ machine append_bytes(
         source.length > bytes.length - offset -> 0,
         _ -> {
             let end: u64 = offset + source.length;
-            |imports|::copy_path(@mutable bytes[offset..end], source, 0);
+            |source_bytes|::copy(@mutable bytes[offset..end], source);
             end
         }
     }
@@ -918,8 +901,7 @@ machine append_units_slices(
     slot: u64
 ) -> u64
     requires slot <= CATALOG_COUNT && CATALOG_COUNT <= active.length
-    terminates by CATALOG_COUNT - slot
-{
+    terminates by CATALOG_COUNT - slot {
     transition {
         slot == CATALOG_COUNT -> offset,
         (slot < admitted.length && admitted[slot]) || (slot >= PRELUDE_UNIT_COUNT && !active[slot]) ->
@@ -1197,8 +1179,7 @@ public machine install_locals(
     files: @mutable [|custody|::SourceFile],
     index: u64
 ) -> bool
-    requires index <= captured.length
-{
+    requires index <= captured.length {
     install(captured, files, index, LOCAL_BASE, |provenance|::DEP_SCOPE_BUILD)
 }
 
@@ -1209,8 +1190,7 @@ public machine install_product_locals(
     files: @mutable [|custody|::SourceFile],
     index: u64
 ) -> bool
-    requires index <= captured.length
-{
+    requires index <= captured.length {
     install(captured, files, index, 1, |provenance|::DEP_SCOPE_PRODUCT)
 }
 
@@ -1222,8 +1202,7 @@ machine install(
     scope: u8
 ) -> bool
     requires index <= captured.length
-    terminates by captured.length - index
-{
+    terminates by captured.length - index {
     let slot: u64 = base +| index;
     transition {
         index == captured.length -> true,
