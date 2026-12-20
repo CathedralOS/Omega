@@ -273,7 +273,7 @@ public machine test_unbounded_fixed_layout_validation_slices()
         @mutable out_ov_keys[..],
         @mutable out_ov_groups[..]
     );
-    require_true(r80.error == |fv|::VAL_ERR_NONE);
+    require_true(r80.error == |fv|::VAL_ERR_NONE && r80.placement_count == 80);
     require_true(r80.has_all_direct_offsets && r80.is_overlay && r80.overlay_member_count == 2u64 && r80.bit_span_count == 80u64);
     require_true(out_offsets[0u64] == 0u64 && out_offsets[77u64] == 308u64 && out_offsets[78u64] == 312u64 && out_offsets[79u64] == 312u64);
     require_true(out_ov_keys[0u64] == 1078u64 && out_ov_groups[0u64] == 9u64);
@@ -294,7 +294,7 @@ public machine test_unbounded_fixed_layout_validation_slices()
         @mutable out_ov_keys[..],
         @mutable out_ov_groups[..]
     );
-    require_true(r80_conflict.error == |fv|::VAL_ERR_CONFLICTING_FIELDS);
+    require_true(r80_conflict.error == |fv|::VAL_ERR_CONFLICTING_FIELDS && r80_conflict.placement_count == 0);
 
     // Fail-closed twin: undersized key_index_scratch (79 < 80) returns VAL_ERR_CAPACITY.
     let r80_small_key: |fv|::RecordPlanOutcome = |fv|::validate_record_plan_slice(
@@ -366,7 +366,7 @@ public machine test_unbounded_fixed_layout_validation_slices()
         @mutable out_ov_keys[..],
         @mutable out_ov_groups[..]
     );
-    require_true(r560_cap.error == |fv|::VAL_ERR_CAPACITY);
+    require_true(r560_cap.error == |fv|::VAL_ERR_CAPACITY && r560_cap.placement_count == 0);
 
     machine fill_schema80(
         dst: @mutable [|fv|::RecordSchemaField],
@@ -446,5 +446,70 @@ public machine test_unbounded_fixed_layout_validation_slices()
                 fill_entries560_bits(dst, idx + 1u64)
             }
         }
+    }
+}
+
+public machine test_wide_fragment_coverage_and_physical_order()
+    satisfies CompileTimeFixedLayoutsValidationTests::run
+    crashes? Trap {
+    // A 65-bit scalar with the high bit first in physical storage.
+    mutable schema: [|fv|::RecordSchemaField; 1];
+    schema[0] = |fv|::record_schema_field(9, 9, 16, true, 65);
+    mutable entries: [|fv|::ReturnedRecordEntry; 2];
+    entries[0] = |fv|::returned_record_bits(9, 1, 64, 0, 0, 64);
+    entries[1] = |fv|::returned_record_bits(9, 0, 8, 7, 64, 1);
+    mutable placements: [|fv|::FieldEntryRow; 2];
+    let ok: |fv|::RecordPlanOutcome = validate(@schema[..], @entries[..], @mutable placements[..], true, 9);
+    require_true(ok.error == |fv|::VAL_ERR_NONE && ok.placement_count == 2 && ok.bit_span_count == 2);
+    require_true(placements[0].entry.source_lsb == 64 && placements[1].entry.source_lsb == 0);
+    let reversed: |fv|::RecordPlanOutcome = validate(@schema[..], @entries[..], @mutable placements[..], false, 9);
+    require_true(reversed.error == |fv|::VAL_ERR_NONE && reversed.placement_count == 2 && reversed.bit_span_count == 9);
+    entries[1].source_lsb = 63;
+    require_true(validate(@schema[..], @entries[..], @mutable placements[..], true, 9).error == |fv|::VAL_ERR_INVALID_FRAGMENT);
+    entries[1].source_lsb = 64;
+    entries[0].width = 63;
+    require_true(validate(@schema[..], @entries[..], @mutable placements[..], true, 9).error == |fv|::VAL_ERR_INCOMPLETE_FRAGMENTS);
+
+    // A single transfer can itself exceed one word.
+    entries[0] = |fv|::returned_record_bits(9, 0, 72, 7, 0, 65);
+    require_true(validate(@schema[..], @entries[..1], @mutable placements[..], false, 9).error == |fv|::VAL_ERR_NONE);
+    entries[0].container_width = 71;
+    require_true(validate(@schema[..], @entries[..1], @mutable placements[..], true, 9).error == |fv|::VAL_ERR_INVALID_FRAGMENT);
+    entries[0] = |fv|::returned_record_bits(9, 0, 72, 8, 0, 65);
+    require_true(validate(@schema[..], @entries[..1], @mutable placements[..], false, 9).error == |fv|::VAL_ERR_INVALID_FRAGMENT);
+
+    entries[0] = |fv|::returned_record_bits(9, 0, 72, 0, 18446744073709551615u64, 65);
+    require_true(validate(@schema[..], @entries[..1], @mutable placements[..], true, 9).error == |fv|::VAL_ERR_INVALID_FRAGMENT);
+    entries[0] = |fv|::returned_record_bits(9, 18446744073709551615u64, 72, 0, 0, 65);
+    require_true(validate(@schema[..], @entries[..1], @mutable placements[..], false, 9).error == |fv|::VAL_ERR_INVALID_FRAGMENT);
+
+    machine validate(
+        schema: @[|fv|::RecordSchemaField],
+        entries: @[|fv|::ReturnedRecordEntry],
+        placements: @mutable [|fv|::FieldEntryRow],
+        little: bool,
+        size: u64
+    ) -> |fv|::RecordPlanOutcome {
+        mutable index: [|fv|::KeyIndex; 1];
+        mutable grouped: [bool; 1];
+        mutable groups: [u64; 1];
+        mutable spans: [|ov|::FieldBits; 9];
+        mutable offsets: [u64; 1];
+        mutable keys: [u64; 1];
+        mutable overlays: [u64; 1];
+        |fv|::validate_record_plan_slice(
+            |fv|::ReturnedRecordHeader { size: size, align: 1, entry_count: entries.length },
+            entries,
+            schema,
+            little,
+            @mutable index[..],
+            @mutable grouped[..],
+            @mutable groups[..],
+            placements,
+            @mutable spans[..],
+            @mutable offsets[..],
+            @mutable keys[..],
+            @mutable overlays[..]
+        )
     }
 }

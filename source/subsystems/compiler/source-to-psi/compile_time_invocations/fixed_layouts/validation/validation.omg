@@ -64,6 +64,9 @@ public data RecordPlanOutcome [copy] {
     has_all_direct_offsets: bool;
     is_overlay: bool;
     overlay_member_count: u64;
+    // Live prefix of field_entries_scratch, in canonical placement order.
+    // Overlay declarations are not field placements.
+    placement_count: u64;
     bit_span_count: u64;
 }
 
@@ -90,7 +93,6 @@ data PartitionOutcome [copy] {
 
 data FragCheckOutcome [copy] {
     error: u8;
-    cov_mask: u64;
     span_count: u64;
 }
 
@@ -237,6 +239,7 @@ machine fail_record(
         has_all_direct_offsets: false,
         is_overlay: false,
         overlay_member_count: 0u64,
+        placement_count: 0,
         bit_span_count: 0u64
     }
 }
@@ -259,30 +262,6 @@ machine add_u64_to_bit_pos(
         false -> 0u64
     };
     |ov|::bit_pos(pos.hi +% carry, lo)
-}
-
-machine bit_mask_range_loop(
-    cur: u64,
-    end: u64,
-    acc: u64
-) -> u64
-    requires cur <= end && end <= 64u64
-    reaches none
-    terminates by end - cur {
-    match cur == end {
-        true -> acc,
-        false -> bit_mask_range_loop(cur + 1u64, end, acc | (1u64 << cur))
-    }
-}
-
-machine bit_mask_range(
-    lsb: u64,
-    width: u64
-) -> u64 {
-    match lsb <= 64u64 && width <= 64u64 - lsb {
-        true -> bit_mask_range_loop(lsb, lsb + width, 0u64),
-        false -> 0u64
-    }
 }
 
 machine init_key_index_loop(
@@ -434,36 +413,24 @@ machine lookup_schema_key(
 }
 
 machine field_entry_lt(
+    source_order: bool,
     a: FieldEntryRow,
     b: FieldEntryRow
 ) -> bool {
-    match a.field_index != b.field_index {
-        true -> a.field_index < b.field_index,
-        false ->
-            match a.entry.kind != b.entry.kind {
-                true -> a.entry.kind < b.entry.kind,
-                false ->
-                    match a.entry.offset_or_container != b.entry.offset_or_container {
-                        true -> a.entry.offset_or_container < b.entry.offset_or_container,
-                        false ->
-                            match a.entry.container_width != b.entry.container_width {
-                                true -> a.entry.container_width < b.entry.container_width,
-                                false ->
-                                    match a.entry.destination_lsb != b.entry.destination_lsb {
-                                        true -> a.entry.destination_lsb < b.entry.destination_lsb,
-                                        false ->
-                                            match a.entry.source_lsb != b.entry.source_lsb {
-                                                true -> a.entry.source_lsb < b.entry.source_lsb,
-                                                false -> a.entry.width < b.entry.width
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        a.field_index != b.field_index -> a.field_index < b.field_index,
+        a.entry.kind != b.entry.kind -> a.entry.kind < b.entry.kind,
+        source_order && a.entry.source_lsb != b.entry.source_lsb -> a.entry.source_lsb < b.entry.source_lsb,
+        a.entry.offset_or_container != b.entry.offset_or_container -> a.entry.offset_or_container < b.entry.offset_or_container,
+        a.entry.container_width != b.entry.container_width -> a.entry.container_width < b.entry.container_width,
+        a.entry.destination_lsb != b.entry.destination_lsb -> a.entry.destination_lsb < b.entry.destination_lsb,
+        a.entry.source_lsb != b.entry.source_lsb -> a.entry.source_lsb < b.entry.source_lsb,
+        _ -> a.entry.width < b.entry.width
     }
 }
 
 machine sift_down_field_entries(
+    source_order: bool,
     rows: @mutable [FieldEntryRow],
     root_index: u64,
     heap_size: u64
@@ -481,19 +448,19 @@ machine sift_down_field_entries(
                 false -> left_child,
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match field_entry_lt(rows[left_child], rows[right_child]) {
+                    match field_entry_lt(source_order, rows[left_child], rows[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && field_entry_lt(rows[root_index], rows[largest_child]) {
+            transition heap_size - largest_child < heap_size - root_index && field_entry_lt(source_order, rows[root_index], rows[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: FieldEntryRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
                     rows[largest_child] = saved_root;
-                    sift_down_field_entries(rows, largest_child, heap_size)
+                    sift_down_field_entries(source_order, rows, largest_child, heap_size)
                 }
             }
         }
@@ -501,6 +468,7 @@ machine sift_down_field_entries(
 }
 
 machine build_field_entries_heap(
+    source_order: bool,
     rows: @mutable [FieldEntryRow],
     remaining_roots: u64,
     row_count: u64
@@ -512,13 +480,14 @@ machine build_field_entries_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_field_entries(rows, root_index, row_count);
-            build_field_entries_heap(rows, root_index, row_count)
+            sift_down_field_entries(source_order, rows, root_index, row_count);
+            build_field_entries_heap(source_order, rows, root_index, row_count)
         }
     }
 }
 
 machine drain_field_entries_heap(
+    source_order: bool,
     rows: @mutable [FieldEntryRow],
     heap_size: u64
 )
@@ -532,13 +501,14 @@ machine drain_field_entries_heap(
             let top_row: FieldEntryRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_field_entries(rows, 0u64, last_index);
-            drain_field_entries_heap(rows, last_index)
+            sift_down_field_entries(source_order, rows, 0u64, last_index);
+            drain_field_entries_heap(source_order, rows, last_index)
         }
     }
 }
 
 machine sort_field_entries_heapsort(
+    source_order: bool,
     rows: @mutable [FieldEntryRow],
     row_count: u64
 )
@@ -547,8 +517,8 @@ machine sort_field_entries_heapsort(
     match row_count <= 1u64 {
         true -> {},
         false -> {
-            build_field_entries_heap(rows, row_count / 2u64, row_count);
-            drain_field_entries_heap(rows, row_count)
+            build_field_entries_heap(source_order, rows, row_count / 2u64, row_count);
+            drain_field_entries_heap(source_order, rows, row_count)
         }
     }
 }
@@ -707,7 +677,7 @@ machine emit_be_fragment_bytes_loop(
     spans: @mutable [|ov|::FieldBits],
     span_count: u64
 ) -> ByteEmitOutcome
-    requires container_bytes >= 1u64 && container_bytes <= 8u64 && dest_bit_cur <= dest_bit_end && dest_bit_end <= 64u64 && span_count <= spans.length
+    requires container_bytes >= 1u64 && dest_bit_cur <= dest_bit_end && span_count <= spans.length
     ensures result.span_count <= spans.length
     reaches none
     terminates by dest_bit_end - dest_bit_cur {
@@ -759,6 +729,9 @@ machine emit_be_fragment_bytes_loop(
     }
 }
 
+// Entries for each field are in increasing source order during this
+// sweep. The next source bit is both a gap and an overlap check, without
+// a host-width mask or scratch proportional to the width of the field.
 machine validate_fragments_loop(
     field_entries: @[FieldEntryRow],
     idx: u64,
@@ -769,143 +742,88 @@ machine validate_fragments_loop(
     field_key: u64,
     field_has_group: bool,
     field_group: u64,
-    cov_mask: u64,
+    next_source: u64,
     spans: @mutable [|ov|::FieldBits],
     span_count: u64
 ) -> FragCheckOutcome
-    requires end <= field_entries.length && idx <= end && numeric_bit_width >= 1u64 && numeric_bit_width <= 64u64 && span_count <= spans.length
+    requires end <= field_entries.length && idx <= end && span_count <= spans.length
     ensures result.span_count <= spans.length
     reaches none
     terminates by end - idx {
-    match idx == end {
-        true -> FragCheckOutcome {
-                error: VAL_ERR_NONE,
-                cov_mask: cov_mask,
-                span_count: span_count
-            },
-        false -> {
+    transition {
+        idx == end && next_source != numeric_bit_width -> FragCheckOutcome { error: VAL_ERR_INCOMPLETE_FRAGMENTS, span_count: span_count },
+        idx == end -> FragCheckOutcome { error: VAL_ERR_NONE, span_count: span_count },
+        _ -> {
             let e: ReturnedRecordEntry = field_entries[idx].entry;
-            match e.kind != ENTRY_BITS {
-                true -> FragCheckOutcome {
+            let bytes: u64 = e.container_width / 8u64;
+            let dest: |geom|::CheckedU64 = |geom|::checked_add_u64(e.destination_lsb, e.width);
+            let source: |geom|::CheckedU64 = |geom|::checked_add_u64(e.source_lsb, e.width);
+            let limit: |geom|::CheckedU64 = |geom|::checked_add_u64(e.offset_or_container, bytes);
+            transition {
+                e.kind != ENTRY_BITS -> FragCheckOutcome {
                         error: VAL_ERR_MIXED_OR_MULTIPLE_STORAGE,
-                        cov_mask: cov_mask,
                         span_count: span_count
                     },
-                false -> {
-                    let cw: u64 = e.container_width;
-                    let valid_cw: bool = cw == 8u64 || cw == 16u64 || cw == 32u64 || cw == 64u64;
-                    let w: u64 = e.width;
-                    let valid_w: bool = w >= 1u64 && w <= numeric_bit_width && w <= cw;
-                    match !valid_cw || !valid_w {
-                        true -> FragCheckOutcome {
-                                error: VAL_ERR_INVALID_FRAGMENT,
-                                cov_mask: cov_mask,
-                                span_count: span_count
-                            },
-                        false -> {
-                            let d_end: |geom|::CheckedU64 = |geom|::checked_add_u64(e.destination_lsb, w);
-                            let s_end: |geom|::CheckedU64 = |geom|::checked_add_u64(e.source_lsb, w);
-                            let c_bytes: u64 = cw / 8u64;
-                            let c_end: |geom|::CheckedU64 = |geom|::checked_add_u64(e.offset_or_container, c_bytes);
-                            match !d_end.ok || d_end.value > cw || !s_end.ok || s_end.value > numeric_bit_width || !c_end.ok || c_end.value > record_size {
-                                true -> FragCheckOutcome {
-                                        error: VAL_ERR_INVALID_FRAGMENT,
-                                        cov_mask: cov_mask,
-                                        span_count: span_count
-                                    },
-                                false -> {
-                                    let fmask: u64 = bit_mask_range(e.source_lsb, w);
-                                    match (cov_mask & fmask) != 0u64 {
-                                        true -> FragCheckOutcome {
-                                                error: VAL_ERR_INVALID_FRAGMENT,
-                                                cov_mask: cov_mask,
-                                                span_count: span_count
-                                            },
-                                        false ->
-                                            match little_endian {
-                                                true ->
-                                                    match span_count < spans.length {
-                                                        false -> FragCheckOutcome {
-                                                                error: VAL_ERR_CAPACITY,
-                                                                cov_mask: cov_mask,
-                                                                span_count: span_count
-                                                            },
-                                                        true -> {
-                                                            let base_bit: |ov|::BitPos = bytes_to_bit_pos(e.offset_or_container);
-                                                            let s_pos: |ov|::BitPos = add_u64_to_bit_pos(base_bit, e.destination_lsb);
-                                                            let e_pos: |ov|::BitPos = add_u64_to_bit_pos(s_pos, w);
-                                                            spans[span_count] = |ov|::FieldBits {
-                                                                start: s_pos,
-                                                                end: e_pos,
-                                                                field: field_key,
-                                                                has_group: field_has_group,
-                                                                group: field_group
-                                                            };
-                                                            validate_fragments_loop(
-                                                                field_entries,
-                                                                idx + 1u64,
-                                                                end,
-                                                                record_size,
-                                                                numeric_bit_width,
-                                                                little_endian,
-                                                                field_key,
-                                                                field_has_group,
-                                                                field_group,
-                                                                cov_mask | fmask,
-                                                                spans,
-                                                                span_count + 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                false ->
-                                                    match c_bytes >= 1u64 && c_bytes <= 8u64 && e.destination_lsb <= d_end.value && d_end.value <= 64u64 {
-                                                        false ->
-                                                            FragCheckOutcome {
-                                                                error: VAL_ERR_INVALID_FRAGMENT,
-                                                                cov_mask: cov_mask,
-                                                                span_count: span_count
-                                                            },
-                                                        true -> {
-                                                            let emitted: ByteEmitOutcome = emit_be_fragment_bytes_loop(
-                                                                e.offset_or_container,
-                                                                c_bytes,
-                                                                e.destination_lsb,
-                                                                d_end.value,
-                                                                field_key,
-                                                                field_has_group,
-                                                                field_group,
-                                                                spans,
-                                                                span_count
-                                                            );
-                                                            match !emitted.ok {
-                                                                true -> FragCheckOutcome {
-                                                                        error: VAL_ERR_CAPACITY,
-                                                                        cov_mask: cov_mask,
-                                                                        span_count: span_count
-                                                                    },
-                                                                false ->
-                                                                    validate_fragments_loop(
-                                                                        field_entries,
-                                                                        idx + 1u64,
-                                                                        end,
-                                                                        record_size,
-                                                                        numeric_bit_width,
-                                                                        little_endian,
-                                                                        field_key,
-                                                                        field_has_group,
-                                                                        field_group,
-                                                                        cov_mask | fmask,
-                                                                        spans,
-                                                                        emitted.span_count
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                        }
+                bytes == 0 || e.container_width % 8u64 != 0 || e.width == 0 || !limit.ok || limit.value > record_size ->
+                    FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
+                !dest.ok || dest.value > e.container_width || !source.ok || source.value > numeric_bit_width || e.source_lsb < next_source ->
+                    FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
+                e.source_lsb > next_source -> FragCheckOutcome { error: VAL_ERR_INCOMPLETE_FRAGMENTS, span_count: span_count },
+                span_count == spans.length -> FragCheckOutcome { error: VAL_ERR_CAPACITY, span_count: span_count },
+                little_endian -> {
+                    let base: |ov|::BitPos = bytes_to_bit_pos(e.offset_or_container);
+                    spans[span_count] = |ov|::FieldBits {
+                        start: add_u64_to_bit_pos(base, e.destination_lsb),
+                        end: add_u64_to_bit_pos(base, dest.value),
+                        field: field_key,
+                        has_group: field_has_group,
+                        group: field_group
+                    };
+                    validate_fragments_loop(
+                        field_entries,
+                        idx + 1,
+                        end,
+                        record_size,
+                        numeric_bit_width,
+                        little_endian,
+                        field_key,
+                        field_has_group,
+                        field_group,
+                        source.value,
+                        spans,
+                        span_count + 1
+                    )
+                },
+                e.destination_lsb > dest.value -> FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
+                _ -> {
+                    let emitted: ByteEmitOutcome = emit_be_fragment_bytes_loop(
+                        e.offset_or_container,
+                        bytes,
+                        e.destination_lsb,
+                        dest.value,
+                        field_key,
+                        field_has_group,
+                        field_group,
+                        spans,
+                        span_count
+                    );
+                    transition emitted.ok {
+                        false -> FragCheckOutcome { error: VAL_ERR_CAPACITY, span_count: span_count },
+                        true ->
+                            validate_fragments_loop(
+                                field_entries,
+                                idx + 1,
+                                end,
+                                record_size,
+                                numeric_bit_width,
+                                little_endian,
+                                field_key,
+                                field_has_group,
+                                field_group,
+                                source.value,
+                                spans,
+                                emitted.span_count
+                            )
                     }
                 }
             }
@@ -1069,7 +987,7 @@ machine sweep_schema_fields_loop(
                                 }
                             },
                         false ->
-                            match !f.is_numeric_primitive || f.numeric_bit_width < 1u64 || f.numeric_bit_width > 64u64 {
+                            match !f.is_numeric_primitive || f.numeric_bit_width < 1u64 {
                                 true ->
                                     SweepOutcome {
                                         error: VAL_ERR_NON_NUMERIC_FRAGMENTS,
@@ -1101,33 +1019,22 @@ machine sweep_schema_fields_loop(
                                                 span_count: checked.span_count
                                             },
                                         false -> {
-                                            let full_mask: u64 = bit_mask_range(0u64, f.numeric_bit_width);
-                                            match checked.cov_mask != full_mask {
-                                                true ->
-                                                    SweepOutcome {
-                                                        error: VAL_ERR_INCOMPLETE_FRAGMENTS,
-                                                        first_key: f.key,
-                                                        direct_count: direct_count,
-                                                        span_count: checked.span_count
-                                                    },
-                                                false ->
-                                                    sweep_schema_fields_loop(
-                                                        schema,
-                                                        idx + 1u64,
-                                                        record_size,
-                                                        record_align,
-                                                        little_endian,
-                                                        field_entries,
-                                                        fe_count,
-                                                        end_cur,
-                                                        has_group,
-                                                        groups,
-                                                        out_offsets,
-                                                        direct_count,
-                                                        spans,
-                                                        checked.span_count
-                                                    )
-                                            }
+                                            sweep_schema_fields_loop(
+                                                schema,
+                                                idx + 1u64,
+                                                record_size,
+                                                record_align,
+                                                little_endian,
+                                                field_entries,
+                                                fe_count,
+                                                end_cur,
+                                                has_group,
+                                                groups,
+                                                out_offsets,
+                                                direct_count,
+                                                spans,
+                                                checked.span_count
+                                            )
                                         }
                                     }
                                 }
@@ -1239,7 +1146,7 @@ public machine validate_record_plan_slice(
                             match part.error != VAL_ERR_NONE {
                                 true -> fail_record(part.error, part.offending_key, 0u64),
                                 false -> {
-                                    sort_field_entries_heapsort(field_entries_scratch, part.entry_count);
+                                    sort_field_entries_heapsort(true, field_entries_scratch, part.entry_count);
                                     let swept: SweepOutcome = sweep_schema_fields_loop(
                                         schema,
                                         0u64,
@@ -1263,6 +1170,12 @@ public machine validate_record_plan_slice(
                                             match conflict.found {
                                                 true -> fail_record(VAL_ERR_CONFLICTING_FIELDS, conflict.first, conflict.second),
                                                 false -> {
+                                                    // Rust retains fragments in container order. With
+                                                    // one entry per field the two orders already agree.
+                                                    match part.entry_count > schema.length {
+                                                        true -> sort_field_entries_heapsort(false, field_entries_scratch, part.entry_count),
+                                                        false -> {}
+                                                    };
                                                     let ov_count: u64 = collect_overlay_members_loop(
                                                         schema,
                                                         @has_group_scratch[..],
@@ -1279,6 +1192,7 @@ public machine validate_record_plan_slice(
                                                         has_all_direct_offsets: swept.direct_count == schema.length,
                                                         is_overlay: ov_count > 0u64,
                                                         overlay_member_count: ov_count,
+                                                        placement_count: part.entry_count,
                                                         bit_span_count: swept.span_count
                                                     }
                                                 }
