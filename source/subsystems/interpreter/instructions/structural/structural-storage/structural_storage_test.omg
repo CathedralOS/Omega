@@ -1020,3 +1020,155 @@ public machine test_retained_regions_unbounded_slices_and_csr_24()
     );
     assert_true(sub.status == |rr|::RETAINED_SUBSUMED);
 }
+
+public machine test_structural_storage_hardened_tags_deep_paths_and_live_counts()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap {
+    // 1. Retained regions reject unknown kinds, unknown projection kinds, and inverted windows.
+    let z: |rr|::PathSegment = mk_rr_seg(|rr|::SEG_FIELD, 0u64);
+    let pz: |rr|::OriginProjection = mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 0u64);
+    let idx_root: |rr|::RuntimePlace = |rr|::RuntimePlace {
+        opaque_identity: 7u64,
+        len: 1u64,
+        segments: [mk_rr_seg(|rr|::SEG_FIXED_INDEX, 1u64), z, z, z, z, z, z, z]
+    };
+    let parent_empty: |rr|::RuntimePlace = |rr|::RuntimePlace {
+        opaque_identity: 7u64,
+        len: 0u64,
+        segments: [z, z, z, z, z, z, z, z]
+    };
+    let bad_kind_region: |rr|::RetainedRegion = |rr|::RetainedRegion {
+        kind: 99u64,
+        root: idx_root,
+        window_start: 0u64,
+        window_end: 0u64,
+        proj_len: 0u64,
+        proj: [pz, pz, pz, pz, pz, pz, pz, pz]
+    };
+    assert_true(!|rr|::region_may_retain_field_parent(bad_kind_region, parent_empty));
+    assert_true(!|rr|::retained_region_eq(bad_kind_region, bad_kind_region));
+
+    let inverted_elems: |rr|::RetainedRegion = |rr|::RetainedRegion {
+        kind: |rr|::REGION_ELEMENTS,
+        root: idx_root,
+        window_start: 5u64,
+        window_end: 2u64,
+        proj_len: 0u64,
+        proj: [pz, pz, pz, pz, pz, pz, pz, pz]
+    };
+    assert_true(!|rr|::region_may_retain_field_parent(inverted_elems, parent_empty));
+
+    let bad_unconsumed_proj: |rr|::RetainedRegion = |rr|::RetainedRegion {
+        kind: |rr|::REGION_PROJECTION,
+        root: parent_empty,
+        window_start: 0u64,
+        window_end: 0u64,
+        proj_len: 1u64,
+        proj: [
+            mk_rr_proj(99u64, |rr|::SEG_FIELD, 0u64),
+            pz,
+            pz,
+            pz,
+            pz,
+            pz,
+            pz,
+            pz
+        ]
+    };
+    assert_true(!|rr|::region_selected_suffix(bad_unconsumed_proj, parent_empty).matched);
+
+    mutable regions: [|rr|::RetainedRegion; 4];
+    mutable next_in_bucket: [u64; 4];
+    mutable buckets: [|rr|::IdentityBucket; 4];
+    let st0: |rr|::RetainedIndexState = |rr|::retained_index_empty();
+    assert_true(|rr|::retained_index_insert(@mutable regions[..], @mutable next_in_bucket[..], @mutable buckets[..], st0, bad_kind_region).status == |rr|::RETAINED_MALFORMED);
+    assert_true(|rr|::retained_index_insert(@mutable regions[..], @mutable next_in_bucket[..], @mutable buckets[..], st0, inverted_elems).status == |rr|::RETAINED_MALFORMED);
+    assert_true(|rr|::retained_index_insert(@mutable regions[..], @mutable next_in_bucket[..], @mutable buckets[..], st0, bad_unconsumed_proj).status == |rr|::RETAINED_MALFORMED);
+
+    mutable csr_regions: [|rr|::RetainedRegionHeader; 4];
+    mutable csr_roots: [|rr|::PathSegment; 4];
+    mutable csr_projs: [|rr|::OriginProjection; 4];
+    mutable csr_next: [u64; 4];
+    mutable csr_buckets: [|rr|::IdentityBucket; 4];
+    let csr0: |rr|::RetainedIndexCsrState = |rr|::retained_index_csr_empty();
+    let empty_root: [|rr|::PathSegment; 0] = [];
+    let bad_proj_slice: [|rr|::OriginProjection; 1] = [mk_rr_proj(99u64, |rr|::SEG_FIELD, 0u64)];
+    let empty_proj: [|rr|::OriginProjection; 0] = [];
+    assert_true(|rr|::retained_index_csr_insert(
+        @mutable csr_regions[..],
+        @mutable csr_roots[..],
+        @mutable csr_projs[..],
+        @mutable csr_next[..],
+        @mutable csr_buckets[..],
+        csr0,
+        99u64,
+        7u64,
+        @empty_root[..],
+        0u64,
+        0u64,
+        @empty_proj[..]
+    ).status == |rr|::RETAINED_MALFORMED);
+    assert_true(|rr|::retained_index_csr_insert(
+        @mutable csr_regions[..],
+        @mutable csr_roots[..],
+        @mutable csr_projs[..],
+        @mutable csr_next[..],
+        @mutable csr_buckets[..],
+        csr0,
+        |rr|::REGION_ELEMENTS,
+        7u64,
+        @empty_root[..],
+        5u64,
+        2u64,
+        @empty_proj[..]
+    ).status == |rr|::RETAINED_MALFORMED);
+    assert_true(|rr|::retained_index_csr_insert(
+        @mutable csr_regions[..],
+        @mutable csr_roots[..],
+        @mutable csr_projs[..],
+        @mutable csr_next[..],
+        @mutable csr_buckets[..],
+        csr0,
+        |rr|::REGION_PROJECTION,
+        7u64,
+        @empty_root[..],
+        0u64,
+        0u64,
+        @bad_proj_slice[..]
+    ).status == |rr|::RETAINED_MALFORMED);
+
+    // 2. Deep paths (> 2 segments) fail closed on component loan checks, atom invalidation, and modified export.
+    mutable atoms: [|ss|::HostAtomRow; 2] = [
+        |ss|::HostAtomRow {
+            opaque_identity: 20u64,
+            path_len: 1u64,
+            seg0: 3u64,
+            seg1: 0u64,
+            payload_kind: |ss|::HOST_MATERIALIZED,
+            host_identity: 200u64
+        },
+        |ss|::HostAtomRow {
+            opaque_identity: 20u64,
+            path_len: 1u64,
+            seg0: 4u64,
+            seg1: 0u64,
+            payload_kind: |ss|::HOST_OPAQUE,
+            host_identity: 201u64
+        }
+    ];
+    assert_true(|ss|::require_guest_storage_mutation(@atoms[..], 2u64, 20u64, 3u64, 3u64, 7u64) == |ss|::SS_ERR_OPAQUE_COMPONENT_LOAN);
+    assert_true(|ss|::require_guest_storage_mutation(@atoms[..], 2u64, 20u64, 3u64, 5u64, 7u64) == |ss|::SS_OK);
+    let inv_deep: u64 = |ss|::invalidate_host_atoms(@mutable atoms[..], 2u64, 20u64, 3u64, 3u64, 7u64);
+    assert_true(inv_deep == 1u64 && atoms[0u64].payload_kind == |ss|::HOST_MODIFIED && atoms[1u64].payload_kind == |ss|::HOST_OPAQUE);
+    assert_true(|ss|::export_host_atom(@atoms[..], 2u64, 20u64, 3u64, 3u64, 7u64).status == |ss|::SS_ERR_MODIFIED_HOST_EXPORT);
+
+    // 3. Corrupt live_count > row_len in scalar array bindings is rejected cleanly.
+    mutable brows: [|sab|::BindingRow; 2];
+    let bad_bstate: |sab|::BindingsState = |sab|::BindingsState {
+        row_len: 0u64,
+        live_count: 1u64,
+        budget: |sab|::CellBudget { live_cells: 0u64, peak_cells: 0u64, limit_cells: 8u64 }
+    };
+    assert_true(!|sab|::bindings_has_retired(bad_bstate));
+    assert_true(|sab|::bindings_publish(@mutable brows[..], bad_bstate, 1u64, 10u64, 1u64).status == |sab|::SAB_ERR_CAPACITY);
+}
