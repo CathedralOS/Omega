@@ -1,20 +1,5 @@
-// We match a checked receiving boundary in one execution artifact against a
-// selected provider in a separately published artifact, retaining both the
-// artifact-local domain membership maps (`memberships`) and the supplier's
-// synchronization/progress summary (`ImportProgress`).
-//
-// `admit_component_provider` verifies requirement name, nominal owner, checked
-// callable contract, completion/termination flags, scalar parameters, boundary
-// memberships, and result lifetimes before admitting the provider selection inside
-// the supplying artifact. It then classifies the supplier body's progress contract
-// (`Closed`, `Waiting`, `Effects`, `LockOrder`, or `Unresolved`) so
-// `invocation_progress_failure` can check caller-side wait freedom without
-// inspecting the supplier's module again.
-//
-// Scope boundary: this module admits cross-artifact component boundaries and
-// projects their synchronization summaries; it does not resolve intra-artifact
-// provider closure (`logical_reach`) or package dependency ceilings
-// (`dependency_reach`).
+//! Match the selected provider contract and carry its symbolic token waits
+//! into the receiver. Only an installation for this receiver can supply facts.
 
 mod memberships;
 
@@ -22,8 +7,8 @@ use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_codec::{TerminalArtifactView, TerminalExecutionIdentity, TerminalExecutionView};
 use terminal_psi::TerminalPsiIdentity;
 use terminal_semantics::synchronization::{
-    LockOrderSummary, NormalEffects, PrivateWaitFailure, ProgressScope, SelectedCall, SpinWait,
-    component_lock_order, component_normal_effects, component_spin_wait, private_wait_failure,
+    PrivateWaitFailure, ProgressScope, TokenCall, TokenSummary, component_tokens,
+    token_wait_failure,
 };
 
 use crate::{
@@ -38,21 +23,9 @@ pub struct AdmittedComponentProvider {
     provider_boundary: BoundaryMachineId,
     candidate: MachineId,
     selection: AdmittedProviderSelections,
-    progress: ImportProgress, // Cached synchronization/progress classification of `candidate` in `provider`.
+    progress: std::sync::Arc<TokenSummary>, // Cached synchronization/progress classification of `candidate` in `provider`.
     input_memberships: memberships::InputMemberships, // Per-parameter `(receiver_domain, provider_domain)` maps.
     result_memberships: memberships::Memberships, // `(provider_domain, receiver_domain)` map for structural results.
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ImportProgress {
-    Closed,
-    Waiting(SpinWait),
-    Effects(
-        std::sync::Arc<NormalEffects>,
-        Option<std::sync::Arc<LockOrderSummary>>,
-    ),
-    LockOrder(std::sync::Arc<LockOrderSummary>),
-    Unresolved,
 }
 
 impl AdmittedComponentProvider {
@@ -78,28 +51,7 @@ impl AdmittedComponentProvider {
     /// A nested invocation may rely on its caller only when the receiving
     /// judgment checked the exact projected input obligation.
     pub fn invocation_scope(&self) -> ProgressScope {
-        match self.progress {
-            ImportProgress::Waiting(_) => ProgressScope::OpenInterface,
-            ImportProgress::Effects(ref effects, ref lock_order) => {
-                if effects.requires_progress()
-                    || lock_order
-                        .as_ref()
-                        .is_some_and(|s| s.has_progress_obligation())
-                {
-                    ProgressScope::OpenInterface
-                } else {
-                    ProgressScope::Executable
-                }
-            }
-            ImportProgress::LockOrder(ref summary) => {
-                if summary.has_progress_obligation() {
-                    ProgressScope::OpenInterface
-                } else {
-                    ProgressScope::Executable
-                }
-            }
-            ImportProgress::Closed | ImportProgress::Unresolved => ProgressScope::Executable,
-        }
+        self.progress.invocation_scope()
     }
 
     pub fn input_membership(
@@ -206,77 +158,7 @@ pub fn admit_component_provider<'receiver>(
         provider_boundary: selected.boundary,
         candidate: selected.candidate,
         selection,
-        progress: if let Some(wait) = component_spin_wait(
-            receiver.module(),
-            receiving,
-            provider.module(),
-            selected.candidate,
-        ) {
-            ImportProgress::Waiting(wait)
-        } else if let Some(effects) = component_normal_effects(
-            receiver.module(),
-            receiving,
-            provider.module(),
-            selected.candidate,
-        ) {
-            let lock_order = component_lock_order(
-                receiver.module(),
-                receiving,
-                provider.module(),
-                selected.candidate,
-            )
-            .map(std::sync::Arc::new);
-            if lock_order.is_none()
-                && terminal_semantics::synchronization::lock_order_summary(
-                    provider.module(),
-                    selected.candidate,
-                    |_| None,
-                )
-                .is_none_or(|summary| summary.has_nontrivial_summary())
-            {
-                ImportProgress::Unresolved
-            } else {
-                ImportProgress::Effects(std::sync::Arc::new(effects), lock_order)
-            }
-        } else if let Some(summary) = component_lock_order(
-            receiver.module(),
-            receiving,
-            provider.module(),
-            selected.candidate,
-        ) {
-            // A summary without a caller-side progress obligation still relies
-            // on the supplier body itself having no unproved local waits.
-            if !summary.has_progress_obligation()
-                && private_wait_failure(
-                    provider.module(),
-                    selected.candidate,
-                    ProgressScope::Executable,
-                    |_| None,
-                )
-                .is_some()
-            {
-                ImportProgress::Unresolved
-            } else {
-                ImportProgress::LockOrder(std::sync::Arc::new(summary))
-            }
-        } else if private_wait_failure(
-            provider.module(),
-            selected.candidate,
-            ProgressScope::Executable,
-            |_| None,
-        )
-        .is_some()
-            || terminal_semantics::synchronization::lock_order_summary(
-                provider.module(),
-                selected.candidate,
-                |_| None,
-            )
-            .is_none_or(|summary| summary.has_nontrivial_summary())
-        {
-            ImportProgress::Unresolved
-        } else {
-            ImportProgress::Closed
-        },
+        progress: std::sync::Arc::new(component_tokens(provider.module(), selected.candidate)),
         input_memberships,
         result_memberships,
     })
@@ -303,17 +185,17 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
     if imports.len() > 1 && !imports.is_sorted_by_key(|supplier| supplier.receiving_boundary) {
         imports.sort_unstable_by_key(|supplier| supplier.receiving_boundary);
     }
-    private_wait_failure(receiver.module(), start, scope, |slot| {
+    token_wait_failure(receiver.module(), Some(start.into()), scope, |slot| {
         if imports.is_empty()
             || slot < imports[0].receiving_boundary
             || slot > imports[imports.len() - 1].receiving_boundary
         {
-            return local(slot).map(SelectedCall::Local);
+            return local(slot).map(TokenCall::Local);
         }
         let first = if imports[0].receiving_boundary == slot {
             0
         } else if imports.len() == 1 {
-            return local(slot).map(SelectedCall::Local);
+            return local(slot).map(TokenCall::Local);
         } else {
             1 + imports[1..].partition_point(|supplier| supplier.receiving_boundary < slot)
         };
@@ -321,25 +203,14 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
             .get(first)
             .filter(|supplier| supplier.receiving_boundary == slot)
         else {
-            return local(slot).map(SelectedCall::Local);
+            return local(slot).map(TokenCall::Local);
         };
         if imports
             .get(first + 1)
             .is_some_and(|other| other.receiving_boundary == slot)
         {
-            return Some(SelectedCall::UnresolvedImport);
+            return Some(TokenCall::UnresolvedImport);
         }
-        match &supplier.progress {
-            ImportProgress::Closed => None,
-            ImportProgress::Waiting(wait) => Some(SelectedCall::ImportedWait(wait.clone())),
-            ImportProgress::Effects(effects, lock_order) => Some(SelectedCall::ImportedEffects(
-                effects.clone(),
-                lock_order.clone(),
-            )),
-            ImportProgress::LockOrder(summary) => {
-                Some(SelectedCall::ImportedLockOrder(summary.clone()))
-            }
-            ImportProgress::Unresolved => Some(SelectedCall::UnresolvedImport),
-        }
+        Some(TokenCall::Imported(supplier.progress.clone()))
     })
 }

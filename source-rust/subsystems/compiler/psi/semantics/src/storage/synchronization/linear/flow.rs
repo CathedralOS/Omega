@@ -1,0 +1,906 @@
+//! Propagate owned tokens along control edges. Bind symbolic input roots at
+//! every call, including calls crossing a component installation.
+use super::*;
+use crate::module_analyses::MachineSlots;
+use semantic_vocabulary::{CrashCause, PlaceId, StructuralTypeId, Termination};
+use terminal_psi::{
+    OperationKind, StructuralAccess, StructuralArgument, StructuralPathSegment,
+    StructuralTypeShape, TargetMachineCallable as Target, TerminalMachine, Terminator,
+};
+
+type Resolver<'a> = &'a dyn Fn(BoundaryMachineId) -> Option<TokenCall>;
+
+fn location(machine: &TerminalMachine) -> OperationId {
+    machine.operations().next().map_or_else(
+        || OperationId::new(1).expect("nonzero"),
+        |operation| operation.id,
+    )
+}
+
+fn owner(module: &TerminalModule, identity: StructuralTypeId) -> Option<&str> {
+    module
+        .identities
+        .text(module.structural_type(identity)?.declaration_identity)
+}
+
+// These identities are issued by collect_toolchain_record_identities for
+// admitted bundled Core declarations, independent of the local type spelling.
+fn kind(module: &TerminalModule, identity: StructuralTypeId) -> Option<Kind> {
+    match owner(module, identity)? {
+        "toolchain::Guard" | "toolchain::ReleaseSeal" => Some(Kind::Guard),
+        "toolchain::Obligation" | "toolchain::Completion" | "toolchain::FulfillmentSeal" => {
+            Some(Kind::Obligation)
+        }
+        "toolchain::ChannelSender" | "toolchain::Channel" | "toolchain::CloseSeal" => {
+            Some(Kind::ChannelSender)
+        }
+        "toolchain::Permit" | "toolchain::CapacitySeal" => Some(Kind::Permit),
+        "toolchain::InterruptMaskGuard" => Some(Kind::InterruptMaskGuard),
+        _ => None,
+    }
+}
+
+// A token inside an aggregate still crosses the boundary. Follow borrowed
+// descriptors as well as owned fields when deciding whether a call leaks one.
+fn carries_token(module: &TerminalModule, identity: StructuralTypeId) -> bool {
+    let catalog = &module.types.structural_types;
+    let mut pending = crate::slot_worklist::SlotWorklist::default();
+    if !pending.enqueue_type(catalog, identity) {
+        return true;
+    }
+    while let Some(slot) = pending.pop() {
+        let row = &catalog[slot];
+        if kind(module, row.id).is_some() {
+            return true;
+        }
+        if let StructuralTypeShape::FixedArray { element, .. }
+        | StructuralTypeShape::ElementView { element, .. }
+        | StructuralTypeShape::Reference {
+            referent: element, ..
+        } = row.shape
+            && !pending.enqueue_type(catalog, element)
+        {
+            return true;
+        }
+        for field in row.shape.fields() {
+            if let Some(child) = field.field_type.as_structural().or(field.inline_carrier)
+                && !pending.enqueue_type(catalog, child)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+// Only the exact bundled implementation can hide its internal park/retry
+// loop behind a primitive wait. Wrappers always contribute their own effects.
+fn core_operation(module: &TerminalModule, machine: &TerminalMachine) -> Option<&'static str> {
+    use application_identity::type_identity::{
+        encoding::{atom, byte_atom, compound},
+        vocabulary::{Label, NameForm, OwnerForm},
+    };
+    let identity = module
+        .identities
+        .text(machine.declaration.as_ref()?.machine.identity())?;
+    static OPERATIONS: std::sync::LazyLock<Vec<(&str, String)>> = std::sync::LazyLock::new(|| {
+        [
+            "acquire",
+            "acquire_permit",
+            "wait",
+            "receive",
+            "release",
+            "release_permit",
+            "fulfill",
+            "close",
+            "oneshot",
+            "channel",
+            "send",
+        ]
+        .into_iter()
+        .map(|name| {
+            let path = format!("concurrency/synchronization.omg::{name}");
+            (
+                name,
+                compound(
+                    NameForm::Nominal,
+                    [
+                        byte_atom(
+                            OwnerForm::ToolchainSource,
+                            &language_core::bundled_files::core_revision::SYNCHRONIZATION,
+                        ),
+                        atom(Label::Path, &path),
+                    ],
+                ),
+            )
+        })
+        .collect()
+    });
+    OPERATIONS
+        .iter()
+        .find_map(|(name, owner)| (owner == identity).then_some(*name))
+}
+
+fn root(index: usize) -> PlacePath {
+    PlacePath {
+        root: Some(index),
+        path: Vec::new(),
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct State {
+    live: Vec<(PlaceId, Held)>,
+    origins: Vec<(PlaceId, PlacePath)>,
+}
+
+impl State {
+    fn bind(&mut self, place: PlaceId, origin: PlacePath) {
+        self.origins.retain(|(previous, _)| *previous != place);
+        self.origins.push((place, origin));
+    }
+
+    fn join(&mut self, other: &Self) -> bool {
+        let mut changed = false;
+        for (place, origin) in &other.origins {
+            if let Some((_, prior)) = self.origins.iter_mut().find(|(id, _)| id == place) {
+                if prior.root.is_some() && prior != origin {
+                    *prior = unknown();
+                    changed = true;
+                }
+            } else {
+                self.origins.push((*place, origin.clone()));
+                changed = true;
+            }
+        }
+        for token in &other.live {
+            if !self.live.contains(token) {
+                self.live.push(token.clone());
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn consume(
+        &mut self,
+        module: &TerminalModule,
+        machine: &TerminalMachine,
+        argument: &StructuralArgument,
+    ) {
+        let token_field = machine
+            .structural_place_type(argument.place)
+            .and_then(|root| {
+                crate::runtime_structural_path_tip(
+                    module.types.structural_types.iter(),
+                    root,
+                    &argument.path,
+                )
+            })
+            .and_then(|ty| kind(module, ty.id))
+            .is_some();
+        if argument.access == StructuralAccess::Owned && (argument.path.is_empty() || token_field) {
+            self.live.retain(|(place, _)| *place != argument.place);
+        }
+    }
+
+    fn snapshot(&self, machine: MachineId, operation: OperationId, action: Action) -> Snapshot {
+        Snapshot {
+            machine,
+            operation,
+            action,
+            live: self.live.iter().map(|(_, held)| held.clone()).collect(),
+        }
+    }
+}
+
+struct Analysis<'a> {
+    slots: MachineSlots,
+    module: &'a TerminalModule,
+    resolve: Resolver<'a>,
+    summaries: Vec<Option<TokenSummary>>,
+    offsets: Vec<usize>,
+}
+
+impl Analysis<'_> {
+    fn project(
+        &self,
+        machine: &TerminalMachine,
+        state: &State,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> PlacePath {
+        let mut origin = state
+            .origins
+            .iter()
+            .find(|(source, _)| *source == place)
+            .map_or_else(
+                || {
+                    root(
+                        self.offsets[self.slots.slot(machine.id).expect("checked machine")]
+                            + place.get() as usize,
+                    )
+                },
+                |(_, resource)| resource.clone(),
+            );
+        if !path.is_empty() {
+            let Some(identity) = machine.structural_place_type(place) else {
+                return unknown();
+            };
+            // Both halves of a one-shot or channel borrow the same Slot.
+            // Their field positions describe ownership, not separate resources.
+            if matches!(
+                owner(self.module, identity),
+                Some("toolchain::Completion" | "toolchain::Channel")
+            ) {
+                return origin;
+            }
+            let Ok(segments) = crate::resolved_structural_path(
+                self.module.types.structural_types.iter(),
+                identity,
+                path,
+            ) else {
+                return unknown();
+            };
+            for segment in segments {
+                if segment == terminal_psi::ResolvedStructuralPathSegment::Referent {
+                    if !state.origins.iter().any(|(source, _)| *source == place) {
+                        return unknown();
+                    }
+                } else {
+                    origin.path.push(segment);
+                }
+            }
+        }
+        origin
+    }
+
+    fn arguments(
+        &self,
+        machine: &TerminalMachine,
+        state: &State,
+        arguments: &[StructuralArgument],
+    ) -> Vec<PlacePath> {
+        arguments
+            .iter()
+            .map(|argument| self.project(machine, state, argument.place, &argument.path))
+            .collect()
+    }
+
+    fn callback(
+        &self,
+        machine: &TerminalMachine,
+        operation: &terminal_psi::Operation,
+    ) -> Option<MachineId> {
+        let call = operation.kind.callable_invocation()?;
+        let selection = machine.operations().find(|candidate| {
+            candidate
+                .result
+                .as_scalar()
+                .is_some_and(|value| value.id == call.callee)
+        })?;
+        let OperationKind::SelectMachine { descriptor } = selection.kind else {
+            return None;
+        };
+        let selected = self.module.execution.callables.descriptor(descriptor)?;
+        (selected.contract == call.contract).then_some(selected.machine)
+    }
+
+    fn body(&self, machine: &TerminalMachine) -> TokenSummary {
+        let mut summary = TokenSummary {
+            inputs: machine.structural_parameters.len(),
+            ..Default::default()
+        };
+        if let Some(primitive) = core_operation(self.module, machine) {
+            let action = match primitive {
+                "acquire" | "acquire_permit" | "wait" | "receive" => Action::Wait(root(0)),
+                "send" | "fulfill"
+                    if machine
+                        .structural_parameters
+                        .iter()
+                        .skip(1)
+                        .any(|parameter| carries_token(self.module, parameter.structural_type)) =>
+                {
+                    Action::Store
+                }
+                "send" => Action::Block,
+                _ => Action::Local,
+            };
+            summary
+                .sites
+                .push(State::default().snapshot(machine.id, location(machine), action));
+            return summary;
+        }
+        let mut initial = State::default();
+        for (index, input) in machine.structural_parameters.iter().enumerate() {
+            initial.bind(input.place, root(index));
+            if let Some(kind) = kind(self.module, input.structural_type) {
+                initial.live.push((
+                    input.place,
+                    Held {
+                        kind,
+                        resource: root(index),
+                    },
+                ));
+            }
+        }
+        if !initial.live.is_empty() {
+            summary
+                .sites
+                .push(initial.snapshot(machine.id, location(machine), Action::Local));
+        }
+        let mut entries = vec![None; machine.blocks.len()];
+        let entry = machine.block_slot(machine.entry).expect("checked entry");
+        entries[entry] = Some(initial);
+        let dominators = (machine.termination == Termination::NoGuarantee
+            && machine.ranked_scc.is_none())
+        .then(|| crate::control_graph::dominators(machine));
+        let mut pending = vec![entry];
+        while let Some(slot) = pending.pop() {
+            let block = &machine.blocks[slot];
+            let mut state = entries[slot].clone().expect("scheduled entry");
+            let mut at = location(machine);
+            for operation in &block.operations {
+                at = operation.id;
+                let result = operation.result.as_structural();
+                let mut origin = None;
+                if let Some(call) = operation.declared_invocation() {
+                    let actuals = self.arguments(machine, &state, call.structural_arguments);
+                    let result_kind =
+                        result.and_then(|output| kind(self.module, output.structural_type));
+                    let input = call.structural_arguments.first().and_then(|arg| {
+                        let root = machine.structural_place_type(arg.place)?;
+                        let ty = crate::runtime_structural_path_tip(
+                            self.module.types.structural_types.iter(),
+                            root,
+                            &arg.path,
+                        )?;
+                        let identity =
+                            if let StructuralTypeShape::Reference { referent, .. } = ty.shape {
+                                referent
+                            } else {
+                                ty.id
+                            };
+                        owner(self.module, identity)
+                    });
+                    let acquiring = matches!(
+                        (input, result_kind),
+                        (Some("toolchain::Lock"), Some(Kind::Guard))
+                            | (Some("toolchain::PermitPool"), Some(Kind::Permit))
+                    );
+                    let receiving = matches!(
+                        input,
+                        Some("toolchain::Await" | "toolchain::ChannelReceiver")
+                    );
+                    if matches!(
+                        input,
+                        Some("toolchain::ChannelSender" | "toolchain::Obligation")
+                    ) && call.structural_arguments.iter().skip(1).any(|argument| {
+                        machine
+                            .structural_place_type(argument.place)
+                            .is_some_and(|ty| carries_token(self.module, ty))
+                    }) {
+                        summary
+                            .sites
+                            .push(state.snapshot(machine.id, at, Action::Store));
+                    }
+                    if acquiring || receiving {
+                        summary.sites.push(state.snapshot(
+                            machine.id,
+                            at,
+                            Action::Wait(actuals.first().cloned().unwrap_or_else(unknown)),
+                        ));
+                    }
+                    self.call(
+                        &mut summary,
+                        state.snapshot(machine.id, at, Action::Local),
+                        call.callee,
+                        &actuals,
+                    );
+                    for argument in call.structural_arguments {
+                        state.consume(self.module, machine, argument);
+                    }
+                    if result_kind.is_some()
+                        || result.is_some_and(|output| {
+                            matches!(
+                                self.module
+                                    .structural_type(output.structural_type)
+                                    .map(|ty| &ty.shape),
+                                Some(StructuralTypeShape::Reference { .. })
+                            )
+                        })
+                    {
+                        origin = Some(if acquiring || matches!(input, Some("toolchain::Slot")) {
+                            actuals.first().cloned().unwrap_or_else(unknown)
+                        } else {
+                            unknown()
+                        });
+                    }
+                } else if let Some(call) = operation.kind.callable_invocation() {
+                    if let Some(callback) = self.callback(machine, operation) {
+                        let first = summary.sites.len();
+                        self.call(
+                            &mut summary,
+                            state.snapshot(machine.id, at, Action::Local),
+                            Target::Machine(callback),
+                            &self.arguments(machine, &state, call.structural_arguments),
+                        );
+                        for site in &mut summary.sites[first..] {
+                            if let Action::Wait(target) = &site.action {
+                                site.action = Action::Callback(target.clone());
+                            }
+                        }
+                    } else {
+                        summary
+                            .sites
+                            .push(state.snapshot(machine.id, at, Action::Unknown));
+                    }
+                    for argument in call.structural_arguments {
+                        state.consume(self.module, machine, argument);
+                    }
+                } else if let OperationKind::EstablishReference { source, .. }
+                | OperationKind::MoveStructuralValue { source } = &operation.kind
+                {
+                    origin = Some(self.project(machine, &state, source.place, &source.path));
+                    state.consume(self.module, machine, source);
+                } else if let OperationKind::MoveStructuralField { source, path, .. } =
+                    &operation.kind
+                {
+                    origin = Some(self.project(machine, &state, *source, path));
+                    if result
+                        .is_some_and(|output| kind(self.module, output.structural_type).is_some())
+                    {
+                        state.live.retain(|(place, _)| place != source);
+                    }
+                } else if let OperationKind::DecomposeStructuralValue { subject } = &operation.kind
+                {
+                    state.consume(self.module, machine, subject);
+                } else if let OperationKind::StoreStructuralField {
+                    value,
+                    destination,
+                    path,
+                    ..
+                } = &operation.kind
+                {
+                    if (state.live.iter().any(|(place, _)| *place == value.place)
+                        || machine
+                            .structural_place_type(value.place)
+                            .is_some_and(|ty| carries_token(self.module, ty)))
+                        && (machine.structural_parameter(*destination).is_some()
+                            || path.contains(&StructuralPathSegment::Referent))
+                    {
+                        summary
+                            .sites
+                            .push(state.snapshot(machine.id, at, Action::Store));
+                    }
+                } else if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
+                    summary
+                        .sites
+                        .push(state.snapshot(machine.id, at, Action::Crash));
+                }
+                if operation.suspension_crossing.is_some() {
+                    summary
+                        .sites
+                        .push(state.snapshot(machine.id, at, Action::Suspend));
+                }
+                if let Some(result) = result {
+                    if let Some(kind) = kind(self.module, result.structural_type) {
+                        let resource = origin.clone().unwrap_or_else(unknown);
+                        state.live.push((result.place, Held { kind, resource }));
+                        summary
+                            .sites
+                            .push(state.snapshot(machine.id, at, Action::Local));
+                    }
+                    if let Some(origin) = origin {
+                        state.bind(result.place, origin);
+                    }
+                }
+            }
+            if let Some((_, call)) = block.terminator.declared_invocation() {
+                self.call(
+                    &mut summary,
+                    state.snapshot(machine.id, at, Action::Local),
+                    call.callee,
+                    &self.arguments(machine, &state, call.structural_arguments),
+                );
+            }
+            if let Terminator::Crash { cause, .. } = block.terminator {
+                summary.sites.push(state.snapshot(
+                    machine.id,
+                    at,
+                    match cause {
+                        CrashCause::Trap => Action::Crash,
+                        CrashCause::Abort => Action::Abort,
+                    },
+                ));
+            }
+            let cleanup =
+                |summary: &mut TokenSummary,
+                 actions: &[terminal_psi::TerminalAffineCleanupAction]| {
+                    for action in actions {
+                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
+                            action
+                        {
+                            self.call(
+                                summary,
+                                state.snapshot(machine.id, at, Action::Local),
+                                Target::Machine(invocation.cleanup_machine),
+                                &self.arguments(
+                                    machine,
+                                    &state,
+                                    std::slice::from_ref(&invocation.subject),
+                                ),
+                            );
+                        }
+                    }
+                };
+            if let Terminator::Return {
+                cleanup_actions, ..
+            }
+            | Terminator::ReturnUnit {
+                cleanup_actions, ..
+            }
+            | Terminator::ReturnStructural {
+                cleanup_actions, ..
+            } = &block.terminator
+            {
+                cleanup(&mut summary, cleanup_actions);
+            }
+            for edge in crate::control_graph::forwarded_bindings(block) {
+                let target = edge.target;
+                let arguments = edge.structural_arguments;
+                cleanup(&mut summary, edge.cleanup_actions);
+                let next = machine.block_slot(target).expect("checked successor");
+                let mut outgoing = state.clone();
+                for (argument, parameter) in arguments
+                    .iter()
+                    .zip(&machine.blocks[next].structural_parameters)
+                {
+                    let resource = self.project(machine, &state, argument.place, &argument.path);
+                    outgoing.consume(self.module, machine, argument);
+                    outgoing.bind(parameter.place, resource.clone());
+                    if let Some(kind) = kind(self.module, parameter.structural_type) {
+                        outgoing
+                            .live
+                            .push((parameter.place, Held { kind, resource }));
+                    }
+                }
+                if dominators
+                    .as_ref()
+                    .is_some_and(|tree| tree.dominates(target, block.id))
+                {
+                    summary
+                        .sites
+                        .push(outgoing.snapshot(machine.id, at, Action::BackEdge));
+                }
+                if let Some(prior) = &mut entries[next] {
+                    if !prior.join(&outgoing) {
+                        continue;
+                    }
+                } else {
+                    entries[next] = Some(outgoing);
+                }
+                pending.push(next);
+            }
+        }
+        summary
+    }
+
+    fn call(
+        &self,
+        output: &mut TokenSummary,
+        mut caller: Snapshot,
+        target: Target,
+        actuals: &[PlacePath],
+    ) {
+        let selection = match target {
+            Target::Machine(machine) => Some(TokenCall::Local(machine)),
+            Target::Boundary(slot) => (self.resolve)(slot),
+        };
+        let imported = matches!(selection, Some(TokenCall::Imported(_)));
+        let summary = match &selection {
+            Some(TokenCall::Imported(summary)) => summary.as_ref(),
+            Some(TokenCall::Local(machine)) => {
+                let Some(summary) = self
+                    .slots
+                    .slot(*machine)
+                    .and_then(|slot| self.summaries[slot].as_ref())
+                else {
+                    caller.action = match self.module.machine(*machine) {
+                        Some(body)
+                            if body.termination == Termination::Terminates
+                                || body.ranked_scc.is_some() =>
+                        {
+                            Action::Ranked
+                        }
+                        Some(_) => Action::BackEdge,
+                        None => Action::Unknown,
+                    };
+                    output.sites.push(caller);
+                    return;
+                };
+                summary
+            }
+            Some(TokenCall::UnresolvedImport) => {
+                caller.action = Action::MissingImport;
+                output.sites.push(caller);
+                return;
+            }
+            Some(TokenCall::PendingProvider) | None => {
+                let Target::Boundary(slot) = target else {
+                    unreachable!()
+                };
+                let Some(boundary) = self.module.boundary_machine(slot) else {
+                    caller.action = Action::MissingImport;
+                    output.sites.push(caller);
+                    return;
+                };
+                let mut record = |action| {
+                    output.sites.push(Snapshot {
+                        action,
+                        ..caller.clone()
+                    })
+                };
+                if let Some(declaration) = &boundary.declaration {
+                    if declaration.source.published_may_block {
+                        record(Action::Block);
+                    }
+                    if declaration.source.published_may_suspend {
+                        record(Action::Suspend);
+                    }
+                }
+                if boundary
+                    .crash_routes
+                    .iter()
+                    .any(|route| route.cause == CrashCause::Trap)
+                {
+                    record(Action::Crash);
+                }
+                if selection.is_none()
+                    && boundary.structural_parameters.iter().any(|input| {
+                        carries_token(self.module, input.structural_type)
+                            && !(kind(self.module, input.structural_type)
+                                == Some(Kind::InterruptMaskGuard)
+                                && boundary.declaration.as_ref().is_some_and(|declaration| {
+                                    declaration.execution
+                                        == terminal_psi::CheckedBoundaryExecution::Provider
+                                }))
+                    })
+                {
+                    record(Action::Foreign);
+                }
+                if !boundary.published_synchronous_entries.is_empty() {
+                    record(Action::Unknown);
+                }
+                return;
+            }
+        };
+        for site in &summary.sites {
+            let mut nested = site.clone();
+            nested.map_paths(|resource| {
+                let Some(index) = resource.root else {
+                    return unknown();
+                };
+                if index >= summary.inputs {
+                    return if imported {
+                        unknown()
+                    } else {
+                        resource.clone()
+                    };
+                }
+                let Some(actual) = actuals.get(index) else {
+                    return unknown();
+                };
+                let mut path = actual.clone();
+                // Foreign field IDs are local to the producer. Widen a projected
+                // argument to its caller root unless the path is portable.
+                if !imported
+                    || resource.path.iter().all(|segment| {
+                        matches!(
+                            segment,
+                            terminal_psi::ResolvedStructuralPathSegment::FixedIndex(_)
+                        )
+                    })
+                {
+                    path.path.extend_from_slice(&resource.path);
+                }
+                path
+            });
+            if imported {
+                nested.machine = caller.machine;
+                nested.operation = caller.operation;
+            }
+            for held in &caller.live {
+                if !nested.live.contains(held) {
+                    nested.live.push(held.clone());
+                }
+            }
+            if !output.sites.contains(&nested) {
+                output.sites.push(nested);
+            }
+        }
+        if !summary.handlers.is_empty() {
+            output.handlers.push(unknown());
+        }
+    }
+
+    fn append_root(&mut self, machine: &TerminalMachine, result: &mut TokenSummary, handler: bool) {
+        self.build(machine.id);
+        let slot = self.slots.slot(machine.id).expect("checked registration");
+        let summary = self.summaries[slot].as_ref().expect("built registration");
+        for site in &summary.sites {
+            let mut snapshot = site.clone();
+            snapshot.map_paths(|path| {
+                if path.root.is_some_and(|root| root < summary.inputs) {
+                    unknown()
+                } else {
+                    path.clone()
+                }
+            });
+            if handler && let Action::Wait(resource) | Action::Callback(resource) = &snapshot.action
+            {
+                result.handlers.push(resource.clone());
+            }
+            result.sites.push(snapshot);
+        }
+    }
+
+    fn build(&mut self, entry: MachineId) {
+        let mut active = vec![false; self.module.machines.len()];
+        let mut pending = vec![(entry, false)];
+        while let Some((identity, finish)) = pending.pop() {
+            // Missing callees produce Unknown at the exact calling site.
+            let Some(index) = self.slots.slot(identity) else {
+                continue;
+            };
+            let machine = &self.module.machines[index];
+            if self.summaries[index].is_some() {
+                continue;
+            }
+            if finish {
+                self.summaries[index] = Some(self.body(machine));
+                active[index] = false;
+            } else if !active[index] {
+                active[index] = true;
+                pending.push((identity, true));
+                pending.extend(
+                    machine
+                        .module_invocations()
+                        .map(|call| (call.inputs.callee, false)),
+                );
+                pending.extend(
+                    machine
+                        .operations()
+                        .filter_map(|operation| self.callback(machine, operation))
+                        .map(|callee| (callee, false)),
+                );
+                for call in machine.boundary_invocations() {
+                    if let Some(TokenCall::Local(callee)) = (self.resolve)(call.boundary) {
+                        pending.push((callee, false));
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn collect(
+    module: &TerminalModule,
+    entry: Option<MachineId>,
+    resolve: Resolver<'_>,
+    exporting: bool,
+) -> TokenSummary {
+    let mut result = TokenSummary::default();
+    let has_tokens = module
+        .types
+        .structural_types
+        .iter()
+        .any(|ty| kind(module, ty.id).is_some());
+    if !has_tokens
+        && !exporting
+        && module.interfaces.boundary_machines.is_empty()
+        && module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
+    {
+        return result;
+    }
+    let mut offset = module
+        .machines
+        .iter()
+        .map(|machine| machine.structural_parameters.len())
+        .max()
+        .unwrap_or(0);
+    let offsets = module
+        .machines
+        .iter()
+        .map(|machine| {
+            let first = offset;
+            offset += machine
+                .structural_places
+                .iter()
+                .map(|place| place.id.get() as usize)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            first
+        })
+        .collect();
+    let Ok(slots) = MachineSlots::new(module) else {
+        if let Some(machine) = module.machines.first() {
+            result.sites.push(State::default().snapshot(
+                machine.id,
+                location(machine),
+                Action::Unknown,
+            ));
+        }
+        return result;
+    };
+    let mut analysis = Analysis {
+        slots,
+        module,
+        resolve,
+        summaries: vec![None; module.machines.len()],
+        offsets,
+    };
+    if let Some(entry) = entry {
+        analysis.build(entry);
+        if let Some(summary) = analysis
+            .slots
+            .slot(entry)
+            .and_then(|slot| analysis.summaries[slot].as_ref())
+        {
+            result = summary.clone();
+        } else {
+            result.sites.push(State::default().snapshot(
+                entry,
+                OperationId::new(1).expect("nonzero"),
+                Action::Unknown,
+            ));
+        }
+    }
+    for registration in &module.interfaces.installed_interrupt_registrations {
+        let unresolved = || {
+            State::default().snapshot(
+                registration.machine,
+                registration.operation,
+                Action::Unknown,
+            )
+        };
+        let Some(installer) = module
+            .boundary_machine(registration.installer)
+            .and_then(|boundary| boundary.declaration.as_ref())
+        else {
+            result.sites.push(unresolved());
+            continue;
+        };
+        // An installation can be the only root. Bind all of its selected work
+        // and callbacks, including when the module has no executable entry.
+        for argument in &installer.method_arguments {
+            if matches!(argument, terminal_psi::ClosedReachArgument::Machine { .. }) {
+                if let Some(machine) = module
+                    .machines
+                    .iter()
+                    .find(|body| argument.checked_body(module, body.id).is_some())
+                {
+                    analysis.append_root(machine, &mut result, false);
+                } else {
+                    result.sites.push(unresolved());
+                }
+            }
+        }
+        for callback in &registration.callbacks {
+            if let Some(handler) = module
+                .machines
+                .iter()
+                .find(|machine| machine.declaration.as_ref() == Some(&callback.body))
+            {
+                analysis.append_root(handler, &mut result, true);
+            } else {
+                result.sites.push(unresolved());
+            }
+        }
+    }
+    result
+}

@@ -5,36 +5,14 @@ use super::super::progress::{PrivateWaitFailure, ProgressFailure};
 use super::activation::{Bindings, Destination, Frame};
 use super::control::{Coverage, Execution};
 use super::storage::Storage;
-use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, OperationId};
+use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use std::rc::Rc;
 use terminal_psi::{
     AtomicAccessEvent, Operation, OperationKind, OperationResult, TargetMachineCallable,
     TerminalModule,
 };
 
-#[derive(Clone, Copy)]
-pub struct PausedCall {
-    pub machine: MachineId,     // Active machine on the paused call stack.
-    pub block: BlockId,         // Block containing the suspended invocation.
-    pub operation: OperationId, // Suspended call operation; resumption starts at position + 1.
-}
-
-pub enum ProgressStart<'a> {
-    Entry(MachineId),
-    /// Active call sites from the outermost caller down to the pending host call.
-    Readiness {
-        entry: MachineId,
-        callers: &'a [PausedCall],
-        parked: PausedCall,
-        boundary: BoundaryMachineId,
-    },
-}
-
-impl From<MachineId> for ProgressStart<'_> {
-    fn from(value: MachineId) -> Self {
-        Self::Entry(value)
-    }
-}
+pub use super::super::{PausedCall, ProgressStart};
 
 pub(super) fn continuation<'m>(
     module: &'m TerminalModule,

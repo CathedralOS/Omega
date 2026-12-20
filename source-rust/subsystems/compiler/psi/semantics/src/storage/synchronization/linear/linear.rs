@@ -1,0 +1,265 @@
+//! Build one closed token graph for the selected entry and installed handlers.
+//! Summary roots below the input count denote structural arguments. Other
+//! roots are module-local storage and must not cross an artifact boundary.
+mod flow;
+
+use super::sync_model::token_wait_dag::{
+    self as dag, Effect, Failure, Handler, Kind, PlacePath, Site, Token, Wait,
+};
+use super::{PrivateWaitFailure, ProgressFailure, ProgressScope, ProgressStart};
+use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
+use std::sync::Arc;
+use terminal_psi::{OverlappingFields, TerminalModule};
+
+pub enum TokenCall {
+    Local(MachineId),
+    PendingProvider,
+    Imported(Arc<TokenSummary>),
+    UnresolvedImport,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Held {
+    kind: Kind,
+    resource: PlacePath,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Action {
+    Local,
+    Crash,
+    Abort,
+    BackEdge,
+    Ranked,
+    Store,
+    Foreign,
+    Block,
+    Suspend,
+    Wait(PlacePath),
+    Callback(PlacePath),
+    Unknown,
+    MissingImport,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Snapshot {
+    machine: MachineId,
+    operation: OperationId,
+    live: Vec<Held>,
+    action: Action,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TokenSummary {
+    sites: Vec<Snapshot>,
+    handlers: Vec<PlacePath>,
+    inputs: usize,
+}
+
+fn unknown() -> PlacePath {
+    PlacePath {
+        root: None,
+        path: Vec::new(),
+    }
+}
+
+impl TokenSummary {
+    pub fn invocation_scope(&self) -> ProgressScope {
+        if self
+            .sites
+            .iter()
+            .any(|site| matches!(site.action, Action::Wait(_) | Action::Callback(_)))
+        {
+            ProgressScope::OpenInterface
+        } else {
+            ProgressScope::Executable
+        }
+    }
+
+    fn verify(&self, module: &TerminalModule) -> Option<PrivateWaitFailure> {
+        let first = self.sites.first()?;
+        let Ok(fields) =
+            OverlappingFields::from_applications(&module.layouts.target_layout_applications)
+        else {
+            return Some(first.failure(ProgressFailure::TokenAlias));
+        };
+        let handlers: Vec<_> = self
+            .handlers
+            .iter()
+            .map(|lock| Handler {
+                lock,
+                covered_by_mask: false,
+            })
+            .collect();
+        let live: Vec<Vec<_>> = self
+            .sites
+            .iter()
+            .map(|site| {
+                site.live
+                    .iter()
+                    .map(|held| Token {
+                        kind: held.kind,
+                        resource: &held.resource,
+                    })
+                    .collect()
+            })
+            .collect();
+        let callbacks: Vec<_> = self
+            .sites
+            .iter()
+            .map(|site| {
+                if let Action::Callback(target) = &site.action {
+                    Some(Wait {
+                        target,
+                        smaller_slots: &[],
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let sites: Vec<_> = self
+            .sites
+            .iter()
+            .zip(&live)
+            .zip(&callbacks)
+            .map(|((site, live), callback)| Site {
+                live,
+                handlers: &handlers,
+                effect: match &site.action {
+                    Action::Local => Effect::Local,
+                    Action::Crash => Effect::RecoverableCrash,
+                    Action::Abort => Effect::DomainAbort,
+                    Action::BackEdge => Effect::UnrankedBackEdge,
+                    Action::Ranked => Effect::RankedRecursion,
+                    Action::Store => Effect::StoreTokenInShared,
+                    Action::Foreign => Effect::PassTokenToForeign,
+                    Action::Block => Effect::ExternalBlock,
+                    Action::Suspend => Effect::ExternalSuspend,
+                    Action::Callback(_) => Effect::Callback(callback.as_slice()),
+                    Action::Wait(target) => Effect::Wait(Wait {
+                        target,
+                        smaller_slots: &[],
+                    }),
+                    Action::Unknown | Action::MissingImport => Effect::UnknownCallback,
+                },
+            })
+            .collect();
+        let (index, failure) = dag::verify(&fields, &sites).err()?;
+        let site = &self.sites[index];
+        Some(site.failure(match failure {
+            Failure::Crash => ProgressFailure::TokenCrash,
+            Failure::BackEdge => ProgressFailure::TokenBackEdge,
+            Failure::Escape => ProgressFailure::TokenEscape,
+            Failure::MaskedWait => ProgressFailure::MaskedWait,
+            Failure::UnknownCallback if site.action == Action::MissingImport => {
+                ProgressFailure::UnprovedImport
+            }
+            Failure::UnknownCallback => ProgressFailure::UnknownCallback,
+            Failure::Cycle => ProgressFailure::LockOrderCycle,
+            Failure::UnprovedAlias => ProgressFailure::TokenAlias,
+        }))
+    }
+}
+
+impl Snapshot {
+    fn failure(&self, cause: ProgressFailure) -> PrivateWaitFailure {
+        PrivateWaitFailure {
+            machine: self.machine,
+            operation: self.operation,
+            cause,
+        }
+    }
+}
+
+pub fn component_tokens(module: &TerminalModule, entry: MachineId) -> TokenSummary {
+    flow::collect(module, Some(entry), &|_| None, true)
+}
+
+pub fn token_wait_failure(
+    module: &TerminalModule,
+    start: Option<ProgressStart<'_>>,
+    scope: ProgressScope,
+    resolve: impl Fn(BoundaryMachineId) -> Option<TokenCall>,
+) -> Option<PrivateWaitFailure> {
+    let entry = match start {
+        Some(ProgressStart::Entry(entry)) => Some(entry),
+        Some(ProgressStart::Readiness {
+            entry,
+            callers,
+            parked,
+            boundary,
+        }) => {
+            // The graph is a static property of the whole activation. Validate
+            // the continuation before reusing the entry's token lifetimes.
+            let mut expected = entry;
+            for (index, call) in callers.iter().chain(std::iter::once(&parked)).enumerate() {
+                let invocation = module
+                    .machine(expected)
+                    .filter(|_| expected == call.machine)
+                    .and_then(|machine| machine.block(&call.block))
+                    .and_then(|block| {
+                        block
+                            .operations
+                            .iter()
+                            .find(|operation| operation.id == call.operation)
+                    })
+                    .and_then(|operation| operation.declared_invocation());
+                match invocation.map(|invocation| invocation.callee) {
+                    Some(terminal_psi::TargetMachineCallable::Machine(next))
+                        if index < callers.len() =>
+                    {
+                        expected = next
+                    }
+                    Some(terminal_psi::TargetMachineCallable::Boundary(slot))
+                        if index == callers.len() && slot == boundary =>
+                    {
+                        break;
+                    }
+                    None
+                    | Some(
+                        terminal_psi::TargetMachineCallable::Machine(_)
+                        | terminal_psi::TargetMachineCallable::Boundary(_),
+                    ) => {
+                        return Some(PrivateWaitFailure {
+                            machine: call.machine,
+                            operation: call.operation,
+                            cause: ProgressFailure::UnprovedContinuation,
+                        });
+                    }
+                }
+            }
+            Some(entry)
+        }
+        None => None,
+    };
+    let mut summary = flow::collect(module, entry, &resolve, false);
+    if scope == ProgressScope::Executable {
+        // Entry references have no proved distinctness. A symbolic provider
+        // summary instead substitutes its actuals at the receiving call.
+        for site in &mut summary.sites {
+            site.map_paths(|path| {
+                if path.root.is_some_and(|root| root < summary.inputs) {
+                    unknown()
+                } else {
+                    path.clone()
+                }
+            });
+        }
+    }
+    summary.verify(module)
+}
+
+impl Snapshot {
+    fn map_paths(&mut self, map: impl Fn(&PlacePath) -> PlacePath) {
+        for held in &mut self.live {
+            held.resource = map(&held.resource);
+        }
+        if let Action::Wait(target) | Action::Callback(target) = &mut self.action {
+            *target = map(target);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1416,6 +1416,7 @@ impl CoreVocabularyCatalog {
             | BundledFile::CoreReply
             | BundledFile::CoreRepresentation
             | BundledFile::CoreStaticInterrupt
+            | BundledFile::CoreSynchronization
             | BundledFile::CoreTask
             | BundledFile::CoreTaskRegister
             | BundledFile::CoreTimeAuthority
