@@ -497,7 +497,9 @@ data OmegaScalarCompiler {
     invocation_seen: [i32; 32768];
     // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
     reach_clauses: [i32; 32768];
-    provider_blocks: [i32; 32768];
+    // A service call publishes the requirement even for a narrower body.
+    // Same bits as state_effects for blocking, Trap and Abort.
+    provider_effects: [i32; 32768];
     provider_reach_first: [i32; 32768];
     provider_reach_end: [i32; 32768];
     service_parents: OmegaServiceParents;
@@ -5807,20 +5809,24 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
     }
 }
 
-// Both root and nested signatures publish the same per-state cause mask.
-// Guarded crash clauses remain incomplete until route-guard coverage is checked.
-machine OmegaScalarCompiler::retain_crash_contract(@mutable self, source: @[u8], state: i32, clause: i32) -> i32 {
-    let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
-    transition row.guard_count > 0 {
-        true -> unsupported()
-        _ -> cause_name(self.parser.members[row.first_member])
+// Use the same cause bits on concrete states and abstract operations.
+// A guarded clause needs a proof at each call before it can be narrowed.
+machine OmegaScalarCompiler::crash_effect(@mutable self, source: @[u8], row: OmegaMachineClauseSyntax) -> i32 {
+    transition (row.guard_count == 0) && (row.member_count == 1) {
+        true -> cause(self.parser.members[row.first_member])
+        _ -> 0
     }
-    machine cause_name(name: OmegaRelativeSpan) {
+    machine cause(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "Trap") {
-            1 -> modality(2)
-            _ -> modality(4)
+            1 -> 2
+            _ -> self.span_equals(source, name.start, name.end, "Abort") * 4
         }
     }
+}
+
+machine OmegaScalarCompiler::retain_crash_contract(@mutable self, source: @[u8], state: i32, clause: i32) -> i32 {
+    let effect: i32 = self.crash_effect(source, self.parser.machine_clauses[clause]);
+    transition effect > 0 { true -> modality(effect) _ -> unsupported() }
     machine modality(cause: i32) {
         transition self.parser.machine_clauses[clause].kind {
             OmegaMachineClauseKind::MayCrash -> publish(cause)
@@ -6531,7 +6537,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.state_owners[index] = -1;
         self.dynamic_frames = self.dynamic_frames | self.state_may_diverge(index);
         self.reach_clauses[index] = -1;
-        self.provider_blocks[index] = -1;
+        self.provider_effects[index] = 0;
         self.provider_reach_first[index] = -1;
         self.reach_counts[index] = 0;
         self.terminal_calls[index] = -1;
@@ -7765,7 +7771,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine check_seed(effect: i32, index: i32, count: i32) {
-        transition ((self.state_effects[index] & effect) != 0) || (self.provider_blocks[index] == effect) {
+        transition ((self.state_effects[index] & effect) != 0) || ((self.provider_effects[index] & effect) != 0) {
             true -> enqueue_seed(effect, index, count)
             _ -> seed_effect(effect, index + 1, count)
         }
@@ -7804,7 +7810,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.state_effects[edge.caller] = self.state_effects[edge.caller] | effect;
         // An operation that published this effect was queued as a seed,
         // even when its body only acquires the effect here.
-        transition self.provider_blocks[edge.caller] == effect {
+        transition (self.provider_effects[edge.caller] & effect) != 0 {
             true -> predecessors(effect, cursor, count, edge.next)
             _ -> enqueue_caller(effect, cursor, count, edge)
         }
@@ -7828,7 +7834,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_state_bound(index: i32) {
         transition ((self.state_effects[index] & 1) != 0) &&
             ((self.state_block_bound(index) == 0) ||
-             ((self.provider_reach_first[index] >= 0) && (self.provider_blocks[index] != 1))) {
+             ((self.provider_reach_first[index] >= 0) && ((self.provider_effects[index] & 1) == 0))) {
             true -> reject(-1, 4, self.state_name_start(index))
             _ -> check_state_crash_ceiling(index)
         }
@@ -7852,7 +7858,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine check_block_marker(target: i32, edge: OmegaStateInvocation) {
-        transition (((self.state_effects[target] & 1) != 0) || (self.provider_blocks[target] == 1)) &&
+        transition (((self.state_effects[target] & 1) != 0) || ((self.provider_effects[target] & 1) != 0)) &&
             ((edge.acknowledgements & 1) == 0) {
             true -> reject(-1, 4, edge.coordinate)
             _ -> check_suspend_marker(target, edge)

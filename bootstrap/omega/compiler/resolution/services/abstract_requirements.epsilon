@@ -92,9 +92,16 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
     machine effect(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
         transition row.kind {
             OmegaMachineClauseKind::Reaches -> reach(index, flags)
+            OmegaMachineClauseKind::MayCrash -> crash(index, flags, row)
             OmegaMachineClauseKind::Blocks -> block(index, flags, row.start)
             OmegaMachineClauseKind::BlocksFalse -> block(index, flags, row.start)
             OmegaMachineClauseKind::EventualTermination -> termination(index, flags, row)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine crash(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
+        transition self.crash_effect(source, row) > 0 {
+            true -> clause(index + 1, flags)
             _ -> unsupported(row.start)
         }
     }

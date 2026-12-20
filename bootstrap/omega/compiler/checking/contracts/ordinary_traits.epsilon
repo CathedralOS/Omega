@@ -322,21 +322,28 @@ machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
         transition row.kind {
             OmegaMachineClauseKind::EventualTermination -> clause(offset + 1, effects | 2)
             OmegaMachineClauseKind::Reaches -> reach(offset, effects)
+            OmegaMachineClauseKind::MayCrash -> crash(offset, effects, row.start, self.crash_effect(source, row))
             OmegaMachineClauseKind::Blocks -> blocking(offset, effects, row.start, 1, self.optional_effect(source, row))
             OmegaMachineClauseKind::BlocksFalse -> blocking(offset, effects, row.start, 0, 1)
             _ -> unsupported(row.start)
         }
     }
-    // Guaranteed blocking needs a proof on every normal path. Admit only
-    // the optional and explicitly nonblocking forms here.
-    machine blocking(offset: i32, effects: i32, site: i32, bound: i32, supported: i32) {
-        transition (supported == 1) && (self.provider_blocks[item.first_state] < 0) {
-            true -> retain_block(offset, effects, bound)
+    machine crash(offset: i32, effects: i32, site: i32, cause: i32) {
+        transition cause > 0 {
+            true -> publish(offset, effects, cause)
             _ -> unsupported(site)
         }
     }
-    machine retain_block(offset: i32, effects: i32, bound: i32) {
-        self.provider_blocks[item.first_state] = bound;
+    // Guaranteed blocking needs a proof on every normal path. Admit only
+    // the optional and explicitly nonblocking forms here.
+    machine blocking(offset: i32, effects: i32, site: i32, bound: i32, supported: i32) {
+        transition (supported == 1) && ((effects & 8) == 0) {
+            true -> publish(offset, effects | 8, bound)
+            _ -> unsupported(site)
+        }
+    }
+    machine publish(offset: i32, effects: i32, bound: i32) {
+        self.provider_effects[item.first_state] = self.provider_effects[item.first_state] | bound;
         transition true { true -> clause(offset + 1, effects) }
     }
     machine reach(offset: i32, effects: i32) {
@@ -709,15 +716,28 @@ machine OmegaScalarCompiler::check_signature_implementation(@mutable self, sourc
         }
     }
     machine crash(at: i32, effects: i32, seen: i32, row: OmegaMachineClauseSyntax) {
-        transition (row.guard_count == 0) && (row.member_count == 1) {
-            true -> crash_cause(at, effects, seen, self.parser.members[row.first_member])
+        let cause: i32 = self.crash_effect(source, row);
+        transition cause > 0 {
+            true -> crash_cause(at, effects, seen, cause)
             _ -> unsupported(row.start)
         }
     }
-    machine crash_cause(at: i32, effects: i32, seen: i32, name: OmegaRelativeSpan) {
-        transition self.span_equals(source, name.start, name.end, "Trap") {
-            1 -> allowed(at, effects, seen, 1)
-            _ -> reject(name.start)
+    machine crash_cause(at: i32, effects: i32, seen: i32, cause: i32) {
+        transition index == -3 {
+            true -> provider(at, effects, seen, cause)
+            _ -> ordinary(at, effects, seen, cause)
+        }
+    }
+    machine provider(at: i32, effects: i32, seen: i32, cause: i32) {
+        transition (self.provider_effects[item.first_state] & cause) != 0 {
+            true -> annotations(at + 1, effects, seen)
+            _ -> reject(self.parser.machine_clauses[at].start)
+        }
+    }
+    machine ordinary(at: i32, effects: i32, seen: i32, cause: i32) {
+        transition cause == 2 {
+            true -> allowed(at, effects, seen, 1)
+            _ -> reject(self.parser.members[self.parser.machine_clauses[at].first_member].start)
         }
     }
     machine allowed(at: i32, effects: i32, seen: i32, bit: i32) {
