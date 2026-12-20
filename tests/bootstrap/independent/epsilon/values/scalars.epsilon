@@ -25,7 +25,13 @@ machine ep_test_short_or() -> i32 { return 1 || (1 / 0); }
 machine ep_test_bad_guard() -> i32 { return 2 && 0; }
 machine ep_test_bad_right_guard() -> i32 { return 1 && 2; }
 machine ep_test_no_arm() -> i32 { transition 2 { 1 -> 1 } }
-machine ep_test_bitwise() -> i32 { return ((-1 >> 31) & 255) ^ (1 << 31); }
+machine ep_test_bitwise() -> i32 {
+    transition ((-2 & 0) == 0) && ((-2 & 31) == 30) &&
+        ((-2 & 2147483647) == 2147483646) && ((-2 & 47) == 46) {
+        true -> ((-1 >> 31) & 255) ^ (1 << 31)
+        _ -> 0
+    }
+}
 machine ep_test_compare() -> i32 { return (4 != 5) + (4 <= 4) + (5 > 4) + (5 >= 5); }
 machine ep_test_multiply_overflow() -> i32 { return 2147483647 * 2; }
 machine ep_test_remainder_zero() -> i32 { return 1 % 0; }
