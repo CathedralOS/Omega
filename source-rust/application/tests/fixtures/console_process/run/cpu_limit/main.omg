@@ -1,0 +1,66 @@
+use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/process/process_exit.omg as process_exit;
+use {system}/console_process/console_process.omg as cp;
+
+machine run(executable: @[u8], arguments: @[@[u8]]) -> u32
+    blocks?
+    reaches |authority|::ProgramLaunch
+    terminates? {
+    let environment: [@[u8]; 0] = [];
+    let streams: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Null,
+        stdout: |cp|::StreamMode::Null,
+        stderr: |cp|::StreamMode::Null
+    };
+    let outcome: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn_limited(
+        executable, arguments, "", @environment[..], streams, 3
+    );
+    transition outcome {
+        |cp|::SpawnOutcome::Ok { child } -> match blocks? finish(child) {
+            true -> 0,
+            false -> 1
+        },
+        |cp|::SpawnOutcome::Error { .. } -> 2
+    }
+
+    machine finish(child: |cp|::SpawnedChild) -> bool
+        blocks?
+        reaches none
+        terminates? {
+        _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+        let waited: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
+        match waited {
+            |cp|::WaitOutcome::Ok { status } -> match status {
+                |cp|::ExitStatus::Exited { code } -> code == 0,
+                _ -> false
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    reaches |process_exit|::ProcessExit + |authority|::ProgramLaunch
+    terminates? {
+    let arguments: [@[u8]; 2] = ["-c", "test `ulimit -t` = 3"];
+    transition blocks? run("/bin/sh", @arguments[..]) {
+        0 -> |process_exit|::ProcessExit::exit_process(0),
+        2 -> |process_exit|::ProcessExit::exit_process(2),
+        _ -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}
+
+public machine windows_main()
+    blocks?
+    reaches |process_exit|::ProcessExit + |authority|::ProgramLaunch
+    terminates? {
+    let arguments: [@[u8]; 2] = ["/c", "exit 0"];
+    transition blocks? run("cmd.exe", @arguments[..]) {
+        0 -> |process_exit|::ProcessExit::exit_process(0),
+        2 -> |process_exit|::ProcessExit::exit_process(2),
+        _ -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}

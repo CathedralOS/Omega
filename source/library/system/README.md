@@ -138,6 +138,19 @@ close operations as for TCP. IP endpoints are unspecified. A pathname isn't
 proof of peer identity. The library never unlinks an existing name: the owner
 removes its entry after closing the listener, as in the [example](../../../source-rust/application/tests/fixtures/network/run/local_stream/main.omg).
 
+### Child CPU limits
+
+`ConsoleProcessService::spawn_limited` takes the same arguments as `spawn`
+plus a per-process CPU limit in whole seconds. Zero keeps ordinary launch
+behavior. On Linux and macOS the child sets both soft and hard CPU limits
+before executing the program. On Windows the job limits each process's
+user-mode CPU time before the first thread resumes. This is neither a
+wall-clock timeout nor a total budget shared by the process tree.
+
+If the OS refuses setup, launch returns an error. The
+[example](../../../source-rust/application/tests/fixtures/console_process/run/cpu_limit/main.omg)
+checks the child's visible limit on Unix and exercises limited launch on Windows.
+
 ### Anonymous pipes
 
 `blocks? ConsoleProcessService::create_pipe()` returns a reader and a writer

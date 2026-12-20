@@ -19,7 +19,8 @@ public LinuxX8664PosixConsoleProcess satisfies |posix|::PosixConsoleProcessHost 
         environment: @[@[u8]],
         stdin_mode: i32,
         stdout_mode: i32,
-        stderr_mode: i32
+        stderr_mode: i32,
+        cpu_seconds: u32
     ) -> |posix|::PosixSpawnRaw
         blocks?
         reaches |authority|::ProgramLaunch {
@@ -30,7 +31,8 @@ public LinuxX8664PosixConsoleProcess satisfies |posix|::PosixConsoleProcessHost 
             environment,
             stdin_mode,
             stdout_mode,
-            stderr_mode
+            stderr_mode,
+            cpu_seconds
         )
     }
 
