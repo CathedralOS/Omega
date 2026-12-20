@@ -525,6 +525,116 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
 #[test]
+fn run_slice_in_a_borrowed_record_case_uses_the_referent() {
+    let main_source = r#"
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+domain<T> T::Page;
+data Row {
+    count: u64;
+}
+data Storage = |run|::Run<Row in Page, Row> in |run|::Run::Live<Row in Page, Row>;
+data Rows {
+    case Filled(storage: Storage);
+    case Empty;
+}
+data Sheet {
+    marker: u64;
+    rows: Rows;
+}
+
+machine populate(
+    rows: @mutable [Row]
+)
+    crashes? Trap {
+    transition rows.length > 0 {
+        true -> {
+            rows[0].count = 11;
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine count(
+    sheet: @Sheet
+) -> u64 {
+    transition @sheet.rows {
+        Rows::Filled { storage } -> total(sheet, |run|::Run::as_slice(@storage)),
+        Rows::Empty -> 0
+    }
+}
+
+machine total(
+    sheet: @Sheet,
+    rows: @[Row]
+) -> u64 {
+    transition rows.length > 0 && rows[0].count == 11 {
+        true -> sheet.marker,
+        false -> 0
+    }
+}
+
+machine release(
+    rows: Rows
+)
+    reaches |vm|::OsPageMemory
+    crashes? Abort
+    crashes? Trap {
+    transition rows {
+        Rows::Filled { storage } -> {
+            |vm|::VirtualMemoryHost::deallocate(|run|::Run::retire_plain::<Row in Page, Row>(move storage));
+        },
+        Rows::Empty -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine main()
+    reaches |vm|::OsPageMemory
+    crashes? Abort
+    crashes? Trap {
+    transition |vm|::VirtualMemoryHost::try_allocate(4096) {
+        |vm|::VirtualMemoryResult::Ok { extent } -> {
+            mutable allocated: Storage = |run|::Run::initialize_zeroed::<Row in Page, Row>(move extent);
+            populate(|run|::Run::as_mut_slice(@mutable allocated));
+            let sheet: Sheet = Sheet { marker: 42, rows: Rows::Filled { storage: move allocated } };
+            match count(@sheet) == 42 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            };
+            release(move sheet.rows);
+        },
+        |vm|::VirtualMemoryResult::Failed { .. } -> {
+            crash Trap;
+        }
+    }
+}
+"#;
+    assert_project_native_psi_parity(
+        "run-slice-borrowed-record",
+        &[("build.omg", OS_PAGE_BUILD), ("main.omg", main_source)],
+    );
+    let write_through_shared = main_source.replace(
+        "Run::as_slice(@storage)",
+        "Run::as_mut_slice(@mutable storage)",
+    );
+    assert_fails_closed(
+        "run-slice-shared-mutation",
+        &[
+            ("build.omg", OS_PAGE_BUILD),
+            ("main.omg", &write_through_shared),
+        ],
+        "build.omg",
+    );
+}
+
+#[test]
 fn os_page_memory_allocate_grow_shrink_reuse_and_oom_refusal_parity() {
     let main_source = r#"
 use {omega}/language/core/memory/extent.omg;

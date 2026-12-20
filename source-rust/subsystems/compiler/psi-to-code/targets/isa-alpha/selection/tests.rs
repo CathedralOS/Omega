@@ -4503,8 +4503,14 @@ fn byte_runs_and_raw_borrows_execute_on_alpha_vm() {
     sel.merge_run(p(8), p(7), p(4), (0, 8, 16), (24, 32, 40), (0, 8, 16))
         .unwrap();
     sel.load_place_u64(p(8), 0, Value(v(11))).unwrap(); // merged base == right.base == base + 4
-    sel.establish_run_slice(p(6), p(3), 0, 16).unwrap();
+    sel.establish_run_slice(p(6), p(3), &[], 0, 16).unwrap();
     sel.element_view_write(p(6), v(4), v(3)).unwrap();
+    // Read back through the same run behind a nonzero descriptor offset.
+    sel.local_address(p(3)).unwrap();
+    sel.code.push(Instruction::Mov(TEMP1, SCRATCH));
+    sel.store_place_u64(p(2), 8, TEMP1).unwrap();
+    sel.establish_run_slice(p(6), p(2), &[8], 0, 16).unwrap();
+    sel.load_place_u64(p(6), 8, Value(v(13))).unwrap();
     sel.element_view_read(p(6), v(4), u32_closed, ValueId::new(12).unwrap())
         .unwrap();
 
@@ -4521,8 +4527,13 @@ fn byte_runs_and_raw_borrows_execute_on_alpha_vm() {
         (v(10), 0),
         (v(11), 0),
         (v(12), 0),
+        (v(13), 0),
     ];
     let base_addr = eval_selected_with_locals(&sel.code, &run_inputs, v(5), 28).unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &run_inputs, v(13), 28).unwrap(),
+        16
+    );
     assert_eq!(
         eval_selected_with_locals(&sel.code, &run_inputs, v(6), 28).unwrap(),
         12

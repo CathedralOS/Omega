@@ -802,6 +802,7 @@ impl Selector<'_> {
             Operation::EstablishRunSlice {
                 result,
                 source,
+                source_pointer_offsets,
                 source_base_offset,
                 source_count_offset,
                 ..
@@ -809,6 +810,7 @@ impl Selector<'_> {
                 self.establish_run_slice(
                     result.place,
                     source.place,
+                    source_pointer_offsets,
                     *source_base_offset,
                     *source_count_offset,
                 )?;

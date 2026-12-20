@@ -1091,15 +1091,10 @@ impl TerminalExecution<'_> {
         }
         let owner = self.resolve_live_projection(source.place, &source.path, access)?;
         let owner_place = StructuralRuntimePlace::from(&owner);
-        let mut backing_source = source.clone();
-        backing_source
-            .path
-            .push(StructuralPathSegment::Field(contract.run.storage));
-        let child = ConstructorValue::resolve(self, &backing_source)?;
-        let ConstructorValue::Access(backing) = &child else {
-            return Err(malformed());
-        };
-        let backing_place = StructuralRuntimePlace::from(backing);
+        let mut backing_path = source.path.clone();
+        backing_path.push(StructuralPathSegment::Field(contract.run.storage));
+        let backing = self.resolve_live_projection(source.place, &backing_path, access)?;
+        let backing_place = StructuralRuntimePlace::from(&backing);
         let read_u64 = |home: &StructuralRuntimePlace, field: StructuralFieldId| {
             let value = self
                 .scalar_field_contents(&StructuralScalarRuntimeField::member(home.clone(), field))?

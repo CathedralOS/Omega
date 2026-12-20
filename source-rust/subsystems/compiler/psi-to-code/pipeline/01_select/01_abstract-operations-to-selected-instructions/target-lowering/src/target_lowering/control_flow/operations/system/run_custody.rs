@@ -387,8 +387,40 @@ pub(crate) fn lower_slice(
         .live
         .structural_observation_type(site.function, source.place)
         .ok_or_else(|| invalid("run slice lost its source root"))?;
+    use crate::target_lowering::structural_layout::{
+        ReferenceEndpoint, reference_projection_regions, reference_referent_projection,
+    };
+    // Only the innermost region holds the inline run. Each preceding
+    // offset addresses a descriptor whose first word points to the next.
+    let regions = reference_projection_regions(root_type, &source.path, site.types)
+        .ok_or_else(|| invalid("run slice lost its source projection"))?;
+    if !regions.pointer_slots.is_empty() {
+        let (selected, _, _, indices) = reference_referent_projection(
+            root_type,
+            &source.path,
+            source.access,
+            ReferenceEndpoint::BorrowedArgument(contract.run.run_type),
+            site.types,
+        )?;
+        if selected != contract.run.run_type
+            || !regions.readable
+            || !indices.is_empty()
+            || regions
+                .pointer_slots
+                .iter()
+                .any(|slot| slot.scalar_descriptor || !slot.indices.is_empty())
+            || regions.pointer_slots.len()
+                != source
+                    .path
+                    .iter()
+                    .filter(|step| **step == StructuralPathSegment::Referent)
+                    .count()
+        {
+            return Err(invalid("run slice requires a statically addressed run"));
+        }
+    }
     let (source_base_offset, _, source_count_offset) =
-        run_field_offsets(root_type, &source.path, contract.run, site.types)?;
+        run_field_offsets(regions.root, regions.path, contract.run, site.types)?;
     let result_shape = crate::target_lowering::structural_layout::structural_shape(
         result.structural_type,
         site.types,
@@ -399,6 +431,11 @@ pub(crate) fn lower_slice(
             psi_operation: *psi_operation,
             result_home,
             source: source.clone(),
+            source_pointer_offsets: regions
+                .pointer_slots
+                .into_iter()
+                .map(|slot| slot.byte_offset)
+                .collect(),
             source_base_offset,
             source_count_offset,
             result_byte_size: result_shape.byte_size,

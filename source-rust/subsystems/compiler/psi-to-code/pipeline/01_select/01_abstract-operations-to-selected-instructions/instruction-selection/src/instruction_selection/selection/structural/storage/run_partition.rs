@@ -413,6 +413,7 @@ pub(crate) fn emit(
         LegalizedScalarInstructionKind::EstablishRunSlice {
             result,
             source,
+            source_pointer_offsets,
             source_base_offset,
             source_count_offset,
             result_byte_size,
@@ -432,9 +433,12 @@ pub(crate) fn emit(
                 *result_byte_size,
                 true,
             )?;
-            let src_ptr = super::super::place_pointer(builder, row, source.place, 0)?;
-            let base = load_field(builder, row, result.place, src_ptr, *source_base_offset)?;
-            let count = load_field(builder, row, result.place, src_ptr, *source_count_offset)?;
+            let mut owner = super::super::place_pointer(builder, row, source.place, 0)?;
+            for &offset in source_pointer_offsets {
+                owner = load_field(builder, row, source.place, owner, offset)?;
+            }
+            let base = load_field(builder, row, result.place, owner, *source_base_offset)?;
+            let count = load_field(builder, row, result.place, owner, *source_count_offset)?;
             super::super::local_storage::store(builder, row, slot, 0, base)?;
             super::super::local_storage::store(builder, row, slot, 8, count)?;
             builder.transport.pointers.push((result.place, pointer));
