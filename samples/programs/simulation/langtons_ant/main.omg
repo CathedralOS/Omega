@@ -19,12 +19,12 @@ data Main {
     grid: [i32; 336]; // 24 x 14 cell colors (0=white, 1=black)
     home: [u8; 3];
     line: [u8; 24];
-    chars: [u8; 2];       // " #" white / black
-    ax: i32 in |numeric_policy|::Wrapping;          // ant column
-    ay: i32 in |numeric_policy|::Wrapping;          // ant row
-    ad: i32 in |numeric_policy|::Wrapping;          // ant direction 0=up 1=right 2=down 3=left
+    chars: [u8; 2]; // " #" white / black
+    ax: i32 in |numeric_policy|::Wrapping; // ant column
+    ay: i32 in |numeric_policy|::Wrapping; // ant row
+    ad: i32 in |numeric_policy|::Wrapping; // ant direction 0=up 1=right 2=down 3=left
     flat: i32 in |numeric_policy|::Wrapping;
-    c: i32;           // current cell color
+    c: i32; // current cell color
     k: i32 in |numeric_policy|::Wrapping;
     gen: i32 in |numeric_policy|::Wrapping;
     ry: i32 in |numeric_policy|::Wrapping;
@@ -34,7 +34,12 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("langtons_ant: an ant on a two-color toroidal grid, 120 animated steps");
     main.ax = 12 as + |numeric_policy|::Wrapping;
     main.ay = 7 as + |numeric_policy|::Wrapping;
@@ -47,175 +52,426 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     main.line = "                        ";
     main.k = 0 as + |numeric_policy|::Wrapping;
     main.gen = 0 as + |numeric_policy|::Wrapping;
-    transition { _ -> blocks? clear(main) }
-
-    machine clear(main: @mutable Main) terminates? blocks? {
-        let k: i32 = main.k as - |numeric_policy|::Wrapping;
-        transition k >= 0 && k < 336 { true -> blocks? clear_cell(main, k), _ -> blocks? show(main) }
+    transition {
+        _ -> blocks? clear(main)
     }
-    machine clear_cell(main: @mutable Main, k: i32) terminates? blocks?
-        requires 0 <= k && k < 336
-    {
+
+    machine clear(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        let k: i32 = main.k as - |numeric_policy|::Wrapping;
+        transition k >= 0 && k < 336 {
+            true -> blocks? clear_cell(main, k),
+            _ -> blocks? show(main)
+        }
+    }
+
+    machine clear_cell(
+        main: @mutable Main,
+        k: i32
+    )
+        terminates?
+        blocks?
+        requires 0 <= k && k < 336 {
         main.grid[k] = 0;
         main.k = main.k + 1;
-        transition { _ -> blocks? clear(main) }
+        transition {
+            _ -> blocks? clear(main)
+        }
     }
 
     // --- render grid + ant in place ---
-    machine show(main: @mutable Main) terminates? blocks? {
+    machine show(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write(@main.home[..]);
         main.ry = 0 as + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? show_row(main) }
+        transition {
+            _ -> blocks? show_row(main)
+        }
     }
-    machine show_row(main: @mutable Main) terminates? blocks? {
-        transition main.ry >= 0 && main.ry < 14 { true -> blocks? show_col_init(main), _ -> blocks? show_done(main) }
+
+    machine show_row(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.ry >= 0 && main.ry < 14 {
+            true -> blocks? show_col_init(main),
+            _ -> blocks? show_done(main)
+        }
     }
-    machine show_col_init(main: @mutable Main) terminates? blocks? {
+
+    machine show_col_init(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.cx = 0 as + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? show_col(main) }
+        transition {
+            _ -> blocks? show_col(main)
+        }
     }
-    machine show_col(main: @mutable Main) terminates? blocks? {
+
+    machine show_col(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         let cx: i32 = main.cx as - |numeric_policy|::Wrapping;
-        transition cx >= 0 && cx < 24 { true -> blocks? show_cell(main, cx), _ -> blocks? emit_row(main) }
+        transition cx >= 0 && cx < 24 {
+            true -> blocks? show_cell(main, cx),
+            _ -> blocks? emit_row(main)
+        }
     }
-    machine show_cell(main: @mutable Main, cx: i32) terminates? blocks?
-        requires 0 <= cx && cx < 24
-    {
-        transition main.ry == main.ay && main.cx == main.ax { true -> blocks? put_ant(main, cx), _ -> blocks? put_cell(main, cx) }
+
+    machine show_cell(
+        main: @mutable Main,
+        cx: i32
+    )
+        terminates?
+        blocks?
+        requires 0 <= cx && cx < 24 {
+        transition main.ry == main.ay && main.cx == main.ax {
+            true -> blocks? put_ant(main, cx),
+            _ -> blocks? put_cell(main, cx)
+        }
     }
-    machine put_ant(main: @mutable Main, cx: i32) terminates? blocks?
-        requires 0 <= cx && cx < 24
-    {
+
+    machine put_ant(
+        main: @mutable Main,
+        cx: i32
+    )
+        terminates?
+        blocks?
+        requires 0 <= cx && cx < 24 {
         main.line[cx] = 64; // '@'
         main.cx = main.cx + 1;
-        transition { _ -> blocks? show_col(main) }
+        transition {
+            _ -> blocks? show_col(main)
+        }
     }
-    machine put_cell(main: @mutable Main, cx: i32) terminates? blocks?
-        requires 0 <= cx && cx < 24
-    {
+
+    machine put_cell(
+        main: @mutable Main,
+        cx: i32
+    )
+        terminates?
+        blocks?
+        requires 0 <= cx && cx < 24 {
         main.flat = main.ry * 24 + main.cx;
         let flat: i32 = main.flat as - |numeric_policy|::Wrapping;
-        transition flat >= 0 && flat < 336 { true -> blocks? put_cell_r(main, cx, flat), _ -> blocks? bad(main) }
+        transition flat >= 0 && flat < 336 {
+            true -> blocks? put_cell_r(main, cx, flat),
+            _ -> blocks? bad(main)
+        }
     }
-    machine put_cell_r(main: @mutable Main, cx: i32, flat: i32) terminates? blocks?
-        requires 0 <= cx && cx < 24 && 0 <= flat && flat < 336
-    {
+
+    machine put_cell_r(
+        main: @mutable Main,
+        cx: i32,
+        flat: i32
+    )
+        terminates?
+        blocks?
+        requires 0 <= cx && cx < 24 && 0 <= flat && flat < 336 {
         let v: i32 = main.grid[flat];
         main.v = v;
-        transition v >= 0 && v < 2 { true -> blocks? put_cell_g(main, cx, v), _ -> blocks? bad(main) }
+        transition v >= 0 && v < 2 {
+            true -> blocks? put_cell_g(main, cx, v),
+            _ -> blocks? bad(main)
+        }
     }
-    machine put_cell_g(main: @mutable Main, cx: i32, v: i32) terminates? blocks?
-        requires 0 <= cx && cx < 24 && 0 <= v && v < 2
-    {
+
+    machine put_cell_g(
+        main: @mutable Main,
+        cx: i32,
+        v: i32
+    )
+        terminates?
+        blocks?
+        requires 0 <= cx && cx < 24 && 0 <= v && v < 2 {
         main.glyph = main.chars[v];
         main.line[cx] = main.glyph;
         main.cx = main.cx + 1;
-        transition { _ -> blocks? show_col(main) }
+        transition {
+            _ -> blocks? show_col(main)
+        }
     }
-    machine emit_row(main: @mutable Main) terminates? blocks? {
+
+    machine emit_row(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line(@main.line[..]);
         main.ry = main.ry + 1;
-        transition { _ -> blocks? show_row(main) }
+        transition {
+            _ -> blocks? show_row(main)
+        }
     }
-    machine show_done(main: @mutable Main) terminates? blocks? {
+
+    machine show_done(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         blocks? |clock|::Clock::sleep(45);
-        transition { _ -> blocks? step(main) }
+        transition {
+            _ -> blocks? step(main)
+        }
     }
 
     // --- one ant step: read cell, turn + flip, move forward (toroidal) ---
-    machine step(main: @mutable Main) terminates? blocks? {
-        transition main.gen < 120 { true -> blocks? rule(main), _ -> blocks? finish(main) }
+    machine step(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.gen < 120 {
+            true -> blocks? rule(main),
+            _ -> blocks? finish(main)
+        }
     }
-    machine rule(main: @mutable Main) terminates? blocks? {
+
+    machine rule(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.flat = main.ay * 24 + main.ax;
         let flat: i32 = main.flat as - |numeric_policy|::Wrapping;
-        transition flat >= 0 && flat < 336 { true -> blocks? rule_read(main, flat), _ -> blocks? bad(main) }
+        transition flat >= 0 && flat < 336 {
+            true -> blocks? rule_read(main, flat),
+            _ -> blocks? bad(main)
+        }
     }
-    machine rule_read(main: @mutable Main, flat: i32) terminates? blocks?
-        requires 0 <= flat && flat < 336
-    {
+
+    machine rule_read(
+        main: @mutable Main,
+        flat: i32
+    )
+        terminates?
+        blocks?
+        requires 0 <= flat && flat < 336 {
         main.c = main.grid[flat];
-        transition main.c == 0 { true -> blocks? on_white(main, flat), _ -> blocks? on_black(main, flat) }
+        transition main.c == 0 {
+            true -> blocks? on_white(main, flat),
+            _ -> blocks? on_black(main, flat)
+        }
     }
+
     // white cell: paint black, turn right (ad + 1)
-    machine on_white(main: @mutable Main, flat: i32) terminates? blocks?
-        requires 0 <= flat && flat < 336
-    {
+    machine on_white(
+        main: @mutable Main,
+        flat: i32
+    )
+        terminates?
+        blocks?
+        requires 0 <= flat && flat < 336 {
         main.grid[flat] = 1;
         main.ad = main.ad + 1;
-        transition main.ad > 3 { true -> blocks? wrap_r(main), _ -> blocks? move_ant(main) }
+        transition main.ad > 3 {
+            true -> blocks? wrap_r(main),
+            _ -> blocks? move_ant(main)
+        }
     }
-    machine wrap_r(main: @mutable Main) terminates? blocks? {
+
+    machine wrap_r(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.ad = 0 as + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? move_ant(main) }
+        transition {
+            _ -> blocks? move_ant(main)
+        }
     }
+
     // black cell: paint white, turn left (ad - 1)
-    machine on_black(main: @mutable Main, flat: i32) terminates? blocks?
-        requires 0 <= flat && flat < 336
-    {
+    machine on_black(
+        main: @mutable Main,
+        flat: i32
+    )
+        terminates?
+        blocks?
+        requires 0 <= flat && flat < 336 {
         main.grid[flat] = 0;
         main.ad = main.ad - 1;
-        transition main.ad < 0 { true -> blocks? wrap_l(main), _ -> blocks? move_ant(main) }
+        transition main.ad < 0 {
+            true -> blocks? wrap_l(main),
+            _ -> blocks? move_ant(main)
+        }
     }
-    machine wrap_l(main: @mutable Main) terminates? blocks? {
+
+    machine wrap_l(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.ad = 3 as + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? move_ant(main) }
+        transition {
+            _ -> blocks? move_ant(main)
+        }
     }
 
     // move forward by ad, wrapping toroidally
-    machine move_ant(main: @mutable Main) terminates? blocks? {
-        transition main.ad == 0 { true -> blocks? go_up(main), _ -> blocks? move1(main) }
-    }
-    machine move1(main: @mutable Main) terminates? blocks? {
-        transition main.ad == 1 { true -> blocks? go_right(main), _ -> blocks? move2(main) }
-    }
-    machine move2(main: @mutable Main) terminates? blocks? {
-        transition main.ad == 2 { true -> blocks? go_down(main), _ -> blocks? go_left(main) }
-    }
-    machine go_up(main: @mutable Main) terminates? blocks? {
-        main.ay = main.ay - 1;
-        transition main.ay < 0 { true -> blocks? wrap_ay_hi(main), _ -> blocks? advance(main) }
-    }
-    machine wrap_ay_hi(main: @mutable Main) terminates? blocks? {
-        main.ay = 13 as + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? advance(main) }
-    }
-    machine go_down(main: @mutable Main) terminates? blocks? {
-        main.ay = main.ay + 1;
-        transition main.ay > 13 { true -> blocks? wrap_ay_lo(main), _ -> blocks? advance(main) }
-    }
-    machine wrap_ay_lo(main: @mutable Main) terminates? blocks? {
-        main.ay = 0 as + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? advance(main) }
-    }
-    machine go_left(main: @mutable Main) terminates? blocks? {
-        main.ax = main.ax - 1;
-        transition main.ax < 0 { true -> blocks? wrap_ax_hi(main), _ -> blocks? advance(main) }
-    }
-    machine wrap_ax_hi(main: @mutable Main) terminates? blocks? {
-        main.ax = 23 as + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? advance(main) }
-    }
-    machine go_right(main: @mutable Main) terminates? blocks? {
-        main.ax = main.ax + 1;
-        transition main.ax > 23 { true -> blocks? wrap_ax_lo(main), _ -> blocks? advance(main) }
-    }
-    machine wrap_ax_lo(main: @mutable Main) terminates? blocks? {
-        main.ax = 0 as + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? advance(main) }
-    }
-    machine advance(main: @mutable Main) terminates? blocks? {
-        main.gen = main.gen + 1;
-        transition { _ -> blocks? show(main) }
+    machine move_ant(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.ad == 0 {
+            true -> blocks? go_up(main),
+            _ -> blocks? move1(main)
+        }
     }
 
-    machine finish(main: @mutable Main) terminates? blocks? {
+    machine move1(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.ad == 1 {
+            true -> blocks? go_right(main),
+            _ -> blocks? move2(main)
+        }
+    }
+
+    machine move2(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.ad == 2 {
+            true -> blocks? go_down(main),
+            _ -> blocks? go_left(main)
+        }
+    }
+
+    machine go_up(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.ay = main.ay - 1;
+        transition main.ay < 0 {
+            true -> blocks? wrap_ay_hi(main),
+            _ -> blocks? advance(main)
+        }
+    }
+
+    machine wrap_ay_hi(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.ay = 13 as + |numeric_policy|::Wrapping;
+        transition {
+            _ -> blocks? advance(main)
+        }
+    }
+
+    machine go_down(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.ay = main.ay + 1;
+        transition main.ay > 13 {
+            true -> blocks? wrap_ay_lo(main),
+            _ -> blocks? advance(main)
+        }
+    }
+
+    machine wrap_ay_lo(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.ay = 0 as + |numeric_policy|::Wrapping;
+        transition {
+            _ -> blocks? advance(main)
+        }
+    }
+
+    machine go_left(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.ax = main.ax - 1;
+        transition main.ax < 0 {
+            true -> blocks? wrap_ax_hi(main),
+            _ -> blocks? advance(main)
+        }
+    }
+
+    machine wrap_ax_hi(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.ax = 23 as + |numeric_policy|::Wrapping;
+        transition {
+            _ -> blocks? advance(main)
+        }
+    }
+
+    machine go_right(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.ax = main.ax + 1;
+        transition main.ax > 23 {
+            true -> blocks? wrap_ax_lo(main),
+            _ -> blocks? advance(main)
+        }
+    }
+
+    machine wrap_ax_lo(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.ax = 0 as + |numeric_policy|::Wrapping;
+        transition {
+            _ -> blocks? advance(main)
+        }
+    }
+
+    machine advance(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        main.gen = main.gen + 1;
+        transition {
+            _ -> blocks? show(main)
+        }
+    }
+
+    machine finish(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: 120 ant steps rendered (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) terminates? blocks? {
+
+    machine bad(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: internal bounds check failed (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -224,7 +480,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

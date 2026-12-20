@@ -1,14 +1,29 @@
 // Reject a recast view that leaves its original owner outside the bound.
-public data View [copy] { values: [i32; 3]; }
-public data Outer [copy] requires self.values[1] <= 60 { values: [i32; 3]; }
-public machine replace(outer: @mutable Outer, replacement: i32)
-requires replacement <= 60
-{
+public data View [copy] {
+    values: [i32; 3];
+}
+public data Outer [copy]
+    requires self.values[1] <= 60 {
+    values: [i32; 3];
+}
+
+public machine replace(
+    outer: @mutable Outer,
+    replacement: i32
+)
+    requires replacement <= 60 {
     let view: @mutable View = @mutable outer.values as @mutable View;
     view.values[1] = 61;
 }
-machine compute(outer: @Outer) -> i32 { 70 + outer.values[1] }
-machine main() crashes? Trap {
+
+machine compute(
+    outer: @Outer
+) -> i32 {
+    70 + outer.values[1]
+}
+
+machine main()
+    crashes? Trap {
     mutable upper: Outer = Outer { values: [17, 0, 53] };
     mutable lower: Outer = Outer { values: [17, 0, 53] };
     replace(@mutable upper, 60);
@@ -19,6 +34,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes? Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes? Trap {
+        crash Trap;
+    }
 }

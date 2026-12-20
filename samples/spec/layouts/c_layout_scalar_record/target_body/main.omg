@@ -2,33 +2,73 @@
 // Expected exit: 0
 use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
-data Record [copy] { first: u8; second: u64; last: u16; }
+data Record [copy] {
+    first: u8;
+    second: u64;
+    last: u16;
+}
 OtherPolicy satisfies |layout|::Layout<Record> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none {
         |c_layout|::CAbiPolicy::<Record>::plan(schema, target)
     }
 }
-machine explicit(value: |c_layout|::CLayout<Record>) -> |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> { value }
-machine make() -> |c_layout|::CLayout<Record> {
+
+machine explicit(
+    value: |c_layout|::CLayout<Record>
+) -> |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> {
+    value
+}
+
+machine make(
+) -> |c_layout|::CLayout<Record> {
     mutable record: |c_layout|::CLayout<Record>;
     record.first = 17u8;
     record.second = 42u64;
     record.last = 9u16;
     record
 }
+
 boundary trait RecordDelivery {
-    machine value() -> |c_layout|::CLayout<Record> reaches none;
-    machine marker() -> u64 reaches none;
+    machine value(
+    ) -> |c_layout|::CLayout<Record>
+        reaches none;
+
+    machine marker(
+    ) -> u64
+        reaches none;
 }
 FirstDelivery satisfies RecordDelivery {
-    machine value() -> |c_layout|::CLayout<Record> { make() }
-    machine marker() -> u64 { 17u64 }
+    machine value(
+    ) -> |c_layout|::CLayout<Record> {
+        make()
+    }
+
+    machine marker(
+    ) -> u64 {
+        17u64
+    }
 }
 SecondDelivery satisfies RecordDelivery {
-    machine value() -> |c_layout|::CLayout<Record> { explicit(make()) }
-    machine marker() -> u64 { 29u64 }
+    machine value(
+    ) -> |c_layout|::CLayout<Record> {
+        explicit(make())
+    }
+
+    machine marker(
+    ) -> u64 {
+        29u64
+    }
 }
-machine verify(expected_marker: u64) reaches RecordDelivery crashes? Trap {
+
+machine verify(
+    expected_marker: u64
+)
+    reaches RecordDelivery
+    crashes? Trap {
     let value: |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> = explicit(RecordDelivery::value());
     mutable words: [u64; 3];
     words[0] = 17u64;
@@ -36,9 +76,29 @@ machine verify(expected_marker: u64) reaches RecordDelivery crashes? Trap {
     words[2] = 9u64;
     let mapped: @|c_layout|::CLayout<Record> = @words as @|c_layout|::CLayout<Record>;
     let marker: u64 = RecordDelivery::marker();
-    transition marker == expected_marker && value.first == 17u8 && value.second == 42u64 && value.last == 9u16 && mapped.first == 17u8 && mapped.second == 42u64 && mapped.last == 9u16 && size_of::<|c_layout|::CLayout<Record>>() == 24u64 && align_of::<|c_layout|::CLayout<Record>>() == 8u64 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition marker == expected_marker && value.first == 17u8 && value.second == 42u64 && value.last == 9u16 && mapped.first == 17u8 && mapped.second == 42u64
+            && mapped.last == 9u16 && size_of::<|c_layout|::CLayout<Record>>() == 24u64 && align_of::<|c_layout|::CLayout<Record>>() == 8u64 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }
-machine main_first() reaches RecordDelivery crashes? Trap { verify(17u64); }
-machine main_second() reaches RecordDelivery crashes? Trap { verify(29u64); }
+
+machine main_first()
+    reaches RecordDelivery
+    crashes? Trap {
+    verify(17u64);
+}
+
+machine main_second()
+    reaches RecordDelivery
+    crashes? Trap {
+    verify(29u64);
+}

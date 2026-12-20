@@ -5,30 +5,47 @@ use {omega}/language/core/concurrency/task.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 public boundary trait Sleeper {
-    machine park(token: i32) reaches none suspends?;
+    machine park(
+        token: i32
+    )
+        reaches none
+        suspends?;
 }
 
 public data Token {
     id: u64;
 }
 
-machine run(token: Token) -> Token
-reaches Sleeper invokes Sleeper suspends?
-{
+machine run(
+    token: Token
+) -> Token
+    reaches Sleeper
+    invokes Sleeper
+    suspends? {
     let carried: Token = token;
     suspends? Sleeper::park(7);
     carried
 }
 
-machine settle<T>(task: |task|::Task<T> in |task|::Live<T>) -> |task|::TaskOutcome<T>
-reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort
-{
+machine settle<T>(
+    task: |task|::Task<T> in |task|::Live<T>
+) -> |task|::TaskOutcome<T>
+    reaches |task|::TaskLifecycle
+    invokes |task|::TaskLifecycle
+    suspends?
+    blocks?
+    crashes? Trap
+    crashes? Abort {
     suspends? blocks? |task|::TaskLifecycle::finish::<T>(task)
 }
 
-data Main { hits: i32 in |numeric_policy|::Wrapping; }
+data Main {
+    hits: i32 in |numeric_policy|::Wrapping;
+}
 
-machine mark(main: @mutable Main) {
+machine mark(
+    main: @mutable Main
+) {
     main.hits = 1i32 as + |numeric_policy|::Wrapping;
 }
 

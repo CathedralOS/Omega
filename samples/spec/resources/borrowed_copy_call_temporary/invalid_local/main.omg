@@ -6,6 +6,7 @@ machine make_cell(
 ) -> Cell {
     Cell { code: 29 }
 }
+
 machine identity<'view>(
     cell: @'view Cell
 ) -> @'view Cell {

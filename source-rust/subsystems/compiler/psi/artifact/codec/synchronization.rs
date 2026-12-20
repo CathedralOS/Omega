@@ -479,10 +479,8 @@ fn local_provider_choice(
                     .interfaces
                     .boundary_machines
                     .iter()
-                    .filter(|requirement| requirement.owning_service == Some(service))
-                    .peekable();
+                    .filter(|requirement| requirement.owning_service == Some(service));
                 module.service(service).is_some()
-                    && requirements.peek().is_some()
                     && requirements
                         .all(|leaf| leaf.published_synchronous_entries.is_empty() && local(leaf))
             })
@@ -619,10 +617,12 @@ pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
+    // A dormant address borrow is legal in a shared image. Capability
+    // admission rejects any reached raw address operation before entry.
     first_unreviewed_with(
         module,
         root,
-        reviewed,
+        |row| reviewed(row) || row == SynchronizationRow::AddressBorrow,
         |boundary| checked_synchronous_provider(module, boundary).is_some(),
         false,
         false,

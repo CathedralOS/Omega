@@ -12,8 +12,7 @@ public machine insert(
     entity: u64,
     cell: u64
 )
-    requires entity < 64
-{
+    requires entity < 64 {
     let bucket: u64 = cell % 3;
     grid.link[entity] = grid.head[bucket];
     grid.head[bucket] = entity + 1;
@@ -24,25 +23,25 @@ machine occupied(
     positions: @[u64; 64],
     cell: u64
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition {
         _ -> follow(grid, positions, cell, grid.head[cell % 3])
     }
+
     machine follow(
         grid: @Grid,
         positions: @[u64; 64],
         cell: u64,
         link: u64
     ) -> bool
-        terminates?
-    {
+        terminates? {
         transition {
             link == 0 -> (false),
             link <= 64 -> compare(grid, positions, cell, link - 1),
             _ -> (true)
         }
     }
+
     machine compare(
         grid: @Grid,
         positions: @[u64; 64],
@@ -50,8 +49,7 @@ machine occupied(
         entity: u64
     ) -> bool
         terminates?
-        requires entity < 64
-    {
+        requires entity < 64 {
         transition positions[entity] == cell {
             true -> (true),
             false -> follow(grid, positions, cell, grid.link[entity])
@@ -71,8 +69,7 @@ public machine sweep(
 ) -> u64
     terminates?
     requires cell < 30
-    requires stride == 1 || stride == 6
-{
+    requires stride == 1 || stride == 6 {
     let next_cell: u64 = match backward {
         true ->
             match cell >= stride {

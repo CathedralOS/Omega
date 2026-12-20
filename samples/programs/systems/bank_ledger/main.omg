@@ -20,7 +20,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //
 // Expected exit: 70.
 
-
 data Ledger [copy] {
     txns: [i32 in |numeric_policy|::Saturating; 8];
     count: u64;
@@ -32,7 +31,12 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bank_ledger: 6 deposits/withdrawals into a fixed transaction list, then a const-indexed balance sum");
     deposit(main, 500 as + |numeric_policy|::Saturating);
     deposit(main, 200 as + |numeric_policy|::Saturating);
@@ -42,12 +46,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     withdraw(main, 700 as + |numeric_policy|::Saturating);
 
     // Compute balance from transaction list (const-indexed reads).
-    let sum: i32 in |numeric_policy|::Saturating = main.ledger.txns[0]
-                 + main.ledger.txns[1]
-                 + main.ledger.txns[2]
-                 + main.ledger.txns[3]
-                 + main.ledger.txns[4]
-                 + main.ledger.txns[5];
+    let sum: i32 in |numeric_policy|::Saturating = main.ledger.txns[0] + main.ledger.txns[1] + main.ledger.txns[2] + main.ledger.txns[3] + main.ledger.txns[4] + main.ledger.txns[5];
     main.ledger.balance = sum;
 
     transition main.ledger.balance == 70 {
@@ -55,28 +54,44 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? bad_balance(main)
     }
 
-    machine check_count(main: @mutable Main) terminates? blocks? {
+    machine check_count(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         transition main.ledger.count == 6 {
             true -> blocks? good(main),
             _ -> blocks? bad_count(main)
         }
     }
 
-    machine good(main: @mutable Main) terminates? blocks? {
+    machine good(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: final balance 70 from 6 transactions, count 6 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad_balance(main: @mutable Main) terminates? blocks? {
+    machine bad_balance(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: balance != 70 -- transaction sum wrong (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine bad_count(main: @mutable Main) terminates? blocks? {
+    machine bad_count(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: transaction count != 6 (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -85,31 +100,48 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // Deposit: write amount to the slot given by count, then increment count.
-machine deposit(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) terminates? {
+machine deposit(
+    main: @mutable Main,
+    amount: i32 in |numeric_policy|::Saturating
+)
+    terminates? {
     let slot: u64 = main.ledger.count;
     transition slot < 8 {
         true -> write(main, slot, amount),
         _ -> done()
     }
 
-    machine write(main: @mutable Main, slot: u64, amount: i32 in |numeric_policy|::Saturating)
-    requires slot < 8 terminates?
-    {
+    machine write(
+        main: @mutable Main,
+        slot: u64,
+        amount: i32 in |numeric_policy|::Saturating
+    )
+        requires slot < 8
+        terminates? {
         main.ledger.txns[slot] = amount;
         main.ledger.count = slot + 1;
     }
 
-    machine done() terminates? {}
+    machine done()
+        terminates? {
+    }
 }
 
 // Withdraw: store as negative amount.
-machine withdraw(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) terminates? {
+machine withdraw(
+    main: @mutable Main,
+    amount: i32 in |numeric_policy|::Saturating
+)
+    terminates? {
     let neg: i32 in |numeric_policy|::Saturating = 0 - amount;
     deposit(main, neg);
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

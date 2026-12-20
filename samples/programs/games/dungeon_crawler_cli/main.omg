@@ -13,15 +13,22 @@ data Main {
     game: |game|::Game;
 }
 
-machine main(main: @mutable Main) terminates? blocks? {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks? {
     |game|::game_initialize(@mutable main.game, 7u64 as + |numeric_policy|::Wrapping);
 
     transition {
         _ -> blocks? running(main)
     }
 
-
-    machine running(main: @mutable Main) terminates? blocks? {
+    machine running(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         blocks? |game|::run_game_loop(@mutable main.game);
 
         transition {
@@ -29,16 +36,18 @@ machine main(main: @mutable Main) terminates? blocks? {
         }
     }
 
-    machine shutdown(main: @mutable Main) terminates? {
+    machine shutdown(
+        main: @mutable Main
+    )
+        terminates? {
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 public machine entry_start()
-reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput
-blocks?
-terminates?
-{
+    reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput
+    blocks?
+    terminates? {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

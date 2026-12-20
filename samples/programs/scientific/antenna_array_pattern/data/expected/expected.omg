@@ -1,6 +1,11 @@
 // Independently frozen cmath reference values; used only after real array evaluation.
-public data Expected { }
-public machine expected_power(selection: i32, sample: i32) -> f64 terminates? {
+public data Expected {}
+
+public machine expected_power(
+    selection: i32,
+    sample: i32
+) -> f64
+    terminates? {
     transition selection {
         0 -> case0(sample),
         1 -> case1(sample),
@@ -9,7 +14,11 @@ public machine expected_power(selection: i32, sample: i32) -> f64 terminates? {
         4 -> case4(sample),
         _ -> invalid()
     }
-    machine case0(sample: i32) -> f64 terminates? {
+
+    machine case0(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 5.99903913064742824e-32,
             1 -> 1.17157287525380993e+00,
@@ -22,9 +31,15 @@ public machine expected_power(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 5.99903913064742824e-32,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine case1(sample: i32) -> f64 terminates? {
+
+    machine case1(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 2.19205134141603831e-31,
             1 -> 1.17157287525380904e+00,
@@ -37,9 +52,15 @@ public machine expected_power(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 8.30484016862050285e-32,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine case2(sample: i32) -> f64 terminates? {
+
+    machine case2(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 0.00000000000000000e+00,
             1 -> 0.00000000000000000e+00,
@@ -52,9 +73,15 @@ public machine expected_power(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 0.00000000000000000e+00,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine case3(sample: i32) -> f64 terminates? {
+
+    machine case3(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 5.99903913064743043e-32,
             1 -> 2.34314575050761986e+00,
@@ -67,9 +94,15 @@ public machine expected_power(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 5.99903913064743043e-32,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine case4(sample: i32) -> f64 terminates? {
+
+    machine case4(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 1.49975978266185706e-32,
             1 -> 1.00505063388334578e-01,
@@ -82,11 +115,23 @@ public machine expected_power(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 1.49975978266185706e-32,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine invalid() -> f64 terminates? { 0.0 }
+
+    machine invalid(
+    ) -> f64
+        terminates? {
+        0.0
+    }
 }
-public machine normalized(selection: i32, sample: i32) -> f64 terminates? {
+
+public machine normalized(
+    selection: i32,
+    sample: i32
+) -> f64
+    terminates? {
     transition selection {
         0 -> case0(sample),
         1 -> case1(sample),
@@ -95,7 +140,11 @@ public machine normalized(selection: i32, sample: i32) -> f64 terminates? {
         4 -> case4(sample),
         _ -> invalid()
     }
-    machine case0(sample: i32) -> f64 terminates? {
+
+    machine case0(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 3.74939945665464265e-33,
             1 -> 7.32233047033631207e-02,
@@ -108,9 +157,15 @@ public machine normalized(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 3.74939945665464265e-33,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine case1(sample: i32) -> f64 terminates? {
+
+    machine case1(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 1.37003208838502395e-32,
             1 -> 7.32233047033630652e-02,
@@ -123,9 +178,15 @@ public machine normalized(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 5.19052510538781428e-33,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine case2(sample: i32) -> f64 terminates? {
+
+    machine case2(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 0.00000000000000000e+00,
             1 -> 0.00000000000000000e+00,
@@ -138,9 +199,15 @@ public machine normalized(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 0.00000000000000000e+00,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine case3(sample: i32) -> f64 terminates? {
+
+    machine case3(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 3.74939945665464402e-33,
             1 -> 1.46446609406726241e-01,
@@ -153,9 +220,15 @@ public machine normalized(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 3.74939945665464402e-33,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine case4(sample: i32) -> f64 terminates? {
+
+    machine case4(
+        sample: i32
+    ) -> f64
+        terminates? {
         let result: f64 = match sample {
             0 -> 4.16599939628293666e-34,
             1 -> 2.79180731634262732e-03,
@@ -168,7 +241,14 @@ public machine normalized(selection: i32, sample: i32) -> f64 terminates? {
             8 -> 4.16599939628293666e-34,
             _ -> 0.0
         };
-        transition { _ -> (result) }
+        transition {
+            _ -> (result)
+        }
     }
-    machine invalid() -> f64 terminates? { 0.0 }
+
+    machine invalid(
+    ) -> f64
+        terminates? {
+        0.0
+    }
 }

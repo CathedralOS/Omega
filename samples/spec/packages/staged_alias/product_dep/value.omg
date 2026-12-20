@@ -2,6 +2,7 @@ public machine value(
 ) -> u64 {
     23u64
 }
+
 public machine name(
 ) -> @[u8] {
     "wrong_scope"

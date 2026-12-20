@@ -5,41 +5,110 @@ use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
+
 // Decimal scientific tokens retain sixteen significant digits without a fixed
 // point output range or silent saturation of large finite scientific values.
-public machine number(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console {
+public machine number(
+    value: f64
+)
+    reaches |process_authority|::StandardOutput
+    invokes |console|::Console {
     |console|::Console::write(" ");
-    transition value < 0.0 { true -> negative(value), false -> normalize(value, 0i64 as + |numeric_policy|::Wrapping, 324) }
-    machine negative(value: f64) { |console|::Console::write("-"); transition { _ -> normalize(0.0 - value, 0i64 as + |numeric_policy|::Wrapping, 324) } }
+    transition value < 0.0 {
+        true -> negative(value),
+        false -> normalize(value, 0i64 as + |numeric_policy|::Wrapping, 324)
+    }
+
+    machine negative(
+        value: f64
+    ) {
+        |console|::Console::write("-");
+        transition {
+            _ -> normalize(0.0 - value, 0i64 as + |numeric_policy|::Wrapping, 324)
+        }
+    }
+
     // A finite binary64 needs at most 324 decimal shifts, including subnormals.
-    machine normalize(value: f64, exponent: i64 in |numeric_policy|::Wrapping, remaining: u64)
-    terminates by remaining {
+    machine normalize(
+        value: f64,
+        exponent: i64 in |numeric_policy|::Wrapping,
+        remaining: u64
+    )
+        terminates by remaining {
         transition {
             remaining > 0 && value >= 10.0 -> normalize(value / 10.0, exponent + 1, remaining - 1),
             remaining > 0 && value > 0.0 && value < 1.0 -> normalize(value * 10.0, exponent - 1, remaining - 1),
             _ -> mantissa(value, exponent)
         }
     }
-    machine mantissa(value: f64, exponent: i64 in |numeric_policy|::Wrapping) {
+
+    machine mantissa(
+        value: f64,
+        exponent: i64 in |numeric_policy|::Wrapping
+    ) {
         let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000000000000.0);
         integer(scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping);
-        |console|::Console::write("e"); integer(exponent - 15);
+        |console|::Console::write("e");
+        integer(exponent - 15);
     }
 }
-machine integer(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput invokes |console|::Console {
-    transition value < 0 { true -> negative(value), false -> digit(value, 1000000000000000000i64, false, 19) }
-    machine negative(value: i64 in |numeric_policy|::Wrapping) { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000i64, false, 19) } }
-    machine digit(value: i64 in |numeric_policy|::Wrapping, place: i64, started: bool, remaining: u64) requires place > 0
-    terminates by remaining {
+
+machine integer(
+    value: i64 in |numeric_policy|::Wrapping
+)
+    reaches |process_authority|::StandardOutput
+    invokes |console|::Console {
+    transition value < 0 {
+        true -> negative(value),
+        false -> digit(value, 1000000000000000000i64, false, 19)
+    }
+
+    machine negative(
+        value: i64 in |numeric_policy|::Wrapping
+    ) {
+        |console|::Console::write("-");
+        transition {
+            _ -> digit(0 - value, 1000000000000000000i64, false, 19)
+        }
+    }
+
+    machine digit(
+        value: i64 in |numeric_policy|::Wrapping,
+        place: i64,
+        started: bool,
+        remaining: u64
+    )
+        requires place > 0
+        terminates by remaining {
         let character: i64 in |numeric_policy|::Wrapping = value / (place as + |numeric_policy|::Wrapping);
-        transition character != 0 || started || place == 1 { true -> write(value, place, character, remaining), false -> advance(value, place, false, remaining) }
+        transition character != 0 || started || place == 1 {
+            true -> write(value, place, character, remaining),
+            false -> advance(value, place, false, remaining)
+        }
     }
-    machine write(value: i64 in |numeric_policy|::Wrapping, place: i64, character: i64 in |numeric_policy|::Wrapping, remaining: u64) requires place > 0
-    terminates by remaining {
-        |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((character + 48) as - |numeric_policy|::Wrapping)); transition { _ -> advance(value, place, true, remaining) }
+
+    machine write(
+        value: i64 in |numeric_policy|::Wrapping,
+        place: i64,
+        character: i64 in |numeric_policy|::Wrapping,
+        remaining: u64
+    )
+        requires place > 0
+        terminates by remaining {
+        |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((character + 48) as - |numeric_policy|::Wrapping));
+        transition {
+            _ -> advance(value, place, true, remaining)
+        }
     }
-    machine advance(value: i64 in |numeric_policy|::Wrapping, place: i64, started: bool, remaining: u64) requires place > 0
-    terminates by remaining {
+
+    machine advance(
+        value: i64 in |numeric_policy|::Wrapping,
+        place: i64,
+        started: bool,
+        remaining: u64
+    )
+        requires place > 0
+        terminates by remaining {
         let next_place: i64 = place / 10;
         transition {
             remaining <= 1 -> done(),
@@ -47,29 +116,78 @@ machine integer(value: i64 in |numeric_policy|::Wrapping) reaches |process_autho
             _ -> digit(value % (place as + |numeric_policy|::Wrapping), next_place, started, remaining - 1)
         }
     }
-    machine done() { }
+
+    machine done() {
+    }
 }
-public machine emit(problem: @|kriging|::Problem) reaches |process_authority|::StandardOutput invokes |console|::Console {
+
+public machine emit(
+    problem: @|kriging|::Problem
+)
+    reaches |process_authority|::StandardOutput
+    invokes |console|::Console {
     |console|::Console::write_line("status ordinary-kriging; decimal scientific tokens");
-    transition { _ -> queries(problem, 0) }
-    machine queries(problem: @|kriging|::Problem, query: u64)
-    terminates by query -> |nat|::Nat::IncreasingTo(8) {
-        transition query < problem.queries && query < 8 { true -> row(problem, query), false -> done() }
+    transition {
+        _ -> queries(problem, 0)
     }
-    machine row(problem: @|kriging|::Problem, query: u64) requires query < 8
-    terminates by query -> |nat|::Nat::IncreasingTo(8) {
-        |console|::Console::write("query"); number(problem.predictions[query]); number(problem.variances[query]);
-        number(problem.system_residuals[query]); number(problem.mean_residuals[query]); |console|::Console::write_line("");
-        |console|::Console::write("weights"); weights(problem, query, 0); |console|::Console::write_line("");
-        transition { _ -> queries(problem, query + 1) }
+
+    machine queries(
+        problem: @|kriging|::Problem,
+        query: u64
+    )
+        terminates by query -> |nat|::Nat::IncreasingTo(8) {
+        transition query < problem.queries && query < 8 {
+            true -> row(problem, query),
+            false -> done()
+        }
     }
-    machine weights(problem: @|kriging|::Problem, query: u64, index: u64) requires query < 8
-    terminates by index -> |nat|::Nat::IncreasingTo(8) {
-        transition index < problem.count && index < 8 { true -> weight(problem, query, index), false -> done() }
+
+    machine row(
+        problem: @|kriging|::Problem,
+        query: u64
+    )
+        requires query < 8
+        terminates by query -> |nat|::Nat::IncreasingTo(8) {
+        |console|::Console::write("query");
+        number(problem.predictions[query]);
+        number(problem.variances[query]);
+        number(problem.system_residuals[query]);
+        number(problem.mean_residuals[query]);
+        |console|::Console::write_line("");
+        |console|::Console::write("weights");
+        weights(problem, query, 0);
+        |console|::Console::write_line("");
+        transition {
+            _ -> queries(problem, query + 1)
+        }
     }
-    machine weight(problem: @|kriging|::Problem, query: u64, index: u64) requires query < 8, index < 8
-    terminates by index -> |nat|::Nat::IncreasingTo(8) {
-        number(problem.weights[query * 8 + index]); transition { _ -> weights(problem, query, index + 1) }
+
+    machine weights(
+        problem: @|kriging|::Problem,
+        query: u64,
+        index: u64
+    )
+        requires query < 8
+        terminates by index -> |nat|::Nat::IncreasingTo(8) {
+        transition index < problem.count && index < 8 {
+            true -> weight(problem, query, index),
+            false -> done()
+        }
     }
-    machine done() { }
+
+    machine weight(
+        problem: @|kriging|::Problem,
+        query: u64,
+        index: u64
+    )
+        requires query < 8, index < 8
+        terminates by index -> |nat|::Nat::IncreasingTo(8) {
+        number(problem.weights[query * 8 + index]);
+        transition {
+            _ -> weights(problem, query, index + 1)
+        }
+    }
+
+    machine done() {
+    }
 }

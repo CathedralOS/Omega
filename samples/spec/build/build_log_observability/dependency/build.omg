@@ -1,4 +1,6 @@
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "observed_kernel" };
     BuildLog::write_line(@mutable builder.log, "dependency: activation observed");
 }

@@ -31,8 +31,7 @@ public ActualExecutor satisfies |protocol|::CommandExecutor {
         index: u64
     )
         requires index <= 384u64
-        terminates by index -> Nat::IncreasingTo(384)
-    {
+        terminates by index -> Nat::IncreasingTo(384) {
         transition index < 384u64 {
             true -> fill_one(request, response, mode_factor, index),
             false -> done()
@@ -46,8 +45,7 @@ public ActualExecutor satisfies |protocol|::CommandExecutor {
         index: u64
     )
         requires index < 384u64
-        terminates by index -> Nat::IncreasingTo(384)
-    {
+        terminates by index -> Nat::IncreasingTo(384) {
         let lane: u64 in |numeric_policy|::Wrapping = index as u64 + |numeric_policy|::Wrapping;
         let transformed: u64 in |numeric_policy|::Wrapping = (request.words[index] * mode_factor) + (request.seed ^ (lane * request.stride)) + (mode_factor * 17u64);
         response.words[index] = transformed;
@@ -76,8 +74,7 @@ public machine build_request(
         index: u64
     )
         requires index <= 384u64
-        terminates by index -> Nat::IncreasingTo(384)
-    {
+        terminates by index -> Nat::IncreasingTo(384) {
         transition index < 384u64 {
             true -> populate_one(request, index),
             false -> done()
@@ -89,8 +86,7 @@ public machine build_request(
         index: u64
     )
         requires index < 384u64
-        terminates by index -> Nat::IncreasingTo(384)
-    {
+        terminates by index -> Nat::IncreasingTo(384) {
         let lane: u64 in |numeric_policy|::Wrapping = index as u64 + |numeric_policy|::Wrapping;
         request.words[index] = request.seed + (lane * request.stride) + 19u64;
         populate_words(request, index + 1u64);
@@ -105,8 +101,7 @@ public machine dispatch_command(
     seed: u64 in |numeric_policy|::Wrapping,
     stride: u64 in |numeric_policy|::Wrapping
 ) -> |protocol|::CommandResponse
-    reaches |protocol|::CommandExecutor
-{
+    reaches |protocol|::CommandExecutor {
     let request: |protocol|::CommandRequest = build_request(command, seed, stride);
     |protocol|::CommandExecutor::execute(@request)
 }

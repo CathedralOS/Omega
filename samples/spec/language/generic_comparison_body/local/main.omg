@@ -2,30 +2,42 @@
 // and the caller reads the record.
 // Place: local.
 // Expected exit: 0
-machine same<T>(left: T, right: T) -> bool
-ensures result == false
-{
+machine same<T>(
+    left: T,
+    right: T
+) -> bool
+    ensures result == false {
     false
 }
 
-machine compare<T>(left: T, right: T) -> bool
-ensures result == false
-{
+machine compare<T>(
+    left: T,
+    right: T
+) -> bool
+    ensures result == false {
     same::<T>(left, right)
 }
 
-machine hold(direct: bool) -> bool
-requires direct == false
-{
+machine hold(
+    direct: bool
+) -> bool
+    requires direct == false {
     true
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let direct: bool = compare::<u64>(1u64, 1u64);
     transition hold(direct) {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

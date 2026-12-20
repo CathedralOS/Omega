@@ -2,36 +2,74 @@ use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
+
 // All authored output integers have magnitude <= 51200000 (256 rows).
-public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+public machine number(
+    value: i32 in |numeric_policy|::Wrapping
+)
+    reaches |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(value),
         false -> digits(value, 100000000, false)
     }
-    machine negative(value: i32 in |numeric_policy|::Wrapping) {
+
+    machine negative(
+        value: i32 in |numeric_policy|::Wrapping
+    ) {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(0 - value, 100000000, false) }
+        transition {
+            _ -> digits(0 - value, 100000000, false)
+        }
     }
-    machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: u32, started: bool) requires divisor > 0 && divisor <= 100000000 terminates by divisor -> |nat|::Nat::Descending {
+
+    machine digits(
+        value: i32 in |numeric_policy|::Wrapping,
+        divisor: u32,
+        started: bool
+    )
+        requires divisor > 0 && divisor <= 100000000
+        terminates by divisor -> |nat|::Nat::Descending {
         let digit: i32 in |numeric_policy|::Wrapping = value / (divisor as i32 as + |numeric_policy|::Wrapping);
         transition digit != 0 || started || divisor == 1 {
             true -> emit(value, divisor, digit),
             false -> next(value, divisor, false)
         }
     }
-    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: u32, digit: i32 in |numeric_policy|::Wrapping) requires divisor > 0 && divisor <= 100000000 terminates by divisor -> |nat|::Nat::Descending {
+
+    machine emit(
+        value: i32 in |numeric_policy|::Wrapping,
+        divisor: u32,
+        digit: i32 in |numeric_policy|::Wrapping
+    )
+        requires divisor > 0 && divisor <= 100000000
+        terminates by divisor -> |nat|::Nat::Descending {
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
-        transition { _ -> next(value % (divisor as i32 as + |numeric_policy|::Wrapping), divisor, true) }
+        transition {
+            _ -> next(value % (divisor as i32 as + |numeric_policy|::Wrapping), divisor, true)
+        }
     }
-    machine next(value: i32 in |numeric_policy|::Wrapping, divisor: u32, started: bool) requires divisor > 0 && divisor <= 100000000 terminates by divisor -> |nat|::Nat::Descending {
+
+    machine next(
+        value: i32 in |numeric_policy|::Wrapping,
+        divisor: u32,
+        started: bool
+    )
+        requires divisor > 0 && divisor <= 100000000
+        terminates by divisor -> |nat|::Nat::Descending {
         transition divisor >= 10 {
             true -> digits(value, divisor / 10, started),
             false -> done()
         }
     }
-    machine done() { }
+
+    machine done() {
+    }
 }
-public machine field(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+
+public machine field(
+    value: i32 in |numeric_policy|::Wrapping
+)
+    reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte(32);
     number(value);
 }

@@ -9,8 +9,7 @@ machine contribution(
     pages: u64
 ) -> u64
     requires pages <= 8
-    ensures result <= 8
-{
+    ensures result <= 8 {
     transition state == wanted {
         true -> pages,
         false -> 0
@@ -20,8 +19,7 @@ machine contribution(
 machine child_pages(
     parent: u64
 ) -> u64
-    ensures result <= 4
-{
+    ensures result <= 4 {
     transition {
         parent == 0 -> 4,
         parent < 3 -> 2,
@@ -33,13 +31,13 @@ machine verify(
     pool: @|buddy|::Buddy
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let root: u64 = pool.nodes[0];
     transition root <= 2 {
         true -> scan(pool, 0, contribution(root, 0, 8), contribution(root, 2, 8)),
         false -> invalid()
     }
+
     machine scan(
         pool: @|buddy|::Buddy,
         parent: u64,
@@ -47,14 +45,14 @@ machine verify(
         allocated: u64
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         transition {
             parent < 7 && available <= 8 && allocated <= 8 -> inspect(pool, parent, available, allocated),
             parent == 7 && available <= 8 && allocated <= 8 && available + allocated == 8 && pool.free_pages == available -> done(),
             _ -> invalid()
         }
     }
+
     machine inspect(
         pool: @|buddy|::Buddy,
         parent: u64,
@@ -63,8 +61,7 @@ machine verify(
     )
         requires parent < 7 && available <= 8 && allocated <= 8
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let left: u64 = pool.nodes[parent * 2 + 1];
         let right: u64 = pool.nodes[parent * 2 + 2];
         let width: u64 = child_pages(parent);
@@ -80,11 +77,12 @@ machine verify(
             _ -> invalid()
         }
     }
+
     machine done() {
     }
+
     machine invalid()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }
@@ -94,8 +92,7 @@ public machine allocate(
     order: u64
 ) -> u64
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let page: u64 = |buddy|::allocate(pool, order);
     verify(pool);
     page
@@ -107,8 +104,7 @@ public machine free(
     order: u64
 ) -> bool
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let released: bool = |buddy|::free(pool, page, order);
     verify(pool);
     released
@@ -117,8 +113,7 @@ public machine free(
 // The middle two pairs are adjacent but belong to different four-page blocks.
 public machine fragmentation()
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: |buddy|::Buddy = |buddy|::init();
     let first: u64 = allocate(@mutable pool, 1);
     let second: u64 = allocate(@mutable pool, 1);
@@ -136,11 +131,12 @@ public machine fragmentation()
         true -> done(),
         false -> invalid()
     }
+
     machine done() {
     }
+
     machine invalid()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }
@@ -150,18 +146,18 @@ public machine release_page(
     page: u64
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let released: bool = free(pool, page, 0);
     transition released {
         true -> done(),
         false -> invalid()
     }
+
     machine done() {
     }
+
     machine invalid()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }

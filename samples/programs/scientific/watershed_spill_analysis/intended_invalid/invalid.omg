@@ -2,24 +2,42 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 // Complete independent source control: unguarded runtime index must reject.
-data Main { }
-machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+data Main {}
+
+machine main(
+    main: @mutable Main
+)
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition input {
         |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
         |console|::ByteRead::Eof -> finish(main),
         |console|::ByteRead::Byte { value } -> unsafe_read(main, value)
     }
-    machine unsafe_read(main: @mutable Main, index: i32) {
+
+    machine unsafe_read(
+        main: @mutable Main,
+        index: i32
+    ) {
         let elevations: [i32; 25];
         let height: i32 = elevations[index];
         |process_exit|::ProcessExit::exit_process(height);
     }
-    machine finish(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(0); }
+
+    machine finish(
+        main: @mutable Main
+    ) {
+        |process_exit|::ProcessExit::exit_process(0);
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+machine entry_start()
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

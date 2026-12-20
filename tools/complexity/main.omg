@@ -11,14 +11,12 @@
 // `revisions` and `summary.md` under `--out`, classify the verdict strictly
 // from the exit status and allowlisted final stdout line, extract numeric
 // maxima, and write the Markdown summary table to stdout.
-
 // All outputs are advisory only and carry no compiler authority. We only
 // compare the five fixed traversal entries plus up to three changed baseline
 // projects under `samples/programs/<group>/<project>`; new or deeper sample
 // layouts and compiler/library changes in the candidate are outside this
 // report. Untrusted child stdout/stderr is never interpolated into Markdown —
 // only allowlisted verdict labels and parsed decimal maxima reach the table.
-
 // Replaces the retired self-hosted GitHub runner workflow; runs locally via
 // `omega run` or on LAN VMs via `mbx xtask vm` under `~/omega-agent/bin/vm-heavy`
 // (see `tools/complexity/README.md`).
@@ -94,8 +92,7 @@ data RunnerState {
 
 machine fixture_project_path(
 ) -> @[u8]
-    terminates?
-{
+    terminates? {
     "source-rust/application/tests/fixtures/complexity/valid/traversal"
 }
 
@@ -103,8 +100,7 @@ machine fixed_entry_name(
     entry_index: u64
 ) -> @[u8]
     requires entry_index < FIXED_ENTRY_COUNT
-    terminates?
-{
+    terminates? {
     transition entry_index {
         0 -> "pairs",
         1 -> "repeated",
@@ -121,8 +117,7 @@ machine tokenize_command_line(
     raw: @[u8],
     output: @mutable ArgumentList
 )
-    terminates?
-{
+    terminates? {
     output.count = 0;
     skip_whitespace(raw, 0, output)
 
@@ -132,8 +127,7 @@ machine tokenize_command_line(
         output: @mutable ArgumentList
     )
         requires position <= raw.length
-        terminates?
-    {
+        terminates? {
         transition position < raw.length && output.count < MAX_TOKENS {
             true -> check_whitespace(raw, position, output),
             false -> {}
@@ -146,8 +140,7 @@ machine tokenize_command_line(
         output: @mutable ArgumentList
     )
         requires position < raw.length && output.count < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         let byte_value: u8 = raw[position];
         let token_index: u64 = output.count;
         transition byte_value == 32 || byte_value == 9 || byte_value == 10 || byte_value == 13 {
@@ -163,8 +156,7 @@ machine tokenize_command_line(
         token_index: u64
     )
         requires position < raw.length && token_index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         output.items[token_index].length = 0;
         transition raw[position] == 34 {
             true -> read_quoted(raw, position + 1, output, token_index),
@@ -179,8 +171,7 @@ machine tokenize_command_line(
         token_index: u64
     )
         requires position <= raw.length && token_index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         transition position < raw.length {
             true -> step_quoted(raw, position, output, token_index),
             false -> finish_token(raw, position, output, token_index)
@@ -194,8 +185,7 @@ machine tokenize_command_line(
         token_index: u64
     )
         requires position < raw.length && token_index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         let byte_value: u8 = raw[position];
         transition byte_value == 34 {
             true -> finish_token(raw, position + 1, output, token_index),
@@ -213,8 +203,7 @@ machine tokenize_command_line(
         token_index: u64
     )
         requires position <= raw.length && token_index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         transition position < raw.length {
             true -> step_plain(raw, position, output, token_index),
             false -> finish_token(raw, position, output, token_index)
@@ -228,8 +217,7 @@ machine tokenize_command_line(
         token_index: u64
     )
         requires position < raw.length && token_index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         let byte_value: u8 = raw[position];
         transition byte_value == 32 || byte_value == 9 || byte_value == 10 || byte_value == 13 {
             true -> finish_token(raw, position + 1, output, token_index),
@@ -246,8 +234,7 @@ machine tokenize_command_line(
         byte_value: u8
     )
         requires token_index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         let current_len: u64 = output.items[token_index].length;
         transition current_len < TOKEN_CAP {
             true -> store_token_byte(output, token_index, current_len, byte_value),
@@ -262,8 +249,7 @@ machine tokenize_command_line(
         byte_value: u8
     )
         requires token_index < MAX_TOKENS && offset < TOKEN_CAP
-        terminates?
-    {
+        terminates? {
         output.items[token_index].bytes[offset] = byte_value;
         output.items[token_index].length = offset + 1;
     }
@@ -275,8 +261,7 @@ machine tokenize_command_line(
         token_index: u64
     )
         requires position <= raw.length && token_index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         output.count = token_index + 1;
         transition {
             _ -> skip_whitespace(raw, position, output)
@@ -288,8 +273,7 @@ machine clamped_token_len(
     token: @Token
 ) -> u64
     ensures result <= TOKEN_CAP
-    terminates?
-{
+    terminates? {
     match token.length <= TOKEN_CAP {
         true -> token.length,
         false -> TOKEN_CAP
@@ -300,8 +284,7 @@ machine copy_into_64(
     source: @[u8],
     destination: @mutable [u8; 64]
 ) -> u64
-    terminates?
-{
+    terminates? {
     let copy_count: u64 = match source.length < 64 {
         true -> source.length,
         false -> 64
@@ -316,8 +299,7 @@ machine copy_into_64(
         copy_count: u64
     )
         requires copy_count <= 64 && copy_count <= source.length && index <= copy_count
-        terminates?
-    {
+        terminates? {
         transition index < copy_count {
             true -> copy_step(source, destination, index, copy_count),
             false -> {}
@@ -331,8 +313,7 @@ machine copy_into_64(
         copy_count: u64
     )
         requires copy_count <= 64 && copy_count <= source.length && index < copy_count
-        terminates?
-    {
+        terminates? {
         destination[index] = source[index];
         transition {
             _ -> copy_loop(source, destination, index + 1, copy_count)
@@ -344,8 +325,7 @@ machine copy_into_128(
     source: @[u8],
     destination: @mutable [u8; 128]
 ) -> u64
-    terminates?
-{
+    terminates? {
     let copy_count: u64 = match source.length < 128 {
         true -> source.length,
         false -> 128
@@ -360,8 +340,7 @@ machine copy_into_128(
         copy_count: u64
     )
         requires copy_count <= 128 && copy_count <= source.length && index <= copy_count
-        terminates?
-    {
+        terminates? {
         transition index < copy_count {
             true -> copy_step(source, destination, index, copy_count),
             false -> {}
@@ -375,8 +354,7 @@ machine copy_into_128(
         copy_count: u64
     )
         requires copy_count <= 128 && copy_count <= source.length && index < copy_count
-        terminates?
-    {
+        terminates? {
         destination[index] = source[index];
         transition {
             _ -> copy_loop(source, destination, index + 1, copy_count)
@@ -388,8 +366,7 @@ machine parse_arguments(
     arguments: @ArgumentList,
     config: @mutable CompareConfig
 )
-    terminates?
-{
+    terminates? {
     config.command = CMD_HELP;
     config.analysis_limit = DEFAULT_ANALYSIS_LIMIT;
     config.target_len = copy_into_64("linux_x86_64", @mutable config.target);
@@ -409,8 +386,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires arguments.count > 1
-        terminates?
-    {
+        terminates? {
         let sub_token: Token = arguments.items[1];
         let sub_len: u64 = clamped_token_len(@sub_token);
         let subcommand: @[u8] = @sub_token.bytes[0..sub_len];
@@ -428,8 +404,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires arguments.count > 1
-        terminates?
-    {
+        terminates? {
         transition |text|::bytes_equal(subcommand, "list") {
             true ->
                 match arguments.count == 2 {
@@ -450,8 +425,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires arguments.count > 1
-        terminates?
-    {
+        terminates? {
         transition |text|::bytes_equal(subcommand, "compare") {
             true -> {
                 config.command = CMD_COMPARE;
@@ -468,8 +442,7 @@ machine parse_arguments(
         index: u64,
         config: @mutable CompareConfig
     )
-        terminates?
-    {
+        terminates? {
         transition index < arguments.count && index < MAX_TOKENS {
             true -> parse_one_flag(arguments, index, config),
             false -> {}
@@ -482,8 +455,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < arguments.count && index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         let flag_token: Token = arguments.items[index];
         let flag_len: u64 = clamped_token_len(@flag_token);
         let flag: @[u8] = @flag_token.bytes[0..flag_len];
@@ -502,8 +474,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < arguments.count && index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         transition index + 1 < arguments.count && index + 1 < MAX_TOKENS {
             true -> {
                 let value_token: Token = arguments.items[index + 1];
@@ -524,8 +495,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         transition |text|::bytes_equal(flag, "--target") {
             true ->
                 match |text|::is_safe_label(value, 64) {
@@ -549,8 +519,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         transition |text|::bytes_equal(flag, "--analysis-limit") {
             true -> {
                 let parsed: |text|::ParsedCount = |text|::parse_u64_decimal(value);
@@ -576,8 +545,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         transition |text|::bytes_equal(flag, "--baseline-rev") {
             true ->
                 match |text|::is_safe_label(value, 64) {
@@ -601,8 +569,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         transition |text|::bytes_equal(flag, "--candidate-rev") {
             true ->
                 match |text|::is_safe_label(value, 64) {
@@ -626,8 +593,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         transition |text|::bytes_equal(flag, "--out") {
             true ->
                 match value.length > 0 && value.length <= 128 && |byte_obs|::no_nul(value) {
@@ -651,8 +617,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         transition |text|::bytes_equal(flag, "--extra") {
             true -> add_extra_project(arguments, index, value, config),
             false -> {
@@ -668,8 +633,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < MAX_TOKENS
-        terminates?
-    {
+        terminates? {
         let slot: u64 = config.extra_count;
         transition slot < MAX_EXTRA_PROJECTS && |text|::is_valid_sample_project(value) {
             true -> store_extra_project(arguments, index, value, slot, config),
@@ -687,8 +651,7 @@ machine parse_arguments(
         config: @mutable CompareConfig
     )
         requires index < MAX_TOKENS && slot < MAX_EXTRA_PROJECTS
-        terminates?
-    {
+        terminates? {
         config.extra_projects[slot].length = copy_into_128(value, @mutable config.extra_projects[slot].bytes);
         config.extra_count = slot + 1;
         transition {
@@ -699,8 +662,7 @@ machine parse_arguments(
 
 machine print_help()
     reaches |proc_auth|::StandardOutput
-    terminates?
-{
+    terminates? {
     |console|::Console::write_line("usage: omega_complexity_report <list | compare [options]>");
     |console|::Console::write_line("");
     |console|::Console::write_line("Commands:");
@@ -718,8 +680,7 @@ machine print_help()
 
 machine run_list()
     reaches |proc_auth|::StandardOutput
-    terminates?
-{
+    terminates? {
     |console|::Console::write_line("Fixed advisory complexity entries (source-rust/application/tests/fixtures/complexity/valid/traversal):");
     |console|::Console::write_line("  pairs");
     |console|::Console::write_line("  repeated");
@@ -734,8 +695,7 @@ machine write_file_bytes(
 ) -> bool
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates?
-{
+    terminates? {
     transition path.length > 0 && |byte_obs|::no_nul(path) {
         true -> blocks? do_write(path, content),
         false -> false
@@ -748,8 +708,7 @@ machine write_file_bytes(
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
         match opened {
             |fs|::OpenResult::Ok { file } -> {
@@ -772,8 +731,7 @@ machine write_file_bytes(
         requires offset <= content.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
-        terminates?
-    {
+        terminates? {
         transition offset < content.length {
             true -> blocks? write_step(file, content, offset),
             false -> true
@@ -788,8 +746,7 @@ machine write_file_bytes(
         requires offset < content.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
-        terminates?
-    {
+        terminates? {
         let write_result: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @content[offset..content.length]);
         match write_result {
             |fs|::IoResult::Ok { count } ->
@@ -809,8 +766,7 @@ machine build_artifact_path(
     extension: @[u8],
     destination: @mutable |text|::PathBuffer
 )
-    terminates?
-{
+    terminates? {
     |text|::path_clear(destination);
     |text|::path_push_bytes(destination, out_dir);
     |text|::path_push_byte(destination, 47);
@@ -829,8 +785,7 @@ machine save_entry_artifacts(
 )
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates?
-{
+    terminates? {
     let dir_len: u64 = config.out_dir_len;
     transition dir_len > 0 && dir_len <= 128 {
         true -> blocks? write_artifacts(@config.out_dir[0..dir_len], project, entry, captured, state),
@@ -846,8 +801,7 @@ machine save_entry_artifacts(
     )
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         let stdout_len: u64 = match captured.stdout_len <= CAPTURE_CAP {
             true -> captured.stdout_len,
             false -> CAPTURE_CAP
@@ -908,8 +862,7 @@ machine run_one_comparison(
 )
     blocks?
     reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates?
-{
+    terminates? {
     |text|::path_clear(@mutable state.launch_inputs.baseline_root);
     |text|::path_clear(@mutable state.launch_inputs.candidate_root);
     match use_machine_flag {
@@ -999,8 +952,7 @@ machine launch_complexity(
 ) -> |plaunch|::CapturedRunResult
     blocks?
     reaches |prog_auth|::ProgramLaunch
-    terminates?
-{
+    terminates? {
     let target_slice: @[u8] = @inputs.target.bytes[0..inputs.target.length];
     let limit_slice: @[u8] = @inputs.limit.bytes[0..inputs.limit.length];
     let entry_slice: @[u8] = @inputs.entry.bytes[0..inputs.entry.length];
@@ -1047,8 +999,7 @@ machine run_compare(
 ) -> i32
     blocks?
     reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates?
-{
+    terminates? {
     state.write_failed = false;
 
     let target_len: u64 = match config.target_len <= 64 {
@@ -1097,8 +1048,7 @@ machine run_compare(
         config: @CompareConfig,
         summary: @mutable |text|::TextBuffer
     )
-        terminates?
-    {
+        terminates? {
         let base_len: u64 = config.baseline_rev_len;
         let cand_len: u64 = config.candidate_rev_len;
         transition base_len > 0 && base_len <= 64 && cand_len > 0 && cand_len <= 64 {
@@ -1117,8 +1067,7 @@ machine run_compare(
         config: @CompareConfig,
         summary: @mutable |text|::TextBuffer
     )
-        terminates?
-    {
+        terminates? {
         let target_len: u64 = match config.target_len <= 64 {
             true -> config.target_len,
             false -> 64
@@ -1136,8 +1085,7 @@ machine run_compare(
     )
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         let dir_len: u64 = config.out_dir_len;
         let base_len: u64 = config.baseline_rev_len;
         let cand_len: u64 = config.candidate_rev_len;
@@ -1174,8 +1122,7 @@ machine run_compare(
     )
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         let dir_len: u64 = config.out_dir_len;
         transition dir_len > 0 && dir_len <= 128 {
             true -> {
@@ -1205,8 +1152,7 @@ machine run_compare(
         requires entry_index <= FIXED_ENTRY_COUNT
         blocks?
         reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         transition entry_index < FIXED_ENTRY_COUNT {
             true -> {
                 blocks? run_one_comparison(config, fixture_project_path(), fixed_entry_name(entry_index), true, 0, state);
@@ -1224,8 +1170,7 @@ machine run_compare(
         requires extra_index <= MAX_EXTRA_PROJECTS
         blocks?
         reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         transition extra_index < config.extra_count && extra_index < MAX_EXTRA_PROJECTS {
             true -> blocks? run_one_extra(config, extra_index, state),
             false -> {}
@@ -1240,8 +1185,7 @@ machine run_compare(
         requires extra_index < MAX_EXTRA_PROJECTS
         blocks?
         reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        terminates?
-    {
+        terminates? {
         let project_token: Token = config.extra_projects[extra_index];
         let project_len: u64 = clamped_token_len(@project_token);
         blocks? run_one_comparison(config, @project_token.bytes[0..project_len], "default", false, extra_index, state);
@@ -1252,8 +1196,7 @@ machine run_compare(
 public machine main()
     blocks?
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
-    terminates?
-{
+    terminates? {
     mutable raw_command_line: [u8; 4096];
     let command_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_command_line);
     mutable arguments: ArgumentList;

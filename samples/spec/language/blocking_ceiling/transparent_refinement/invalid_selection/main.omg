@@ -1,16 +1,23 @@
 trait Logger {
-    machine flush() reaches none blocks?;
+    machine flush()
+        reaches none
+        blocks?;
 }
 
 trait LocalLogger = Logger {
-    machine * blocks false;
+    machine *
+        blocks false;
 }
 
 Selected satisfies Logger {
-    machine flush() reaches none blocks? {}
+    machine flush()
+        reaches none
+        blocks? {
+    }
 }
 
 trait RequiresLocal<const Log: LocalLogger> {}
 ApplicationLog satisfies RequiresLocal<Selected> {}
 
-machine main() {}
+machine main() {
+}

@@ -1,1 +1,4 @@
-public trait OtherValue { machine external() -> u64; }
+public trait OtherValue {
+    machine external(
+    ) -> u64;
+}

@@ -18,52 +18,98 @@ public data Game {
     clock: |clock|::FrameClock;
 }
 
-public machine reset(game: @mutable Game)
-{
+public machine reset(
+    game: @mutable Game
+) {
     game.dungeon = |campaign|::hollow_dungeon();
     game.actors = |actor_state|::ActorSet { count: 2, .. };
     game.controllers = |state_state|::ControllerSet { count: 2, .. };
     game.progress = |rooms|::Progress { .. };
     game.clock = |clock|::FrameClock { ticks: 0 };
     game.camera = |frame|::Camera { actor: 0, room: 0 };
-    game.actors.items[0] = |actor_state|::Actor { position: |actor_state|::Position { x: 128, y: 112 }, vitality: |actor_state|::Vitality { current: 6, maximum: 6 }, room: 0, facing: 2, speed: 2, faction: 0, kind: |actor_state|::ActorKind::Adventurer, active: true, .. };
-    game.controllers.bindings[0] = |state_state|::ControllerBinding { actor: 0, source: |state_state|::ControlSource::Input { device: 0 } };
-    game.controllers.bindings[1] = |state_state|::ControllerBinding { actor: 1, source: |state_state|::ControlSource::Pursuit { target: 0 } };
+    game.actors.items[0] = |actor_state|::Actor {
+        position: |actor_state|::Position { x: 128, y: 112 },
+        vitality: |actor_state|::Vitality { current: 6, maximum: 6 },
+        room: 0,
+        facing: 2,
+        speed: 2,
+        faction: 0,
+        kind: |actor_state|::ActorKind::Adventurer,
+        active: true,
+        ..
+    };
+    game.controllers.bindings[0] = |state_state|::ControllerBinding {
+        actor: 0,
+        source: |state_state|::ControlSource::Input { device: 0 }
+    };
+    game.controllers.bindings[1] = |state_state|::ControllerBinding {
+        actor: 1,
+        source: |state_state|::ControlSource::Pursuit { target: 0 }
+    };
     enter(game);
 }
 
-public machine enter(game: @mutable Game)
-{
+public machine enter(
+    game: @mutable Game
+) {
     let room: u64 = game.camera.room;
     game.progress.rooms[room].visited = true;
-    game.actors.items[1] = |actor_state|::Actor { position: |actor_state|::Position { x: 192, y: 48 }, vitality: |actor_state|::Vitality { current: 2, maximum: 2 }, room: room, facing: 3, speed: 1, faction: 1, kind: |actor_state|::ActorKind::Bat, traversal: |actor_state|::Traversal::Air, active: true, .. };
+    game.actors.items[1] = |actor_state|::Actor {
+        position: |actor_state|::Position { x: 192, y: 48 },
+        vitality: |actor_state|::Vitality { current: 2, maximum: 2 },
+        room: room,
+        facing: 3,
+        speed: 1,
+        faction: 1,
+        kind: |actor_state|::ActorKind::Bat,
+        traversal: |actor_state|::Traversal::Air,
+        active: true,
+        ..
+    };
     transition !game.dungeon.rooms[room].inhabited || game.progress.rooms[room].cleared {
         true -> empty(game),
         _ -> done()
     }
-    machine empty(game: @mutable Game) {
+
+    machine empty(
+        game: @mutable Game
+    ) {
         game.actors.items[1].active = false;
         game.actors.items[1].vitality = |actor_state|::Vitality { current: 0, maximum: 2 };
     }
-    machine done() {}
+
+    machine done() {
+    }
 }
 
-public machine walk(game: @mutable Game, direction: i32)
-requires direction >= -1 && direction < 4 {
+public machine walk(
+    game: @mutable Game,
+    direction: i32
+)
+    requires direction >= -1 && direction < 4 {
     commands(game, |state_state|::Command { direction: direction, attack: false });
     move_actors(game);
     settle(game);
 }
 
-public machine tick(game: @mutable Game, direction: i32, swing: bool)
-requires direction >= -1 && direction < 4 {
+public machine tick(
+    game: @mutable Game,
+    direction: i32,
+    swing: bool
+)
+    requires direction >= -1 && direction < 4 {
     let selected: u64 = game.camera.actor;
     transition game.actors.items[selected].vitality.current > 0 && !game.progress.won {
         true -> update(game, direction, swing),
         _ -> idle()
     }
-    machine update(game: @mutable Game, direction: i32, swing: bool)
-    requires direction >= -1 && direction < 4 {
+
+    machine update(
+        game: @mutable Game,
+        direction: i32,
+        swing: bool
+    )
+        requires direction >= -1 && direction < 4 {
         game.clock = |clock|::advance_clock(game.clock);
         commands(game, |state_state|::Command { direction: direction, attack: swing });
         autonomy(game);
@@ -72,43 +118,77 @@ requires direction >= -1 && direction < 4 {
         combat(game);
         rewards(game);
     }
-    machine idle() {}
+
+    machine idle() {
+    }
 }
 
-machine commands(game: @mutable Game, command: |state_state|::Command) {
+machine commands(
+    game: @mutable Game,
+    command: |state_state|::Command
+) {
     |routing|::clear_intents::<|configuration|::ACTOR_CAPACITY>(@mutable game.intents);
     |routing|::route_input::<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>(@game.controllers, @mutable game.intents, 0, command);
 }
 
-machine autonomy(game: @mutable Game) {
+machine autonomy(
+    game: @mutable Game
+) {
     |routing|::route_autonomy(@game.controllers, @game.actors, @mutable game.intents, game.clock);
 }
 
-machine move_actors(game: @mutable Game) {
+machine move_actors(
+    game: @mutable Game
+) {
     |systems|::advance_actors(@mutable game.actors, @game.intents, @game.dungeon, game.progress.key);
 }
 
-machine settle(game: @mutable Game) {
+machine settle(
+    game: @mutable Game
+) {
     let selected: u64 = game.camera.actor;
     let room: u64 = game.actors.items[selected].room;
-    transition room != game.camera.room { true -> arrive(game, room), _ -> done() }
-    machine arrive(game: @mutable Game, room: u64) requires room < |configuration|::ROOM_COUNT {
+    transition room != game.camera.room {
+        true -> arrive(game, room),
+        _ -> done()
+    }
+
+    machine arrive(
+        game: @mutable Game,
+        room: u64
+    )
+        requires room < |configuration|::ROOM_COUNT {
         game.camera.room = room;
         enter(game);
     }
-    machine done() {}
+
+    machine done() {
+    }
 }
 
-machine combat(game: @mutable Game) {
+machine combat(
+    game: @mutable Game
+) {
     |systems|::resolve_combat(@mutable game.actors);
 }
 
-machine rewards(game: @mutable Game) {
+machine rewards(
+    game: @mutable Game
+) {
     let selected: u64 = game.camera.actor;
     let room: u64 = game.camera.room;
     let hostile: bool = |systems|::room_has_hostiles(@game.actors, room, game.actors.items[selected].faction);
-    transition !hostile { true -> mark(game, selected, room), _ -> done() }
-    machine mark(game: @mutable Game, selected: u64, room: u64) requires selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT {
+    transition !hostile {
+        true -> mark(game, selected, room),
+        _ -> done()
+    }
+
+    machine mark(
+        game: @mutable Game,
+        selected: u64,
+        room: u64
+    )
+        requires selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT {
         game.progress.rooms[room].cleared = true;
         let position: |actor_state|::Position = game.actors.items[selected].position;
         transition !game.progress.rooms[room].reward_taken && position.x >= 112 && position.x <= 144 && position.y >= 32 && position.y <= 64 {
@@ -116,7 +196,13 @@ machine rewards(game: @mutable Game) {
             _ -> done()
         }
     }
-    machine reward(game: @mutable Game, selected: u64, room: u64) requires selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT {
+
+    machine reward(
+        game: @mutable Game,
+        selected: u64,
+        room: u64
+    )
+        requires selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT {
         transition game.dungeon.rooms[room].reward {
             |rooms|::Reward::None -> done(),
             |rooms|::Reward::Key -> key(game, room),
@@ -124,29 +210,70 @@ machine rewards(game: @mutable Game) {
             |rooms|::Reward::Relic -> relic(game, room)
         }
     }
-    machine key(game: @mutable Game, room: u64) requires room < |configuration|::ROOM_COUNT { game.progress.key = true; game.progress.rooms[room].reward_taken = true; }
-    machine heal(game: @mutable Game, selected: u64, room: u64) requires selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT {
+
+    machine key(
+        game: @mutable Game,
+        room: u64
+    )
+        requires room < |configuration|::ROOM_COUNT {
+        game.progress.key = true;
+        game.progress.rooms[room].reward_taken = true;
+    }
+
+    machine heal(
+        game: @mutable Game,
+        selected: u64,
+        room: u64
+    )
+        requires selected < |configuration|::ACTOR_CAPACITY && room < |configuration|::ROOM_COUNT {
         let vitality: |actor_state|::Vitality = game.actors.items[selected].vitality;
         game.actors.items[selected].vitality = |actor_state|::Vitality { current: vitality.maximum, maximum: vitality.maximum };
         game.progress.rooms[room].reward_taken = true;
     }
-    machine relic(game: @mutable Game, room: u64) requires room < |configuration|::ROOM_COUNT { game.progress.won = true; game.progress.rooms[room].reward_taken = true; }
-    machine done() {}
+
+    machine relic(
+        game: @mutable Game,
+        room: u64
+    )
+        requires room < |configuration|::ROOM_COUNT {
+        game.progress.won = true;
+        game.progress.rooms[room].reward_taken = true;
+    }
+
+    machine done() {
+    }
 }
 
-public machine capture(game: @Game) -> |frame|::Frame
-{
+public machine capture(
+    game: @Game
+) -> |frame|::Frame {
     let selected: u64 = game.camera.actor;
     let room: u64 = game.camera.room;
     let subject: |actor_state|::Actor<|configuration|::ROOM_COUNT> = game.actors.items[selected];
     let enemy: |actor_state|::Actor<|configuration|::ROOM_COUNT> = game.actors.items[1];
-    |frame|::Frame { room: room as i32, subject: subject, enemy: enemy, clock: game.clock,
-        visited: [game.progress.rooms[0].visited, game.progress.rooms[1].visited, game.progress.rooms[2].visited, game.progress.rooms[3].visited, game.progress.rooms[4].visited, game.progress.rooms[5].visited],
-        key: game.progress.key, treasure: game.progress.rooms[room].reward_taken, won: game.progress.won, room_data: game.dungeon.rooms[room] }
+    |frame|::Frame {
+        room: room as i32,
+        subject: subject,
+        enemy: enemy,
+        clock: game.clock,
+        visited: [
+            game.progress.rooms[0].visited,
+            game.progress.rooms[1].visited,
+            game.progress.rooms[2].visited,
+            game.progress.rooms[3].visited,
+            game.progress.rooms[4].visited,
+            game.progress.rooms[5].visited
+        ],
+        key: game.progress.key,
+        treasure: game.progress.rooms[room].reward_taken,
+        won: game.progress.won,
+        room_data: game.dungeon.rooms[room]
+    }
 }
 
-public machine verify(game: @mutable Game) -> bool
-{
+public machine verify(
+    game: @mutable Game
+) -> bool {
     reset(game);
     let wall: i32 = |rooms|::tile_at::<|configuration|::ROOM_COUNT>(@game.dungeon.rooms[0], 0, 1, false);
     let door: i32 = |rooms|::tile_at::<|configuration|::ROOM_COUNT>(@game.dungeon.rooms[0], 15, 4, false);

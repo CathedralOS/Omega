@@ -3,10 +3,11 @@ use rewards/rewards.omg;
 use {omega}/language/core/math/math.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-data InventorySystem {
-}
+data InventorySystem {}
 
-machine clear(inventory: @mutable |items|::Inventory) {
+machine clear(
+    inventory: @mutable |items|::Inventory
+) {
     inventory.item_count = 0u64 as + |numeric_policy|::Wrapping;
     inventory.gold = 0u32 as + |numeric_policy|::Wrapping;
 }
@@ -15,7 +16,8 @@ machine add_reward(
     inventory_system: @mutable InventorySystem,
     inventory: @mutable |items|::Inventory,
     reward: |rewards|::Reward
-) terminates? {
+)
+    terminates? {
     transition reward.kind {
         |rewards|::RewardKind::None -> {},
         |rewards|::RewardKind::Gold -> add_gold(inventory_system, inventory, reward.gold),
@@ -23,12 +25,12 @@ machine add_reward(
         |rewards|::RewardKind::GoldAndItem -> add_gold_and_item(inventory_system, inventory, reward)
     }
 
-
     machine add_gold(
         inventory_system: @mutable InventorySystem,
         inventory: @mutable |items|::Inventory,
         amount: u32 in |numeric_policy|::Wrapping
-    ) terminates? {
+    )
+        terminates? {
         inventory_system_add_gold(inventory, amount);
     }
 
@@ -36,7 +38,8 @@ machine add_reward(
         inventory_system: @mutable InventorySystem,
         inventory: @mutable |items|::Inventory,
         kind: |items|::ItemKind
-    ) terminates? {
+    )
+        terminates? {
         inventory_system_add_item(inventory_system, inventory, kind);
     }
 
@@ -44,14 +47,17 @@ machine add_reward(
         inventory_system: @mutable InventorySystem,
         inventory: @mutable |items|::Inventory,
         reward: |rewards|::Reward
-    ) terminates? {
+    )
+        terminates? {
         inventory_system_add_gold(inventory, reward.gold);
         inventory_system_add_item(inventory_system, inventory, reward.item);
     }
 }
 
-machine inventory_system_add_gold(inventory: @mutable |items|::Inventory,
-    amount: u32 in |numeric_policy|::Wrapping) {
+machine inventory_system_add_gold(
+    inventory: @mutable |items|::Inventory,
+    amount: u32 in |numeric_policy|::Wrapping
+) {
     inventory.gold = inventory.gold + amount;
 }
 
@@ -59,7 +65,8 @@ machine inventory_system_add_item(
     inventory_system: @mutable InventorySystem,
     inventory: @mutable |items|::Inventory,
     kind: |items|::ItemKind
-) terminates? {
+)
+    terminates? {
     // Sentinel search: an index past the 32-slot capacity means "not found".
     // (Optional<T> case payloads are not used here yet; the old
     // `Optional<u64>` + `is_some()`/`unwrap()` spelling resolved to NOTHING and
@@ -71,13 +78,13 @@ machine inventory_system_add_item(
         false -> append_item(inventory_system, inventory, kind)
     }
 
-
     machine increment_existing(
         inventory_system: @mutable InventorySystem,
         inventory: @mutable |items|::Inventory,
         kind: |items|::ItemKind,
         index: u64 in |numeric_policy|::Wrapping
-    ) terminates? {
+    )
+        terminates? {
         transition index < 32 {
             true -> increment_item(inventory_system, @mutable inventory.items[index as - |numeric_policy|::Wrapping], 1u32 as + |numeric_policy|::Wrapping),
             false -> append_item(inventory_system, inventory, kind)
@@ -88,7 +95,8 @@ machine inventory_system_add_item(
         inventory_system: @mutable InventorySystem,
         inventory: @mutable |items|::Inventory,
         kind: |items|::ItemKind
-    ) terminates? {
+    )
+        terminates? {
         inventory_system_append_item(inventory, kind);
     }
 
@@ -96,13 +104,16 @@ machine inventory_system_add_item(
         inventory_system: @mutable InventorySystem,
         item: @mutable |items|::InventoryItem,
         amount: u32 in |numeric_policy|::Wrapping
-    ) terminates? {
+    )
+        terminates? {
         inventory_system_increment_item(item, amount);
     }
 }
 
-machine inventory_system_append_item(inventory: @mutable |items|::Inventory,
-    kind: |items|::ItemKind) {
+machine inventory_system_append_item(
+    inventory: @mutable |items|::Inventory,
+    kind: |items|::ItemKind
+) {
     let index: u64 in |numeric_policy|::Wrapping = inventory.item_count;
 
     transition index < 32 {
@@ -110,10 +121,12 @@ machine inventory_system_append_item(inventory: @mutable |items|::Inventory,
         false -> {}
     }
 
-
-    machine append_item_at(inventory: @mutable |items|::Inventory,
+    machine append_item_at(
+        inventory: @mutable |items|::Inventory,
         kind: |items|::ItemKind,
-        index: u64 in |numeric_policy|::Wrapping) requires index < 32 {
+        index: u64 in |numeric_policy|::Wrapping
+    )
+        requires index < 32 {
         inventory.items[index as - |numeric_policy|::Wrapping] = |items|::InventoryItem { kind: kind, count: 1u32 as + |numeric_policy|::Wrapping };
         inventory.item_count = inventory.item_count + 1;
     }
@@ -123,25 +136,31 @@ machine find_item(
     inventory_system: @mutable InventorySystem,
     inventory: @|items|::Inventory,
     kind: |items|::ItemKind
-    ) -> u64 terminates? {
+) -> u64
+    terminates? {
     let count: u64 = |math|::min_u64(inventory.item_count as - |numeric_policy|::Wrapping, inventory.items.length);
     let items: @[|items|::InventoryItem] = @inventory.items[..count];
     find_item_at(items, kind, 0u64 as + |numeric_policy|::Wrapping)
 }
 
-machine find_item_at(items: @[|items|::InventoryItem],
+machine find_item_at(
+    items: @[|items|::InventoryItem],
     kind: |items|::ItemKind,
-    index: u64 in |numeric_policy|::Wrapping) -> u64 terminates? {
+    index: u64 in |numeric_policy|::Wrapping
+) -> u64
+    terminates? {
     transition index < items.length {
         true -> inspect_item(items, kind, index),
         false -> (32)
     }
 
-
-    machine inspect_item(items: @[|items|::InventoryItem],
+    machine inspect_item(
+        items: @[|items|::InventoryItem],
         kind: |items|::ItemKind,
-        index: u64 in |numeric_policy|::Wrapping) -> u64
-    requires index < items.length terminates? {
+        index: u64 in |numeric_policy|::Wrapping
+    ) -> u64
+        requires index < items.length
+        terminates? {
         let found: bool = items[index as - |numeric_policy|::Wrapping].kind == kind;
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
 
@@ -153,9 +172,12 @@ machine find_item_at(items: @[|items|::InventoryItem],
 
     // Both nested invocations forward completion. The explicit index contract
     // admits each read; terminal cycle lowering preserves constant stack use.
-    machine scan_next(items: @[|items|::InventoryItem],
+    machine scan_next(
+        items: @[|items|::InventoryItem],
         kind: |items|::ItemKind,
-        next_index: u64 in |numeric_policy|::Wrapping) -> u64 terminates? {
+        next_index: u64 in |numeric_policy|::Wrapping
+    ) -> u64
+        terminates? {
         transition next_index < items.length {
             true -> inspect_item(items, kind, next_index),
             false -> (32)
@@ -163,7 +185,9 @@ machine find_item_at(items: @[|items|::InventoryItem],
     }
 }
 
-machine inventory_system_increment_item(item: @mutable |items|::InventoryItem,
-    amount: u32 in |numeric_policy|::Wrapping) {
+machine inventory_system_increment_item(
+    item: @mutable |items|::InventoryItem,
+    amount: u32 in |numeric_policy|::Wrapping
+) {
     item.count = item.count + amount;
 }

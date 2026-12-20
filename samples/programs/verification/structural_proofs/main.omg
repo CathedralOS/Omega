@@ -14,31 +14,30 @@ use {omega}/language/core/math/seq.omg;
 // --- The equality kernel over proof data --------------------------------
 
 // Reflexivity. Lean analog: `rfl`.
-machine nat_reflexive(a: |nat|::Nat)
-ensures
-    |proof|::Identity::<|nat|::Nat>(a, a)
-{
+machine nat_reflexive(
+    a: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(a, a) {
 }
 
 // Constructor INJECTIVITY: same-case equations decompose pairwise.
 // Lean analog: `Nat.succ.injEq` / `Nat.succ_injective`.
-machine succ_injective(a: |nat|::Nat, b: |nat|::Nat)
-requires
-    |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Succ { prev: b })
-ensures
-    |proof|::Identity::<|nat|::Nat>(a, b)
-{
+machine succ_injective(
+    a: |nat|::Nat,
+    b: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Succ { prev: b })
+    ensures |proof|::Identity::<|nat|::Nat>(a, b) {
 }
 
 // Case DISJOINTNESS: distinct constructors of one type never equal.
 // Lean analog: `Nat.zero_ne_succ`. (Stated as a refuted requires: the
 // contradictory hypothesis discharges any conclusion -- ex falso.)
-machine zero_ne_succ(a: |nat|::Nat)
-requires
-    |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: a })
-ensures
-    |proof|::Identity::<|nat|::Nat>(a, |nat|::Nat::Succ { prev: a })
-{
+machine zero_ne_succ(
+    a: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: a })
+    ensures |proof|::Identity::<|nat|::Nat>(a, |nat|::Nat::Succ { prev: a }) {
 }
 
 // --- Compute mode: unfolding a proof machine's definition ----------------
@@ -46,20 +45,13 @@ ensures
 // Ground computation: 1 + 1 == 2, by unfolding core add twice.
 // Lean analog: `by decide` / `rfl` on `1 + 1 = 2`.
 machine one_plus_one_is_two()
-ensures
-    |proof|::Identity::<|nat|::Nat>(
-        |nat|::add(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
-        |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
-    )
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }) {
 }
 
 // The empty sequence has length zero (unfold core Seq length's Empty arm).
 // Lean analog: `List.length_nil`.
 machine length_nil_is_zero()
-ensures
-    |proof|::Identity::<|nat|::Nat>(|seq|::length(|seq|::Seq::Empty), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|seq|::length(|seq|::Seq::Empty), |nat|::Nat::Zero) {
 }
 
 // --- Structural induction and citation are proven IN THE CORE LIBRARY ----
@@ -74,14 +66,16 @@ ensures
 // the citation imports the proven equation into this machine's fact context.
 // Its inductive body never finitely unfolds for symbolic arguments, so
 // citation is the only route. Lean analog: `have h := List.length_append s t`.
-machine cite_append_length(s: |seq|::Seq<u64>, t: |seq|::Seq<u64>) -> |nat|::Nat
-requires
-    |proof|::Identity::<|nat|::Nat>(|seq|::length(s), |nat|::Nat::Zero)
-ensures
-    |proof|::Identity::<|nat|::Nat>(result, |nat|::Nat::Zero)
-{
+machine cite_append_length(
+    s: |seq|::Seq<u64>,
+    t: |seq|::Seq<u64>
+) -> |nat|::Nat
+    requires |proof|::Identity::<|nat|::Nat>(|seq|::length(s), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(result, |nat|::Nat::Zero) {
     _ = |seq|::length_append(s, t);
-    transition { _ -> |nat|::Nat::Zero }
+    transition {
+        _ -> |nat|::Nat::Zero
+    }
 }
 
 // Proof machines emit no runtime code; the entrypoint is inert.

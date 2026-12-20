@@ -7,7 +7,6 @@
 // `dispatch_gemv_f32` (`CpuBackend::SimdAvx2`), and print one TSV line:
 // `gemv_f32_32k_2k\t<total_weight_bytes>\t<elapsed_ns>\t<rows>\t<checksum>`.
 // Exit codes: 3 = VM allocation failed, 4 = allocated slice too small.
-
 // @Volatile: the fill pattern (`((i * 37 + (i / 32) * 13) % 149 - 74) / 512`)
 // and checksum (`round(|sum(out)| * 100)`) must match `run_gemv` in
 // `tools/bench/pillars/tensor/rust/src/main.rs` for 1:1 parity checks.
@@ -44,8 +43,7 @@ machine fill_pattern(
     i: u64
 )
     requires i <= dst.length
-    terminates by dst.length - i
-{
+    terminates by dst.length - i {
     transition i < dst.length {
         true -> {
             let code_u: u64 = (i *% 37u64 +% (i / 32u64) *% 13u64) % 149u64;
@@ -63,8 +61,7 @@ machine sum_out(
     acc: f32
 ) -> f32
     requires i <= out.length
-    terminates by out.length - i
-{
+    terminates by out.length - i {
     transition i < out.length {
         true -> sum_out(out, i + 1u64, acc + out[i]),
         false -> acc
@@ -78,8 +75,7 @@ machine run_iters(
 )
     requires i <= iters && arena.length >= 1u64
     crashes? Trap
-    terminates by iters - i
-{
+    terminates by iters - i {
     transition i < iters {
         true -> {
             |cpu|::dispatch_gemv_f32(|cpu|::CpuBackend::SimdAvx2, @mutable arena[0u64].out[..], @arena[0u64].weights[..], @arena[0u64].x[..], ROWS, COLS);
@@ -96,8 +92,7 @@ machine run_bench(
     requires arena.length >= 1u64
     reaches |proc_auth|::StandardOutput + |time_host|::TimeHost
     crashes? Trap
-    terminates?
-{
+    terminates? {
     fill_pattern(@mutable arena[0u64].weights[..], 0u64);
     fill_pattern(@mutable arena[0u64].x[..], 0u64);
     // Warmup
@@ -133,8 +128,7 @@ public machine main()
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
-    terminates?
-{
+    terminates? {
     mutable raw_cmd: [u8; 4096];
     let cmd_len: u64 = |args_svc|::CommandLine::read_command_line_slice(@mutable raw_cmd[..]);
     mutable args: |h|::ArgList;

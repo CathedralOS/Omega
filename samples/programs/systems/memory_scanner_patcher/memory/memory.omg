@@ -14,12 +14,12 @@ machine translate(
     width: u64,
     writing: bool
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition width >= 1 && width <= 3 {
         true -> search(image, address, width, writing, 0),
         false -> 96
     }
+
     machine search(
         image: @Image,
         address: u64,
@@ -27,13 +27,13 @@ machine translate(
         writing: bool,
         page: u64
     ) -> u64
-        terminates?
-    {
+        terminates? {
         transition page < 3 {
             true -> inspect(image, address, width, writing, page),
             false -> 96
         }
     }
+
     machine inspect(
         image: @Image,
         address: u64,
@@ -42,14 +42,14 @@ machine translate(
         page: u64
     ) -> u64
         terminates?
-        requires page < 3
-    {
+        requires page < 3 {
         let base: u64 = image.bases[page];
         transition address >= base && (!writing || image.writable[page]) {
             true -> offset(image, address, width, writing, page, address - base),
             false -> search(image, address, width, writing, page + 1)
         }
     }
+
     machine offset(
         image: @Image,
         address: u64,
@@ -59,8 +59,7 @@ machine translate(
         position: u64
     ) -> u64
         terminates?
-        requires page < 3
-    {
+        requires page < 3 {
         transition position < 32 && width <= 32 - position {
             true -> page * 32 + position,
             false -> search(image, address, width, writing, page + 1)
@@ -74,8 +73,7 @@ public machine read(
     address: u64,
     width: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     let slot: u64 = translate(image, address, width, false);
     transition {
         width == 1 && slot < 96 -> byte(image, slot),
@@ -83,30 +81,30 @@ public machine read(
         width == 3 && slot < 94 -> triple(image, slot),
         _ -> 16777216
     }
+
     machine byte(
         image: @Image,
         slot: u64
     ) -> u64
         requires slot < 96
-        ensures result <= 255
-    {
+        ensures result <= 255 {
         |convert|::widen_u8_to_u64(image.bytes[slot])
     }
+
     machine word(
         image: @Image,
         slot: u64
     ) -> u64
         requires slot < 95
-        ensures result <= 65535
-    {
+        ensures result <= 65535 {
         byte(image, slot) + 256 * byte(image, slot + 1)
     }
+
     machine triple(
         image: @Image,
         slot: u64
     ) -> u64
-        requires slot < 94
-    {
+        requires slot < 94 {
         word(image, slot) + 65536 * byte(image, slot + 2)
     }
 }
@@ -116,20 +114,19 @@ public machine write(
     address: u64,
     value: u64
 ) -> bool
-    terminates?
-{
+    terminates? {
     let slot: u64 = translate(image, address, 2, true);
     transition slot < 95 && value < 65536 {
         true -> store(image, slot, value),
         false -> false
     }
+
     machine store(
         image: @mutable Image,
         slot: u64,
         value: u64
     ) -> bool
-        requires slot < 95, value < 65536
-    {
+        requires slot < 95, value < 65536 {
         image.bytes[slot] = |convert|::narrow_u64_to_u8_exact(value % 256);
         image.bytes[slot + 1] = |convert|::narrow_u64_to_u8_exact(value / 256);
         true
@@ -142,19 +139,18 @@ public machine resolve(
     root: u64,
     offsets: @[u8; 3]
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition {
         _ -> follow(image, root, offsets, 0)
     }
+
     machine follow(
         image: @Image,
         address: u64,
         offsets: @[u8; 3],
         level: u64
     ) -> u64
-        terminates?
-    {
+        terminates? {
         let pointer: u64 = read(image, address, 2);
         transition {
             pointer >= 65536 -> 0,
@@ -162,6 +158,7 @@ public machine resolve(
             _ -> address
         }
     }
+
     machine step(
         image: @Image,
         pointer: u64,
@@ -169,8 +166,7 @@ public machine resolve(
         level: u64
     ) -> u64
         terminates?
-        requires pointer < 65536, level < 3
-    {
+        requires pointer < 65536, level < 3 {
         transition {
             _ -> follow(image, pointer + (|convert|::widen_u8_to_u64(offsets[level])), offsets, level + 1)
         }

@@ -42,7 +42,6 @@ machine roll_enemy_reward(
         false -> enemy_gold(reward_tables, enemy, random, reward)
     }
 
-
     machine enemy_item(
         reward_tables: @mutable RewardTables,
         enemy: |enemies|::Enemy,
@@ -70,7 +69,7 @@ machine roll_item(
     reward_tables: @mutable RewardTables,
     depth: u32 in |numeric_policy|::Wrapping,
     random: @mutable |random_state|::RandomState
-    ) -> |items|::ItemKind {
+) -> |items|::ItemKind {
     let roll: u32 in |numeric_policy|::Wrapping = |random|::range(@mutable reward_tables.rng, random, 100u32 as + |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
 
     let is_early_dagger: bool = depth <= 2 && roll < 50;

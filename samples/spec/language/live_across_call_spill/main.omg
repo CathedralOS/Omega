@@ -1,16 +1,18 @@
 // Fact: eight simultaneously live scalar bindings preserved across an interior call sum to 100u64 when subtracting 100u64.
 // Expected exit: 0
-machine clobber_call(seed: u64) -> u64
+machine clobber_call(
+    seed: u64
+) -> u64
     requires seed == 1u64
-    ensures result == 0u64
-{
+    ensures result == 0u64 {
     let a: u64 = seed + 10u64;
     let b: u64 = a * 2u64;
     let c: u64 = b - 22u64;
     c
 }
 
-machine run() -> i32 {
+machine run(
+) -> i32 {
     let v1: u64 = 5u64;
     let v2: u64 = 10u64;
     let v3: u64 = 12u64;
@@ -25,12 +27,19 @@ machine run() -> i32 {
     diff as i32
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let outcome: i32 = run();
     transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

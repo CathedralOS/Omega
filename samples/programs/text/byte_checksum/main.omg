@@ -13,12 +13,24 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //   "!!" -> 68
 // The default input is empty; cases.json pins finite input/output vectors.
 
+data Main {}
 
-data Main { }
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
-    transition { _ -> blocks? read_next_byte(0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+    transition {
+        _ -> blocks? read_next_byte(0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+    }
 
-    machine read_next_byte(sum: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
+    machine read_next_byte(
+        sum: i32 in |numeric_policy|::Wrapping,
+        count: i32 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks? {
         let read_result: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition read_result {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
@@ -27,20 +39,35 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine add_byte(sum: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping, value: i32)
-    requires value >= 0 && value <= 0xFF terminates? blocks? {
+    machine add_byte(
+        sum: i32 in |numeric_policy|::Wrapping,
+        count: i32 in |numeric_policy|::Wrapping,
+        value: i32
+    )
+        requires value >= 0 && value <= 0xFF
+        terminates?
+        blocks? {
         let byte: i32 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
-        transition { _ -> blocks? read_next_byte(sum + byte, count + 1) }
+        transition {
+            _ -> blocks? read_next_byte(sum + byte, count + 1)
+        }
     }
 
-    machine exit_with_checksum(sum: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine exit_with_checksum(
+        sum: i32 in |numeric_policy|::Wrapping,
+        count: i32 in |numeric_policy|::Wrapping
+    )
+        terminates? {
         let digest: i32 in |numeric_policy|::Wrapping = sum + count;
         |process_exit|::ProcessExit::exit_process(digest as - |numeric_policy|::Wrapping);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

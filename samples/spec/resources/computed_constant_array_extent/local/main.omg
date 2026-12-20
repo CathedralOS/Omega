@@ -3,9 +3,20 @@
 const SIZE: u64 = 1 + 0;
 const SOURCE: [u64; SIZE] = [3 + 0];
 const ALIAS: [u64; 1] = SOURCE;
-machine main() crashes? Trap {
+
+machine main()
+    crashes? Trap {
     let local_arr: [u64; SIZE] = ALIAS;
-    transition local_arr[0] == 3 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition local_arr[0] == 3 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

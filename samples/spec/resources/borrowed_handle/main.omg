@@ -1,24 +1,56 @@
 // Expected exit: 0.
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
-data Handle { value: u64; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Handle {
+    value: u64;
+}
 domain Handle::Open requires self.value != 0 access |layout|::IssuedBy<|reflect|::callable(issue_handle)>;
-machine issue_handle(value: u64) -> Handle in Open requires value != 0 {
-    Handle { value: value } as +Open
+
+machine issue_handle(
+    value: u64
+) -> Handle in Open
+    requires value != 0 {
+    Handle { value: value } as + Open
 }
-data HandleView<'owner> { value: @'owner u64; }
+
+data HandleView<'owner> {
+    value: @'owner u64;
+}
 domain HandleView::OpenView access |layout|::IssuedBy<|reflect|::callable(borrow_handle)>;
-machine borrow_handle<'owner>(handle: @'owner Handle in Open) -> HandleView<'owner> in OpenView {
-    HandleView { value: @handle.value } as +OpenView
+
+machine borrow_handle<'owner>(
+    handle: @'owner Handle in Open
+) -> HandleView<'owner> in OpenView {
+    HandleView { value: @handle.value } as + OpenView
 }
-machine observe(view: HandleView in OpenView) -> u64 { $view.value }
-machine close(handle: Handle in Open) {}
-machine main() crashes? Trap {
+
+machine observe(
+    view: HandleView in OpenView
+) -> u64 {
+    $view.value
+}
+
+machine close(
+    handle: Handle in Open
+) {
+}
+
+machine main()
+    crashes? Trap {
     let handle: Handle in Open = issue_handle(41);
     let view: HandleView in OpenView = borrow_handle(@handle);
     let observed: u64 = observe(view);
     close(handle);
-    transition observed == 41 { true -> done(), false -> wrong() }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    transition observed == 41 {
+        true -> done(),
+        false -> wrong()
+    }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
 }

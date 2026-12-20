@@ -1,6 +1,11 @@
 // Positive twin: the intended-invalid control differs only at the value.
-data Main { period: i32; }
-machine main(main: @mutable Main) {
+data Main {
+    period: i32;
+}
+
+machine main(
+    main: @mutable Main
+) {
     main.period = 3;
 }
 

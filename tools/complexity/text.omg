@@ -5,15 +5,13 @@ public const TEXT_BUF_CAP: u64 = 32768;
 public const SMALL_BUF_CAP: u64 = 256;
 
 public data TextBuffer
-    requires length <= 32768
-{
+    requires length <= 32768 {
     bytes: [u8; 32768];
     length: u64; // Silently clamps on overflow rather than failing.
 }
 
 public data PathBuffer
-    requires length <= 256
-{
+    requires length <= 256 {
     bytes: [u8; 256];
     length: u64; // Silently clamps on overflow rather than failing.
 }
@@ -33,8 +31,7 @@ public data MaximaExtract [copy] {
 public machine buffer_clear(
     buffer: @mutable TextBuffer
 )
-    terminates?
-{
+    terminates? {
     buffer.length = 0;
 }
 
@@ -42,8 +39,7 @@ public machine buffer_push_byte(
     buffer: @mutable TextBuffer,
     byte_value: u8
 )
-    terminates?
-{
+    terminates? {
     let current_len: u64 = buffer.length;
     transition current_len < TEXT_BUF_CAP {
         true -> write_byte(buffer, current_len, byte_value),
@@ -56,8 +52,7 @@ public machine buffer_push_byte(
         byte_value: u8
     )
         requires offset < TEXT_BUF_CAP
-        terminates?
-    {
+        terminates? {
         buffer.bytes[offset] = byte_value;
         buffer.length = offset + 1;
     }
@@ -67,8 +62,7 @@ public machine buffer_push_bytes(
     buffer: @mutable TextBuffer,
     source: @[u8]
 )
-    terminates?
-{
+    terminates? {
     let start_offset: u64 = buffer.length;
     let available: u64 = TEXT_BUF_CAP - start_offset;
     let copy_count: u64 = match source.length < available {
@@ -86,8 +80,7 @@ public machine buffer_push_bytes(
         copy_count: u64
     )
         requires destination_base <= TEXT_BUF_CAP && copy_count <= TEXT_BUF_CAP - destination_base && copy_count <= source.length && index <= copy_count
-        terminates?
-    {
+        terminates? {
         transition index < copy_count {
             true -> copy_step(buffer, source, destination_base, index, copy_count),
             false -> {}
@@ -102,8 +95,7 @@ public machine buffer_push_bytes(
         copy_count: u64
     )
         requires destination_base <= TEXT_BUF_CAP && copy_count <= TEXT_BUF_CAP - destination_base && copy_count <= source.length && index < copy_count
-        terminates?
-    {
+        terminates? {
         buffer.bytes[destination_base + index] = source[index];
         transition {
             _ -> copy_bytes(buffer, source, destination_base, index + 1, copy_count)
@@ -115,8 +107,7 @@ public machine buffer_push_u64(
     buffer: @mutable TextBuffer,
     value: u64
 )
-    terminates?
-{
+    terminates? {
     mutable digits: [u8; 24];
     let digit_count: u64 = format_decimal_digits(value, @mutable digits);
     emit_reverse(buffer, @digits, digit_count)
@@ -127,8 +118,7 @@ public machine buffer_push_u64(
         remaining: u64
     )
         requires remaining <= 24
-        terminates?
-    {
+        terminates? {
         transition remaining > 0 {
             true -> emit_digit(buffer, digits, remaining),
             false -> {}
@@ -141,8 +131,7 @@ public machine buffer_push_u64(
         remaining: u64
     )
         requires remaining > 0 && remaining <= 24
-        terminates?
-    {
+        terminates? {
         buffer_push_byte(buffer, digits[remaining - 1]);
         transition {
             _ -> emit_reverse(buffer, digits, remaining - 1)
@@ -153,8 +142,7 @@ public machine buffer_push_u64(
 public machine path_clear(
     buffer: @mutable PathBuffer
 )
-    terminates?
-{
+    terminates? {
     buffer.length = 0;
 }
 
@@ -162,8 +150,7 @@ public machine path_push_byte(
     buffer: @mutable PathBuffer,
     byte_value: u8
 )
-    terminates?
-{
+    terminates? {
     let current_len: u64 = buffer.length;
     transition current_len < SMALL_BUF_CAP {
         true -> write_byte(buffer, current_len, byte_value),
@@ -176,8 +163,7 @@ public machine path_push_byte(
         byte_value: u8
     )
         requires offset < SMALL_BUF_CAP
-        terminates?
-    {
+        terminates? {
         buffer.bytes[offset] = byte_value;
         buffer.length = offset + 1;
     }
@@ -187,8 +173,7 @@ public machine path_push_bytes(
     buffer: @mutable PathBuffer,
     source: @[u8]
 )
-    terminates?
-{
+    terminates? {
     let start_offset: u64 = buffer.length;
     let available: u64 = SMALL_BUF_CAP - start_offset;
     let copy_count: u64 = match source.length < available {
@@ -206,8 +191,7 @@ public machine path_push_bytes(
         copy_count: u64
     )
         requires destination_base <= SMALL_BUF_CAP && copy_count <= SMALL_BUF_CAP - destination_base && copy_count <= source.length && index <= copy_count
-        terminates?
-    {
+        terminates? {
         transition index < copy_count {
             true -> copy_step(buffer, source, destination_base, index, copy_count),
             false -> {}
@@ -222,8 +206,7 @@ public machine path_push_bytes(
         copy_count: u64
     )
         requires destination_base <= SMALL_BUF_CAP && copy_count <= SMALL_BUF_CAP - destination_base && copy_count <= source.length && index < copy_count
-        terminates?
-    {
+        terminates? {
         buffer.bytes[destination_base + index] = source[index];
         transition {
             _ -> copy_bytes(buffer, source, destination_base, index + 1, copy_count)
@@ -236,8 +219,7 @@ public machine path_push_slug(
     buffer: @mutable PathBuffer,
     source: @[u8]
 )
-    terminates?
-{
+    terminates? {
     push_loop(buffer, source, 0)
 
     machine push_loop(
@@ -246,8 +228,7 @@ public machine path_push_slug(
         index: u64
     )
         requires index <= source.length
-        terminates?
-    {
+        terminates? {
         transition index < source.length {
             true -> push_step(buffer, source, index),
             false -> {}
@@ -260,8 +241,7 @@ public machine path_push_slug(
         index: u64
     )
         requires index < source.length
-        terminates?
-    {
+        terminates? {
         let raw_byte: u8 = source[index];
         let mapped_byte: u8 = match raw_byte == 47 {
             true -> 95,
@@ -279,8 +259,7 @@ machine format_decimal_digits(
     digits: @mutable [u8; 24]
 ) -> u64
     ensures result <= 24
-    terminates?
-{
+    terminates? {
     transition value == 0 {
         true -> {
             digits[0] = 48;
@@ -296,8 +275,7 @@ machine format_decimal_digits(
     ) -> u64
         requires count <= 24
         ensures result <= 24
-        terminates?
-    {
+        terminates? {
         transition remaining > 0 && count < 24 {
             true -> extract_step(remaining, digits, count),
             false -> count
@@ -311,8 +289,7 @@ machine format_decimal_digits(
     ) -> u64
         requires remaining > 0 && count < 24
         ensures result <= 24
-        terminates?
-    {
+        terminates? {
         let digit: u64 = remaining % 10;
         digits[count] = (48 + digit) as u8;
         transition {
@@ -325,8 +302,7 @@ public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition left.length == right.length {
         true -> compare_loop(left, right, 0),
         false -> false
@@ -338,8 +314,7 @@ public machine bytes_equal(
         index: u64
     ) -> bool
         requires left.length == right.length && index <= left.length
-        terminates?
-    {
+        terminates? {
         transition index < left.length {
             true -> compare_step(left, right, index),
             false -> true
@@ -352,8 +327,7 @@ public machine bytes_equal(
         index: u64
     ) -> bool
         requires left.length == right.length && index < left.length
-        terminates?
-    {
+        terminates? {
         transition left[index] == right[index] {
             true -> compare_loop(left, right, index + 1),
             false -> false
@@ -365,8 +339,7 @@ public machine starts_with(
     haystack: @[u8],
     prefix: @[u8]
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition haystack.length >= prefix.length {
         true -> check_prefix(haystack, prefix, 0),
         false -> false
@@ -378,8 +351,7 @@ public machine starts_with(
         index: u64
     ) -> bool
         requires haystack.length >= prefix.length && index <= prefix.length
-        terminates?
-    {
+        terminates? {
         transition index < prefix.length {
             true -> check_step(haystack, prefix, index),
             false -> true
@@ -392,8 +364,7 @@ public machine starts_with(
         index: u64
     ) -> bool
         requires haystack.length >= prefix.length && index < prefix.length
-        terminates?
-    {
+        terminates? {
         transition haystack[index] == prefix[index] {
             true -> check_prefix(haystack, prefix, index + 1),
             false -> false
@@ -404,8 +375,7 @@ public machine starts_with(
 public machine parse_u64_decimal(
     source: @[u8]
 ) -> ParsedCount
-    terminates?
-{
+    terminates? {
     transition source.length > 0 && source.length <= 20 {
         true -> parse_loop(source, 0, 0),
         false -> ParsedCount { valid: false, value: 0 }
@@ -417,8 +387,7 @@ public machine parse_u64_decimal(
         accumulator: u64
     ) -> ParsedCount
         requires index <= source.length
-        terminates?
-    {
+        terminates? {
         transition index < source.length {
             true -> parse_step(source, index, accumulator),
             false -> ParsedCount { valid: true, value: accumulator }
@@ -431,8 +400,7 @@ public machine parse_u64_decimal(
         accumulator: u64
     ) -> ParsedCount
         requires index < source.length
-        terminates?
-    {
+        terminates? {
         let byte_value: u8 = source[index];
         transition byte_value >= 48 && byte_value <= 57 {
             true -> parse_digit(source, index, accumulator, (byte_value - 48) as u64),
@@ -447,8 +415,7 @@ public machine parse_u64_decimal(
         digit: u64
     ) -> ParsedCount
         requires index < source.length && digit < 10
-        terminates?
-    {
+        terminates? {
         // Guard `accumulator * 10 + digit` against `u64` overflow using
         // `u64::MAX / 10 == 1844674407370955161` and `u64::MAX % 10 == 5`.
         transition accumulator <= 1844674407370955161 {
@@ -464,8 +431,7 @@ public machine parse_u64_decimal(
         digit: u64
     ) -> ParsedCount
         requires index < source.length && digit < 10 && accumulator <= 1844674407370955161
-        terminates?
-    {
+        terminates? {
         transition accumulator == 1844674407370955161 && digit > 5 {
             true -> ParsedCount { valid: false, value: 0 },
             false -> parse_loop(source, index + 1, accumulator * 10 + digit)
@@ -476,8 +442,7 @@ public machine parse_u64_decimal(
 machine is_safe_segment_byte(
     byte_value: u8
 ) -> bool
-    terminates?
-{
+    terminates? {
     let is_lower: bool = byte_value >= 97 && byte_value <= 122;
     let is_upper: bool = byte_value >= 65 && byte_value <= 90;
     let is_digit: bool = byte_value >= 48 && byte_value <= 57;
@@ -490,8 +455,7 @@ machine is_safe_segment_byte(
 public machine is_valid_sample_project(
     path: @[u8]
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition path.length > 17 && path.length <= 128 && starts_with(path, "samples/programs/") {
         true -> scan_group(path, 17, 0),
         false -> false
@@ -503,8 +467,7 @@ public machine is_valid_sample_project(
         segment_len: u64
     ) -> bool
         requires path.length <= 128 && index <= path.length && segment_len <= index
-        terminates?
-    {
+        terminates? {
         transition index < path.length {
             true -> step_group(path, index, segment_len),
             false -> false
@@ -517,8 +480,7 @@ public machine is_valid_sample_project(
         segment_len: u64
     ) -> bool
         requires path.length <= 128 && index < path.length && segment_len <= index
-        terminates?
-    {
+        terminates? {
         let byte_value: u8 = path[index];
         transition byte_value == 47 {
             true ->
@@ -540,8 +502,7 @@ public machine is_valid_sample_project(
         segment_len: u64
     ) -> bool
         requires path.length <= 128 && index <= path.length && segment_len <= index
-        terminates?
-    {
+        terminates? {
         transition index < path.length {
             true -> step_project(path, index, segment_len),
             false -> {
@@ -556,8 +517,7 @@ public machine is_valid_sample_project(
         segment_len: u64
     ) -> bool
         requires path.length <= 128 && index < path.length && segment_len <= index
-        terminates?
-    {
+        terminates? {
         let byte_value: u8 = path[index];
         transition is_safe_segment_byte(byte_value) {
             true -> scan_project(path, index + 1, segment_len + 1),
@@ -572,8 +532,7 @@ public machine is_safe_label(
     source: @[u8],
     max_len: u64
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition source.length > 0 && source.length <= max_len {
         true -> scan_label(source, 0),
         false -> false
@@ -584,8 +543,7 @@ public machine is_safe_label(
         index: u64
     ) -> bool
         requires index <= source.length
-        terminates?
-    {
+        terminates? {
         transition index < source.length {
             true -> step_label(source, index),
             false -> true
@@ -597,8 +555,7 @@ public machine is_safe_label(
         index: u64
     ) -> bool
         requires index < source.length
-        terminates?
-    {
+        terminates? {
         let byte_value: u8 = source[index];
         let allowed: bool = is_safe_segment_byte(byte_value) || byte_value == 46;
         transition allowed {
@@ -616,8 +573,7 @@ public machine classify_verdict(
     exit_status: u32,
     stdout: @[u8]
 ) -> @[u8]
-    terminates?
-{
+    terminates? {
     let line_end: u64 = trim_trailing_newlines(stdout, stdout.length);
     let line_start: u64 = find_line_start(stdout, line_end);
     match_verdict(exit_status, @stdout[line_start..line_end])
@@ -628,8 +584,7 @@ public machine classify_verdict(
     ) -> u64
         requires cursor <= source.length
         ensures result <= cursor
-        terminates?
-    {
+        terminates? {
         transition cursor > 0 {
             true -> check_trailing(source, cursor),
             false -> 0
@@ -642,8 +597,7 @@ public machine classify_verdict(
     ) -> u64
         requires cursor > 0 && cursor <= source.length
         ensures result <= cursor
-        terminates?
-    {
+        terminates? {
         let previous: u8 = source[cursor - 1];
         transition previous == 10 || previous == 13 {
             true -> trim_trailing_newlines(source, cursor - 1),
@@ -657,8 +611,7 @@ public machine classify_verdict(
     ) -> u64
         requires cursor <= source.length
         ensures result <= cursor
-        terminates?
-    {
+        terminates? {
         transition cursor > 0 {
             true -> check_previous(source, cursor),
             false -> 0
@@ -671,8 +624,7 @@ public machine classify_verdict(
     ) -> u64
         requires cursor > 0 && cursor <= source.length
         ensures result <= cursor
-        terminates?
-    {
+        terminates? {
         transition source[cursor - 1] == 10 {
             true -> cursor,
             false -> find_line_start(source, cursor - 1)
@@ -683,8 +635,7 @@ public machine classify_verdict(
         exit_status: u32,
         last_line: @[u8]
     ) -> @[u8]
-        terminates?
-    {
+        terminates? {
         transition exit_status {
             0 ->
                 match bytes_equal(last_line, "Unchanged advisory evidence") {
@@ -702,8 +653,7 @@ public machine classify_verdict(
     machine match_review_reason(
         last_line: @[u8]
     ) -> @[u8]
-        terminates?
-    {
+        terminates? {
         transition bytes_equal(last_line, "Review required · work ceiling increased") {
             true -> "Increased",
             false -> match_decreased(last_line)
@@ -713,8 +663,7 @@ public machine classify_verdict(
     machine match_decreased(
         last_line: @[u8]
     ) -> @[u8]
-        terminates?
-    {
+        terminates? {
         transition bytes_equal(last_line, "Review required · work ceiling decreased") {
             true -> "Decreased",
             false -> match_incomplete(last_line)
@@ -724,8 +673,7 @@ public machine classify_verdict(
     machine match_incomplete(
         last_line: @[u8]
     ) -> @[u8]
-        terminates?
-    {
+        terminates? {
         transition bytes_equal(last_line, "Review required · incomplete analysis") {
             true -> "Incomplete",
             false -> match_coverage(last_line)
@@ -735,8 +683,7 @@ public machine classify_verdict(
     machine match_coverage(
         last_line: @[u8]
     ) -> @[u8]
-        terminates?
-    {
+        terminates? {
         transition bytes_equal(last_line, "Review required · numeric coverage changed") {
             true -> "Coverage changed",
             false -> match_evidence(last_line)
@@ -746,8 +693,7 @@ public machine classify_verdict(
     machine match_evidence(
         last_line: @[u8]
     ) -> @[u8]
-        terminates?
-    {
+        terminates? {
         transition bytes_equal(last_line, "Review required · entry, attribution or expression changed") {
             true -> "Evidence changed",
             false -> match_regression(last_line)
@@ -757,8 +703,7 @@ public machine classify_verdict(
     machine match_regression(
         last_line: @[u8]
     ) -> @[u8]
-        terminates?
-    {
+        terminates? {
         transition bytes_equal(last_line, "Review required · measured regression") {
             true -> "Measured regression",
             false -> "Unavailable"
@@ -771,8 +716,7 @@ public machine classify_verdict(
 public machine extract_maxima(
     stdout: @[u8]
 ) -> MaximaExtract
-    terminates?
-{
+    terminates? {
     mutable result: MaximaExtract = MaximaExtract {
         has_baseline: false,
         baseline_value: 0,
@@ -790,8 +734,7 @@ public machine extract_maxima(
         result: @mutable MaximaExtract
     )
         requires position <= source.length
-        terminates?
-    {
+        terminates? {
         transition position < source.length {
             true -> read_line(source, position, section, result),
             false -> {}
@@ -805,8 +748,7 @@ public machine extract_maxima(
         result: @mutable MaximaExtract
     )
         requires line_start < source.length
-        terminates?
-    {
+        terminates? {
         let raw_end: u64 = find_newline(source, line_start);
         let trimmed_end: u64 = trim_cr(source, line_start, raw_end);
         let next_position: u64 = match raw_end < source.length {
@@ -822,8 +764,7 @@ public machine extract_maxima(
     ) -> u64
         requires index <= source.length
         ensures index <= result && result <= source.length
-        terminates?
-    {
+        terminates? {
         transition index < source.length {
             true -> check_nl(source, index),
             false -> index
@@ -836,8 +777,7 @@ public machine extract_maxima(
     ) -> u64
         requires index < source.length
         ensures index <= result && result <= source.length
-        terminates?
-    {
+        terminates? {
         transition source[index] == 10 {
             true -> index,
             false -> find_newline(source, index + 1)
@@ -851,8 +791,7 @@ public machine extract_maxima(
     ) -> u64
         requires line_start <= line_end && line_end <= source.length
         ensures line_start <= result && result <= line_end
-        terminates?
-    {
+        terminates? {
         transition line_end > line_start {
             true -> check_cr(source, line_start, line_end),
             false -> line_end
@@ -866,8 +805,7 @@ public machine extract_maxima(
     ) -> u64
         requires line_start < line_end && line_end <= source.length
         ensures line_start <= result && result <= line_end
-        terminates?
-    {
+        terminates? {
         match source[line_end - 1] == 13 {
             true -> line_end - 1,
             false -> line_end
@@ -883,8 +821,7 @@ public machine extract_maxima(
         result: @mutable MaximaExtract
     )
         requires line_start <= line_end && line_end <= source.length && next_position <= source.length
-        terminates?
-    {
+        terminates? {
         let line: @[u8] = @source[line_start..line_end];
         let next_section: u64 = match bytes_equal(line, "Baseline") {
             true -> 1,
@@ -910,8 +847,7 @@ public machine extract_maxima(
         parsed: ParsedCount,
         result: @mutable MaximaExtract
     )
-        terminates?
-    {
+        terminates? {
         transition parsed.valid {
             true ->
                 match section == 1 {
@@ -934,8 +870,7 @@ public machine extract_maxima(
     machine parse_at_maxima(
         line: @[u8]
     ) -> ParsedCount
-        terminates?
-    {
+        terminates? {
         transition line.length > 14 {
             true -> check_closing_paren(line),
             false -> ParsedCount { valid: false, value: 0 }
@@ -946,8 +881,7 @@ public machine extract_maxima(
         line: @[u8]
     ) -> ParsedCount
         requires line.length > 14
-        terminates?
-    {
+        terminates? {
         transition line[line.length - 1] == 41 {
             true -> find_marker(line, 0),
             false -> ParsedCount { valid: false, value: 0 }
@@ -959,8 +893,7 @@ public machine extract_maxima(
         index: u64
     ) -> ParsedCount
         requires line.length > 14 && index <= line.length - 13
-        terminates?
-    {
+        terminates? {
         transition index < line.length - 13 {
             true -> check_marker_at(line, index),
             false -> ParsedCount { valid: false, value: 0 }
@@ -972,8 +905,7 @@ public machine extract_maxima(
         index: u64
     ) -> ParsedCount
         requires line.length > 14 && index < line.length - 13
-        terminates?
-    {
+        terminates? {
         let marker: @[u8] = @line[index..index + 13];
         transition bytes_equal(marker, " (at maxima: ") {
             true -> parse_u64_decimal(@line[index + 13..line.length - 1]),

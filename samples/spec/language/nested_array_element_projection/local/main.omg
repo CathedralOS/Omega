@@ -6,9 +6,11 @@ data Row [copy] {
     cells: [u64; 4];
 }
 
-machine read_and_sub(row: Row, idx: u64) -> u64
-requires idx < 4 && row.cells[idx] <= 80
-{
+machine read_and_sub(
+    row: Row,
+    idx: u64
+) -> u64
+    requires idx < 4 && row.cells[idx] <= 80 {
     let local_row: Row = row;
     let local_idx: u64 = idx;
     let elem: u64 = local_row.cells[local_idx];
@@ -16,25 +18,39 @@ requires idx < 4 && row.cells[idx] <= 80
     spare
 }
 
-machine probe(row: Row, idx: u64) -> u64
-requires idx < 4 && row.cells[idx] <= 80
-{
+machine probe(
+    row: Row,
+    idx: u64
+) -> u64
+    requires idx < 4 && row.cells[idx] <= 80 {
     read_and_sub(row, idx)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let row: Row = Row { cells: [10, 20, 50, 80] };
     transition row.cells[2] <= 80 {
         true -> run(row),
         _ -> bad()
     }
-    machine run(r: Row) requires r.cells[2] <= 80 crashes? Trap {
+
+    machine run(
+        r: Row
+    )
+        requires r.cells[2] <= 80
+        crashes? Trap {
         let spare: u64 = probe(r, 2);
         transition spare == 30 {
             true -> done(),
             _ -> bad()
         }
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

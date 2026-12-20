@@ -69,6 +69,7 @@ machine rotate(
         true -> elevate(frame, forward, cosine, sine),
         false -> turn(frame, forward, cosine, sine)
     }
+
     machine elevate(
         frame: @mutable Frame,
         forward: Vector,
@@ -79,6 +80,7 @@ machine rotate(
         frame.vertical = combine(frame.vertical, cosine, forward, -sine);
         combine(frame.left, -1.0, forward, 0.0)
     }
+
     machine turn(
         frame: @mutable Frame,
         forward: Vector,
@@ -94,8 +96,7 @@ machine rotate(
 public machine forward(
     arm: @mutable Arm
 )
-    terminates?
-{
+    terminates? {
     mutable frame: Frame;
     frame.forward.east = 1.0;
     frame.left.north = 1.0;
@@ -103,14 +104,14 @@ public machine forward(
     transition {
         _ -> link(arm, @mutable frame, 0)
     }
+
     machine link(
         arm: @mutable Arm,
         frame: @mutable Frame,
         joint: i32
     )
         requires joint >= 0 && joint < 6
-        terminates?
-    {
+        terminates? {
         let lengths: [f64; 6] = [0.4, 0.35, 0.3, 0.25, 0.2, 0.15];
         arm.axes[joint] = rotate(frame, arm.angles[joint], joint % 2 == 1);
         arm.points[joint + 1] = combine(arm.points[joint], 1.0, frame.forward, lengths[joint]);
@@ -119,9 +120,9 @@ public machine forward(
             false -> done()
         }
     }
+
     machine done()
-        terminates?
-    {
+        terminates? {
     }
 }
 
@@ -160,8 +161,7 @@ machine column(
     arm: @Arm,
     joint: i32
 ) -> Vector
-    requires joint >= 0 && joint < 6
-{
+    requires joint >= 0 && joint < 6 {
     cross(arm.axes[joint], difference(arm.points[6], arm.points[joint]))
 }
 
@@ -169,8 +169,7 @@ public machine step(
     arm: @mutable Arm,
     target: Vector
 )
-    terminates?
-{
+    terminates? {
     let columns: [Vector; 6] = [
         column(arm, 0),
         column(arm, 1),
@@ -183,6 +182,7 @@ public machine step(
     transition {
         _ -> update(arm, @columns, correction, 0)
     }
+
     machine update(
         arm: @mutable Arm,
         columns: @[Vector; 6],
@@ -190,8 +190,7 @@ public machine step(
         joint: i32
     )
         requires joint >= 0 && joint < 6
-        terminates?
-    {
+        terminates? {
         let limits: [f64; 6] = [1.5, 1.2, 1.4, 1.3, 1.1, 1.0];
         let delta: f64 = |math|::clamp_f64(dot(columns[joint], correction), -0.2, 0.2);
         let limit: f64 = limits[joint];
@@ -201,8 +200,8 @@ public machine step(
             false -> done()
         }
     }
+
     machine done()
-        terminates?
-    {
+        terminates? {
     }
 }

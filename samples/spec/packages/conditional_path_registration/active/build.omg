@@ -1,6 +1,7 @@
 use {omega}/build/dependency.omg;
 use gate.omg;
 use main.omg as app;
+
 machine build(
     plan: @mutable BuildPlan
 ) {
@@ -15,9 +16,9 @@ machine build(
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
     transition |gate|::enabled() {
         true -> issue(plan, input),
-        _ -> {
-        }
+        _ -> {}
     }
+
     machine issue<'storage>(
         plan: @mutable BuildPlan<'storage>,
         input: DependencyDescription<'storage>

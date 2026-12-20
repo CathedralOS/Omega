@@ -50,6 +50,201 @@ mod views;
 pub use target::{SideTableOpaqueRepresentationInput, SideTableTarget};
 use terminal_check_tables::mathematics::MathematicalSignature;
 
+fn publish_boundary_declaration_contracts(
+    module: &mut terminal_psi::TerminalModule,
+) -> Checked<()> {
+    let diagnostic = MachineId::new(1).expect("entry machine id");
+    let mut next_contract_id = module
+        .execution
+        .declaration_contracts
+        .iter()
+        .map(|contract| contract.id.get())
+        .chain(
+            module
+                .machines
+                .iter()
+                .map(|machine| machine.contract.id.get()),
+        )
+        .max()
+        .unwrap_or(0);
+    let mut published_contracts = Vec::new();
+    let mut published_envelopes = Vec::new();
+    for boundary in &module.interfaces.boundary_machines {
+        if boundary.content_guarantees.is_empty() {
+            continue;
+        }
+        let Some(boundary_decl) = boundary.declaration.as_ref() else {
+            continue;
+        };
+        if boundary_decl.source.contract == [0; 32] {
+            continue;
+        }
+        next_contract_id += 1;
+        let contract_id =
+            semantic_vocabulary::ContractId::new(next_contract_id).expect("nonzero contract id");
+        let scalar_parameters: Vec<terminal_psi::ValueDeclaration> = boundary
+            .scalar_parameters
+            .iter()
+            .enumerate()
+            .map(|(index, &scalar_type)| terminal_psi::ValueDeclaration {
+                id: semantic_vocabulary::ValueId::new((index as u64) + 1)
+                    .expect("nonzero value id"),
+                scalar_type,
+                qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            })
+            .collect();
+        let result = match &boundary.result {
+            terminal_psi::BoundaryMachineResult::Unit => terminal_psi::TerminalMachineResult::Unit,
+            terminal_psi::BoundaryMachineResult::Scalar(qualified_scalar) => {
+                terminal_psi::TerminalMachineResult::Scalar(terminal_psi::ValueDeclaration {
+                    id: semantic_vocabulary::ValueId::new((scalar_parameters.len() as u64) + 1)
+                        .expect("nonzero result value id"),
+                    scalar_type: qualified_scalar.scalar_type,
+                    qualifications: qualified_scalar.qualifications,
+                })
+            }
+            terminal_psi::BoundaryMachineResult::Structural(structural) => {
+                terminal_psi::TerminalMachineResult::Structural(
+                    terminal_psi::StructuralResultDeclaration {
+                        place: semantic_vocabulary::PlaceId::new(
+                            (boundary.structural_parameters.len() as u64) + 1,
+                        )
+                        .expect("nonzero result place id"),
+                        structural_type: structural.structural_type,
+                        multiplicity: structural.multiplicity,
+                        qualifications: structural.qualifications.clone(),
+                        projected_qualifications: structural.projected_qualifications.clone(),
+                        reference_sources: Vec::new(),
+                    },
+                )
+            }
+        };
+        let mut ensures: Vec<terminal_psi::ContractClause> = boundary
+            .scalar_ensures
+            .iter()
+            .enumerate()
+            .map(|(index, proposition)| terminal_psi::ContractClause {
+                obligation: semantic_vocabulary::ObligationId::new((index as u64) + 1)
+                    .expect("nonzero obligation id"),
+                proposition: proposition.clone(),
+            })
+            .collect();
+        for guarantee in &boundary.content_guarantees {
+            if let terminal_psi::BoundaryContentGuarantee::Conservation(conservation) = guarantee {
+                let next_id = (ensures.len() as u64) + 1;
+                ensures.push(terminal_psi::ContractClause {
+                    obligation: semantic_vocabulary::ObligationId::new(next_id)
+                        .expect("nonzero obligation id"),
+                    proposition: semantic_vocabulary::Proposition::ContentConservation(
+                        conservation.conservation.clone(),
+                    ),
+                });
+            }
+        }
+        let mut contract = terminal_psi::MachineContract {
+            id: contract_id,
+            declaration: Some(boundary_decl.source.clone()),
+            selected_application: None,
+            parameters: scalar_parameters,
+            parameter_order: boundary.parameter_order.clone(),
+            structural_parameters: boundary.structural_parameters.clone(),
+            result,
+            result_lifetimes: None,
+            entry_claims: Vec::new(),
+            declared_service_reach: None,
+            declared_synchronous_entries: None,
+            declared_crash_routes: None,
+            declared_suspension: None,
+            declared_blocking: None,
+            declared_must_suspend: false,
+            declared_must_block: false,
+            declared_must_crash: false,
+            published_may_suspend: boundary_decl.source.published_may_suspend,
+            published_may_block: boundary_decl.source.published_may_block,
+            closed_reach_application: None,
+            published_service_ceiling: boundary.published_service_ceiling.clone(),
+            published_synchronous_entries: boundary.published_synchronous_entries.clone(),
+            published_writes: None,
+            termination: if boundary.unconditional_termination {
+                semantic_vocabulary::Termination::Terminates
+            } else {
+                semantic_vocabulary::Termination::NoGuarantee
+            },
+            content_entry_claims: Vec::new(),
+            crash_routes: boundary.crash_routes.clone(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            membership_requires: boundary.membership_requires.clone(),
+            membership_ensures: boundary.membership_ensures.clone(),
+            termination_premises: Vec::new(),
+            requires: boundary.scalar_requires.clone(),
+            source_checked_requires: Vec::new(),
+            ensures,
+            outcome_specific_ensures: Vec::new(),
+        };
+        terminal_semantics::plain_affine::publish_contract_claims(
+            &mut contract,
+            &module.types.structural_types,
+        )
+        .map_err(|error| {
+            let refusal = crate::lower::machine_order::WalkRefusal::new(&error);
+            refuse(
+                diagnostic,
+                Construct::Machine,
+                Unserved::Contract(refusal.detail),
+            )
+        })?;
+        terminal_semantics::content_transformations::entry_claims::publish_declared_entry_contents(
+            &module.types.structural_types,
+            &module.types.structural_domains,
+            &module.identities,
+            &mut contract,
+        )
+        .map_err(|error| refuse(diagnostic, Construct::Machine, Unserved::Contract(error)))?;
+        let invocations = module
+            .execution
+            .callables
+            .boundary_envelope(boundary.id)
+            .map(|envelope| envelope.invocations.clone())
+            .unwrap_or_else(|| {
+                boundary
+                    .published_synchronous_entries
+                    .iter()
+                    .copied()
+                    .map(terminal_psi::TerminalCallableInvocation::Service)
+                    .collect()
+            });
+        let envelope = terminal_psi::TerminalDeclarationEnvelope {
+            contract: contract_id,
+            envelope: terminal_psi::TerminalCallableEnvelope {
+                service_reach: boundary.published_service_ceiling.clone(),
+                invocations,
+                suspends: boundary_decl.source.published_may_suspend,
+                blocks: boundary_decl.source.published_may_block,
+                termination: if boundary.unconditional_termination {
+                    terminal_psi::TerminalCallableTermination::Terminates {
+                        premises: Vec::new(),
+                    }
+                } else {
+                    terminal_psi::TerminalCallableTermination::NotGuaranteed
+                },
+            },
+        };
+        published_contracts.push(contract);
+        published_envelopes.push(envelope);
+    }
+    module
+        .execution
+        .declaration_contracts
+        .extend(published_contracts);
+    module
+        .execution
+        .callables
+        .declaration_envelopes
+        .extend(published_envelopes);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -6495,6 +6690,7 @@ fn lower_from_side_tables_internal(
             .clone_from(&machine.published_service_ceiling);
     }
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
+    publish_boundary_declaration_contracts(&mut elaboration.module)?;
     if updated_boundary_reach {
         for machine in &mut elaboration.module.machines {
             machine.contract.published_writes = None;
@@ -6904,6 +7100,12 @@ fn lower_from_side_tables_internal(
         &mut identities,
     );
     elaboration.module.identities = identities.build();
+    elaboration.private_helpers = roots
+        .private_helpers
+        .iter()
+        .copied()
+        .filter(|machine| *machine != entry || input.entry_specialization.is_none())
+        .collect();
     roots.specializations = context.spec_to_machine;
     Ok((
         elaboration,

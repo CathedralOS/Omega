@@ -12,21 +12,28 @@ data RoomFormatter {
 // Writers replace the whole output buffer. The active render chain retains
 // the caller's Utf8 qualification through each mutable loan.
 
-machine write_current_cell(level: |rooms|::Level,
+machine write_current_cell(
+    level: |rooms|::Level,
     cell: |map|::CellId,
-    out_line: @mutable |buffer|::TextBuffer)
-terminates?
-{
+    out_line: @mutable |buffer|::TextBuffer
+)
+    terminates? {
     transition cell {
         |map|::CellId::R00 -> gate_title(out_line),
         _ -> branch_title(out_line)
     }
 
-    machine gate_title(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine gate_title(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "== Gate ==" as + |buffer|::Ascii);
     }
 
-    machine branch_title(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine branch_title(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "== Branch Room ==" as + |buffer|::Ascii);
     }
 }
@@ -37,8 +44,7 @@ machine write_room_info(
     cell: |map|::CellId,
     out_line: @mutable |buffer|::TextBuffer
 )
-terminates?
-{
+    terminates? {
     mutable room: |rooms|::Room;
     |room_lookup|::find_room(level, cell, @mutable room);
     |buffer|::text_buffer_set(out_line, |buffer|::room_description_live(@room.description));
@@ -50,8 +56,7 @@ machine write_room_event(
     cell: |map|::CellId,
     out_line: @mutable |buffer|::TextBuffer
 )
-terminates?
-{
+    terminates? {
     mutable room: |rooms|::Room;
     |room_lookup|::find_room(level, cell, @mutable room);
 
@@ -63,36 +68,49 @@ terminates?
         _ -> quiet_room(out_line)
     }
 
-
-    machine describe_fountain(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine describe_fountain(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "A fountain of life glows here. Type use to drink." as + |buffer|::Ascii);
     }
 
-    machine describe_treasure(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine describe_treasure(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "A treasure cache rests against the wall. Type use to claim it." as + |buffer|::Ascii);
     }
 
-    machine describe_gold(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine describe_gold(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Loose gold glitters in the dust. Type use to collect it." as + |buffer|::Ascii);
     }
 
-    machine describe_enemy(enemy_name: |buffer|::EnemyName,
-        out_line: @mutable |buffer|::TextBuffer)
-    terminates?
-    {
+    machine describe_enemy(
+        enemy_name: |buffer|::EnemyName,
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::join(out_line, |buffer|::enemy_name_live(@enemy_name), " blocks the way. Type fight." as + |buffer|::Ascii);
     }
 
-    machine quiet_room(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine quiet_room(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "The room is quiet." as + |buffer|::Ascii);
     }
 }
 
-machine write_adjacent_rooms(level: |rooms|::Level,
+machine write_adjacent_rooms(
+    level: |rooms|::Level,
     cell: |map|::CellId,
-    out_line: @mutable |buffer|::TextBuffer)
-terminates?
-{
+    out_line: @mutable |buffer|::TextBuffer
+)
+    terminates? {
     transition cell {
         |map|::CellId::R00 -> gate_paths(out_line),
         |map|::CellId::R01 -> room_one_paths(out_line),
@@ -105,145 +123,217 @@ terminates?
         _ -> no_paths(out_line)
     }
 
-
-    machine gate_paths(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine gate_paths(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "[Paths] north" as + |buffer|::Ascii);
     }
 
-    machine room_one_paths(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine room_one_paths(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "[Paths] south | north | east" as + |buffer|::Ascii);
     }
 
-    machine room_two_paths(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine room_two_paths(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "[Paths] south | north | west" as + |buffer|::Ascii);
     }
 
-    machine room_three_paths(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine room_three_paths(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "[Paths] south | north | east" as + |buffer|::Ascii);
     }
 
-    machine room_four_paths(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine room_four_paths(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "[Paths] south" as + |buffer|::Ascii);
     }
 
-    machine side_east_paths(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine side_east_paths(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "[Paths] west" as + |buffer|::Ascii);
     }
 
-    machine side_west_paths(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine side_west_paths(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "[Paths] east" as + |buffer|::Ascii);
     }
 
-    machine no_paths(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine no_paths(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "[Paths] none" as + |buffer|::Ascii);
     }
 }
 
-machine write_inventory(player: |player_state|::Player,
-    out_line: @mutable |buffer|::TextBuffer)
-terminates?
-{
+machine write_inventory(
+    player: |player_state|::Player,
+    out_line: @mutable |buffer|::TextBuffer
+)
+    terminates? {
     transition player.inventory.gold >= 30 {
         true -> inventory_thirty(out_line),
         false -> inventory_twenty_four_check(player, out_line)
     }
 
-    machine inventory_twenty_four_check(player: |player_state|::Player,
-        out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_twenty_four_check(
+        player: |player_state|::Player,
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         transition player.inventory.gold >= 24 {
             true -> inventory_twenty_four(player, out_line),
             false -> inventory_six_check(player, out_line)
         }
     }
 
-    machine inventory_six_check(player: |player_state|::Player,
-        out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_six_check(
+        player: |player_state|::Player,
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         transition player.inventory.gold >= 6 {
             true -> inventory_six(player, out_line),
             false -> inventory_zero(player, out_line)
         }
     }
 
-    machine inventory_zero(player: |player_state|::Player,
-        out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_zero(
+        player: |player_state|::Player,
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         transition player.inventory.item_count > 0 {
             true -> inventory_zero_with_item(out_line),
             false -> inventory_zero_empty(out_line)
         }
     }
 
-    machine inventory_zero_empty(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_zero_empty(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Inv: 0 gold. Pack empty." as + |buffer|::Ascii);
     }
 
-    machine inventory_zero_with_item(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_zero_with_item(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Inv: 0 gold. Pack holds a charm." as + |buffer|::Ascii);
     }
 
-    machine inventory_six(player: |player_state|::Player,
-        out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_six(
+        player: |player_state|::Player,
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         transition player.inventory.item_count > 0 {
             true -> inventory_six_with_item(out_line),
             false -> inventory_six_only(out_line)
         }
     }
 
-    machine inventory_six_only(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_six_only(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Inv: 6 gold. A few scavenged coins." as + |buffer|::Ascii);
     }
 
-    machine inventory_six_with_item(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_six_with_item(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Inv: 6 gold. A few coins and a charm." as + |buffer|::Ascii);
     }
 
-    machine inventory_twenty_four(player: |player_state|::Player,
-        out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_twenty_four(
+        player: |player_state|::Player,
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         transition player.inventory.item_count > 0 {
             true -> inventory_twenty_four_with_item(out_line),
             false -> inventory_twenty_four_only(out_line)
         }
     }
 
-    machine inventory_twenty_four_only(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_twenty_four_only(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Inv: 24 gold. A rich little haul." as + |buffer|::Ascii);
     }
 
-    machine inventory_twenty_four_with_item(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_twenty_four_with_item(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Inv: 24 gold. A rich haul and a charm." as + |buffer|::Ascii);
     }
 
-    machine inventory_thirty(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine inventory_thirty(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Inv: 30 gold. Purse heavy, charm secured." as + |buffer|::Ascii);
     }
 }
 
-machine write_character(player: |player_state|::Player,
-    out_line: @mutable |buffer|::TextBuffer)
-terminates?
-{
+machine write_character(
+    player: |player_state|::Player,
+    out_line: @mutable |buffer|::TextBuffer
+)
+    terminates? {
     transition player.health * 2 <= player.max_health {
         true -> wounded_character(out_line),
         false -> character_experience(player, out_line)
     }
 
-
-    machine character_experience(player: |player_state|::Player,
-        out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine character_experience(
+        player: |player_state|::Player,
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         transition player.level >= 3 {
             true -> seasoned_character(out_line),
             false -> ready_character(out_line)
         }
     }
 
-    machine wounded_character(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine wounded_character(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Character: wounded, stubborn, still standing." as + |buffer|::Ascii);
     }
 
-    machine seasoned_character(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine seasoned_character(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Character: seasoned enough to worry the dungeon." as + |buffer|::Ascii);
     }
 
-    machine ready_character(out_line: @mutable |buffer|::TextBuffer) terminates? {
+    machine ready_character(
+        out_line: @mutable |buffer|::TextBuffer
+    )
+        terminates? {
         |buffer|::text_buffer_set(out_line, "Character: ready for trouble." as + |buffer|::Ascii);
     }
 }

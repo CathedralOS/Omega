@@ -1,7 +1,9 @@
 // Expected exit: 0.
 // Structured popfq restores a saved u64 flags place; the following label reads that place.
 
-machine main() reaches MachineControl crashes? Trap {
+machine main()
+    reaches MachineControl
+    crashes? Trap {
     mutable saved: u64 = 0;
     save_flags(@mutable saved);
     restore_flags(saved);
@@ -9,27 +11,33 @@ machine main() reaches MachineControl crashes? Trap {
         true -> done(),
         false -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }
 
-asm machine save_flags(saved: @mutable u64)
-    ensures ($saved & 64u64) == 64u64
-{
+asm machine save_flags(
+    saved: @mutable u64
+)
+    ensures ($saved & 64u64) == 64u64 {
     mov eax, 1;
     sub eax, 1;
     pushfq $saved;
     ret;
 }
 
-asm machine restore_flags(saved: u64)
+asm machine restore_flags(
+    saved: u64
+)
     requires (saved & 64u64) == 64u64
-    reaches MachineControl
-{
+    reaches MachineControl {
     popfq saved;
     transition -> observed;
 
-    asm machine observed requires (saved & 64u64) == 64u64 {
-        ret;
-    }
+    asm machine observed requires (saved & 64u64) == 64u64 { ret; }
 }

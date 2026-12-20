@@ -1,5 +1,8 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "content_reunion" };
     Build::accept_boundary::<|app|::TestRegionRoots>(builder);
     Build::select_provider::<|app|::RegionRoots, |app|::TestRegionRoots>(builder, macos_arm64);

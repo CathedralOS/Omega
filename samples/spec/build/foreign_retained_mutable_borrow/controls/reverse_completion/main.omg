@@ -2,68 +2,135 @@
 // Expected exit: 0. Completion changes the original cell to 73; prior copied value stays 37.
 use {omega}/language/core/memory/content.omg;
 use {omega}/language/core/types/drop.omg;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 public data ByteUnit {}
-public data Buffer [linear] dropped by drop_buffer { value: u64; }
-machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
-public domain Buffer::Owned;
-machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
-satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
-}
-public data Pending<'source> [linear] { slot: u64; }
-public domain Pending::Retained access |layout|::IssuedBy<|reflect|::callable(Writer::register)>;
-machine Retained::content<'source>(pending: @Pending<'source>) -> |content|::CountedQuantity<ByteUnit>
-satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
-}
-public data Capacity [linear] { token: u64; }
-public domain Capacity::Available access |layout|::IssuedByAny<2, [|reflect|::callable(Writer::acquire), |reflect|::callable(Writer::complete)]>;
-public boundary trait Writer {
-    machine adopt(buffer: @mutable Buffer) reaches none ensures buffer in Buffer::Owned crashes? Trap;
-    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes? Trap;
-    machine register<'source>(capacity: Capacity in Capacity::Available, buffer: @'source mutable Buffer in Buffer::Owned) -> Pending<'source>
-    reaches none
-    ensures result in Pending::Retained, buffer in Buffer::Owned crashes? Trap;
-    machine complete<'source>(pending: Pending<'source> in Pending::Retained, observed: @mutable u64) -> Capacity
-    reaches none
-    ensures result in Capacity::Available crashes? Trap;
-    machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
+public data Buffer [linear] dropped by drop_buffer {
+    value: u64;
 }
 
-machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a> in Pending::Retained { pending }
+machine drop_buffer(
+    buffer: Buffer
+) {
+    let Buffer { value as _ } = move buffer;
+}
+
+public domain Buffer::Owned;
+
+machine Owned::content(
+    buffer: @Buffer
+) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
+    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+}
+
+public data Pending<'source> [linear] {
+    slot: u64;
+}
+public domain Pending::Retained access |layout|::IssuedBy<|reflect|::callable(Writer::register)>;
+
+machine Retained::content<'source>(
+    pending: @Pending<'source>
+) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUnit>>::project {
+    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+}
+
+public data Capacity [linear] {
+    token: u64;
+}
+public domain Capacity::Available access |layout|::IssuedByAny<2, [
+    |reflect|::callable(Writer::acquire),
+    |reflect|::callable(Writer::complete)
+]>;
+public boundary trait Writer {
+    machine adopt(
+        buffer: @mutable Buffer
+    )
+        reaches none
+        ensures buffer in Buffer::Owned
+        crashes? Trap;
+
+    machine acquire(
+    ) -> Capacity
+        reaches none
+        ensures result in Capacity::Available
+        crashes? Trap;
+
+    machine register<'source>(
+        capacity: Capacity in Capacity::Available,
+        buffer: @'source mutable Buffer in Buffer::Owned
+    ) -> Pending<'source>
+        reaches none
+        ensures result in Pending::Retained, buffer in Buffer::Owned
+        crashes? Trap;
+
+    machine complete<'source>(
+        pending: Pending<'source> in Pending::Retained,
+        observed: @mutable u64
+    ) -> Capacity
+        reaches none
+        ensures result in Capacity::Available
+        crashes? Trap;
+
+    machine release(
+        capacity: Capacity in Capacity::Available
+    )
+        reaches none
+        crashes? Trap;
+}
+
+machine forward<'a>(
+    pending: Pending<'a> in Pending::Retained
+) -> Pending<'a> in Pending::Retained {
+    pending
+}
+
 data Main {}
-machine main(main: @mutable Main) reaches Writer crashes? Trap {
-    let first_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let second_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
+
+machine main(
+    main: @mutable Main
+)
+    reaches Writer
+    crashes? Trap {
+    let first_capacity: Capacity in Capacity::Available = Writer::acquire() as + Capacity::Available;
+    let second_capacity: Capacity in Capacity::Available = Writer::acquire() as + Capacity::Available;
     mutable fresh_first: Buffer = Buffer { value: 37 };
     Writer::adopt(@mutable fresh_first);
-    mutable first: Buffer in Buffer::Owned = fresh_first as +Buffer::Owned;
+    mutable first: Buffer in Buffer::Owned = fresh_first as + Buffer::Owned;
     mutable fresh_second: Buffer = Buffer { value: 91 };
     Writer::adopt(@mutable fresh_second);
-    mutable second: Buffer in Buffer::Owned = fresh_second as +Buffer::Owned;
+    mutable second: Buffer in Buffer::Owned = fresh_second as + Buffer::Owned;
     let original: u64 = first.value;
     let first_pending: Pending = Writer::register(first_capacity, @mutable first);
     let second_pending: Pending = Writer::register(second_capacity, @mutable second);
-    let routed_first: Pending in Pending::Retained = forward(first_pending as +Pending::Retained);
-    let routed_second: Pending in Pending::Retained = forward(second_pending as +Pending::Retained);
+    let routed_first: Pending in Pending::Retained = forward(first_pending as + Pending::Retained);
+    let routed_second: Pending in Pending::Retained = forward(second_pending as + Pending::Retained);
     mutable first_observed: u64 = 0;
     mutable second_observed: u64 = 0;
-    let second_returned: Capacity in Capacity::Available = Writer::complete(routed_second, @mutable second_observed) as +Capacity::Available;
+    let second_returned: Capacity in Capacity::Available = Writer::complete(routed_second, @mutable second_observed) as + Capacity::Available;
     Writer::release(second_returned);
-    let first_returned: Capacity in Capacity::Available = Writer::complete(routed_first, @mutable first_observed) as +Capacity::Available;
+    let first_returned: Capacity in Capacity::Available = Writer::complete(routed_first, @mutable first_observed) as + Capacity::Available;
     Writer::release(first_returned);
     let first_value: u64 = first.value;
     let second_value: u64 = second.value;
     |drop|::drop(first);
     |drop|::drop(second);
-    transition first_observed == 73 && second_observed == 73 && first_value == 73 && second_value == 73 && original == 37 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition first_observed == 73 && second_observed == 73 && first_value == 73 && second_value == 73 && original == 37 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }
 
-machine entry_start() reaches Writer crashes? Trap {
+machine entry_start()
+    reaches Writer
+    crashes? Trap {
     mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

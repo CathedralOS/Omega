@@ -4,25 +4,34 @@
 // Reject control: k <= 4 allows index + 1 == 5 out of bounds for length 5.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Main requires 0 <= k, k <= 4 {
+data Main
+    requires 0 <= k, k <= 4 {
     arr: [i32 in |numeric_policy|::Wrapping; 5];
     k: u64;
     r: i32 in |numeric_policy|::Wrapping;
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine read(main: @Main) -> i32 in |numeric_policy|::Wrapping
-requires true
-{
+machine read(
+    main: @Main
+) -> i32 in |numeric_policy|::Wrapping
+    requires true {
     let index: u64 = main.k;
     main.arr[index + 1]
 }
 
-machine check_index(main: @mutable Main) {
+machine check_index(
+    main: @mutable Main
+) {
     main.k = 2;
     main.r = read(main);
-    transition { _ -> successor(main) }
-    machine successor(main: @mutable Main) {
+    transition {
+        _ -> successor(main)
+    }
+
+    machine successor(
+        main: @mutable Main
+    ) {
         main.r = read(main);
         main.hits = main.r;
     }

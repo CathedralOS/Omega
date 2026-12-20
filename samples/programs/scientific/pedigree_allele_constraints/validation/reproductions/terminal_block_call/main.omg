@@ -1,12 +1,33 @@
 // Expected exit: 0
 // Complete reproduction of documented terminal call acknowledgements.
-public machine wait() -> bool blocks? { true }
-public machine relay() -> bool blocks? {
-    transition { _ -> blocks? wait() }
+public machine wait(
+) -> bool
+    blocks? {
+    true
 }
-machine main() blocks? crashes? Trap {
+
+public machine relay(
+) -> bool
+    blocks? {
+    transition {
+        _ -> blocks? wait()
+    }
+}
+
+machine main()
+    blocks?
+    crashes? Trap {
     let observed: bool = blocks? relay();
-    transition observed { true -> done(), _ -> failed() }
-    machine done() {}
-    machine failed() crashes? Trap { crash Trap; }
+    transition observed {
+        true -> done(),
+        _ -> failed()
+    }
+
+    machine done() {
+    }
+
+    machine failed()
+        crashes? Trap {
+        crash Trap;
+    }
 }

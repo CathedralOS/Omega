@@ -26,25 +26,24 @@ use {system}/console/console.omg;
 //
 // Expected exit: 70.
 
-
 data RoomHeader {
-    #0 room_id: u32;
+    # 0 room_id: u32;
 }
 
 data SensorPacket {
-    #0 header: RoomHeader;
-    #1 samples: |fixed_vec|::FixedVec<i32, 4>;
-    #2 depth: i32;
+    # 0 header: RoomHeader;
+    # 1 samples: |fixed_vec|::FixedVec<i32, 4>;
+    # 2 depth: i32;
 }
 
 data RoomHeaderValue {
-    #0 room_id: u32;
+    # 0 room_id: u32;
 }
 
 data SensorPacketValue {
-    #0 header: RoomHeaderValue;
-    #1 samples: |fixed_vec|::FixedVec<i32, 4>;
-    #2 depth: i32;
+    # 0 header: RoomHeaderValue;
+    # 1 samples: |fixed_vec|::FixedVec<i32, 4>;
+    # 2 depth: i32;
 }
 
 // The decode verdict: a dispatchable enum, not a forgettable flag. Invalid
@@ -62,12 +61,15 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main(
+    main: @mutable Main
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    blocks?
+    terminates? {
     |console|::Console::write_line("wire_protocol: encodes a nested sensor packet to bytes and decodes it back");
     let msg: SensorPacketValue = SensorPacketValue {
-        header: RoomHeaderValue {
-            room_id: 300
-        },
+        header: RoomHeaderValue { room_id: 300 },
         samples: |fixed_vec|::FixedVec { items: [150, 0 - 2, 0, 0], length: 2 },
         depth: 0 - 64
     };
@@ -75,9 +77,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     packet_encode(@msg, @mutable main.buffer, @mutable main.written);
 
     mutable decoded: SensorPacketValue = SensorPacketValue {
-        header: RoomHeaderValue {
-            room_id: 0
-        },
+        header: RoomHeaderValue { room_id: 0 },
         samples: |fixed_vec|::FixedVec { items: [0, 0, 0, 0], length: 0 },
         depth: 0
     };
@@ -90,25 +90,17 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         false -> blocks? bad_sizes(main)
     }
 
-    machine check_fields(main: @mutable Main, decoded: SensorPacketValue) blocks? terminates? {
+    machine check_fields(
+        main: @mutable Main,
+        decoded: SensorPacketValue
+    )
+        blocks?
+        terminates? {
         // Check the documented wire format as well as round-trip agreement.
-        let bytes_ok: bool = main.buffer[0u64] == 0u8
-            && main.buffer[1u64] == 0u8
-            && main.buffer[2u64] == 3u8
-            && main.buffer[3u64] == 0u8
-            && main.buffer[4u64] == 172u8
-            && main.buffer[5u64] == 2u8
-            && main.buffer[6u64] == 1u8
-            && main.buffer[7u64] == 3u8
-            && main.buffer[8u64] == 172u8
-            && main.buffer[9u64] == 2u8
-            && main.buffer[10u64] == 3u8
-            && main.buffer[11u64] == 2u8
-            && main.buffer[12u64] == 127u8;
-        let fields_ok: bool = decoded.header.room_id == 300
-            && decoded.samples.length == 2
-            && decoded.samples.items[0] == 150
-            && decoded.samples.items[1] == 0 - 2
+        let bytes_ok: bool = main.buffer[0u64] == 0u8 && main.buffer[1u64] == 0u8 && main.buffer[2u64] == 3u8 && main.buffer[3u64] == 0u8 && main.buffer[4u64] == 172u8
+            && main.buffer[5u64] == 2u8 && main.buffer[6u64] == 1u8 && main.buffer[7u64] == 3u8 && main.buffer[8u64] == 172u8 && main.buffer[9u64] == 2u8
+            && main.buffer[10u64] == 3u8 && main.buffer[11u64] == 2u8 && main.buffer[12u64] == 127u8;
+        let fields_ok: bool = decoded.header.room_id == 300 && decoded.samples.length == 2 && decoded.samples.items[0] == 150 && decoded.samples.items[1] == 0 - 2
             && decoded.depth == 0 - 64;
         transition bytes_ok && fields_ok {
             true -> blocks? good(main),
@@ -116,21 +108,33 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine good(main: @mutable Main) blocks? terminates? {
+    machine good(
+        main: @mutable Main
+    )
+        blocks?
+        terminates? {
         |console|::Console::write_line("PASS: 13 bytes round-tripped with every field intact (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad_sizes(main: @mutable Main) blocks? terminates? {
+    machine bad_sizes(
+        main: @mutable Main
+    )
+        blocks?
+        terminates? {
         |console|::Console::write_line("FAIL: encode/decode sizes were not both 13 bytes (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine bad_fields(main: @mutable Main) blocks? terminates? {
+    machine bad_fields(
+        main: @mutable Main
+    )
+        blocks?
+        terminates? {
         |console|::Console::write_line("FAIL: encoded bytes or decoded fields did not match the expected packet (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -143,108 +147,192 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // LengthPrefixed. policy_matches checks those choices against the schema;
 // the runtime round-trip checks the values above, not a general codec law.
 // The policy's fixed storage and work budgets belong to this sample.
-data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; }
-data WireSchemaField [copy] { number: i64; kind: FieldKind; }
-data WireSchema [copy] requires 0 <= field_count, field_count <= 32 { fields: [WireSchemaField; 32]; field_count: i64; }
+data FieldKind [copy] {
+    case Scalar;
+    case Text;
+    case Nested;
+    case Repeated;
+}
+data WireSchemaField [copy] {
+    number: i64;
+    kind: FieldKind;
+}
+data WireSchema [copy]
+    requires 0 <= field_count, field_count <= 32 {
+    fields: [WireSchemaField; 32];
+    field_count: i64;
+}
 data FieldPlan [copy] {
     case At(offset: i64);
     case Bits(container: i64, container_width: i64, lsb: i64, width: i64);
     case Varint(tag: i64);
     case LengthPrefixed(tag: i64);
 }
-data Plan { fields: [FieldPlan; 32]; entry_count: i64; size_fixed: i64; size_is_dynamic: bool; align: i64; }
+data Plan {
+    fields: [FieldPlan; 32];
+    entry_count: i64;
+    size_fixed: i64;
+    size_is_dynamic: bool;
+    align: i64;
+}
 
 data AuthoredCompactBinary {
     plans: [FieldPlan; 32];
     tag: i64;
 }
-machine authored_compact_binary_plan(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema) -> Plan
-{
+
+machine authored_compact_binary_plan(
+    compact_binary: @mutable AuthoredCompactBinary,
+    schema: WireSchema
+) -> Plan {
     evaluate_compact_binary_plan(compact_binary, schema, 128)
 }
 
-machine evaluate_compact_binary_plan(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema, remaining_steps: u64) -> Plan
-requires 1 <= remaining_steps
-requires remaining_steps <= 128
-{
-    transition { _ -> fill(compact_binary, schema, remaining_steps, 0) }
+machine evaluate_compact_binary_plan(
+    compact_binary: @mutable AuthoredCompactBinary,
+    schema: WireSchema,
+    remaining_steps: u64
+) -> Plan
+    requires 1 <= remaining_steps
+    requires remaining_steps <= 128 {
+    transition {
+        _ -> fill(compact_binary, schema, remaining_steps, 0)
+    }
 
     // The remaining_steps witness belongs to the recursive fill/place component.
-    machine fill(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema, remaining_steps: u64, index: i64) -> Plan
-    requires 1 <= remaining_steps
-    requires remaining_steps <= 128
-    terminates by remaining_steps
-    {
+    machine fill(
+        compact_binary: @mutable AuthoredCompactBinary,
+        schema: WireSchema,
+        remaining_steps: u64,
+        index: i64
+    ) -> Plan
+        requires 1 <= remaining_steps
+        requires remaining_steps <= 128
+        terminates by remaining_steps {
         transition remaining_steps > 1 && index >= 0 && index < 32 && index < schema.field_count {
             true -> place(compact_binary, schema, remaining_steps - 1, index),
             _ -> done(compact_binary, schema)
         }
     }
-    machine place(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema, remaining_steps: u64, index: i64) -> Plan
-    requires 1 <= remaining_steps
-    requires remaining_steps <= 128
-    requires index >= 0 && index < 32 && index < schema.field_count
-    {
+
+    machine place(
+        compact_binary: @mutable AuthoredCompactBinary,
+        schema: WireSchema,
+        remaining_steps: u64,
+        index: i64
+    ) -> Plan
+        requires 1 <= remaining_steps
+        requires remaining_steps <= 128
+        requires index >= 0 && index < 32 && index < schema.field_count {
         compact_binary.tag = schema.fields[index].number;
         compact_binary.plans[index] = field_plan(@schema.fields[index].kind, compact_binary.tag);
-        transition remaining_steps > 1 { true -> fill(compact_binary, schema, remaining_steps - 1, index + 1), _ -> done(compact_binary, schema) }
+        transition remaining_steps > 1 {
+            true -> fill(compact_binary, schema, remaining_steps - 1, index + 1),
+            _ -> done(compact_binary, schema)
+        }
     }
-    machine done(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema) -> Plan {
+
+    machine done(
+        compact_binary: @mutable AuthoredCompactBinary,
+        schema: WireSchema
+    ) -> Plan {
         Plan {
             fields: compact_binary.plans,
             entry_count: schema.field_count as i64,
             size_fixed: 0,
             size_is_dynamic: true,
-            align: 1,
+            align: 1
         }
     }
 }
 
-machine field_plan(kind: @FieldKind, tag: i64) -> FieldPlan {
+machine field_plan(
+    kind: @FieldKind,
+    tag: i64
+) -> FieldPlan {
     transition kind {
         FieldKind::Scalar -> varint(tag),
         FieldKind::Text -> blob(tag),
         FieldKind::Nested -> blob(tag),
         FieldKind::Repeated -> blob(tag)
     }
-    machine varint(tag: i64) -> FieldPlan { FieldPlan::Varint { tag: tag } }
-    machine blob(tag: i64) -> FieldPlan { FieldPlan::LengthPrefixed { tag: tag } }
+
+    machine varint(
+        tag: i64
+    ) -> FieldPlan {
+        FieldPlan::Varint { tag: tag }
+    }
+
+    machine blob(
+        tag: i64
+    ) -> FieldPlan {
+        FieldPlan::LengthPrefixed { tag: tag }
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    blocks?
+    terminates? {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
 
 // The semantic owner delegates ordinary source operations for every member.
-machine packet_fields(value: @SensorPacketValue, context: @mutable |wire|::EncodeContext) {
+machine packet_fields(
+    value: @SensorPacketValue,
+    context: @mutable |wire|::EncodeContext
+) {
     policy_gate(POLICY_ACCEPTED);
     |reflect|::visit_runtime_fields::<SensorPacketValue, packet_member>(value, context);
 }
-machine packet_member<Kind>(context: @mutable |wire|::EncodeContext, info: @|reflect|::FieldInfo, value: @Kind)
-requires Kind == u32 || Kind == i32 || Kind == |fixed_vec|::FixedVec<i32, 4> || Kind == RoomHeaderValue
-{
+
+machine packet_member<Kind>(
+    context: @mutable |wire|::EncodeContext,
+    info: @|reflect|::FieldInfo,
+    value: @Kind
+)
+    requires Kind == u32 || Kind == i32 || Kind == |fixed_vec|::FixedVec < i32, 4 > || Kind == RoomHeaderValue {
     transition {
         Kind == RoomHeaderValue -> packet_header(context, info, value),
-        Kind == |fixed_vec|::FixedVec<i32, 4> -> |compact_binary|::fixed_vec_field::<Kind, i32, 4>(context, info, value),
-        _ -> |compact_binary|::scalar_field::<Kind>(context, info, value)
+        Kind == |fixed_vec|::FixedVec<i32, 4> -> |compact_binary|::fixed_vec_field::<Kind,
+        i32, 4>(context, info, value), _ -> |compact_binary|::scalar_field::<Kind>(context, info, value)
     }
 }
-machine packet_encode<const N: u64>(value: @SensorPacketValue, out: @mutable [u8; N], written: @mutable u64) {
+
+machine packet_encode<const N: u64>(
+    value: @SensorPacketValue,
+    out: @mutable [u8; N],
+    written: @mutable u64
+) {
     mutable scratch: [u8; N];
     mutable fields: [|wire|::EncodedField; 3];
     transition |compact_binary|::encode::<SensorPacketValue, packet_fields>(value, @mutable out[..], @mutable scratch[..], @mutable fields[..], 10000u64) {
         |wire|::EncodeResult::Encoded { next } -> finish(written, next),
         _ -> finish(written, 0u64)
     }
-    machine finish(written: @mutable u64, next: u64) { $written = next; }
+
+    machine finish(
+        written: @mutable u64,
+        next: u64
+    ) {
+        $written = next;
+    }
 }
 
-machine packet_header_fields(value: @RoomHeaderValue, context: @mutable |wire|::EncodeContext) {
+machine packet_header_fields(
+    value: @RoomHeaderValue,
+    context: @mutable |wire|::EncodeContext
+) {
     |reflect|::visit_runtime_fields::<RoomHeaderValue, |compact_binary|::scalar_field>(value, context);
 }
-machine packet_header(context: @mutable |wire|::EncodeContext, info: @|reflect|::FieldInfo, value: @RoomHeaderValue) {
+
+machine packet_header(
+    context: @mutable |wire|::EncodeContext,
+    info: @|reflect|::FieldInfo,
+    value: @RoomHeaderValue
+) {
     mutable bytes: [u8; 16];
     mutable scratch: [u8; 16];
     mutable fields: [|wire|::EncodedField; 1];
@@ -252,35 +340,68 @@ machine packet_header(context: @mutable |wire|::EncodeContext, info: @|reflect|:
         |wire|::EncodeResult::Encoded { next } -> bounded(context, info, @bytes[..], next),
         _ -> invalid(context)
     }
-    machine bounded(context: @mutable |wire|::EncodeContext, info: @|reflect|::FieldInfo, bytes: @[u8], next: u64) {
+
+    machine bounded(
+        context: @mutable |wire|::EncodeContext,
+        info: @|reflect|::FieldInfo,
+        bytes: @[u8],
+        next: u64
+    ) {
         transition next >= 1u64 && next <= bytes.length {
             true -> payload(context, info, bytes, next),
             false -> invalid(context)
         }
     }
-    machine payload(context: @mutable |wire|::EncodeContext, info: @|reflect|::FieldInfo, bytes: @[u8], next: u64)
-    requires next >= 1u64 && next <= bytes.length
-    { |compact_binary|::blob_field(context, info, @bytes[1u64..next]); }
-    machine invalid(context: @mutable |wire|::EncodeContext) { context.valid = false; }
+
+    machine payload(
+        context: @mutable |wire|::EncodeContext,
+        info: @|reflect|::FieldInfo,
+        bytes: @[u8],
+        next: u64
+    )
+        requires next >= 1u64 && next <= bytes.length {
+        |compact_binary|::blob_field(context, info, @bytes[1u64..next]);
+    }
+
+    machine invalid(
+        context: @mutable |wire|::EncodeContext
+    ) {
+        context.valid = false;
+    }
 }
 
-machine packet_plan(context: @mutable |wire|::ScalarPlanContext) {
+machine packet_plan(
+    context: @mutable |wire|::ScalarPlanContext
+) {
     policy_gate(POLICY_ACCEPTED);
     |reflect|::inspect_record_fields::<SensorPacket, packet_plan_member>(context);
 }
-machine packet_plan_member<Kind>(context: @mutable |wire|::ScalarPlanContext, info: @|reflect|::FieldInfo)
-requires Kind == u32 || Kind == i32 || Kind == |fixed_vec|::FixedVec<i32, 4> || Kind == RoomHeader
-{
+
+machine packet_plan_member<Kind>(
+    context: @mutable |wire|::ScalarPlanContext,
+    info: @|reflect|::FieldInfo
+)
+    requires Kind == u32 || Kind == i32 || Kind == |fixed_vec|::FixedVec < i32, 4 > || Kind == RoomHeader {
     transition {
         Kind == u32 || Kind == i32 -> |compact_binary|::plan_scalar::<Kind>(context, info),
         _ -> |compact_binary|::plan_payload::<Kind>(context, info)
     }
 }
-machine packet_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<SensorPacketValue> {
-    transition fields.length == 3u64 { true -> regions(bytes, fields), false -> |wire|::DecodeResult::Invalid }
-    machine regions(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<SensorPacketValue>
-    requires fields.length == 3u64
-    {
+
+machine packet_construct(
+    bytes: @[u8],
+    fields: @[|wire|::ScalarSlot]
+) -> |wire|::DecodeResult<SensorPacketValue> {
+    transition fields.length == 3u64 {
+        true -> regions(bytes, fields),
+        false -> |wire|::DecodeResult::Invalid
+    }
+
+    machine regions(
+        bytes: @[u8],
+        fields: @[|wire|::ScalarSlot]
+    ) -> |wire|::DecodeResult<SensorPacketValue>
+        requires fields.length == 3u64 {
         let start: u64 = fields[1u64].start;
         let end: u64 = fields[1u64].end;
         transition {
@@ -288,18 +409,28 @@ machine packet_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|:
             _ -> |wire|::DecodeResult::Invalid
         }
     }
-    machine packed(bytes: @[u8], fields: @[|wire|::ScalarSlot], start: u64, end: u64) -> |wire|::DecodeResult<SensorPacketValue>
-    requires fields.length == 3u64, start <= end, end <= bytes.length
-    {
+
+    machine packed(
+        bytes: @[u8],
+        fields: @[|wire|::ScalarSlot],
+        start: u64,
+        end: u64
+    ) -> |wire|::DecodeResult<SensorPacketValue>
+        requires fields.length == 3u64, start <= end, end <= bytes.length {
         mutable words: [u64; 4];
         transition |compact_binary|::read_packed(@bytes[start..end], @mutable words[..], 100u64) {
             |wire|::PackedRead::Read { count } -> root(bytes, fields, @words[..], count),
             _ -> |wire|::DecodeResult::Invalid
         }
     }
-    machine root(bytes: @[u8], fields: @[|wire|::ScalarSlot], words: @[u64], count: u64) -> |wire|::DecodeResult<SensorPacketValue>
-    requires fields.length == 3u64, words.length == 4u64
-    {
+
+    machine root(
+        bytes: @[u8],
+        fields: @[|wire|::ScalarSlot],
+        words: @[u64],
+        count: u64
+    ) -> |wire|::DecodeResult<SensorPacketValue>
+        requires fields.length == 3u64, words.length == 4u64 {
         let start: u64 = fields[0u64].start;
         let end: u64 = fields[0u64].end;
         transition {
@@ -307,12 +438,22 @@ machine packet_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|:
             _ -> |wire|::DecodeResult::Invalid
         }
     }
-    machine plan_room_header(context: @mutable |wire|::ScalarPlanContext) {
+
+    machine plan_room_header(
+        context: @mutable |wire|::ScalarPlanContext
+    ) {
         |reflect|::inspect_record_fields::<RoomHeader, |compact_binary|::plan_scalar>(context);
     }
-    machine header(bytes: @[u8], depth: i64, words: @[u64], count: u64, start: u64, end: u64) -> |wire|::DecodeResult<SensorPacketValue>
-    requires words.length == 4u64, start <= end, end <= bytes.length
-    {
+
+    machine header(
+        bytes: @[u8],
+        depth: i64,
+        words: @[u64],
+        count: u64,
+        start: u64,
+        end: u64
+    ) -> |wire|::DecodeResult<SensorPacketValue>
+        requires words.length == 4u64, start <= end, end <= bytes.length {
         let header_bytes: @[u8] = @bytes[start..end];
         mutable header_fields: [|wire|::ScalarSlot; 1];
         mutable plan: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: @mutable header_fields[..], count: 0u64, valid: true };
@@ -322,83 +463,174 @@ machine packet_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|:
             false -> |wire|::DecodeResult::Invalid
         }
     }
-    machine read_header(bytes: @[u8], depth: i64, words: @[u64], count: u64, header: @mutable [|wire|::ScalarSlot]) -> |wire|::DecodeResult<SensorPacketValue>
-    requires words.length == 4u64 && header.length == 1u64
-    {
+
+    machine read_header(
+        bytes: @[u8],
+        depth: i64,
+        words: @[u64],
+        count: u64,
+        header: @mutable [|wire|::ScalarSlot]
+    ) -> |wire|::DecodeResult<SensorPacketValue>
+        requires words.length == 4u64 && header.length == 1u64 {
         transition |compact_binary|::read_payload_fields(bytes, header, 1u64, 0u64, 100u64) {
             |wire|::FrameRead::Read { next } -> closed_header(bytes, next, depth, words, count, header[0u64].unsigned),
             _ -> |wire|::DecodeResult::Invalid
         }
     }
-    machine closed_header(bytes: @[u8], next: u64, depth: i64, words: @[u64], count: u64, room: u64) -> |wire|::DecodeResult<SensorPacketValue>
-    requires words.length == 4u64
-    {
+
+    machine closed_header(
+        bytes: @[u8],
+        next: u64,
+        depth: i64,
+        words: @[u64],
+        count: u64,
+        room: u64
+    ) -> |wire|::DecodeResult<SensorPacketValue>
+        requires words.length == 4u64 {
         transition next == bytes.length {
-            true -> values(room, depth, count, |compact_binary|::signed_from_word(words[0u64]), |compact_binary|::signed_from_word(words[1u64]), |compact_binary|::signed_from_word(words[2u64]), |compact_binary|::signed_from_word(words[3u64])),
+            true ->
+                values(
+                    room,
+                    depth,
+                    count,
+                    |compact_binary|::signed_from_word(words[0u64]),
+                    |compact_binary|::signed_from_word(words[1u64]),
+                    |compact_binary|::signed_from_word(words[2u64]),
+                    |compact_binary|::signed_from_word(words[3u64])
+                ),
             false -> |wire|::DecodeResult::Invalid
         }
     }
-    machine values(room: u64, depth: i64, count: u64, a: i64, b: i64, c: i64, d: i64) -> |wire|::DecodeResult<SensorPacketValue> {
-        transition room <= 4294967295u64 && count <= 4u64
-            && depth >= (0i64 - 2147483648i64) && depth <= 2147483647i64
-            && a >= (0i64 - 2147483648i64) && a <= 2147483647i64
-            && b >= (0i64 - 2147483648i64) && b <= 2147483647i64
-            && c >= (0i64 - 2147483648i64) && c <= 2147483647i64
-            && d >= (0i64 - 2147483648i64) && d <= 2147483647i64 {
+
+    machine values(
+        room: u64,
+        depth: i64,
+        count: u64,
+        a: i64,
+        b: i64,
+        c: i64,
+        d: i64
+    ) -> |wire|::DecodeResult<SensorPacketValue> {
+        transition room <= 4294967295u64 && count <= 4u64 && depth >= (0i64 - 2147483648i64) && depth <= 2147483647i64 && a >= (0i64 - 2147483648i64)
+                && a <= 2147483647i64 && b >= (0i64 - 2147483648i64) && b <= 2147483647i64 && c >= (0i64 - 2147483648i64) && c <= 2147483647i64
+                && d >= (0i64 - 2147483648i64) && d <= 2147483647i64 {
             true -> create(room, depth, count, a, b, c, d),
             false -> |wire|::DecodeResult::Invalid
         }
     }
-    machine create(room: u64, depth: i64, count: u64, a: i64, b: i64, c: i64, d: i64) -> |wire|::DecodeResult<SensorPacketValue>
-    requires room <= 4294967295u64 && count <= 4u64
-        && depth >= (0i64 - 2147483648i64) && depth <= 2147483647i64
-        && a >= (0i64 - 2147483648i64) && a <= 2147483647i64
-        && b >= (0i64 - 2147483648i64) && b <= 2147483647i64
-        && c >= (0i64 - 2147483648i64) && c <= 2147483647i64
-        && d >= (0i64 - 2147483648i64) && d <= 2147483647i64
-    {
-        |wire|::DecodeResult::Sound { value: SensorPacketValue {
-            header: RoomHeaderValue { room_id: room as u32 },
-            samples: |fixed_vec|::FixedVec { items: [a as i32, b as i32, c as i32, d as i32], length: count },
-            depth: depth as i32
-        } }
+
+    machine create(
+        room: u64,
+        depth: i64,
+        count: u64,
+        a: i64,
+        b: i64,
+        c: i64,
+        d: i64
+    ) -> |wire|::DecodeResult<SensorPacketValue>
+        requires room <= 4294967295u64
+            && count <= 4u64
+            && depth >= (0i64 - 2147483648i64)
+            && depth <= 2147483647i64
+            && a >= (0i64 - 2147483648i64)
+            && a <= 2147483647i64
+            && b >= (0i64 - 2147483648i64)
+            && b <= 2147483647i64
+            && c >= (0i64 - 2147483648i64)
+            && c <= 2147483647i64
+            && d >= (0i64 - 2147483648i64)
+            && d <= 2147483647i64 {
+        |wire|::DecodeResult::Sound {
+            value: SensorPacketValue {
+                header: RoomHeaderValue { room_id: room as u32 },
+                samples: |fixed_vec|::FixedVec {
+                    items: [a as i32, b as i32, c as i32, d as i32],
+                    length: count
+                },
+                depth: depth as i32
+            }
+        }
     }
 }
-machine packet_decode<const N: u64>(value: @mutable SensorPacketValue, bytes: @[u8; N], read: @mutable u64, verdict: @mutable PacketVerdict) {
+
+machine packet_decode<const N: u64>(
+    value: @mutable SensorPacketValue,
+    bytes: @[u8; N],
+    read: @mutable u64,
+    verdict: @mutable PacketVerdict
+) {
     mutable fields: [|wire|::ScalarSlot; 3];
     transition |compact_binary|::decode_record::<SensorPacketValue, packet_plan, packet_construct>(@bytes[..], @mutable fields[..], read, 10000u64) {
         |wire|::DecodeResult::Sound { value as decoded } -> commit(value, decoded, verdict),
         _ -> invalid(verdict)
     }
-    machine commit(value: @mutable SensorPacketValue, decoded: SensorPacketValue, verdict: @mutable PacketVerdict) {
+
+    machine commit(
+        value: @mutable SensorPacketValue,
+        decoded: SensorPacketValue,
+        verdict: @mutable PacketVerdict
+    ) {
         $value = decoded;
         $verdict = PacketVerdict::Sound;
     }
-    machine invalid(verdict: @mutable PacketVerdict) { $verdict = PacketVerdict::Invalid; }
-}
 
+    machine invalid(
+        verdict: @mutable PacketVerdict
+    ) {
+        $verdict = PacketVerdict::Invalid;
+    }
+}
 
 // The explicit 32-slot budget belongs to this authored example policy. It is
 // not a reflection or codec limit (the library's 40-field witness exceeds it).
-data PolicyKind [copy] { supported: bool; kind: FieldKind; }
-data PolicyCapture { schema: WireSchema; valid: bool; }
+data PolicyKind [copy] {
+    supported: bool;
+    kind: FieldKind;
+}
+data PolicyCapture {
+    schema: WireSchema;
+    valid: bool;
+}
 const POLICY_ACCEPTED: bool = selected_policy_is_valid();
-machine policy_gate(valid: bool) requires valid {}
-machine describe_policy_member<Kind>(capture: @mutable PolicyCapture, info: @|reflect|::FieldInfo) {
+
+machine policy_gate(
+    valid: bool
+)
+    requires valid {
+}
+
+machine describe_policy_member<Kind>(
+    capture: @mutable PolicyCapture,
+    info: @|reflect|::FieldInfo
+) {
     let kind: PolicyKind = policy_kind::<Kind>();
     transition info.has_stable_number && !info.is_erased && kind.supported && info.declaration_position < 32u64 {
         true -> put(capture, info, kind.kind),
         false -> invalid(capture)
     }
-    machine put(capture: @mutable PolicyCapture, info: @|reflect|::FieldInfo, kind: FieldKind)
-    requires info.declaration_position < 32u64
-    {
-        capture.schema.fields[info.declaration_position] = WireSchemaField { number: |numeric_conversion|::narrow_u64_to_i64_wrapping(info.stable_number), kind: kind };
+
+    machine put(
+        capture: @mutable PolicyCapture,
+        info: @|reflect|::FieldInfo,
+        kind: FieldKind
+    )
+        requires info.declaration_position < 32u64 {
+        capture.schema.fields[info.declaration_position] = WireSchemaField {
+            number: |numeric_conversion|::narrow_u64_to_i64_wrapping(info.stable_number),
+            kind: kind
+        };
         capture.schema.field_count = (info.declaration_position + 1u64) as i64;
     }
-    machine invalid(capture: @mutable PolicyCapture) { capture.valid = false; }
+
+    machine invalid(
+        capture: @mutable PolicyCapture
+    ) {
+        capture.valid = false;
+    }
 }
-machine selected_policy_is_valid() -> bool {
+
+machine selected_policy_is_valid(
+) -> bool {
     mutable capture: PolicyCapture;
     capture.valid = true;
     |reflect|::inspect_record_fields::<SensorPacket, describe_policy_member>(@mutable capture);
@@ -406,7 +638,9 @@ machine selected_policy_is_valid() -> bool {
     let selected: Plan = authored_compact_binary_plan(@mutable policy, capture.schema);
     capture.valid && selected.entry_count == capture.schema.field_count && policy_matches(@capture.schema, @selected, 0u64, 100u64)
 }
-machine policy_kind<Kind>() -> PolicyKind {
+
+machine policy_kind<Kind>(
+) -> PolicyKind {
     transition {
         Kind == u32 || Kind == i32 || Kind == bool -> PolicyKind { supported: true, kind: FieldKind::Scalar },
         Kind == RoomHeader -> PolicyKind { supported: true, kind: FieldKind::Nested },
@@ -414,25 +648,44 @@ machine policy_kind<Kind>() -> PolicyKind {
         _ -> PolicyKind { supported: false, kind: FieldKind::Scalar }
     }
 }
-machine policy_matches(schema: @WireSchema, plan: @Plan, index: u64, remaining_steps: u64) -> bool
-requires remaining_steps > 0u64
-terminates by remaining_steps
-{
+
+machine policy_matches(
+    schema: @WireSchema,
+    plan: @Plan,
+    index: u64,
+    remaining_steps: u64
+) -> bool
+    requires remaining_steps > 0u64
+    terminates by remaining_steps {
     transition {
         index == schema.field_count -> true,
         index < schema.field_count && index < 32u64 && remaining_steps > 1u64 -> member(schema, plan, index, remaining_steps),
         _ -> false
     }
-    machine member(schema: @WireSchema, plan: @Plan, index: u64, remaining_steps: u64) -> bool
-    requires index < schema.field_count && index < 32u64 && remaining_steps > 1u64
-    {
-        transition policy_member_matches(@schema.fields[index].kind, @plan.fields[index], |numeric_conversion|::narrow_i64_to_u64_wrapping(schema.fields[index].number)) {
+
+    machine member(
+        schema: @WireSchema,
+        plan: @Plan,
+        index: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires index < schema.field_count && index < 32u64 && remaining_steps > 1u64 {
+        transition policy_member_matches(
+                @schema.fields[index].kind,
+                @plan.fields[index],
+                |numeric_conversion|::narrow_i64_to_u64_wrapping(schema.fields[index].number)
+            ) {
             true -> policy_matches(schema, plan, index + 1u64, remaining_steps - 1u64),
             false -> false
         }
     }
 }
-machine policy_member_matches(kind: @FieldKind, placement: @FieldPlan, number: u64) -> bool {
+
+machine policy_member_matches(
+    kind: @FieldKind,
+    placement: @FieldPlan,
+    number: u64
+) -> bool {
     transition placement {
         FieldPlan::Varint { tag } -> (tag == number && $kind == FieldKind::Scalar),
         FieldPlan::LengthPrefixed { tag } -> (tag == number && $kind != FieldKind::Scalar),

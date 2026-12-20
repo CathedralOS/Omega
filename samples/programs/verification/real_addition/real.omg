@@ -1,4 +1,5 @@
 use {omega}/language/core/math/real.omg;
+
 public machine sum(
     left: |real|::Real,
     right: |real|::Real

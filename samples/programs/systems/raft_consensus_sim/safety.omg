@@ -12,8 +12,7 @@ machine prefixes(
     left: @|raft|::Node,
     right: @|raft|::Node
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let first: bool = equal(@left.log[1], @right.log[1]);
     let second: bool = first && equal(@left.log[2], @right.log[2]);
     let third: bool = second && equal(@left.log[3], @right.log[3]);
@@ -31,12 +30,12 @@ machine pairs(
     peer: u64
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition peer < 5 {
         true -> compare(cluster, left, peer),
         false -> done()
     }
+
     machine compare(
         cluster: @|raft|::Cluster,
         left: @|raft|::Node,
@@ -44,8 +43,7 @@ machine pairs(
     )
         requires peer < 5
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let right: |raft|::Node = cluster.nodes[peer];
         |raft|::check(left.term != right.term || !|raft|::is_leader(left) || !|raft|::is_leader(@right));
         prefixes(left, @right);
@@ -53,6 +51,7 @@ machine pairs(
             _ -> pairs(cluster, left, peer + 1)
         }
     }
+
     machine done() {
     }
 }
@@ -63,12 +62,12 @@ machine audit(
     index: u64
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < 5 {
         true -> inspect(before, after, index),
         false -> done()
     }
+
     machine inspect(
         before: @|raft|::Cluster,
         after: @|raft|::Cluster,
@@ -76,8 +75,7 @@ machine audit(
     )
         requires index < 5
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         let old: |raft|::Node = before.nodes[index];
         let current: |raft|::Node = after.nodes[index];
         |raft|::check(current.term >= old.term && current.committed >= old.committed);
@@ -89,6 +87,7 @@ machine audit(
             _ -> audit(before, after, index + 1)
         }
     }
+
     machine done() {
     }
 }
@@ -101,8 +100,7 @@ public machine step(
 )
     requires source < 5
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let before: |raft|::Cluster = $cluster;
     let replies: u64 = |raft|::run_round(cluster, source, election);
     |raft|::check(replies == expected);

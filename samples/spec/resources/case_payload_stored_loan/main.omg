@@ -1,25 +1,41 @@
 // A returned variant carries the exclusive loan to its original backing; writing 41 through the active payload changes only that backing.
 // Expected exit: 0
-data Cell { value: i64; }
-data Loan<'storage> { case Active(target: @'storage mutable Cell); case Empty; }
+data Cell {
+    value: i64;
+}
+data Loan<'storage> {
+    case Active(target: @'storage mutable Cell);
+    case Empty;
+}
 
-machine lend<'storage>(source: @'storage mutable Cell) -> Loan<'storage> {
+machine lend<'storage>(
+    source: @'storage mutable Cell
+) -> Loan<'storage> {
     Loan::Active { target: source }
 }
 
-machine store(target: @mutable Cell, value: i64) -> bool requires value == 41 {
+machine store(
+    target: @mutable Cell,
+    value: i64
+) -> bool
+    requires value == 41 {
     target.value = value;
     target.value == 41
 }
 
-machine consume<'storage>(loan: Loan<'storage>, value: i64) -> bool requires value == 41 {
+machine consume<'storage>(
+    loan: Loan<'storage>,
+    value: i64
+) -> bool
+    requires value == 41 {
     transition loan {
         Loan::Active { target } -> (store(target, value)),
         Loan::Empty -> false
     }
 }
 
-machine exercise() -> bool {
+machine exercise(
+) -> bool {
     mutable backing: Cell = Cell { value: 17 };
     let sibling: Cell = Cell { value: 19 };
     let loan: Loan = lend(@mutable backing);
@@ -27,8 +43,18 @@ machine exercise() -> bool {
     written && backing.value == 41 && sibling.value == 19
 }
 
-machine main() crashes? Trap {
-    transition exercise() { true -> done(), false -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+machine main()
+    crashes? Trap {
+    transition exercise() {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

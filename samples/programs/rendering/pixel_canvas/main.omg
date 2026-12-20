@@ -32,7 +32,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //
 // Expected exit: 70.
 
-
 data Pixel [copy] {
     r: i32 in |numeric_policy|::Saturating;
     g: i32 in |numeric_policy|::Saturating;
@@ -48,64 +47,135 @@ data Main {
 }
 
 // Write the red channel at the given pixel index (0..3).
-machine set_r(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, val: i32 in |numeric_policy|::Saturating) {
+machine set_r(
+    main: @mutable Main,
+    idx: i32 in |numeric_policy|::Saturating,
+    val: i32 in |numeric_policy|::Saturating
+) {
     transition idx == 0 {
         true -> r0(main, val),
         _ -> try_r1(main, idx, val)
     }
 
-    machine r0(main: @mutable Main, val: i32 in |numeric_policy|::Saturating) { main.canvas.pixels[0].r = val; }
+    machine r0(
+        main: @mutable Main,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
+        main.canvas.pixels[0].r = val;
+    }
 
-    machine try_r1(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, val: i32 in |numeric_policy|::Saturating) {
+    machine try_r1(
+        main: @mutable Main,
+        idx: i32 in |numeric_policy|::Saturating,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
         transition idx == 1 {
             true -> r1(main, val),
             _ -> try_r2(main, idx, val)
         }
     }
 
-    machine r1(main: @mutable Main, val: i32 in |numeric_policy|::Saturating) { main.canvas.pixels[1].r = val; }
+    machine r1(
+        main: @mutable Main,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
+        main.canvas.pixels[1].r = val;
+    }
 
-    machine try_r2(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, val: i32 in |numeric_policy|::Saturating) {
+    machine try_r2(
+        main: @mutable Main,
+        idx: i32 in |numeric_policy|::Saturating,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
         transition idx == 2 {
             true -> r2(main, val),
             _ -> r3(main, val)
         }
     }
 
-    machine r2(main: @mutable Main, val: i32 in |numeric_policy|::Saturating) { main.canvas.pixels[2].r = val; }
-    machine r3(main: @mutable Main, val: i32 in |numeric_policy|::Saturating) { main.canvas.pixels[3].r = val; }
+    machine r2(
+        main: @mutable Main,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
+        main.canvas.pixels[2].r = val;
+    }
+
+    machine r3(
+        main: @mutable Main,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
+        main.canvas.pixels[3].r = val;
+    }
 }
 
 // Write the green channel at the given pixel index (0..3).
-machine set_g(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, val: i32 in |numeric_policy|::Saturating) {
+machine set_g(
+    main: @mutable Main,
+    idx: i32 in |numeric_policy|::Saturating,
+    val: i32 in |numeric_policy|::Saturating
+) {
     transition idx == 0 {
         true -> g0(main, val),
         _ -> try_g1(main, idx, val)
     }
 
-    machine g0(main: @mutable Main, val: i32 in |numeric_policy|::Saturating) { main.canvas.pixels[0].g = val; }
+    machine g0(
+        main: @mutable Main,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
+        main.canvas.pixels[0].g = val;
+    }
 
-    machine try_g1(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, val: i32 in |numeric_policy|::Saturating) {
+    machine try_g1(
+        main: @mutable Main,
+        idx: i32 in |numeric_policy|::Saturating,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
         transition idx == 1 {
             true -> g1(main, val),
             _ -> try_g2(main, idx, val)
         }
     }
 
-    machine g1(main: @mutable Main, val: i32 in |numeric_policy|::Saturating) { main.canvas.pixels[1].g = val; }
+    machine g1(
+        main: @mutable Main,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
+        main.canvas.pixels[1].g = val;
+    }
 
-    machine try_g2(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, val: i32 in |numeric_policy|::Saturating) {
+    machine try_g2(
+        main: @mutable Main,
+        idx: i32 in |numeric_policy|::Saturating,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
         transition idx == 2 {
             true -> g2(main, val),
             _ -> g3(main, val)
         }
     }
 
-    machine g2(main: @mutable Main, val: i32 in |numeric_policy|::Saturating) { main.canvas.pixels[2].g = val; }
-    machine g3(main: @mutable Main, val: i32 in |numeric_policy|::Saturating) { main.canvas.pixels[3].g = val; }
+    machine g2(
+        main: @mutable Main,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
+        main.canvas.pixels[2].g = val;
+    }
+
+    machine g3(
+        main: @mutable Main,
+        val: i32 in |numeric_policy|::Saturating
+    ) {
+        main.canvas.pixels[3].g = val;
+    }
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("pixel_canvas: writing r/g channels of 4 pixel structs, then summing them");
     set_r(main, 0 as + |numeric_policy|::Saturating, 10 as + |numeric_policy|::Saturating);
     set_g(main, 0 as + |numeric_policy|::Saturating, 5 as + |numeric_policy|::Saturating);
@@ -128,14 +198,23 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? bad(main, total)
     }
 
-    machine good(main: @mutable Main) terminates? blocks? {
+    machine good(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: channel sum is 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad(main: @mutable Main, total: i32 in |numeric_policy|::Saturating) terminates? blocks? {
+    machine bad(
+        main: @mutable Main,
+        total: i32 in |numeric_policy|::Saturating
+    )
+        terminates?
+        blocks? {
         // Exit with a code that encodes the wrong total for debugging.
         |console|::Console::write_line("FAIL: wrong channel sum (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
@@ -145,7 +224,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

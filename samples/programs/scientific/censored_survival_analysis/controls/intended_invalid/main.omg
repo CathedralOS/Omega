@@ -2,15 +2,25 @@
 use domain/table/table.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-machine main() {}
+machine main() {
+}
 
-machine negative(table: @|table|::Table) -> f64 {
+machine negative(
+    table: @|table|::Table
+) -> f64 {
     let index: i32 = -1;
     table.survival[index]
 }
-machine past_end(table: @|table|::Table) -> f64 {
+
+machine past_end(
+    table: @|table|::Table
+) -> f64 {
     table.survival[32]
 }
-machine unproved(table: @|table|::Table, index: i32 in |numeric_policy|::Wrapping) -> f64 {
+
+machine unproved(
+    table: @|table|::Table,
+    index: i32 in |numeric_policy|::Wrapping
+) -> f64 {
     table.survival[index as - |numeric_policy|::Wrapping]
 }

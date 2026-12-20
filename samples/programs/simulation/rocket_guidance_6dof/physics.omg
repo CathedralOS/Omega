@@ -43,6 +43,7 @@ public machine engine(
         true -> booster(time),
         false -> upper(time)
     }
+
     machine booster(
         time: f64
     ) -> Engine {
@@ -55,6 +56,7 @@ public machine engine(
             arm: 2.0
         }
     }
+
     machine upper(
         time: f64
     ) -> Engine {
@@ -63,6 +65,7 @@ public machine engine(
             false -> coast()
         }
     }
+
     machine firing(
         time: f64
     ) -> Engine {
@@ -75,6 +78,7 @@ public machine engine(
             arm: 1.2
         }
     }
+
     machine coast(
     ) -> Engine {
         Engine {
@@ -97,6 +101,7 @@ public machine pressure(
     let fourth: f64 = square * square;
     0.6125 * speed_squared(@state.velocity) / (fourth * fourth)
 }
+
 machine speed_squared(
     velocity: @Vector
 ) -> f64 {

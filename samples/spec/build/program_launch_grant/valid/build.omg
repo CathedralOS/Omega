@@ -1,7 +1,10 @@
 use main.omg as app;
 use {omega}/build/program.omg;
 
-machine build(builder: @mutable BuildPlan) blocks? {
+machine build(
+    builder: @mutable BuildPlan
+)
+    blocks? {
     builder.product = BuildProduct::Application { name: "program_launch_grant_valid" };
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
@@ -14,9 +17,13 @@ machine build(builder: @mutable BuildPlan) blocks? {
         true -> blocks? untaken(),
         false -> done()
     }
-    machine untaken() blocks? {
+
+    machine untaken()
+        blocks? {
         let args: [@[u8]; 1] = ["probe"];
         _ = blocks? |program|::launch_program("/tools/unused", @args[..]);
     }
-    machine done() {}
+
+    machine done() {
+    }
 }

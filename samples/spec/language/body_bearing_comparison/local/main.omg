@@ -3,24 +3,34 @@
 // Expected exit: 0
 domain f64::Marked;
 
-machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool
-ensures result == false
-{
+machine == f64::Marked::same(
+    left: f64 in Marked,
+    right: f64 in Marked
+) -> bool
+    ensures result == false {
     false
 }
 
-machine choose(value: f64 in Marked, pattern: f64 in Marked) -> u64 {
-    transition { value == pattern -> 7, _ -> 11 }
+machine choose(
+    value: f64 in Marked,
+    pattern: f64 in Marked
+) -> u64 {
+    transition {
+        value == pattern -> 7,
+        _ -> 11
+    }
 }
 
-machine hold(direct: bool) -> bool
-requires direct == false
-{
+machine hold(
+    direct: bool
+) -> bool
+    requires direct == false {
     true
 }
 
-machine main() crashes? Trap {
-    let value: f64 in Marked =  1.0 as +Marked;
+machine main()
+    crashes? Trap {
+    let value: f64 in Marked = 1.0 as + Marked;
     let copy: f64 in Marked = value;
     let direct: bool = value == copy;
     let matched: u64 = choose(value, copy);
@@ -28,6 +38,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

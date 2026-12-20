@@ -3,7 +3,9 @@ use {omega}/language/core/authority/process_authority.omg;
 use main.omg as app;
 use {omega}/build/dependency.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "single_term_formatter" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let allowed: [BoundaryServiceReference; 2] = [

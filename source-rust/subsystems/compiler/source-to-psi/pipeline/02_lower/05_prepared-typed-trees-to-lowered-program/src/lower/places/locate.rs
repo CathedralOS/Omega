@@ -460,6 +460,28 @@ impl<'a> Lowering<'a> {
                 // as for a named collection, so measurement and loan select
                 // the same window even when its endpoints have effects.
                 let captured = continuing!(self.located(base));
+                // A whole shared view of the same shared descriptor carries
+                // the original loan through a tail edge. Only a new window,
+                // contract or access change needs another formation.
+                if backing_type == value_type
+                    && contract.is_none()
+                    && *access == language_core::ReferenceAccess::Shared
+                    && (matches!(self.record_type(backing)?.shape,
+                        StorageShape::ElementView {
+                            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                            element: stored, ..
+                        } if stored == *element)
+                        || matches!(
+                            self.record_type(backing)?.shape,
+                            StorageShape::ByteSequence(
+                                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                    access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                                }
+                            )
+                        ))
+                {
+                    return Ok(Reached::Value(captured));
+                }
                 let representation = match self.record_type(backing)?.shape {
                     StorageShape::FixedArray {
                         element: stored, ..

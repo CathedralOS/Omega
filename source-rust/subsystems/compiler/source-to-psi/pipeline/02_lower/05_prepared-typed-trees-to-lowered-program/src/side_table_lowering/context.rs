@@ -915,6 +915,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) activation_applications: Vec<(BoundaryMachineId, Vec<u32>)>,
     pub(super) disambiguated_boundaries: Vec<(BoundaryMachineId, String)>,
     pub(crate) specialized_boundary_methods: Vec<SpecializedBoundaryMethod>,
+    pub(crate) deferred_boundary_refusal: Option<terminal_check_tables::Refusal>,
     /// Synthetic specializations for generic provider conformance members planned in Pass 4.
     pub(crate) synthetic_conformance_specs: Vec<SyntheticConformanceSpec>,
     /// Active `const` generic parameter overrides `(param_index, value)` while lowering a
@@ -1041,6 +1042,7 @@ impl<'a> SideTableContext<'a> {
             activation_applications: Vec::new(),
             disambiguated_boundaries: Vec::new(),
             specialized_boundary_methods: Vec::new(),
+            deferred_boundary_refusal: None,
             synthetic_conformance_specs: Vec::new(),
             selected_generic_members: Vec::new(),
             selected_provider_methods: Vec::new(),

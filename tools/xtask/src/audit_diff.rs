@@ -559,16 +559,22 @@ diff --git a/source-rust/tests/ok.rs b/source-rust/tests/ok.rs
         assert!(hits[1].contains("source-rust/foo.rs:5"));
     }
 
-    #[test]
-    fn unsafe_scanner_resists_char_literal_comment_and_test_brace_bypasses() {
-        let scratch = std::env::temp_dir().join(format!(
-            "omega-audit-unsafe-{}-{}",
+    fn unique_scratch_dir(prefix: &str) -> std::path::PathBuf {
+        static NEXT_SCRATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = NEXT_SCRATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}-{sequence}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        ));
+        ))
+    }
+
+    #[test]
+    fn unsafe_scanner_resists_char_literal_comment_and_test_brace_bypasses() {
+        let scratch = unique_scratch_dir("omega-audit-unsafe");
         let source_path = scratch.join("source-rust/bar.rs");
         fs::create_dir_all(source_path.parent().unwrap()).unwrap();
         let source = concat!(
@@ -613,14 +619,7 @@ diff --git a/source-rust/tests/ok.rs b/source-rust/tests/ok.rs
 
     #[test]
     fn audit_diff_detects_stale_upstream_file_overlap_in_scratch_git_repo() {
-        let scratch = std::env::temp_dir().join(format!(
-            "omega-audit-diff-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let scratch = unique_scratch_dir("omega-audit-diff");
         fs::create_dir_all(&scratch).unwrap();
         let run_git = |args: &[&str]| {
             let status = Command::new("git")

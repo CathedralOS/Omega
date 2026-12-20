@@ -22,6 +22,7 @@ machine append(
         true -> save(result, index, address, previous, current),
         false -> {}
     }
+
     machine save(
         result: @mutable Response,
         index: u64,
@@ -29,8 +30,7 @@ machine append(
         previous: u64,
         current: u64
     )
-        requires index < 96
-    {
+        requires index < 96 {
         result.rows[index] = Hit { address: address, previous: previous, current: current };
         result.count = index + 1;
     }
@@ -42,18 +42,17 @@ public machine first(
     width: u64,
     needle: u64
 ) -> Response
-    terminates?
-{
+    terminates? {
     transition {
         _ -> collect(image, width, needle)
     }
+
     machine collect(
         image: @|memory|::Image,
         width: u64,
         needle: u64
     ) -> Response
-        terminates?
-    {
+        terminates? {
         mutable result: Response;
         result.width = width;
         visit(image, @mutable result, needle, 0);
@@ -66,13 +65,13 @@ public machine first(
         needle: u64,
         index: u64
     )
-        terminates?
-    {
+        terminates? {
         transition index < 96 {
             true -> probe(image, result, needle, index),
             false -> {}
         }
     }
+
     machine probe(
         image: @|memory|::Image,
         result: @mutable Response,
@@ -80,14 +79,14 @@ public machine first(
         index: u64
     )
         terminates?
-        requires index < 96
-    {
+        requires index < 96 {
         let base: u64 = image.bases[index / 32];
         transition base < 65536 {
             true -> compare(image, result, needle, index, base + index % 32),
             false -> visit(image, result, needle, index + 1)
         }
     }
+
     machine compare(
         image: @|memory|::Image,
         result: @mutable Response,
@@ -96,8 +95,7 @@ public machine first(
         address: u64
     )
         terminates?
-        requires index < 96
-    {
+        requires index < 96 {
         let value: u64 = |memory|::read(image, address, result.width);
         let signature: bool = result.width == 3 && value % 256 == needle % 256 && value / 65536 == needle / 65536;
         transition value < 16777216 && (value == needle || signature) {
@@ -105,6 +103,7 @@ public machine first(
             false -> visit(image, result, needle, index + 1)
         }
     }
+
     machine record(
         image: @|memory|::Image,
         result: @mutable Response,
@@ -114,8 +113,7 @@ public machine first(
         value: u64
     )
         terminates?
-        requires index < 96
-    {
+        requires index < 96 {
         append(result, address, value, value);
         transition {
             _ -> visit(image, result, needle, index + 1)
@@ -128,18 +126,17 @@ public machine next(
     prior: @Response,
     filter: @[u8]
 ) -> Response
-    terminates?
-{
+    terminates? {
     transition {
         _ -> collect(image, prior, filter)
     }
+
     machine collect(
         image: @|memory|::Image,
         prior: @Response,
         filter: @[u8]
     ) -> Response
-        terminates?
-    {
+        terminates? {
         mutable result: Response;
         result.width = prior.width;
         visit(image, prior, filter, @mutable result, 0);
@@ -153,13 +150,13 @@ public machine next(
         result: @mutable Response,
         index: u64
     )
-        terminates?
-    {
+        terminates? {
         transition index < prior.count && index < 96 {
             true -> probe(image, prior, filter, result, index),
             false -> {}
         }
     }
+
     machine probe(
         image: @|memory|::Image,
         prior: @Response,
@@ -168,8 +165,7 @@ public machine next(
         index: u64
     )
         terminates?
-        requires index < 96
-    {
+        requires index < 96 {
         let hit: Hit = prior.rows[index];
         let value: u64 = |memory|::read(image, hit.address, prior.width);
         let keep: bool = (filter == "changed" && value != hit.current) || (filter == "unchanged" && value == hit.current) || (filter == "increased"
@@ -179,6 +175,7 @@ public machine next(
             false -> visit(image, prior, filter, result, index + 1)
         }
     }
+
     machine record(
         image: @|memory|::Image,
         prior: @Response,
@@ -189,8 +186,7 @@ public machine next(
         value: u64
     )
         terminates?
-        requires index < 96
-    {
+        requires index < 96 {
         append(result, hit.address, hit.current, value);
         transition {
             _ -> visit(image, prior, filter, result, index + 1)

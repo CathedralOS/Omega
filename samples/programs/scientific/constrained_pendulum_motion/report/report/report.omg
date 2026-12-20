@@ -5,36 +5,65 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Signed micro-units, ten decimal digits. No text format or math dependency.
 // Saturating conversion is explicit; the model inputs keep values below 1000.
-public machine print_micro(value: f64)
-terminates? reaches |process_authority|::StandardOutput
-invokes |console|::Console
-{
+public machine print_micro(
+    value: f64
+)
+    terminates?
+    reaches |process_authority|::StandardOutput
+    invokes |console|::Console {
     let landed: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value * 1000000.0);
     let integer: i32 in |numeric_policy|::Wrapping = landed as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
     transition integer < 0 {
         true -> negative(integer),
         false -> positive(integer)
     }
-    machine negative(integer: i32 in |numeric_policy|::Wrapping) terminates? {
+
+    machine negative(
+        integer: i32 in |numeric_policy|::Wrapping
+    )
+        terminates? {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(0 - integer, 1000000000 as + |numeric_policy|::Wrapping) }
+        transition {
+            _ -> digits(0 - integer, 1000000000 as + |numeric_policy|::Wrapping)
+        }
     }
-    machine positive(integer: i32 in |numeric_policy|::Wrapping) terminates? {
+
+    machine positive(
+        integer: i32 in |numeric_policy|::Wrapping
+    )
+        terminates? {
         |console|::Console::write_byte(43);
-        transition { _ -> digits(integer, 1000000000 as + |numeric_policy|::Wrapping) }
+        transition {
+            _ -> digits(integer, 1000000000 as + |numeric_policy|::Wrapping)
+        }
     }
-    machine digits(integer: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
+
+    machine digits(
+        integer: i32 in |numeric_policy|::Wrapping,
+        divisor: i32 in |numeric_policy|::Wrapping
+    )
+        terminates? {
         transition divisor > 0 {
             true -> emit(integer, divisor),
             false -> done()
         }
     }
-    machine emit(integer: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
-    requires divisor > 0 terminates? {
+
+    machine emit(
+        integer: i32 in |numeric_policy|::Wrapping,
+        divisor: i32 in |numeric_policy|::Wrapping
+    )
+        requires divisor > 0
+        terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = integer / divisor;
         let remaining: i32 in |numeric_policy|::Wrapping = integer % divisor;
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
-        transition { _ -> digits(remaining, divisor / 10) }
+        transition {
+            _ -> digits(remaining, divisor / 10)
+        }
     }
-    machine done() terminates? { }
+
+    machine done()
+        terminates? {
+    }
 }

@@ -2,58 +2,123 @@
 // Expected exit: 0. Completion updates the nested cell; marker and copied scalar retain their original values.
 use {omega}/language/core/memory/content.omg;
 use {omega}/language/core/types/drop.omg;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 public data ByteUnit {}
-public data Cell { value: u64; }
-public data Buffer [linear] dropped by drop_buffer { marker: Cell; cell: Cell; }
-machine drop_buffer(buffer: Buffer) { let Buffer { marker as _, cell as _ } = move buffer; }
+public data Cell {
+    value: u64;
+}
+public data Buffer [linear] dropped by drop_buffer {
+    marker: Cell;
+    cell: Cell;
+}
+
+machine drop_buffer(
+    buffer: Buffer
+) {
+    let Buffer { marker as _, cell as _ } = move buffer;
+}
+
 public domain Buffer::Owned;
-machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
-satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
+
+machine Owned::content(
+    buffer: @Buffer
+) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
-public data Pending<'source> [linear] { slot: u64; }
+
+public data Pending<'source> [linear] {
+    slot: u64;
+}
 public domain Pending::Retained access |layout|::IssuedBy<|reflect|::callable(Writer::register)>;
-machine Retained::content<'source>(pending: @Pending<'source>) -> |content|::CountedQuantity<ByteUnit>
-satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUnit>>::project {
+
+machine Retained::content<'source>(
+    pending: @Pending<'source>
+) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
-public data Capacity [linear] { token: u64; }
-public domain Capacity::Available access |layout|::IssuedByAny<2, [|reflect|::callable(Writer::acquire), |reflect|::callable(Writer::complete)]>;
+
+public data Capacity [linear] {
+    token: u64;
+}
+public domain Capacity::Available access |layout|::IssuedByAny<2, [
+    |reflect|::callable(Writer::acquire),
+    |reflect|::callable(Writer::complete)
+]>;
 public boundary trait Writer {
-    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes? Trap;
-    machine register<'source>(capacity: Capacity in Capacity::Available, buffer: @'source mutable Buffer in Buffer::Owned) -> Pending<'source>
-    reaches none
-    ensures result in Pending::Retained, buffer in Buffer::Owned crashes? Trap;
-    machine complete<'source>(pending: Pending<'source> in Pending::Retained, observed: @mutable u64) -> Capacity
-    reaches none
-    ensures result in Capacity::Available crashes? Trap;
-    machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
-    machine adopt(buffer: @mutable Buffer) reaches none ensures buffer in Buffer::Owned crashes? Trap;
+    machine acquire(
+    ) -> Capacity
+        reaches none
+        ensures result in Capacity::Available
+        crashes? Trap;
+
+    machine register<'source>(
+        capacity: Capacity in Capacity::Available,
+        buffer: @'source mutable Buffer in Buffer::Owned
+    ) -> Pending<'source>
+        reaches none
+        ensures result in Pending::Retained, buffer in Buffer::Owned
+        crashes? Trap;
+
+    machine complete<'source>(
+        pending: Pending<'source> in Pending::Retained,
+        observed: @mutable u64
+    ) -> Capacity
+        reaches none
+        ensures result in Capacity::Available
+        crashes? Trap;
+
+    machine release(
+        capacity: Capacity in Capacity::Available
+    )
+        reaches none
+        crashes? Trap;
+
+    machine adopt(
+        buffer: @mutable Buffer
+    )
+        reaches none
+        ensures buffer in Buffer::Owned
+        crashes? Trap;
 }
 
 data Main {}
-machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
-    let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
+
+machine run_main(
+    main: @mutable Main
+)
+    reaches Writer
+    crashes? Trap {
+    let capacity: Capacity in Capacity::Available = Writer::acquire() as + Capacity::Available;
     mutable fresh: Buffer = Buffer { marker: Cell { value: 91 }, cell: Cell { value: 37 } };
     Writer::adopt(@mutable fresh);
-    mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
+    mutable buffer: Buffer in Buffer::Owned = fresh as + Buffer::Owned;
     let original: u64 = buffer.cell.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     mutable observed: u64 = 0;
-    let returned: Capacity in Capacity::Available = Writer::complete(pending as +Pending::Retained, @mutable observed) as +Capacity::Available;
+    let returned: Capacity in Capacity::Available = Writer::complete(pending as + Pending::Retained, @mutable observed) as + Capacity::Available;
     Writer::release(returned);
     let value: u64 = buffer.cell.value;
     let marker: u64 = buffer.marker.value;
     |drop|::drop(buffer);
-    transition observed == 73 && value == 73 && original == 37 && marker == 91 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes? Trap { crash Trap; }
+    transition observed == 73 && value == 73 && original == 37 && marker == 91 {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes? Trap {
+        crash Trap;
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches Writer crashes? Trap {
+machine entry_start()
+    reaches Writer
+    crashes? Trap {
     mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

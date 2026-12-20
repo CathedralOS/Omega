@@ -18,8 +18,7 @@ public machine collect(
     previous_high: u64
 ) -> bool
     requires index <= 512, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000
-    terminates by remaining
-{
+    terminates by remaining {
     let divisor: u64 = (17 - remaining) * 512;
     let low: u64 = previous_low * index / divisor;
     let high: u64 = (previous_high * index + (divisor - 1)) / divisor;
@@ -30,6 +29,7 @@ public machine collect(
         previous_high * index > high * divisor -> false,
         _ -> store(rows, index, remaining, previous_low, previous_high, divisor, low, high)
     }
+
     machine store(
         rows: @mutable [Row; 16],
         index: u64,
@@ -40,8 +40,7 @@ public machine collect(
         low: u64,
         high: u64
     ) -> bool
-        requires index <= 512, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor
-    {
+        requires index <= 512, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor {
         let pair: Remainders = remainders(previous_low, previous_high, index, divisor, low, high);
         rows[16 - remaining] = Row {
             lower: low,
@@ -69,11 +68,11 @@ public data Certificate {
     third: Block;
     fourth: Block;
 }
+
 machine copy_row(
     row: @Row
 ) -> Row
-    ensures result.lower == row.lower, result.upper == row.upper, result.discarded == row.discarded, result.added == row.added
-{
+    ensures result.lower == row.lower, result.upper == row.upper, result.discarded == row.discarded, result.added == row.added {
     transition {
         _ -> Row {
                 lower: row.lower,
@@ -88,8 +87,7 @@ machine copy_row(
 public machine snapshot(
     rows: @[Row; 16]
 ) -> Certificate
-    ensures result.first.first.lower == rows[0].lower, result.first.first.upper == rows[0].upper, result.first.first.discarded == rows[0].discarded, result.first.first.added == rows[0].added, result.first.second.lower == rows[1].lower, result.first.second.upper == rows[1].upper, result.first.second.discarded == rows[1].discarded, result.first.second.added == rows[1].added, result.first.third.lower == rows[2].lower, result.first.third.upper == rows[2].upper, result.first.third.discarded == rows[2].discarded, result.first.third.added == rows[2].added, result.first.fourth.lower == rows[3].lower, result.first.fourth.upper == rows[3].upper, result.first.fourth.discarded == rows[3].discarded, result.first.fourth.added == rows[3].added, result.second.first.lower == rows[4].lower, result.second.first.upper == rows[4].upper, result.second.first.discarded == rows[4].discarded, result.second.first.added == rows[4].added, result.second.second.lower == rows[5].lower, result.second.second.upper == rows[5].upper, result.second.second.discarded == rows[5].discarded, result.second.second.added == rows[5].added, result.second.third.lower == rows[6].lower, result.second.third.upper == rows[6].upper, result.second.third.discarded == rows[6].discarded, result.second.third.added == rows[6].added, result.second.fourth.lower == rows[7].lower, result.second.fourth.upper == rows[7].upper, result.second.fourth.discarded == rows[7].discarded, result.second.fourth.added == rows[7].added, result.third.first.lower == rows[8].lower, result.third.first.upper == rows[8].upper, result.third.first.discarded == rows[8].discarded, result.third.first.added == rows[8].added, result.third.second.lower == rows[9].lower, result.third.second.upper == rows[9].upper, result.third.second.discarded == rows[9].discarded, result.third.second.added == rows[9].added, result.third.third.lower == rows[10].lower, result.third.third.upper == rows[10].upper, result.third.third.discarded == rows[10].discarded, result.third.third.added == rows[10].added, result.third.fourth.lower == rows[11].lower, result.third.fourth.upper == rows[11].upper, result.third.fourth.discarded == rows[11].discarded, result.third.fourth.added == rows[11].added, result.fourth.first.lower == rows[12].lower, result.fourth.first.upper == rows[12].upper, result.fourth.first.discarded == rows[12].discarded, result.fourth.first.added == rows[12].added, result.fourth.second.lower == rows[13].lower, result.fourth.second.upper == rows[13].upper, result.fourth.second.discarded == rows[13].discarded, result.fourth.second.added == rows[13].added, result.fourth.third.lower == rows[14].lower, result.fourth.third.upper == rows[14].upper, result.fourth.third.discarded == rows[14].discarded, result.fourth.third.added == rows[14].added, result.fourth.fourth.lower == rows[15].lower, result.fourth.fourth.upper == rows[15].upper, result.fourth.fourth.discarded == rows[15].discarded, result.fourth.fourth.added == rows[15].added
-{
+    ensures result.first.first.lower == rows[0].lower, result.first.first.upper == rows[0].upper, result.first.first.discarded == rows[0].discarded, result.first.first.added == rows[0].added, result.first.second.lower == rows[1].lower, result.first.second.upper == rows[1].upper, result.first.second.discarded == rows[1].discarded, result.first.second.added == rows[1].added, result.first.third.lower == rows[2].lower, result.first.third.upper == rows[2].upper, result.first.third.discarded == rows[2].discarded, result.first.third.added == rows[2].added, result.first.fourth.lower == rows[3].lower, result.first.fourth.upper == rows[3].upper, result.first.fourth.discarded == rows[3].discarded, result.first.fourth.added == rows[3].added, result.second.first.lower == rows[4].lower, result.second.first.upper == rows[4].upper, result.second.first.discarded == rows[4].discarded, result.second.first.added == rows[4].added, result.second.second.lower == rows[5].lower, result.second.second.upper == rows[5].upper, result.second.second.discarded == rows[5].discarded, result.second.second.added == rows[5].added, result.second.third.lower == rows[6].lower, result.second.third.upper == rows[6].upper, result.second.third.discarded == rows[6].discarded, result.second.third.added == rows[6].added, result.second.fourth.lower == rows[7].lower, result.second.fourth.upper == rows[7].upper, result.second.fourth.discarded == rows[7].discarded, result.second.fourth.added == rows[7].added, result.third.first.lower == rows[8].lower, result.third.first.upper == rows[8].upper, result.third.first.discarded == rows[8].discarded, result.third.first.added == rows[8].added, result.third.second.lower == rows[9].lower, result.third.second.upper == rows[9].upper, result.third.second.discarded == rows[9].discarded, result.third.second.added == rows[9].added, result.third.third.lower == rows[10].lower, result.third.third.upper == rows[10].upper, result.third.third.discarded == rows[10].discarded, result.third.third.added == rows[10].added, result.third.fourth.lower == rows[11].lower, result.third.fourth.upper == rows[11].upper, result.third.fourth.discarded == rows[11].discarded, result.third.fourth.added == rows[11].added, result.fourth.first.lower == rows[12].lower, result.fourth.first.upper == rows[12].upper, result.fourth.first.discarded == rows[12].discarded, result.fourth.first.added == rows[12].added, result.fourth.second.lower == rows[13].lower, result.fourth.second.upper == rows[13].upper, result.fourth.second.discarded == rows[13].discarded, result.fourth.second.added == rows[13].added, result.fourth.third.lower == rows[14].lower, result.fourth.third.upper == rows[14].upper, result.fourth.third.discarded == rows[14].discarded, result.fourth.third.added == rows[14].added, result.fourth.fourth.lower == rows[15].lower, result.fourth.fourth.upper == rows[15].upper, result.fourth.fourth.discarded == rows[15].discarded, result.fourth.fourth.added == rows[15].added {
     transition {
         _ ->
             Certificate {
@@ -135,8 +133,7 @@ public data Evidence {
 
 machine invalid_certificate(
 ) -> Checked
-    ensures !result.valid
-{
+    ensures !result.valid {
     transition {
         _ -> Checked {
                 valid: false,
@@ -180,8 +177,7 @@ public machine certify(
         || embed(result.evidence.lower) == 1000000000000000 + embed(cert.first.first.lower) + embed(cert.first.second.lower) + embed(cert.first.third.lower) + embed(cert.first.fourth.lower) + embed(cert.second.first.lower) + embed(cert.second.second.lower) + embed(cert.second.third.lower) + embed(cert.second.fourth.lower) + embed(cert.third.first.lower) + embed(cert.third.second.lower) + embed(cert.third.third.lower) + embed(cert.third.fourth.lower) + embed(cert.fourth.first.lower) + embed(cert.fourth.second.lower) + embed(cert.fourth.third.lower) + embed(cert.fourth.fourth.lower), !result.valid
         || embed(result.evidence.upper) == 1000000000000000 + embed(cert.first.first.upper) + embed(cert.first.second.upper) + embed(cert.first.third.upper) + embed(cert.first.fourth.upper) + embed(cert.second.first.upper) + embed(cert.second.second.upper) + embed(cert.second.third.upper) + embed(cert.second.fourth.upper) + embed(cert.third.first.upper) + embed(cert.third.second.upper) + embed(cert.third.third.upper) + embed(cert.third.fourth.upper) + embed(cert.fourth.first.upper) + embed(cert.fourth.second.upper) + embed(cert.fourth.third.upper) + embed(cert.fourth.fourth.upper) + embed(cert.fourth.fourth.upper), !result.valid
         || |equations|::LowerMargin(embed(result.evidence.lower) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.left)) as |nat|::Nat), !result.valid
-        || |equations|::UpperMargin(embed(result.evidence.upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.right)) as |nat|::Nat)
-{
+        || |equations|::UpperMargin(embed(result.evidence.upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.right)) as |nat|::Nat) {
     let fixed: u64 = 1000000000000000;
     let start: Sums = Sums { lower: fixed, upper: fixed };
     let first: Sums = audit(@cert.first, index, 512, 1024, 1536, 2048, fixed, fixed, @start);
@@ -225,8 +221,7 @@ machine audit(
         || |equations|::LowerStep(embed(block.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.fourth.lower) as |nat|::Nat, embed(fourth_divisor) as |nat|::Nat, embed(block.fourth.discarded) as |nat|::Nat), result.lower == 0
         || |equations|::UpperStep(embed(block.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.fourth.upper) as |nat|::Nat, embed(fourth_divisor) as |nat|::Nat, embed(block.fourth.added) as |nat|::Nat), result.lower == 0
         || |equations|::Accumulated(embed(initial.lower) as |nat|::Nat, (embed(block.first.lower) + embed(block.second.lower) + embed(block.third.lower) + embed(block.fourth.lower)) as |nat|::Nat, embed(result.lower) as |nat|::Nat), result.lower == 0
-        || |equations|::Accumulated(embed(initial.upper) as |nat|::Nat, (embed(block.first.upper) + embed(block.second.upper) + embed(block.third.upper) + embed(block.fourth.upper)) as |nat|::Nat, embed(result.upper) as |nat|::Nat)
-{
+        || |equations|::Accumulated(embed(initial.upper) as |nat|::Nat, (embed(block.first.upper) + embed(block.second.upper) + embed(block.third.upper) + embed(block.fourth.upper)) as |nat|::Nat, embed(result.upper) as |nat|::Nat) {
     let factor: u128 = index as u128;
     transition {
         initial.lower == 0 -> invalid(),
@@ -250,10 +245,10 @@ machine audit(
         (block.fourth.upper as u128) * (fourth_divisor as u128) != (block.third.upper as u128) * factor + (block.fourth.added as u128) -> invalid(),
         _ -> accumulate(block, index, divisor, second_divisor, third_divisor, fourth_divisor, previous_low, previous_high, initial)
     }
+
     machine invalid(
     ) -> Sums
-        ensures result.lower == 0
-    {
+        ensures result.lower == 0 {
         transition {
             _ -> Sums { lower: 0, upper: 0 }
         }
@@ -272,8 +267,7 @@ machine accumulate(
     initial: @Sums
 ) -> Sums
     requires index <= 512, divisor > 0, divisor <= 6656, second_divisor == divisor + 512, second_divisor <= 7168, third_divisor == second_divisor + 512, third_divisor <= 7680, fourth_divisor == third_divisor + 512, fourth_divisor <= 8192, initial.lower <= 90000000000000000, initial.upper <= 90000000000000000, block.first.lower <= 2000000000000000, block.first.upper <= 2000000000000000, |equations|::LowerStep(embed(previous_low) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.first.lower) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(block.first.discarded) as |nat|::Nat), |equations|::UpperStep(embed(previous_high) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.first.upper) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(block.first.added) as |nat|::Nat), block.second.lower <= 2000000000000000, block.second.upper <= 2000000000000000, |equations|::LowerStep(embed(block.first.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.second.lower) as |nat|::Nat, embed(second_divisor) as |nat|::Nat, embed(block.second.discarded) as |nat|::Nat), |equations|::UpperStep(embed(block.first.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.second.upper) as |nat|::Nat, embed(second_divisor) as |nat|::Nat, embed(block.second.added) as |nat|::Nat), block.third.lower <= 2000000000000000, block.third.upper <= 2000000000000000, |equations|::LowerStep(embed(block.second.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.third.lower) as |nat|::Nat, embed(third_divisor) as |nat|::Nat, embed(block.third.discarded) as |nat|::Nat), |equations|::UpperStep(embed(block.second.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.third.upper) as |nat|::Nat, embed(third_divisor) as |nat|::Nat, embed(block.third.added) as |nat|::Nat), block.fourth.lower <= 2000000000000000, block.fourth.upper <= 2000000000000000, |equations|::LowerStep(embed(block.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.fourth.lower) as |nat|::Nat, embed(fourth_divisor) as |nat|::Nat, embed(block.fourth.discarded) as |nat|::Nat), |equations|::UpperStep(embed(block.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(block.fourth.upper) as |nat|::Nat, embed(fourth_divisor) as |nat|::Nat, embed(block.fourth.added) as |nat|::Nat)
-    ensures |equations|::Accumulated(embed(initial.lower) as |nat|::Nat, (embed(block.first.lower) + embed(block.second.lower) + embed(block.third.lower) + embed(block.fourth.lower)) as |nat|::Nat, embed(result.lower) as |nat|::Nat), |equations|::Accumulated(embed(initial.upper) as |nat|::Nat, (embed(block.first.upper) + embed(block.second.upper) + embed(block.third.upper) + embed(block.fourth.upper)) as |nat|::Nat, embed(result.upper) as |nat|::Nat)
-{
+    ensures |equations|::Accumulated(embed(initial.lower) as |nat|::Nat, (embed(block.first.lower) + embed(block.second.lower) + embed(block.third.lower) + embed(block.fourth.lower)) as |nat|::Nat, embed(result.lower) as |nat|::Nat), |equations|::Accumulated(embed(initial.upper) as |nat|::Nat, (embed(block.first.upper) + embed(block.second.upper) + embed(block.third.upper) + embed(block.fourth.upper)) as |nat|::Nat, embed(result.upper) as |nat|::Nat) {
     transition {
         _ ->
             Sums {
@@ -288,8 +282,7 @@ machine accumulate(
 public machine build_interval(
     index: u64
 ) -> bool
-    requires index <= 512
-{
+    requires index <= 512 {
     let answer: u64 = |exponential|::exp_q8_billionths(index);
     let lower0: u64 = 1000000000000000;
     let upper0: u64 = 1000000000000000;
@@ -334,12 +327,12 @@ public machine build_interval(
         _ -> check_range(wide_lower, wide_upper, answer as u128)
     }
 }
+
 public machine build_intervals(
     index: u64
 ) -> bool
     requires index <= 512
-    terminates by index
-{
+    terminates by index {
     let valid: bool = build_interval(index);
     transition {
         !valid -> false,
@@ -362,8 +355,7 @@ public machine remainders(
     high: u64
 ) -> Remainders
     requires index <= 512, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor
-    ensures |equations|::LowerStep(embed(previous_low) as |nat|::Nat, embed(index) as |nat|::Nat, embed(low) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(result.discarded) as |nat|::Nat), |equations|::UpperStep(embed(previous_high) as |nat|::Nat, embed(index) as |nat|::Nat, embed(high) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(result.added) as |nat|::Nat)
-{
+    ensures |equations|::LowerStep(embed(previous_low) as |nat|::Nat, embed(index) as |nat|::Nat, embed(low) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(result.discarded) as |nat|::Nat), |equations|::UpperStep(embed(previous_high) as |nat|::Nat, embed(index) as |nat|::Nat, embed(high) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(result.added) as |nat|::Nat) {
     transition {
         _ -> Remainders {
                 discarded: previous_low * index - low * divisor,
@@ -396,8 +388,7 @@ machine check_certificate_range(
         || result.evidence.lower == lower, !result.valid
         || result.evidence.upper == upper, !result.valid
         || |equations|::LowerMargin(embed(lower) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.left)) as |nat|::Nat), !result.valid
-        || |equations|::UpperMargin(embed(upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.right)) as |nat|::Nat)
-{
+        || |equations|::UpperMargin(embed(upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.right)) as |nat|::Nat) {
     transition {
         lower > 100000000000000000 -> invalid_certificate(),
         upper > 100000000000000000 -> invalid_certificate(),
@@ -421,8 +412,7 @@ machine inside(
         || result.evidence.lower == lower, !result.valid
         || result.evidence.upper == upper, !result.valid
         || |equations|::LowerMargin(embed(lower) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.left)) as |nat|::Nat), !result.valid
-        || |equations|::UpperMargin(embed(upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.right)) as |nat|::Nat)
-{
+        || |equations|::UpperMargin(embed(upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.right)) as |nat|::Nat) {
     let center: u128 = answer * 1000000000000000000000;
     let half: u128 = 500000000000000000000;
     transition {
@@ -446,14 +436,14 @@ public data Margins {
     left: u128;
     right: u128;
 }
+
 public machine margins(
     answer: u128,
     lower: u128,
     upper: u128
 ) -> Margins
     requires answer <= 9000000000, lower <= 100000000000000000, upper <= 100000000000000000, answer * 1000000000000000000000 + 1 <= lower * lower + 500000000000000000000, upper * upper + 1 <= answer * 1000000000000000000000 + 500000000000000000000
-    ensures |equations|::LowerMargin(embed(lower) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.left)) as |nat|::Nat), |equations|::UpperMargin(embed(upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.right)) as |nat|::Nat)
-{
+    ensures |equations|::LowerMargin(embed(lower) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.left)) as |nat|::Nat), |equations|::UpperMargin(embed(upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.right)) as |nat|::Nat) {
     let center: u128 = answer * 1000000000000000000000;
     let half: u128 = 500000000000000000000;
     transition {

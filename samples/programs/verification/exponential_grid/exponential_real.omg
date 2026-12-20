@@ -10,16 +10,17 @@ machine positive_index(
 ) -> |nat|::Nat {
     |nat|::Nat::Succ { prev: previous }
 }
+
 machine regular_at(
     argument: |series|::Argument,
     first: |nat|::Nat,
     second: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|cauchy|::sample(|series|::exponential_samples(argument), positive_index(first)), |cauchy|::sample(|series|::exponential_samples(argument), positive_index(second)), |nat|::add(positive_index(first), positive_index(second)), |nat|::mul(positive_index(first), positive_index(second))), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|cauchy|::sample(|series|::exponential_samples(argument), positive_index(first)), |cauchy|::sample(|series|::exponential_samples(argument), positive_index(second)), |nat|::add(positive_index(first), positive_index(second)), |nat|::mul(positive_index(first), positive_index(second))), |nat|::Nat::Zero) {
     |series|::packed_regular(argument, positive_index(first), positive_index(second));
 }
+
 // The two arbitrary indices name the inputs to the pointwise laws.
 // The checker proves the projection premises again under fresh binders.
 machine project_series(
@@ -27,20 +28,19 @@ machine project_series(
     first: |nat|::Nat,
     second: |nat|::Nat
 ) -> |real|::Real
-    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
-{
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero) {
     |series|::packed_positive(argument, first);
     regular_at(argument, first, second);
     transition {
         _ -> (|real|::project(|series|::exponential_samples(argument)))
     }
 }
+
 // The square of the Taylor limit at factor / (factor + gap).
 public machine exponential(
     argument: |series|::Argument
 ) -> |real|::Real
-    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
-{
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero) {
     transition {
         _ -> (project_series(argument, |nat|::Nat::Zero, |nat|::Nat::Zero))
     }

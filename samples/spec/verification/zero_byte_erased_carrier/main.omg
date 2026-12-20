@@ -10,9 +10,10 @@ data Carrier {
     value: u64;
 }
 
-machine verify_carrier(carrier: Carrier) -> u64
-requires carrier.value >= 100u64 && carrier.value <= 100u64
-{
+machine verify_carrier(
+    carrier: Carrier
+) -> u64
+    requires carrier.value >= 100u64 && carrier.value <= 100u64 {
     let token_size: u64 = size_of::<Token>();
     let carrier_size: u64 = size_of::<Carrier>();
     let diff: u64 = carrier.value - 100u64;
@@ -22,13 +23,20 @@ requires carrier.value >= 100u64 && carrier.value <= 100u64
     }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let carrier: Carrier = Carrier { token: Token { empty: [] }, value: 100u64 };
     let exit_code: u64 = verify_carrier(carrier);
     transition exit_code == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

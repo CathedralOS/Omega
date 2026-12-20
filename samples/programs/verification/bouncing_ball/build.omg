@@ -17,6 +17,7 @@ machine build(
             publish(builder),
         _ -> refuse()
     }
+
     machine refuse() {
     }
 }

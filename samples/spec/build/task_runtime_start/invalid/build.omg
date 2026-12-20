@@ -1,7 +1,10 @@
 use main.omg as app;
 use {omega}/language/core/concurrency/task.omg;
-use {omega}/language/core/concurrency/task_scheduler.omg as task_scheduler;
-machine build(plan: @mutable BuildPlan) {
+use {omega}/language/core/concurrency/task_scheduler.omg;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
     plan.product = BuildProduct::Application { name: "task_runtime_start_invalid" };
     Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, windows_x86_64);
     Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, windows_arm64);

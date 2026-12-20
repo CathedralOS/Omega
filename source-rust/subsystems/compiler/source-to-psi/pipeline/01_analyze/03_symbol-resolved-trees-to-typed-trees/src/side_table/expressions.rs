@@ -50,6 +50,72 @@ impl<'input> SideTableTyper<'input> {
         Some(resolved)
     }
 
+    /// A proof clause, executable test and annotation must agree on
+    /// the selected domain's carrier, including generic arguments.
+    pub(super) fn check_domain_carrier(
+        &mut self,
+        domain: SymbolId,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+        actual: TypeId,
+        span: SourceSpan,
+        value: Option<ExpressionHandle>,
+        imported: Option<&syntax_trees::identifier::Identifier>,
+    ) {
+        let Some(&required) = self.domain_carrier_types.get(domain.raw()) else {
+            return;
+        };
+        // Domain parameters and the caller's parameters have distinct
+        // symbols. Compare the applied carrier, not the open declaration.
+        let required = if arguments.is_empty() {
+            required
+        } else {
+            let mut types = Vec::with_capacity(arguments.len());
+            for &argument in self.ast.type_references.type_reference_handles(arguments) {
+                types.push(
+                    self.lower_type_reference(argument, span)
+                        .map_or(0, TypeId::raw),
+                );
+            }
+            let bindings = generic_bindings_for_owner(&self.generic_params, domain.raw(), &types);
+            substitute_type(&mut self.typed.type_pool, required, &bindings)
+        };
+        let carrier = self.typed.type_pool.peel_references(actual);
+        let carrier = self
+            .unwrap_layout_storage_value_type(carrier)
+            .unwrap_or(carrier);
+        if !self.is_generic_parameter_type(carrier)
+            && self
+                .typed
+                .type_pool
+                .unify_types(required, carrier)
+                .is_none()
+        {
+            let mut message = self.refusal_message(
+                TypeRefusalKind::TypeMismatch,
+                Some(required),
+                Some(actual),
+                refusals::Destination::DomainMembership,
+                value,
+            );
+            if let Some(member) = imported
+                && member.as_str(self.ast).starts_with('|')
+                && let Some(actual) = self.type_description(carrier, 0, None)
+            {
+                message = format!(
+                    "domain `{}` does not apply to type `{actual}`",
+                    member.as_str(self.ast)
+                );
+            }
+            self.record_diagnostic(
+                TypeRefusalKind::TypeMismatch,
+                span,
+                Some(required),
+                Some(actual),
+                message,
+            );
+        }
+    }
+
     fn byte_literal_destination(&self, ty: TypeId) -> bool {
         self.is_shared_u8_slice(ty)
             || self.typed.type_pool.row(ty).is_some_and(|row| {
@@ -1611,9 +1677,19 @@ impl<'input> SideTableTyper<'input> {
                         REFERENCE_ACCESS_MUTABLE
                     }
                 };
-                // Range slicing (`@records[..]`) already produces a slice reference;
-                // apply the borrow's access mode to the slice instead of double-wrapping.
-                if let ExpressionNode::Indexed(indexed) =
+                // A shared loan of a mutable slice lends its payload when
+                // the destination requires that same slice. A descriptor
+                // destination still borrows the slot and keeps both layers.
+                if access_tag == REFERENCE_ACCESS_SHARED
+                    && let Some(payload) = expected_referent
+                    && self.typed.type_pool.kind(payload) == Some(TypeKind::Slice)
+                    && let Some(held) = self.typed.type_pool.row(referent_type)
+                    && held.kind == TypeKind::Reference
+                    && held.data_second == REFERENCE_ACCESS_MUTABLE
+                    && TypeId::new(held.data_first) == Some(payload)
+                {
+                    Some(self.typed.type_pool.intern_reference(payload, access_tag))
+                } else if let ExpressionNode::Indexed(indexed) =
                     self.ast.expressions.expression(borrow.target)
                     && matches!(
                         self.ast.expressions.expression(indexed.index),
@@ -2476,47 +2552,22 @@ impl<'input> SideTableTyper<'input> {
                     .ast
                     .expressions
                     .identifier_path_members(membership.domain);
-                if let Some(actual_ty) = value_type
-                    && let Some(domain_sym) =
-                        self.select_imported_domain(handle, members, actual_ty)
-                    && let Some(&expected_carrier) = self.domain_carrier_types.get(domain_sym.raw())
+                if let Some(actual) = value_type
+                    && let Some(domain) = self
+                        .select_imported_domain(handle, members, actual)
+                        .or_else(|| self.resolve_membership_domain_symbol(members, Some(handle)))
                 {
-                    let actual_carrier = self.typed.type_pool.peel_references(actual_ty);
-                    let actual_carrier = self
-                        .unwrap_layout_storage_value_type(actual_carrier)
-                        .unwrap_or(actual_carrier);
-                    if !self.is_generic_parameter_type(actual_carrier)
-                        && self
-                            .typed
-                            .type_pool
-                            .unify_types(expected_carrier, actual_carrier)
-                            .is_none()
-                    {
-                        let value_span = self.ast.expressions.source_span(membership.value);
-                        let mut message = self.refusal_message(
-                            TypeRefusalKind::TypeMismatch,
-                            Some(expected_carrier),
-                            Some(actual_ty),
-                            refusals::Destination::DomainMembership,
-                            Some(membership.value),
-                        );
-                        if let [member] = members
-                            && member.as_str(self.ast).starts_with('|')
-                            && let Some(actual) = self.type_description(actual_carrier, 0, None)
-                        {
-                            message = format!(
-                                "domain `{}` does not apply to type `{actual}`",
-                                member.as_str(self.ast)
-                            );
-                        }
-                        self.record_diagnostic(
-                            TypeRefusalKind::TypeMismatch,
-                            value_span,
-                            Some(expected_carrier),
-                            Some(actual_ty),
-                            message,
-                        );
-                    }
+                    self.check_domain_carrier(
+                        domain,
+                        membership.domain_arguments,
+                        actual,
+                        self.ast.expressions.source_span(membership.value),
+                        Some(membership.value),
+                        match members {
+                            [member] => Some(member),
+                            _ => None,
+                        },
+                    );
                 }
                 Some(TypeId::BOOL)
             }

@@ -9,28 +9,48 @@ public data Impulse [copy] {
 }
 
 public Packed satisfies |layout|::Layout<Impulse> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
             representation: |layout|::FieldPlan::Bits {
-                container: 0, container_width: 8, destination_lsb: 0, source_lsb: 0, width: 3,
-            },
+                container: 0,
+                container_width: 8,
+                destination_lsb: 0,
+                source_lsb: 0,
+                width: 3
+            }
         };
         entries[1] = |layout|::FieldEntry {
             key: schema.fields[1].key,
             representation: |layout|::FieldPlan::Bits {
-                container: 0, container_width: 8, destination_lsb: 3, source_lsb: 0, width: 1,
-            },
+                container: 0,
+                container_width: 8,
+                destination_lsb: 3,
+                source_lsb: 0,
+                width: 1
+            }
         };
         entries[2] = |layout|::FieldEntry {
             key: schema.fields[2].key,
             representation: |layout|::FieldPlan::Bits {
-                container: 0, container_width: 8, destination_lsb: 4, source_lsb: 0, width: 4,
-            },
+                container: 0,
+                container_width: 8,
+                destination_lsb: 4,
+                source_lsb: 0,
+                width: 4
+            }
         };
         |layout|::LayoutPlan {
-            entries: entries, entry_count: 3, size_fixed: 1, size_is_dynamic: false, align: 1,
+            entries: entries,
+            entry_count: 3,
+            size_fixed: 1,
+            size_is_dynamic: false,
+            align: 1
         }
     }
 }

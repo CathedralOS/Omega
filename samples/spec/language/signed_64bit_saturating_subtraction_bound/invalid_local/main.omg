@@ -4,10 +4,13 @@
 // Expected rejection: not provably representable
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine subtract_local(lhs: i64, rhs: i64) -> i32
+
+machine subtract_local(
+    lhs: i64,
+    rhs: i64
+) -> i32
     requires lhs >= 80i64 && lhs <= 125i64
-    requires rhs >= 20i64 && rhs <= 40i64
-{
+    requires rhs >= 20i64 && rhs <= 40i64 {
     let a: i64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
     let b: i64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
     let d_sat: i64 in |numeric_policy|::Saturating = a - b;
@@ -21,16 +24,31 @@ machine subtract_local(lhs: i64, rhs: i64) -> i32
         true -> pass(),
         _ -> fail()
     }
-    machine pass() -> i32 { 0 }
-    machine fail() -> i32 { 1 }
+
+    machine pass(
+    ) -> i32 {
+        0
+    }
+
+    machine fail(
+    ) -> i32 {
+        1
+    }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let res: i32 = subtract_local(100i64, 30i64);
     transition res == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

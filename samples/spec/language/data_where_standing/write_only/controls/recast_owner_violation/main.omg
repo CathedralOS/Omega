@@ -1,7 +1,17 @@
-public data View [copy] { values: [i32; 2]; }
-public data Outer [copy] requires self.values[0] <= 60 { values: [i32; 2]; }
-public machine corrupt(outer: @mutable Outer) {
+public data View [copy] {
+    values: [i32; 2];
+}
+public data Outer [copy]
+    requires self.values[0] <= 60 {
+    values: [i32; 2];
+}
+
+public machine corrupt(
+    outer: @mutable Outer
+) {
     let view: @mutable View = @mutable outer.values as @mutable View;
     view.values[0] = 61;
 }
-machine main() {}
+
+machine main() {
+}

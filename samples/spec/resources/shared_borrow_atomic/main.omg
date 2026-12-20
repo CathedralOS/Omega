@@ -1,23 +1,49 @@
 // Atomic ops mutate an AtomicU32 through a SHARED `@Cell` borrow — no
 // ordinary-write grant on the enclosing record is needed.
-data Cell { value: AtomicU32; }
-machine publish(cell: @Cell, value: u32) {
+data Cell {
+    value: AtomicU32;
+}
+
+machine publish(
+    cell: @Cell,
+    value: u32
+) {
     cell.value.store(value, Publish);
 }
-machine mark(cell: @Cell, bits: u32) -> u32 {
+
+machine mark(
+    cell: @Cell,
+    bits: u32
+) -> u32 {
     let prior: u32 = cell.value.fetch_or(bits, ReceivePublish);
-    transition { _ -> (prior) }
+    transition {
+        _ -> (prior)
+    }
 }
-data Main { cell: Cell; }
-machine exercise(main: @mutable Main) {
+
+data Main {
+    cell: Cell;
+}
+
+machine exercise(
+    main: @mutable Main
+) {
     publish(@main.cell, 10);
     let prior: u32 = mark(@main.cell, 5);
     transition prior == 10 {
         true -> done(main),
         false -> bad(main)
     }
-    machine done(main: @mutable Main) { }
-    machine bad(main: @mutable Main) { }
+
+    machine done(
+        main: @mutable Main
+    ) {
+    }
+
+    machine bad(
+        main: @mutable Main
+    ) {
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

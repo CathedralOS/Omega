@@ -12,8 +12,7 @@ machine copy_payload(
     index: u64
 )
     requires destination.length == payload.length, index <= payload.length
-    terminates by payload.length - index
-{
+    terminates by payload.length - index {
     transition index < payload.length {
         true -> {
             destination[index] = payload[index];
@@ -30,8 +29,7 @@ machine append(
     request_id: u64,
     payload: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let start: u64 = output.length;
     transition start <= 480 && payload.length <= 14 && request_id <= 65535 {
         true -> {
@@ -59,8 +57,7 @@ machine append(
 public machine generate(
     output: @mutable Stream
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let samples: [u8; 5] = [0, 255, 1, 2, 3];
     let sum: [u8; 4] = [0, 0, 1, 5];
     let crc: [u8; 4] = [0xcb, 0xf4, 0x39, 0x26];
@@ -82,8 +79,7 @@ public machine generate(
 public machine corrupt(
     output: @mutable Stream
 )
-    crashes? Trap
-{
+    crashes? Trap {
     append(output, 1, 0, 0, "");
     append(output, 2, 1, 257, "abc");
     append(output, 2, 1, 257, "abc");
@@ -96,8 +92,7 @@ public machine corrupt(
 public machine capacity(
     output: @mutable Stream
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let reply: [u8; 4] = [0, 0, 0, 14];
     let ones: [u8; 14] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
     append(output, 1, 0, 0, "");

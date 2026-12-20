@@ -1,3 +1,5 @@
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "invalid_bounds" };
 }

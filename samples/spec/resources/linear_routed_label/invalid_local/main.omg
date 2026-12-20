@@ -2,29 +2,57 @@
 // Expected exit: 0
 
 use {omega}/language/core/types/drop.omg;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
-data Claim [linear] dropped by drop_claim { value: u64; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Claim [linear] dropped by drop_claim {
+    value: u64;
+}
 domain Claim::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
 domain Claim::Label;
 domain Claim::Tagged = Claim::Issued & Claim::Label;
-machine drop_claim(claim: Claim) { let Claim { value as _ } = move claim; }
-machine issue(value: u64) -> Claim in Issued { Claim { value: value } as +Issued }
-machine consume(claim: Claim in Issued & Label) -> u64 {
+
+machine drop_claim(
+    claim: Claim
+) {
+    let Claim { value as _ } = move claim;
+}
+
+machine issue(
+    value: u64
+) -> Claim in Issued {
+    Claim { value: value } as + Issued
+}
+
+machine consume(
+    claim: Claim in Issued & Label
+) -> u64 {
     let observed: u64 = claim.value;
     |drop|::drop(claim);
     observed
 }
-machine exercise(select: bool) -> u64 {
-    let claim: Claim in Issued = Claim { value: 29 } as +Issued;
-    let tagged: Claim in Tagged = claim as =Issued +Label;
+
+machine exercise(
+    select: bool
+) -> u64 {
+    let claim: Claim in Issued = Claim { value: 29 } as + Issued;
+    let tagged: Claim in Tagged = claim as = Issued + Label;
     consume(tagged)
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let first: u64 = exercise(true);
     let second: u64 = exercise(false);
-    transition first == 29 && second == 29 { true -> done(), _ -> wrong() }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    transition first == 29 && second == 29 {
+        true -> done(),
+        _ -> wrong()
+    }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
 }

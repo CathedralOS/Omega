@@ -352,18 +352,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }),
                     _ => None,
                 };
-                let expected_element_record = match result_type {
+                let expected_element_record = match expected.or(result_type) {
                     Some(ValueType::Record(record_id, _, _)) => self
                         .context
                         .records
                         .get(record_id)
                         .and_then(|record| match record.shape {
-                            StorageShape::FixedArray { element, .. } => {
+                            StorageShape::FixedArray {
+                                element,
+                                qualification,
+                                ..
+                            } => {
                                 let is_scalar = matches!(
                                     self.context.records.get(element).map(|rec| &rec.shape),
                                     Some(StorageShape::PrimitiveScalar { .. })
                                 );
-                                (!is_scalar).then_some(ValueType::record(element))
+                                (!is_scalar).then_some(ValueType::Record(
+                                    element,
+                                    qualification,
+                                    Default::default(),
+                                ))
                             }
                             _ => None,
                         }),
@@ -387,6 +395,45 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if let Some(target_ty) = expected_element_record {
                         let elem_source = elem.source;
                         self.coerce_reference_field_value(&mut elem, target_ty, elem_source);
+                    }
+                    if let Some(ValueType::Record(target, required, _)) = expected_element_record
+                        && let Some(ValueType::Record(actual, held, regions)) = elem.result
+                        && actual == target
+                        && held != required
+                        && held.policy == required.policy
+                        && held.domains.is_subset_of(&required.domains)
+                    {
+                        for instance in required.domains.members() {
+                            if !held.domains.contains(instance)
+                                && let Some(application) =
+                                    self.context.nominal.iter().find(|application| {
+                                        application.carrier == target
+                                            && application.instance == instance
+                                    })
+                                && let crate::qualifications::NominalPredicate::Condition(predicate) =
+                                    &application.predicate
+                            {
+                                let mut qualified = elem
+                                    .result
+                                    .ok_or_else(|| self.index_error())?
+                                    .qualification();
+                                qualified.domains = qualified
+                                    .domains
+                                    .with(instance)
+                                    .ok_or_else(|| self.index_error())?;
+                                elem = Expression {
+                                    call_context: None,
+                                    source: elem.source,
+                                    result: Some(ValueType::Record(target, qualified, regions)),
+                                    kind: ExpressionKind::Establish {
+                                        operand: Box::new(elem),
+                                        clauses: vec![(**predicate).clone()],
+                                        const_values: Vec::new(),
+                                        stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(application.identity.clone()),
+                                    },
+                                };
+                            }
+                        }
                     }
                     if let Some(target_ty) = expected_scalar_type
                         && elem.result != Some(target_ty)
@@ -496,6 +543,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 members,
                 application,
             } => {
+                if let Some(binding) = &self.self_substitution
+                    && let [name] = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(members)
+                    && let Some((_, value)) = binding
+                        .indices
+                        .iter()
+                        .find(|(parameter, _)| *parameter == name.as_str(self.context.syntax))
+                {
+                    return Ok(value.clone());
+                }
                 if !self.evidence.held.is_empty()
                     && let [ident] = self
                         .context
@@ -621,7 +681,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if ident_name == "self"
                         && let Some(ref substituted) = self.self_substitution
                     {
-                        return Ok(substituted.clone());
+                        return Ok(substituted.subject.clone());
                     }
                     if let Some(slot) = self.scope.lookup_name(ident_name) {
                         if self.scope.markers.iter().any(|(bound, _)| *bound == slot) {
@@ -1473,6 +1533,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     UnaryOperator::Dereference => {
                         if let ExpressionKind::Slot(slot) = operand.kind
                             && self.scope.is_borrowed(slot)
+                            && !matches!(self.context.syntax.expressions.expression(unary.operand),
+                                ExpressionNode::Unary(inner) if inner.operator == UnaryOperator::Dereference)
                         {
                             return Ok(operand);
                         }
@@ -1481,6 +1543,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 let result = if unary.operator == UnaryOperator::Dereference {
                     match (result_type, operand_result) {
+                        (_, Some(ValueType::Record(record, _, _)))
+                            if let Some(StorageShape::Reference { referent, .. }) =
+                                self.context.records.get(record).map(|row| &row.shape)
+                                && matches!(
+                                    self.context.records.get(*referent).map(|row| &row.shape),
+                                    Some(StorageShape::Reference { .. })
+                                ) =>
+                        {
+                            Some(ValueType::record(*referent))
+                        }
                         (Some(ValueType::Record(rec, qual, regions)), Some(op_ty))
                             if qual.is_none() && !op_ty.qualification().is_none() =>
                         {
@@ -2451,7 +2523,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .effective_expression_symbol(self.active_spec, handle),
                     membership.value,
                     members,
-                    !membership.domain_arguments.is_empty(),
+                    membership.domain_arguments,
                     source,
                 )
             }

@@ -10,6 +10,7 @@ machine decay(
         true -> 0.0f32,
         _ -> series(distance)
     }
+
     machine series(
         distance: f32
     ) -> f32 {
@@ -40,8 +41,7 @@ machine maximum(
 public machine scaled_softmax(
     row: @mutable [f32]
 )
-    requires row.length == 4
-{
+    requires row.length == 4 {
     let peak: f32 = maximum(maximum(row[0], row[1]), maximum(row[2], row[3]));
     let first: f32 = decay((peak - row[0]) * 0.5f32);
     let second: f32 = decay((peak - row[1]) * 0.5f32);
@@ -69,8 +69,7 @@ machine gelu(
 public machine normalize_and_activate(
     row: @mutable [f32]
 )
-    requires row.length == 4
-{
+    requires row.length == 4 {
     let mean: f32 = (row[0] + row[1] + row[2] + row[3]) * 0.25f32;
     let first: f32 = row[0] - mean;
     let second: f32 = row[1] - mean;

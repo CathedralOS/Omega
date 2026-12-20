@@ -1,8 +1,18 @@
 // Compatible references to a live Pair expose the same nonzero address without retaining a loan.
 // Expected exit: 0.
-data Pair [copy] { left: u64; right: u64; }
-machine expose(value: @Pair) -> address { address_of(value) }
-machine probe() -> bool {
+data Pair [copy] {
+    left: u64;
+    right: u64;
+}
+
+machine expose(
+    value: @Pair
+) -> address {
+    address_of(value)
+}
+
+machine probe(
+) -> bool {
     mutable value: Pair = Pair { left: 7, right: 11 };
     let original: address = address_of(@value);
     let forwarded: address = expose(@value);
@@ -10,8 +20,19 @@ machine probe() -> bool {
     let current: address = address_of(@value);
     original != 0 && original == forwarded && original == current && value.left == 13
 }
-machine main() crashes? Trap {
-    transition probe() { true -> done(), false -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+machine main()
+    crashes? Trap {
+    transition probe() {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

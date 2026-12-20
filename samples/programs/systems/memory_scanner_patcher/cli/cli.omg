@@ -9,8 +9,7 @@ public machine scan(
     needle: u64,
     prior: @|scanner|::Response
 ) -> |scanner|::Response
-    terminates?
-{
+    terminates? {
     transition {
         verb == "u8" -> |scanner|::first(image, 1, needle),
         verb == "u16" -> |scanner|::first(image, 2, needle),
@@ -26,8 +25,7 @@ public machine edit(
     address: u64,
     value: u64
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition {
         verb == "patch" -> |journal|::patch(image, history, address, value),
         verb == "freeze" -> |journal|::freeze(image, history, address, value),

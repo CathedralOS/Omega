@@ -3,31 +3,80 @@
 // lowest feasible dominating identifier, independent of input order or front membership.
 use domain/model/model.omg;
 
-public machine violations(row: @|model|::Experiment, budget: u64, deadline: u64, risk_limit: u64) -> u64 {
-    transition row.cost > budget { true -> days(row, deadline, risk_limit, 1), false -> days(row, deadline, risk_limit, 0) }
-    machine days(row: @|model|::Experiment, deadline: u64, risk_limit: u64, mask: u64) -> u64
-    requires mask <= 1 {
-        transition row.days > deadline { true -> risk(row, risk_limit, mask + 2), false -> risk(row, risk_limit, mask) }
+public machine violations(
+    row: @|model|::Experiment,
+    budget: u64,
+    deadline: u64,
+    risk_limit: u64
+) -> u64 {
+    transition row.cost > budget {
+        true -> days(row, deadline, risk_limit, 1),
+        false -> days(row, deadline, risk_limit, 0)
     }
-    machine risk(row: @|model|::Experiment, risk_limit: u64, mask: u64) -> u64
-    requires mask <= 3 {
-        transition row.risk > risk_limit { true -> (mask + 4), false -> mask }
+
+    machine days(
+        row: @|model|::Experiment,
+        deadline: u64,
+        risk_limit: u64,
+        mask: u64
+    ) -> u64
+        requires mask <= 1 {
+        transition row.days > deadline {
+            true -> risk(row, risk_limit, mask + 2),
+            false -> risk(row, risk_limit, mask)
+        }
+    }
+
+    machine risk(
+        row: @|model|::Experiment,
+        risk_limit: u64,
+        mask: u64
+    ) -> u64
+        requires mask <= 3 {
+        transition row.risk > risk_limit {
+            true -> (mask + 4),
+            false -> mask
+        }
     }
 }
-public machine dominates(left: @|model|::Experiment, right: @|model|::Experiment) -> bool {
-    left.cost <= right.cost && left.days <= right.days && left.gain >= right.gain
-        && (left.cost < right.cost || left.days < right.days || left.gain > right.gain)
+
+public machine dominates(
+    left: @|model|::Experiment,
+    right: @|model|::Experiment
+) -> bool {
+    left.cost <= right.cost && left.days <= right.days && left.gain >= right.gain && (left.cost < right.cost || left.days < right.days || left.gain > right.gain)
 }
-public machine witness(application: @|model|::Application, candidate: @|model|::Experiment) -> u64 terminates? {
-    transition { _ -> scan(application, candidate, 0, 0) }
-    machine scan(application: @|model|::Application, candidate: @|model|::Experiment, index: u64, best: u64) -> u64 terminates? {
+
+public machine witness(
+    application: @|model|::Application,
+    candidate: @|model|::Experiment
+) -> u64
+    terminates? {
+    transition {
+        _ -> scan(application, candidate, 0, 0)
+    }
+
+    machine scan(
+        application: @|model|::Application,
+        candidate: @|model|::Experiment,
+        index: u64,
+        best: u64
+    ) -> u64
+        terminates? {
         transition index < application.count && index < 12 {
             true -> inspect(application, candidate, index, best),
             false -> best
         }
     }
-    machine inspect(application: @|model|::Application, candidate: @|model|::Experiment, index: u64, best: u64) -> u64
-    terminates? requires index < 12 {
+
+    machine inspect(
+        application: @|model|::Application,
+        candidate: @|model|::Experiment,
+        index: u64,
+        best: u64
+    ) -> u64
+        terminates?
+        requires index < 12 {
         let rival: |model|::Experiment = application.rows[index];
         let mask: u64 = violations(@rival, application.budget, application.deadline, application.risk_limit);
         let better: bool = dominates(@rival, candidate);
@@ -37,16 +86,38 @@ public machine witness(application: @|model|::Application, candidate: @|model|::
         }
     }
 }
-public machine duplicate(application: @|model|::Application, identifier: u64, limit: u64) -> bool terminates? {
-    transition { _ -> scan(application, identifier, limit, 0) }
-    machine scan(application: @|model|::Application, identifier: u64, limit: u64, index: u64) -> bool terminates? {
+
+public machine duplicate(
+    application: @|model|::Application,
+    identifier: u64,
+    limit: u64
+) -> bool
+    terminates? {
+    transition {
+        _ -> scan(application, identifier, limit, 0)
+    }
+
+    machine scan(
+        application: @|model|::Application,
+        identifier: u64,
+        limit: u64,
+        index: u64
+    ) -> bool
+        terminates? {
         transition index < limit && index < 12 {
             true -> compare(application, identifier, limit, index),
             false -> false
         }
     }
-    machine compare(application: @|model|::Application, identifier: u64, limit: u64, index: u64) -> bool
-    terminates? requires index < 12 {
+
+    machine compare(
+        application: @|model|::Application,
+        identifier: u64,
+        limit: u64,
+        index: u64
+    ) -> bool
+        terminates?
+        requires index < 12 {
         transition application.rows[index].identifier == identifier {
             true -> true,
             false -> scan(application, identifier, limit, index + 1)

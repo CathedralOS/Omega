@@ -8054,30 +8054,54 @@ machine OmegaScalarCompiler::prove_expr_le_slice_minus(
         }
     }
     machine split_fb_guarded(row: OmegaExpressionSyntax) {
-        transition (row.payload0 >= 0) && (row.payload2 >= 0) && (self.pure_value(row.payload2) == 1) {
+        transition row.payload0 >= 0 {
             true -> split_fb_arm(row, self.parser.match_arms[row.payload0])
             _ -> 0
         }
     }
     machine split_fb_arm(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
+        transition (row.payload2 >= 0) && (self.pure_value(row.payload2) == 1) {
+            true -> split_fb_subject(row, arm)
+            _ -> split_fb_cond(row, arm)
+        }
+    }
+    machine split_fb_subject(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
         transition arm.pattern.kind {
-            OmegaTransitionGuardKind::Boolean -> split_fb_single(row, arm)
+            OmegaTransitionGuardKind::Boolean -> split_fb_single(row, arm, row.payload2, 1 - arm.pattern.boolean)
+            _ -> split_fb_expr_bool(row, arm)
+        }
+    }
+    machine split_fb_expr_bool(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
+        transition arm.condition >= 0 {
+            true -> split_fb_expr_kind(row, arm, self.parser.expressions[arm.condition])
             _ -> 0
         }
     }
-    machine split_fb_single(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
+    machine split_fb_expr_kind(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, pat: OmegaExpressionSyntax) {
+        transition pat.kind {
+            OmegaExpressionKind::Boolean -> split_fb_single(row, arm, row.payload2, 1 - pat.payload0)
+            _ -> 0
+        }
+    }
+    machine split_fb_cond(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
+        transition (row.payload2 < 0) && (arm.condition >= 0) && (self.pure_value(arm.condition) == 1) {
+            true -> split_fb_single(row, arm, arm.condition, 0)
+            _ -> 0
+        }
+    }
+    machine split_fb_single(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, cond_expr: i32, want: i32) {
         transition arm.next_arm < 0 {
-            true -> split_fb_branch(row, 1 - arm.pattern.boolean)
+            true -> split_fb_branch(row, cond_expr, want)
             _ -> 0
         }
     }
-    machine split_fb_branch(row: OmegaExpressionSyntax, want: i32) {
+    machine split_fb_branch(row: OmegaExpressionSyntax, cond_expr: i32, want: i32) {
         let outer: OmegaBranchFact = self.value_guard;
         let first_fact: i32 = self.first_operand_fact;
         let fact_count: i32 = self.operand_fact_count;
-        self.enter_branch_outcome(state_index, row.payload2, want, 1);
+        self.enter_branch_outcome(state_index, cond_expr, want, 1);
         let ok: i32 = self.prove_expr_le_slice_minus(source, state_index, before, row.payload1, sub_expr, slice_slot,
-            row.payload2, want, depth - 1);
+            cond_expr, want, depth - 1);
         self.restore_branch_scope(outer, first_fact, fact_count);
         transition ok {
             1 -> split_arms(row, row.payload0)
@@ -8097,24 +8121,42 @@ machine OmegaScalarCompiler::prove_expr_le_slice_minus(
         }
     }
     machine split_arm_guarded(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
-        transition arm.pattern.kind {
-            OmegaTransitionGuardKind::Boolean -> split_arm_pure(row, arm)
-            _ -> 0
-        }
-    }
-    machine split_arm_pure(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
         transition (row.payload2 >= 0) && (self.pure_value(row.payload2) == 1) {
-            true -> split_arm_branch(row, arm, arm.pattern.boolean)
+            true -> split_arm_subject(row, arm)
+            _ -> split_arm_cond(row, arm)
+        }
+    }
+    machine split_arm_subject(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
+        transition arm.pattern.kind {
+            OmegaTransitionGuardKind::Boolean -> split_arm_branch(row, arm, row.payload2, arm.pattern.boolean)
+            _ -> split_arm_expr_bool(row, arm)
+        }
+    }
+    machine split_arm_expr_bool(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
+        transition arm.condition >= 0 {
+            true -> split_arm_expr_kind(row, arm, self.parser.expressions[arm.condition])
             _ -> 0
         }
     }
-    machine split_arm_branch(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, want: i32) {
+    machine split_arm_expr_kind(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, pat: OmegaExpressionSyntax) {
+        transition pat.kind {
+            OmegaExpressionKind::Boolean -> split_arm_branch(row, arm, row.payload2, pat.payload0)
+            _ -> 0
+        }
+    }
+    machine split_arm_cond(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
+        transition (row.payload2 < 0) && (arm.condition >= 0) && (self.pure_value(arm.condition) == 1) {
+            true -> split_arm_branch(row, arm, arm.condition, 1)
+            _ -> 0
+        }
+    }
+    machine split_arm_branch(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, cond_expr: i32, want: i32) {
         let outer: OmegaBranchFact = self.value_guard;
         let first_fact: i32 = self.first_operand_fact;
         let fact_count: i32 = self.operand_fact_count;
-        self.enter_branch_outcome(state_index, row.payload2, want, 1);
+        self.enter_branch_outcome(state_index, cond_expr, want, 1);
         let ok: i32 = self.prove_expr_le_slice_minus(source, state_index, before, arm.value, sub_expr, slice_slot,
-            row.payload2, want, depth - 1);
+            cond_expr, want, depth - 1);
         self.restore_branch_scope(outer, first_fact, fact_count);
         transition ok {
             1 -> split_arms(row, arm.next_arm)

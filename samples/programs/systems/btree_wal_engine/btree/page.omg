@@ -16,22 +16,26 @@ public machine blank(
 ) -> Entry {
     Entry { key: 0, value: 0, right: 0 }
 }
+
 public machine single(
     first: u64,
     entry: Entry
 ) -> Page {
     Page { first: first, low: entry, middle: blank(), high: blank() }
 }
+
 public machine full(
     page: @Page
 ) -> bool {
     page.high.key != 0
 }
+
 public machine spare(
     page: @Page
 ) -> bool {
     page.middle.key != 0
 }
+
 public machine last(
     page: @Page
 ) -> Entry {
@@ -41,6 +45,7 @@ public machine last(
         _ -> page.low
     }
 }
+
 public machine position(
     page: @Page,
     key: u64
@@ -52,6 +57,7 @@ public machine position(
         _ -> 3
     }
 }
+
 public machine at_slot(
     page: @Page,
     slot: u64
@@ -63,6 +69,7 @@ public machine at_slot(
         _ -> blank()
     }
 }
+
 public machine child(
     page: @Page,
     slot: u64
@@ -74,6 +81,7 @@ public machine child(
         _ -> page.high.right
     }
 }
+
 public machine replace(
     page: @mutable Page,
     slot: u64,
@@ -92,6 +100,7 @@ public machine replace(
         _ -> page.high
     };
 }
+
 public machine insert(
     page: @mutable Page,
     slot: u64,
@@ -111,6 +120,7 @@ public machine insert(
         _ -> page.low
     };
 }
+
 public machine remove(
     page: @mutable Page,
     slot: u64

@@ -12,8 +12,7 @@ machine encode(
     offset: u64
 )
     requires offset <= 189
-    crashes? Trap
-{
+    crashes? Trap {
     transition state {
         |nfa|::State::Jump { target } -> emit(program, offset, 5, 0, target),
         |nfa|::State::Accept -> emit(program, offset, 0, 0, 0),
@@ -21,6 +20,7 @@ machine encode(
         |nfa|::State::Split { first, second } -> emit(program, offset, 2, first, second),
         |nfa|::State::Save { number, closing, target } -> save(program, offset, number, closing, target)
     }
+
     machine save(
         program: @mutable Program,
         offset: u64,
@@ -29,13 +29,13 @@ machine encode(
         target: u64
     )
         requires offset <= 189
-        crashes? Trap
-    {
+        crashes? Trap {
         transition closing {
             true -> emit(program, offset, 4, number, target),
             _ -> emit(program, offset, 3, number, target)
         }
     }
+
     machine emit(
         program: @mutable Program,
         offset: u64,
@@ -44,18 +44,18 @@ machine encode(
         second: u64
     )
         requires offset <= 189
-        crashes? Trap
-    {
+        crashes? Trap {
         transition first <= 255 && second <= 255 {
             true -> write(program, offset, opcode, first, second),
             _ -> invalid()
         }
     }
+
     machine invalid()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
+
     machine write(
         program: @mutable Program,
         offset: u64,
@@ -63,8 +63,7 @@ machine encode(
         first: u64,
         second: u64
     )
-        requires offset <= 189, first <= 255, second <= 255
-    {
+        requires offset <= 189, first <= 255, second <= 255 {
         program.bytes[offset] = opcode;
         program.bytes[offset + 1] = first as u8;
         program.bytes[offset + 2] = second as u8;
@@ -76,24 +75,24 @@ public machine compile(
     program: @mutable Program
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         _ -> scan(graph, program, 0)
     }
+
     machine scan(
         graph: @|nfa|::Graph,
         program: @mutable Program,
         index: u64
     )
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < graph.count && index < 64 {
             true -> instruction(graph, program, index),
             _ -> done()
         }
     }
+
     machine instruction(
         graph: @|nfa|::Graph,
         program: @mutable Program,
@@ -101,13 +100,13 @@ public machine compile(
     )
         requires index < 64
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         encode(graph.states[index], program, index * 3);
         transition {
             _ -> scan(graph, program, index + 1)
         }
     }
+
     machine done() {
     }
 }

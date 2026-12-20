@@ -6,31 +6,30 @@ data Player [copy] {
     health: i32;
 }
 
-domain Player::Alive
-requires
-    self.health > 0;
+domain Player::Alive requires self.health > 0;
 
 data Main {
     player: Player;
     observed: i32;
 }
 
-machine inspect(player: Player) -> i32
-requires
-    player in Player::Alive
-{
+machine inspect(
+    player: Player
+) -> i32
+    requires player in Player::Alive {
     player.health
 }
 
-machine observe_player(main: @mutable Main)
-requires
-    main.player in Player::Alive
-{
+machine observe_player(
+    main: @mutable Main
+)
+    requires main.player in Player::Alive {
     mutable copy: Player = main.player;
     main.observed = inspect(copy);
 }
 
-machine entry() crashes? Trap {
+machine entry()
+    crashes? Trap {
     mutable a: Main = Main { player: Player { health: 42 }, observed: 0 };
     observe_player(@mutable a);
     mutable b: Main = Main { player: Player { health: 1 }, observed: 0 };
@@ -39,8 +38,12 @@ machine entry() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap {
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
         crash Trap;
     }
 }

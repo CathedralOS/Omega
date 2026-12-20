@@ -20,7 +20,9 @@ fn a_callback_does_not_supply_a_missing_scalar_requirement() {
     let (output, report) = program::check_fixture(&fixture_path("fail"));
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("cannot prove requires contract for call checked_remaining from forward"),
+        report.contains(
+            "cannot prove requires clause `context.count <= context.storage.length && steps > 0` for call checked_remaining from forward",
+        ),
         "{report}"
     );
 }

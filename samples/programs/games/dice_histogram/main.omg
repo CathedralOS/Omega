@@ -14,33 +14,30 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: #
 
-domain [u8; 24]::Ascii
-requires
-    |bytes|::ascii_only(@self[..]);
+domain[u8; 24]::Ascii requires |bytes|::ascii_only(@self [..]);
 data Main
-requires
-    self.n >= 0 && self.n <= 60,
-    self.v >= 0 && self.v <= 6,
-    self.val >= 0 && self.val <= 6,
-    self.k >= 0 && self.k <= 24,
-    self.bo >= 0 && self.bo <= 24
-{
+    requires self.n >= 0 && self.n <= 60, self.v >= 0 && self.v <= 6, self.val >= 0 && self.val <= 6, self.k >= 0 && self.k <= 24, self.bo >= 0 && self.bo <= 24 {
     counts: [i32 in |numeric_policy|::Wrapping; 6];
     line: [u8; 24] in Ascii;
-    st: u32 in |numeric_policy|::Wrapping;   // xorshift state
+    st: u32 in |numeric_policy|::Wrapping; // xorshift state
     sc: u32 in |numeric_policy|::Wrapping;
-    n: i32;    // roll index
-    v: i32;    // face 0..5
+    n: i32; // roll index
+    v: i32; // face 0..5
     // render
-    val: i32;  // face 0..5 being drawn
+    val: i32; // face 0..5 being drawn
     cnt: i32 in |numeric_policy|::Wrapping;
     k: i32;
-    bo: i32;   // bar offset
+    bo: i32; // bar offset
     lab: u8;
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("dice_histogram: 60 xorshift32 dice rolls tallied into a labeled bar chart");
     main.counts[0] = 0i32 as + |numeric_policy|::Wrapping;
     main.counts[1] = 0i32 as + |numeric_policy|::Wrapping;
@@ -48,16 +45,30 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     main.counts[3] = 0i32 as + |numeric_policy|::Wrapping;
     main.counts[4] = 0i32 as + |numeric_policy|::Wrapping;
     main.counts[5] = 0i32 as + |numeric_policy|::Wrapping;
-    main.line = "                        " as +Ascii;
+    main.line = "                        " as + Ascii;
     main.st = 1 as + |numeric_policy|::Wrapping;
     main.n = 0;
-    transition { _ -> blocks? roll_loop(main) }
+    transition {
+        _ -> blocks? roll_loop(main)
+    }
 
     // --- roll 60 dice, tally each face ---
-    machine roll_loop(main: @mutable Main) terminates? blocks? {
-        transition main.n >= 0 && main.n < 60 { true -> blocks? roll(main), _ -> blocks? draw_init(main) }
+    machine roll_loop(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.n >= 0 && main.n < 60 {
+            true -> blocks? roll(main),
+            _ -> blocks? draw_init(main)
+        }
     }
-    machine roll(main: @mutable Main) terminates? blocks? {
+
+    machine roll(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.sc = main.st << 13;
         main.st = main.st ^ main.sc;
         main.sc = main.st >> 17;
@@ -65,25 +76,56 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.sc = main.st << 5;
         main.st = main.st ^ main.sc;
         main.v = (main.st % 6) as - |numeric_policy|::Wrapping as i32;
-        transition main.v >= 0 && main.v < 6 && main.n >= 0 && main.n < 60 { true -> blocks? tally(main), _ -> blocks? bad(main) }
+        transition main.v >= 0 && main.v < 6 && main.n >= 0 && main.n < 60 {
+            true -> blocks? tally(main),
+            _ -> blocks? bad(main)
+        }
     }
-    machine tally(main: @mutable Main) requires main.v < 6 && main.n < 60 terminates? blocks? {
+
+    machine tally(
+        main: @mutable Main
+    )
+        requires main.v < 6 && main.n < 60
+        terminates?
+        blocks? {
         // Read-modify-write straight into the runtime-indexed element (`counts[v] += 1`).
         // The face `v` is proven `>= 0 && < 6` by the guard that reaches this state.
         main.counts[main.v] = main.counts[main.v] + 1;
         main.n = main.n + 1;
-        transition { _ -> blocks? roll_loop(main) }
+        transition {
+            _ -> blocks? roll_loop(main)
+        }
     }
 
     // --- render the bar chart, one row per face ---
-    machine draw_init(main: @mutable Main) terminates? blocks? {
+    machine draw_init(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         main.val = 0;
-        transition { _ -> blocks? draw_loop(main) }
+        transition {
+            _ -> blocks? draw_loop(main)
+        }
     }
-    machine draw_loop(main: @mutable Main) terminates? blocks? {
-        transition main.val >= 0 && main.val < 6 { true -> blocks? draw_row(main), _ -> blocks? finish(main) }
+
+    machine draw_loop(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.val >= 0 && main.val < 6 {
+            true -> blocks? draw_row(main),
+            _ -> blocks? finish(main)
+        }
     }
-    machine draw_row(main: @mutable Main) requires main.val < 6 terminates? blocks? {
+
+    machine draw_row(
+        main: @mutable Main
+    )
+        requires main.val < 6
+        terminates?
+        blocks? {
         // clear, then label "v: " at the start
         main.lab = (main.val + 49) as u8; // '1'..'6'
         transition main.lab < 0x80 && main.val >= 0 && main.val < 6 {
@@ -91,45 +133,100 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? bad(main)
         }
     }
-    machine draw_row_label(main: @mutable Main) requires main.lab < 0x80 && main.val < 6 terminates? blocks? {
-        main.line = "                        " as +Ascii;
-        (@mutable main.line as -Ascii)[0] = main.lab;
-        (@mutable main.line as -Ascii)[1] = 58; // ':'
+
+    machine draw_row_label(
+        main: @mutable Main
+    )
+        requires main.lab < 0x80 && main.val < 6
+        terminates?
+        blocks? {
+        main.line = "                        " as + Ascii;
+        (@mutable main.line as - Ascii)[0] = main.lab;
+        (@mutable main.line as - Ascii)[1] = 58; // ':'
         main.cnt = main.counts[main.val];
         main.k = 0;
-        transition { _ -> blocks? bar_loop(main) }
+        transition {
+            _ -> blocks? bar_loop(main)
+        }
     }
-    machine bar_loop(main: @mutable Main) terminates? blocks? {
-        transition main.k >= 0 && main.k < 21 && main.k < (main.cnt as - |numeric_policy|::Wrapping) { true -> blocks? bar_cell(main), _ -> blocks? emit_row(main) }
+
+    machine bar_loop(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        transition main.k >= 0 && main.k < 21 && main.k < (main.cnt as - |numeric_policy|::Wrapping) {
+            true -> blocks? bar_cell(main),
+            _ -> blocks? emit_row(main)
+        }
     }
-    machine bar_cell(main: @mutable Main) requires main.k < 21 terminates? blocks? {
+
+    machine bar_cell(
+        main: @mutable Main
+    )
+        requires main.k < 21
+        terminates?
+        blocks? {
         main.bo = main.k + 3;
-        transition main.bo >= 0 && main.bo < 24 && main.k >= 0 && main.k < 21 { true -> blocks? bar_write(main), _ -> blocks? emit_row(main) }
+        transition main.bo >= 0 && main.bo < 24 && main.k >= 0 && main.k < 21 {
+            true -> blocks? bar_write(main),
+            _ -> blocks? emit_row(main)
+        }
     }
-    machine bar_write(main: @mutable Main) requires main.bo < 24 && main.k < 21 terminates? blocks? {
-        (@mutable main.line as -Ascii)[main.bo] = 35; // '#'
+
+    machine bar_write(
+        main: @mutable Main
+    )
+        requires main.bo < 24 && main.k < 21
+        terminates?
+        blocks? {
+        (@mutable main.line as - Ascii)[main.bo] = 35; // '#'
         main.k = main.k + 1;
-        transition { _ -> blocks? bar_loop(main) }
+        transition {
+            _ -> blocks? bar_loop(main)
+        }
     }
-    machine emit_row(main: @mutable Main) terminates? blocks? {
-        |console|::Console::write_line((@main.line as -Ascii)[..]);
+
+    machine emit_row(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
+        |console|::Console::write_line((@main.line as - Ascii)[..]);
         transition main.val >= 0 && main.val < 6 {
             true -> blocks? next_row(main),
             _ -> blocks? finish(main)
         }
     }
-    machine next_row(main: @mutable Main) requires main.val < 6 terminates? blocks? {
+
+    machine next_row(
+        main: @mutable Main
+    )
+        requires main.val < 6
+        terminates?
+        blocks? {
         main.val = main.val + 1;
-        transition { _ -> blocks? draw_loop(main) }
+        transition {
+            _ -> blocks? draw_loop(main)
+        }
     }
 
-    machine finish(main: @mutable Main) terminates? blocks? {
+    machine finish(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("done: all 6 face frequencies charted (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) terminates? blocks? {
+
+    machine bad(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: a rolled face left the 0..5 range (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -138,7 +235,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

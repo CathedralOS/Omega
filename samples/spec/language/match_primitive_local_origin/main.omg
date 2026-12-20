@@ -1,19 +1,21 @@
 // A match selects a primitive local, the join records that local as the origin, and the consumer reads the recorded value.
 // Expected exit: 0
 
-machine choose() -> bool
-ensures result == true
-{
+machine choose(
+) -> bool
+    ensures result == true {
     true
 }
 
-machine read_origin(value: i64) -> i64
-requires value == 17
-{
+machine read_origin(
+    value: i64
+) -> i64
+    requires value == 17 {
     value
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let chosen: i64 = 17;
     let spare: i64 = 5;
     let joined: i64 = match choose() {
@@ -26,6 +28,11 @@ machine main() crashes? Trap {
         false -> wrong()
     }
 
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
 }

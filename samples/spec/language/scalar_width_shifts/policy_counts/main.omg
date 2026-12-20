@@ -34,22 +34,19 @@ machine saturating(
     value: i13,
     distance: u64
 ) -> i13
-    requires distance < 13u64
-{
+    requires distance < 13u64 {
     (value <<| distance)
 }
 
 machine main()
-    crashes? Trap
-{
+    crashes? Trap {
     match power_of_two(67u64, -1i64) && unsigned_counts(1000u64, 18446744073709551615u64, 123456789u64) && signed_counts(
             -1i64,
             -25i64,
             -100i64,
             -9223372036854775808i64
         ) && high_count(9223372036854775819u64) && saturating(2048i13, 1u64) == 4095i13 && saturating(-2049i13, 1u64) == -4096i13 {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }

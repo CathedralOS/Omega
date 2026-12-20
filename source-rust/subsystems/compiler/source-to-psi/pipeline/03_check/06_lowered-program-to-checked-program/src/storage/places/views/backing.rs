@@ -328,6 +328,32 @@ impl Backing {
         self
     }
 
+    /// Preserve the address used to form a slice independently of the
+    /// allocation that bounds its conflicts. Never infer a scalar extent
+    /// for the whole slice from the first element.
+    pub(in crate::storage::places) fn capture_native_source(
+        mut self,
+        place: &Lineage,
+        path: &[terminal_psi::StructuralPathSegment],
+    ) -> Self {
+        if let [region] = self.regions.as_mut_slice()
+            && region.place_is_exact
+            && &region.place == place
+            && region.origin.is_none()
+            && !region.native_storage
+            && region.window_projection.is_none()
+        {
+            let projection = terminal_semantics::borrowed_storage::Projection::new(path);
+            if projection.captured_address_is_prefix_of(&projection) {
+                region.origin = Some(DescriptorCallOrigin::Argument {
+                    source: place.root,
+                    projection,
+                });
+            }
+        }
+        self
+    }
+
     /// A native address can have several incoming storage origins. Offset
     /// arithmetic preserves conflicts with that storage without identifying
     /// the resulting byte as an exact field for value or fact lookup.

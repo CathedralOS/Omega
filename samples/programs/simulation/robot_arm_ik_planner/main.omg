@@ -16,8 +16,7 @@ machine near(
 
 machine limits_hold(
 ) -> bool
-    terminates?
-{
+    terminates? {
     mutable probe: |arm|::Arm;
     probe.angles = [1.6, -1.3, 1.5, -1.4, 1.2, -1.1];
     |arm|::forward(@mutable probe);
@@ -32,12 +31,12 @@ machine verify_path(
     waypoints: @[|arm|::Vector]
 ) -> bool
     requires waypoints.length == 4
-    terminates?
-{
+    terminates? {
     robot.angles = [-0.4, 0.45, 0.7, -0.65, 0.35, 0.2];
     transition {
         _ -> sample(robot, waypoints, 0, 0.0)
     }
+
     machine sample(
         robot: @mutable |arm|::Arm,
         waypoints: @[|arm|::Vector],
@@ -45,8 +44,7 @@ machine verify_path(
         phase: f64
     ) -> bool
         requires waypoints.length == 4
-        terminates?
-    {
+        terminates? {
         let target: |arm|::Vector = |trajectory|::interpolate(waypoints, phase);
         let reached: bool = |trajectory|::track(robot, target);
         let obstacle: |arm|::Vector = |arm|::Vector { east: 1.28, north: 0.0, up: 0.35 };
@@ -62,17 +60,17 @@ machine verify_path(
             _ -> final_pose(robot)
         }
     }
+
     machine failed(
     ) -> bool
-        terminates?
-    {
+        terminates? {
         false
     }
+
     machine final_pose(
         robot: @|arm|::Arm
     ) -> bool
-        terminates?
-    {
+        terminates? {
         near(robot.angles[0], -0.2085165) && near(robot.angles[1], 0.6898091) && near(robot.angles[2], 0.6981556) && near(robot.angles[3], -0.4750770)
             && near(robot.angles[4], 0.3456216) && near(robot.angles[5], 0.2407899)
     }
@@ -80,8 +78,7 @@ machine verify_path(
 
 machine entry_start()
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     mutable robot: |arm|::Arm;
     let waypoints: [|arm|::Vector; 4] = [
         |arm|::Vector { east: 1.0, north: -0.4, up: 0.1 },
@@ -95,17 +92,17 @@ machine entry_start()
         true -> pass(),
         false -> fail()
     }
+
     machine pass()
-        terminates?
-    {
+        terminates? {
         |console|::Console::write_line("robot_arm_ik_planner: 6 joint limits verified");
         |console|::Console::write_line("9 spline poses within 1 micrometre");
         |console|::Console::write_line("overhead clear; low obstacle blocks samples 4 and 5");
         |process_exit|::ProcessExit::exit_process(0);
     }
+
     machine fail()
-        terminates?
-    {
+        terminates? {
         |console|::Console::write_line("robot_arm_ik_planner failed");
         |process_exit|::ProcessExit::exit_process(1);
     }

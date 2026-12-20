@@ -17,32 +17,31 @@ machine matches(
     expected: @[f32]
 ) -> bool
     requires actual.length == 16 && expected.length == 16
-    terminates?
-{
+    terminates? {
     transition {
         _ -> compare(actual, expected, 0)
     }
+
     machine compare(
         actual: @[f32],
         expected: @[f32],
         index: u64
     ) -> bool
         requires actual.length == 16 && expected.length == 16
-        terminates?
-    {
+        terminates? {
         transition index < 16 {
             true -> element(actual, expected, index),
             _ -> true
         }
     }
+
     machine element(
         actual: @[f32],
         expected: @[f32],
         index: u64
     ) -> bool
         requires actual.length == 16 && expected.length == 16 && index < 16
-        terminates?
-    {
+        terminates? {
         transition close(actual[index], expected[index]) {
             true -> compare(actual, expected, index + 1),
             _ -> false
@@ -64,8 +63,7 @@ machine entry_start()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     blocks?
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let input: [i8; 16] = [
         1i8,
         -3i8,
@@ -147,10 +145,12 @@ machine entry_start()
         true -> success(),
         _ -> failure()
     }
+
     machine success() {
         |console|::Console::write_line("4 tokens x 4 channels: attention, context and GELU verified");
         |process_exit|::ProcessExit::exit_process(0);
     }
+
     machine failure() {
         |process_exit|::ProcessExit::exit_process(1);
     }

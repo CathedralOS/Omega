@@ -22,8 +22,7 @@ public PluginEntryLayout satisfies |layout|::Layout<PluginEntry> {
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget
     ) -> |layout|::LayoutPlan
-        reaches none
-    {
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
@@ -48,15 +47,13 @@ public machine plugin_init(
     seed: i32
 ) -> i32 satisfies PluginInit::init
     reaches none
-    requires seed >= 0i32 && seed <= 1000i32
-{
+    requires seed >= 0i32 && seed <= 1000i32 {
     seed + 100i32
 }
 
 machine make_plugin_entry(
 ) -> |layout|::LayoutStorage<PluginEntry, PluginEntryLayout>
-    reaches none
-{
+    reaches none {
     mutable entry: |layout|::LayoutStorage<PluginEntry, PluginEntryLayout>;
     entry.major = 1u32;
     entry.minor = 2u32;

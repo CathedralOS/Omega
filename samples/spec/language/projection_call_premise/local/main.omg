@@ -2,28 +2,39 @@
 // projection fact, and the caller reads the record.
 // Place: local.
 // Expected exit: 0
-data Mark [copy] { kept: bool; }
+data Mark [copy] {
+    kept: bool;
+}
 
-machine project(mark: Mark) -> bool
-requires mark.kept
-ensures result == true
-{
+machine project(
+    mark: Mark
+) -> bool
+    requires mark.kept
+    ensures result == true {
     mark.kept
 }
 
-machine hold(direct: bool) -> bool
-requires direct == true
-{
+machine hold(
+    direct: bool
+) -> bool
+    requires direct == true {
     true
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let mark: Mark = Mark { kept: true };
     let direct: bool = project(mark);
     transition hold(direct) {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

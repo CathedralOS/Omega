@@ -652,6 +652,27 @@ impl<'a> Storage<'a> {
                 (Stored::Zeroed, Asked::Case(_, excluded)) => self
                     .zero_case(row.destination.root, beneath, concerns)?
                     .map_or(Reached::Unknown, |case| case_selection(case, excluded)),
+                (Stored::Zeroed, Asked::Contents(_))
+                    if let Observations::BytePredicate(predicate) = budget.observations
+                        && let Some(Shape::Typed(carrier)) =
+                            self.zero_shape(row.destination.root, beneath, concerns)?
+                        && terminal_semantics::byte_predicate_carrier(
+                            self.module.types.structural_types.iter(),
+                            carrier,
+                        )
+                        && let StructuralTypeShape::FixedArray {
+                            length: terminal_psi::ArrayExtent::Literal(length),
+                            ..
+                        } = self.declaration(carrier, concerns)?.shape =>
+                {
+                    // All octets are zero. No allocation depends on the array extent.
+                    Reached::BytePredicate(match predicate {
+                        semantic_vocabulary::ByteSequencePredicate::AsciiOnly
+                        | semantic_vocabulary::ByteSequencePredicate::ValidUtf8 => true,
+                        semantic_vocabulary::ByteSequencePredicate::NoNul => length == 0,
+                        semantic_vocabulary::ByteSequencePredicate::NonEmpty => length != 0,
+                    })
+                }
                 (Stored::Zeroed, Asked::Contents(_)) => self
                     .zero_scalar(row.destination.root, beneath, concerns)?
                     .map_or(Reached::Unknown, Reached::Zero),

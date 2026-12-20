@@ -1,19 +1,29 @@
 // Expected exit: 0
 // A copied case payload ends its source observation before the helper mutates that source.
-data Item [copy] { case Empty; case Ready(count: u64); }
+data Item [copy] {
+    case Empty;
+    case Ready(count: u64);
+}
 
-machine take(item: @mutable Item) -> u64 {
+machine take(
+    item: @mutable Item
+) -> u64 {
     transition item {
         Item::Ready { count } -> clear(item, count),
         Item::Empty -> 0
     }
-    machine clear(item: @mutable Item, count: u64) -> u64 {
+
+    machine clear(
+        item: @mutable Item,
+        count: u64
+    ) -> u64 {
         $item = Item::Empty;
         count
     }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     mutable item: Item = Item::Ready { count: 42 };
     let count: u64 = take(@mutable item);
     let empty: u64 = take(@mutable item);
@@ -21,6 +31,12 @@ machine main() crashes? Trap {
         true -> done(),
         false -> failed()
     }
-    machine done() {}
-    machine failed() crashes? Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine failed()
+        crashes? Trap {
+        crash Trap;
+    }
 }

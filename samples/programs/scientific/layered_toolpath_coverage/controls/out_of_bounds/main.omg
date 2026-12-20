@@ -1,5 +1,8 @@
 // Complete intended-invalid source: index 256 cannot select a 256-cell mask.
-data Mask { cells: [i32; 256]; }
+data Mask {
+    cells: [i32; 256];
+}
+
 machine main() {
     mutable mask: Mask;
     let index: u64 = 256;

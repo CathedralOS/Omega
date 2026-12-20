@@ -12,12 +12,8 @@ use {system}/console/console.omg;
 // which every step is verifiably in range -- no overflow domain needed.
 // Expected exit: 25.
 
-domain [u8]::Utf8
-requires
-    |bytes|::valid_utf8(@self[..]);
-domain [u8; 2]::Utf8
-requires
-    |bytes|::valid_utf8(@self[..]);
+domain[u8]::Utf8 requires |bytes|::valid_utf8(@self [..]);
+domain[u8; 2]::Utf8 requires |bytes|::valid_utf8(@self [..]);
 
 data Main {
     pause: [u8; 256];
@@ -27,19 +23,30 @@ data Main {
     value: i32;
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("parse_number: reading the two-digit text 25 back into an integer");
-    main.text = "25" as +Utf8;
+    main.text = "25" as + Utf8;
 
-    main.tens = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[0]) % 256;
+    main.tens = |numeric_conversion|::widen_u8_to_i32((main.text as - Utf8)[0]) % 256;
     main.tens = main.tens - 48;
-    main.ones = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[1]) % 256;
+    main.ones = |numeric_conversion|::widen_u8_to_i32((main.text as - Utf8)[1]) % 256;
     main.ones = main.ones - 48;
     main.value = main.tens * 10 + main.ones;
 
-    transition { _ -> blocks? done(main) }
+    transition {
+        _ -> blocks? done(main)
+    }
 
-    machine done(main: @mutable Main) terminates? blocks? {
+    machine done(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("result: the parsed value, 25 for this text (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -48,7 +55,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    mutable entry_storage: Main = Main { text: [0u8, 0u8] as +Utf8, .. };
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    mutable entry_storage: Main = Main { text: [0u8, 0u8] as + Utf8, .. };
     blocks? main(@mutable entry_storage);
 }

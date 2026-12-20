@@ -1,8 +1,7 @@
 // Expected rejection: a runtime callable type omitting crashes? Abort must refuse a machine with an Abort crash route.
 machine halt(
 ) -> u32
-    crashes Abort
-{
+    crashes Abort {
     crash Abort;
 }
 
@@ -11,12 +10,12 @@ data GuardedStep = machine(ready: bool) -> u32 reaches none;
 machine checked_step(
     ready: bool
 ) -> u32
-    crashes? Abort
-{
+    crashes? Abort {
     transition ready {
         true -> pass(),
         false -> halt()
     }
+
     machine pass(
     ) -> u32 {
         42
@@ -27,26 +26,25 @@ machine invoke_step(
     step: GuardedStep,
     ready: bool
 ) -> u32
-    crashes? Abort
-{
+    crashes? Abort {
     step(ready)
 }
 
 machine main()
     crashes? Abort
-    crashes? Trap
-{
+    crashes? Trap {
     let step: GuardedStep = checked_step;
     let answer: u32 = invoke_step(step, true);
     transition answer == 42 {
         true -> done(),
         false -> bad()
     }
+
     machine done() {
     }
+
     machine bad()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }

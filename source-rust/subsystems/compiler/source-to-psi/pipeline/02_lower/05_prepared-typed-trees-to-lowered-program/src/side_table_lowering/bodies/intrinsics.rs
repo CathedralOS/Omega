@@ -1594,18 +1594,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ));
                 };
                 let mut operand = self.lower_expression(*ref_arg)?;
-                let needs_ref_wrap = !matches!(
-                    operand.result,
-                    Some(ValueType::Record(rec_id, _, _))
-                        if matches!(
-                            self.context.records.get(rec_id).map(|r| &r.shape),
-                            Some(
-                                StorageShape::Reference { .. }
-                                    | StorageShape::ByteSequence(_)
-                                    | StorageShape::ElementView { .. }
+                // An explicit loan of a reference slot adds a descriptor
+                // around the slot, even though the slot is itself a reference.
+                let borrowed_cell = matches!(&operand.kind, ExpressionKind::Borrow { place, .. }
+                    if place.result == operand.result && matches!(place.result, Some(ValueType::Record(record, ..))
+                        if matches!(self.context.records.get(record).map(|row| &row.shape), Some(StorageShape::Reference { .. }))));
+                let needs_ref_wrap = borrowed_cell
+                    || !matches!(
+                        operand.result,
+                        Some(ValueType::Record(rec_id, _, _))
+                            if matches!(
+                                self.context.records.get(rec_id).map(|r| &r.shape),
+                                Some(
+                                    StorageShape::Reference { .. }
+                                        | StorageShape::ByteSequence(_)
+                                        | StorageShape::ElementView { .. }
+                                )
                             )
-                        )
-                );
+                    );
                 if needs_ref_wrap && let Some(op_ty) = operand.result {
                     let op_qual = op_ty.qualification();
                     let ref_access = match operand.kind {
@@ -1669,6 +1675,47 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ValueType::Record(ref_rec, other.qualification(), crate::body::Regions::NONE)
             }
         };
+        if operation == NativeBorrow::Upgrade
+            && let Some(actual) = operand.result
+            && actual.qualification().domains != resolved_result.qualification().domains
+        {
+            let type_argument = call.machine_arguments.first().or_else(|| {
+                if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = self.context.syntax.expressions.expression(call.callee)
+                {
+                    application.arguments.first()
+                } else {
+                    None
+                }
+            });
+            let carrier = type_argument
+                .and_then(|argument| {
+                    super::super::contracts::carrier_name_for_type_reference(
+                        self.context,
+                        argument.type_reference,
+                    )
+                })
+                .unwrap_or_else(|| "value".to_owned());
+            let describe = |domains: crate::body::DomainSet| {
+                if domains.is_empty() {
+                    "no domain".to_owned()
+                } else {
+                    self.context.format_domain_set(domains, &carrier)
+                }
+            };
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                format!(
+                    "this value's type carries {} and the borrow's referent type declares {}",
+                    describe(actual.qualification().domains),
+                    describe(resolved_result.qualification().domains),
+                ),
+            ));
+        }
         Ok(Some(Expression {
             call_context: None,
             source,

@@ -7,25 +7,48 @@ public data Problem {
     values: [i32 in |numeric_policy|::Wrapping; 17];
 }
 
-public machine distance_squared(x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping,
-    anchor_x: i32 in |numeric_policy|::Wrapping, anchor_y: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+public machine distance_squared(
+    x: i32 in |numeric_policy|::Wrapping,
+    y: i32 in |numeric_policy|::Wrapping,
+    anchor_x: i32 in |numeric_policy|::Wrapping,
+    anchor_y: i32 in |numeric_policy|::Wrapping
+) -> i32 in |numeric_policy|::Wrapping {
     let horizontal: i32 in |numeric_policy|::Wrapping = x - anchor_x;
     let vertical: i32 in |numeric_policy|::Wrapping = y - anchor_y;
     horizontal * horizontal + vertical * vertical
 }
 
-public machine feasible(problem: @Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-    transition { _ -> observation(problem, x, y, 0) }
-    machine observation(problem: @Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, index: u64) -> bool terminates? {
+public machine feasible(
+    problem: @Problem,
+    x: i32 in |numeric_policy|::Wrapping,
+    y: i32 in |numeric_policy|::Wrapping
+) -> bool
+    terminates? {
+    transition {
+        _ -> observation(problem, x, y, 0)
+    }
+
+    machine observation(
+        problem: @Problem,
+        x: i32 in |numeric_policy|::Wrapping,
+        y: i32 in |numeric_policy|::Wrapping,
+        index: u64
+    ) -> bool
+        terminates? {
         transition index < 3 {
             true -> inspect(problem, x, y, index),
             false -> (true)
         }
     }
-    machine inspect(problem: @Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, index: u64) -> bool
-    requires index < 3
-    terminates?
-    {
+
+    machine inspect(
+        problem: @Problem,
+        x: i32 in |numeric_policy|::Wrapping,
+        y: i32 in |numeric_policy|::Wrapping,
+        index: u64
+    ) -> bool
+        requires index < 3
+        terminates? {
         let offset: u64 = 5 + index * 4;
         let squared: i32 in |numeric_policy|::Wrapping = distance_squared(x, y, problem.values[offset], problem.values[offset + 1]);
         let lower: i32 in |numeric_policy|::Wrapping = problem.values[offset + 2];
@@ -37,7 +60,8 @@ public machine feasible(problem: @Problem, x: i32 in |numeric_policy|::Wrapping,
     }
 }
 
-public machine degenerate(problem: @Problem) -> bool {
-    problem.values[5] == problem.values[9] && problem.values[9] == problem.values[13]
-        && problem.values[6] == problem.values[10] && problem.values[10] == problem.values[14]
+public machine degenerate(
+    problem: @Problem
+) -> bool {
+    problem.values[5] == problem.values[9] && problem.values[9] == problem.values[13] && problem.values[6] == problem.values[10] && problem.values[10] == problem.values[14]
 }

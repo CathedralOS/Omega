@@ -14,12 +14,8 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 5.
 // Expected output contains: run: C x2
 
-domain [u8]::Utf8
-requires
-    |byte_observation|::valid_utf8(@self[..]);
-domain [u8; 20]::Utf8
-requires
-    |byte_observation|::valid_utf8(@self[..]);
+domain[u8]::Utf8 requires |byte_observation|::valid_utf8(@self [..]);
+domain[u8; 20]::Utf8 requires |byte_observation|::valid_utf8(@self [..]);
 
 data Main {
     record: [u8; 20] in Utf8;
@@ -32,10 +28,16 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     |console|::Console::write_line("run_length_encode: 20 bytes -> one line per run, exit = number of runs");
-    main.record = "AAAABBBCCDDDDDEEEEEE" as +Utf8;
-    main.prev = (@main.record as -Utf8)[0];
+    main.record = "AAAABBBCCDDDDDEEEEEE" as + Utf8;
+    main.prev = (@main.record as - Utf8)[0];
     main.count = 1 as + |numeric_policy|::Wrapping;
     main.i = 1;
     main.runs = 0 as + |numeric_policy|::Wrapping;
@@ -43,22 +45,39 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? step(main)
     }
 
-    machine step(main: @mutable Main) terminates? blocks? crashes? Trap {
+    machine step(
+        main: @mutable Main
+    )
+        terminates?
+        blocks?
+        crashes? Trap {
         transition main.i < 20 {
             true -> blocks? read(main),
             _ -> blocks? done(main)
         }
     }
 
-    machine read(main: @mutable Main) requires main.i < 20 terminates? blocks? crashes? Trap {
-        main.b = (@main.record as -Utf8)[main.i];
+    machine read(
+        main: @mutable Main
+    )
+        requires main.i < 20
+        terminates?
+        blocks?
+        crashes? Trap {
+        main.b = (@main.record as - Utf8)[main.i];
         transition main.b == main.prev {
             true -> blocks? bump(main),
             _ -> blocks? emit_mid(main)
         }
     }
 
-    machine bump(main: @mutable Main) requires main.i < 20 terminates? blocks? crashes? Trap {
+    machine bump(
+        main: @mutable Main
+    )
+        requires main.i < 20
+        terminates?
+        blocks?
+        crashes? Trap {
         main.count = main.count + 1;
         main.i = main.i + 1;
         transition {
@@ -66,7 +85,13 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine emit_mid(main: @mutable Main) requires main.i < 20 terminates? blocks? crashes? Trap {
+    machine emit_mid(
+        main: @mutable Main
+    )
+        requires main.i < 20
+        terminates?
+        blocks?
+        crashes? Trap {
         |console|::Console::write("run: ");
         |console|::Console::write_byte(|numeric_conversion|::widen_u8_to_i32(main.prev));
         |console|::Console::write(" x");
@@ -82,7 +107,12 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine done(main: @mutable Main) terminates? blocks? crashes? Trap {
+    machine done(
+        main: @mutable Main
+    )
+        terminates?
+        blocks?
+        crashes? Trap {
         |console|::Console::write("run: ");
         |console|::Console::write_byte(|numeric_conversion|::widen_u8_to_i32(main.prev));
         |console|::Console::write(" x");
@@ -95,7 +125,11 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine finish(main: @mutable Main) terminates? blocks? {
+    machine finish(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.runs as - |numeric_policy|::Wrapping);
@@ -103,7 +137,11 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    crashes? Trap {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

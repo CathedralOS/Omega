@@ -5,8 +5,7 @@ use {omega}/language/core/authority/process_authority.omg;
 use {system}/console/console.omg;
 
 machine main()
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     // 60 Hz, k = 15/16 per second, so k * dt = 4/256.
     let divisor: u64 = |exponential|::exp_q8_billionths(4);
     |console|::Console::write_line("frame  vx (mm/s)  vy (mm/s)");
@@ -23,13 +22,13 @@ machine simulate(
 )
     requires remaining <= 600, west <= 120000, north <= 120000, divisor >= 1000000000
     terminates by remaining
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     report(600 - remaining, west, north);
     transition {
         remaining == 0 -> done(),
         _ -> simulate(remaining - 1, |drag|::step(west, divisor), |drag|::step(north, divisor), divisor)
     }
+
     machine done() {
     }
 }
@@ -39,14 +38,15 @@ machine report(
     west: u64,
     north: u64
 )
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     transition {
         frame % 60 == 0 -> row(frame, west, north),
         _ -> skip()
     }
+
     machine skip() {
     }
+
     machine row(
         frame: u64,
         west: u64,
@@ -60,6 +60,7 @@ machine report(
         decimal(north, 100000);
         |console|::Console::write_byte(10);
     }
+
     machine sign(
         west: u64
     ) {
@@ -68,6 +69,7 @@ machine report(
             _ -> skip()
         }
     }
+
     machine minus() {
         |console|::Console::write_byte(45);
     }
@@ -79,26 +81,27 @@ machine decimal(
 )
     requires place > 0
     terminates by place
-    reaches |process_authority|::StandardOutput
-{
+    reaches |process_authority|::StandardOutput {
     digit(value, place);
     transition {
         place < 10 -> done(),
         _ -> decimal(value, place / 10)
     }
+
     machine done() {
     }
+
     machine digit(
         value: u64,
         place: u64
     )
-        requires place > 0
-    {
+        requires place > 0 {
         transition {
             value >= place || place == 1 -> write(value / place),
             _ -> done()
         }
     }
+
     machine write(
         number: u64
     ) {

@@ -1,3 +1,11 @@
 // Expected rejection: reflection rank 8 is outside the eight-line window.
-data Control { lines: [u64; 8]; observed: u64; }
-machine main(control: @mutable Control) { control.observed = control.lines[8]; }
+data Control {
+    lines: [u64; 8];
+    observed: u64;
+}
+
+machine main(
+    control: @mutable Control
+) {
+    control.observed = control.lines[8];
+}

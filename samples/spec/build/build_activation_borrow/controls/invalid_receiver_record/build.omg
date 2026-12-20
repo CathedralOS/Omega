@@ -1,6 +1,7 @@
 data LocalPlan<'storage> {
     product: BuildProduct<'storage>;
 }
+
 machine build(
     plan: @mutable LocalPlan
 ) {

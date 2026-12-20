@@ -2,19 +2,21 @@
 // Place: local.
 // The twin selects the other reference.
 
-machine choose() -> bool
-ensures result == true
-{
+machine choose(
+) -> bool
+    ensures result == true {
     true
 }
 
-machine read_through(place: @i64) -> i64
-requires $place == 17
-{
+machine read_through(
+    place: @i64
+) -> i64
+    requires $place == 17 {
     $place
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let chosen: i64 = 17;
     let spare: i64 = 5;
     let chosen_ref: @i64 = @chosen;
@@ -29,6 +31,11 @@ machine main() crashes? Trap {
         false -> wrong()
     }
 
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
 }

@@ -1,7 +1,12 @@
 use controller/model/model.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
+
 // Mirrored input fixtures.
-public machine load_case(problem: @mutable |model|::Problem, selector: i32) terminates? {
+public machine load_case(
+    problem: @mutable |model|::Problem,
+    selector: i32
+)
+    terminates? {
     transition selector {
         0 -> case_0(problem),
         1 -> case_1(problem),
@@ -13,7 +18,11 @@ public machine load_case(problem: @mutable |model|::Problem, selector: i32) term
         7 -> case_7(problem),
         _ -> done()
     }
-    machine case_0(problem: @mutable |model|::Problem) terminates? {
+
+    machine case_0(
+        problem: @mutable |model|::Problem
+    )
+        terminates? {
         problem.horizon = 4 as + |numeric_policy|::Wrapping;
         problem.initial = (3) as + |numeric_policy|::Wrapping;
         problem.target = (0) as + |numeric_policy|::Wrapping;
@@ -27,7 +36,11 @@ public machine load_case(problem: @mutable |model|::Problem, selector: i32) term
         problem.drift = (0) as + |numeric_policy|::Wrapping;
         problem.exact_terminal = false;
     }
-    machine case_1(problem: @mutable |model|::Problem) terminates? {
+
+    machine case_1(
+        problem: @mutable |model|::Problem
+    )
+        terminates? {
         problem.horizon = 4 as + |numeric_policy|::Wrapping;
         problem.initial = (0) as + |numeric_policy|::Wrapping;
         problem.target = (3) as + |numeric_policy|::Wrapping;
@@ -41,7 +54,11 @@ public machine load_case(problem: @mutable |model|::Problem, selector: i32) term
         problem.drift = (0) as + |numeric_policy|::Wrapping;
         problem.exact_terminal = false;
     }
-    machine case_2(problem: @mutable |model|::Problem) terminates? {
+
+    machine case_2(
+        problem: @mutable |model|::Problem
+    )
+        terminates? {
         problem.horizon = 2 as + |numeric_policy|::Wrapping;
         problem.initial = (0) as + |numeric_policy|::Wrapping;
         problem.target = (0) as + |numeric_policy|::Wrapping;
@@ -55,7 +72,11 @@ public machine load_case(problem: @mutable |model|::Problem, selector: i32) term
         problem.drift = (0) as + |numeric_policy|::Wrapping;
         problem.exact_terminal = false;
     }
-    machine case_3(problem: @mutable |model|::Problem) terminates? {
+
+    machine case_3(
+        problem: @mutable |model|::Problem
+    )
+        terminates? {
         problem.horizon = 2 as + |numeric_policy|::Wrapping;
         problem.initial = (0) as + |numeric_policy|::Wrapping;
         problem.target = (3) as + |numeric_policy|::Wrapping;
@@ -69,7 +90,11 @@ public machine load_case(problem: @mutable |model|::Problem, selector: i32) term
         problem.drift = (0) as + |numeric_policy|::Wrapping;
         problem.exact_terminal = true;
     }
-    machine case_4(problem: @mutable |model|::Problem) terminates? {
+
+    machine case_4(
+        problem: @mutable |model|::Problem
+    )
+        terminates? {
         problem.horizon = 5 as + |numeric_policy|::Wrapping;
         problem.initial = (0) as + |numeric_policy|::Wrapping;
         problem.target = (1) as + |numeric_policy|::Wrapping;
@@ -83,7 +108,11 @@ public machine load_case(problem: @mutable |model|::Problem, selector: i32) term
         problem.drift = (1) as + |numeric_policy|::Wrapping;
         problem.exact_terminal = true;
     }
-    machine case_5(problem: @mutable |model|::Problem) terminates? {
+
+    machine case_5(
+        problem: @mutable |model|::Problem
+    )
+        terminates? {
         problem.horizon = 3 as + |numeric_policy|::Wrapping;
         problem.initial = (0) as + |numeric_policy|::Wrapping;
         problem.target = (0) as + |numeric_policy|::Wrapping;
@@ -97,7 +126,11 @@ public machine load_case(problem: @mutable |model|::Problem, selector: i32) term
         problem.drift = (1) as + |numeric_policy|::Wrapping;
         problem.exact_terminal = false;
     }
-    machine case_6(problem: @mutable |model|::Problem) terminates? {
+
+    machine case_6(
+        problem: @mutable |model|::Problem
+    )
+        terminates? {
         problem.horizon = 6 as + |numeric_policy|::Wrapping;
         problem.initial = (0) as + |numeric_policy|::Wrapping;
         problem.target = (0) as + |numeric_policy|::Wrapping;
@@ -111,7 +144,11 @@ public machine load_case(problem: @mutable |model|::Problem, selector: i32) term
         problem.drift = (0) as + |numeric_policy|::Wrapping;
         problem.exact_terminal = false;
     }
-    machine case_7(problem: @mutable |model|::Problem) terminates? {
+
+    machine case_7(
+        problem: @mutable |model|::Problem
+    )
+        terminates? {
         problem.horizon = 3 as + |numeric_policy|::Wrapping;
         problem.initial = (0) as + |numeric_policy|::Wrapping;
         problem.target = (0) as + |numeric_policy|::Wrapping;
@@ -125,5 +162,8 @@ public machine load_case(problem: @mutable |model|::Problem, selector: i32) term
         problem.drift = (0) as + |numeric_policy|::Wrapping;
         problem.exact_terminal = false;
     }
-    machine done() terminates? { }
+
+    machine done()
+        terminates? {
+    }
 }

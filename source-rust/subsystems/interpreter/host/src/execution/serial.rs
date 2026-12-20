@@ -225,7 +225,8 @@ impl Projection {
                         15
                     }
                     Row::CatalogCall => 10,
-                    Row::Other(_) | Row::AddressBorrow => 255,
+                    Row::Other(_) => 255,
+                    Row::AddressBorrow => 17,
                     Row::MutabilityUpgrade => 16,
                     Row::BoundaryCall(boundary_id) | Row::ProcessExit(boundary_id) => {
                         let key = row.boundary_slot().expect("boundary row");
@@ -489,6 +490,7 @@ fn allowed(tag: u8, fact: u8, live: bool) -> bool {
         (38, 13) => true,
         (127, 14) => true,
         (78, 16) => true,
+        (77, 17) => !live,
         (38, 253) => !live,
         _ => false,
     }
@@ -716,6 +718,18 @@ mod tests {
         graph.check().unwrap();
         graph.bodies[0].rows.pop();
         assert!(graph.check().is_err());
+    }
+
+    #[test]
+    fn only_a_checked_upgrade_can_run_in_the_serial_interpreter() {
+        for live in [false, true] {
+            for fact in u8::MIN..=u8::MAX {
+                assert_eq!(allowed(78, fact, live), fact == 16);
+                if live {
+                    assert!(!allowed(77, fact, live));
+                }
+            }
+        }
     }
 
     #[test]

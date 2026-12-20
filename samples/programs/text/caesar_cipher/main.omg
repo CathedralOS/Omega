@@ -19,38 +19,47 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: KHOOR
 
+domain[u8]::Utf8 requires |bytes|::valid_utf8(@self [..]);
+domain[u8; 5]::Utf8 requires |bytes|::valid_utf8(@self [..]);
+data Main {}
 
-domain [u8]::Utf8
-requires
-    |bytes|::valid_utf8(@self[..]);
-domain [u8; 5]::Utf8
-requires
-    |bytes|::valid_utf8(@self[..]);
-data Main { }
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("caesar_cipher: shift each byte of HELLO by 3 -- expecting KHOOR");
-    let text: [u8; 5] in Utf8 = "HELLO" as +Utf8;
+    let text: [u8; 5] in Utf8 = "HELLO" as + Utf8;
     mutable output: [u8; 5] = ".....";
 
     transition {
         _ -> blocks? step(@text, @mutable output, 0)
     }
 
-    machine step(text: @[u8; 5] in Utf8, output: @mutable [u8; 5], position: i32)
+    machine step(
+        text: @[u8; 5] in Utf8,
+        output: @mutable [u8; 5],
+        position: i32
+    )
         requires 0 <= position && position <= 5
-        terminates? blocks?
-    {
+        terminates?
+        blocks? {
         transition position < 5 {
             true -> blocks? shift(text, output, position),
             _ -> blocks? show(output)
         }
     }
 
-    machine shift(text: @[u8; 5] in Utf8, output: @mutable [u8; 5], position: i32)
+    machine shift(
+        text: @[u8; 5] in Utf8,
+        output: @mutable [u8; 5],
+        position: i32
+    )
         requires 0 <= position && position < 5
-        terminates? blocks?
-    {
-        let shifted: u8 in |numeric_policy|::Wrapping = ((text as -Utf8)[position] as u8 + |numeric_policy|::Wrapping) + 3;
+        terminates?
+        blocks? {
+        let shifted: u8 in |numeric_policy|::Wrapping = ((text as - Utf8)[position] as u8 + |numeric_policy|::Wrapping) + 3;
         output[position] = shifted as - |numeric_policy|::Wrapping;
         transition {
             _ -> blocks? step(text, output, position + 1)
@@ -59,16 +68,22 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
     // Modular byte arithmetic constructs bytes; validate the completed value
     // before lending a qualified view to the console.
-    machine show(output: @mutable [u8; 5]) terminates? blocks? {
+    machine show(
+        output: @mutable [u8; 5]
+    )
+        terminates?
+        blocks? {
         transition |bytes|::valid_utf8(@output[..]) {
             true -> blocks? show_valid(output),
             _ -> blocks? wrong()
         }
     }
 
-    machine show_valid(output: @mutable [u8; 5])
-    terminates? blocks?
-    {
+    machine show_valid(
+        output: @mutable [u8; 5]
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line(@output[..]);
         transition output[0] == 75 {
             true -> blocks? ok(),
@@ -76,7 +91,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine ok() terminates? blocks? {
+    machine ok()
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: ciphertext starts with 'K' -- shift applied correctly (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         mutable pause: [u8; 256];
@@ -84,7 +101,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |process_exit|::ProcessExit::exit_process(0);
     }
 
-    machine wrong() terminates? blocks? {
+    machine wrong()
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: out[0] != 'K' -- byte shift wrong (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         mutable pause: [u8; 256];
@@ -94,7 +113,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

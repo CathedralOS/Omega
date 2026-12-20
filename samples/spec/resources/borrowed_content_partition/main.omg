@@ -4,56 +4,88 @@
 use {omega}/language/core/memory/content.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/types/drop.omg;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data ByteUnit {}
-data Region [linear] dropped by drop_region { length: u64; }
+data Region [linear] dropped by drop_region {
+    length: u64;
+}
 domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;
 // Fresh `Owned` content enters only through this admitted provider, which the Build selects.
 boundary trait RegionRoots {
-    machine grant(root: Region) -> Region
-    reaches none
-    ensures result in Owned, result.length == root.length;
+    machine grant(
+        root: Region
+    ) -> Region
+        reaches none
+        ensures result in Owned, result.length == root.length;
 }
 TestRegionRoots satisfies RegionRoots {
-    machine grant(root: Region) -> Region
-    reaches none
-    ensures result.length == root.length
-    { root }
+    machine grant(
+        root: Region
+    ) -> Region
+        reaches none
+        ensures result.length == root.length {
+        root
+    }
 }
-machine Owned::content(region: @Region) -> |content|::CountedQuantity<ByteUnit>
-satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::project {
+
+machine Owned::content(
+    region: @Region
+) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: embed(region.length) as Nat }
 }
-machine issue() -> Region in Owned ensures result.length == 48 {
-    RegionRoots::grant(Region { length: 48 }) as +Owned
+
+machine issue(
+) -> Region in Owned
+    ensures result.length == 48 {
+    RegionRoots::grant(Region { length: 48 }) as + Owned
 }
-machine drop_region(region: Region) { let Region { length as _ } = move region; }
-data Parts { taken: Region in Owned; rest: Region in Owned; }
-data Strategy requires remaining == tail.length { tail: Region in Owned; remaining: u64; }
-machine partition(whole: Region in Owned, requested: u64) -> Parts
-requires requested <= whole.length
-ensures result.taken.length == requested,
-    result.rest.length == whole.length - requested,
-    |proof|::Identity::<|content|::CountedQuantity<ByteUnit>>(
-        Owned::content(old(@whole)),
-        separate(Owned::content(@result.taken), Owned::content(@result.rest))
-    )
-{
+
+machine drop_region(
+    region: Region
+) {
+    let Region { length as _ } = move region;
+}
+
+data Parts {
+    taken: Region in Owned;
+    rest: Region in Owned;
+}
+data Strategy
+    requires remaining == tail.length {
+    tail: Region in Owned;
+    remaining: u64;
+}
+
+machine partition(
+    whole: Region in Owned,
+    requested: u64
+) -> Parts
+    requires requested <= whole.length
+    ensures result.taken.length == requested, result.rest.length == whole.length - requested, |proof|::Identity::<|content|::CountedQuantity<ByteUnit>>(Owned::content(old(@whole)), separate(Owned::content(@result.taken), Owned::content(@result.rest))) {
     let { length } = whole;
-    Parts { taken: Region { length: requested } as +Owned, rest: Region { length: length - requested } as +Owned }
+    Parts {
+        taken: Region { length: requested } as + Owned,
+        rest: Region { length: length - requested } as + Owned
+    }
 }
-machine carve(strategy: @mutable Strategy, remaining: u64, requested: u64) -> Region in Owned
-requires remaining == strategy.tail.length && requested <= remaining
-ensures result.length == requested, strategy.tail.length == remaining - requested
-{
+
+machine carve(
+    strategy: @mutable Strategy,
+    remaining: u64,
+    requested: u64
+) -> Region in Owned
+    requires remaining == strategy.tail.length && requested <= remaining
+    ensures result.length == requested, strategy.tail.length == remaining - requested {
     let tail: Region in Owned = strategy.tail;
     let parts: Parts = partition(tail, requested);
     strategy.tail = parts.rest;
     strategy.remaining = remaining - requested;
     parts.taken
 }
-machine main() crashes? Trap {
+
+machine main()
+    crashes? Trap {
     mutable strategy: Strategy = Strategy { tail: issue(), remaining: 48 };
     let first: Region in Owned = carve(@mutable strategy, 48, 16);
     let second: Region in Owned = carve(@mutable strategy, 32, 8);
@@ -61,7 +93,16 @@ machine main() crashes? Trap {
     |drop|::drop(first);
     |drop|::drop(second);
     |drop|::drop(strategy.tail);
-    transition correct { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    transition correct {
+        true -> done(),
+        _ -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

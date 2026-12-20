@@ -23,7 +23,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // accumulator and stage the call. Guarded by the RUN canary
 // slices/recursive_subslice_element_accumulator_exit.
 
-
 data Adder {}
 
 data Main {
@@ -33,16 +32,23 @@ data Main {
 }
 
 // Looping value-returning machine: acc + s[0] at each step, recurse on s[1..].
-machine walk(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32
-terminates by s -> Slice::Length
-{
+machine walk(
+    s: @[i32 in |numeric_policy|::Wrapping],
+    acc: i32 in |numeric_policy|::Wrapping
+) -> i32
+    terminates by s -> Slice::Length {
     transition s.length > 0 {
         true -> walk(s[1..], acc + s[0]),
         false -> (acc as - |numeric_policy|::Wrapping)
     }
 }
 
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("subslice_sum: shrinking-window recursion sums [3, 7, 12, 18, 5, 25]");
     // Initialize the array.
     main.arr[0] = 3i32 as + |numeric_policy|::Wrapping;
@@ -61,14 +67,22 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         _ -> blocks? bad(main)
     }
 
-    machine good(main: @mutable Main) terminates? blocks? {
+    machine good(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("PASS: the six elements summed to 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad(main: @mutable Main) terminates? blocks? {
+    machine bad(
+        main: @mutable Main
+    )
+        terminates?
+        blocks? {
         |console|::Console::write_line("FAIL: the recursive sum did not equal 70 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -77,7 +91,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

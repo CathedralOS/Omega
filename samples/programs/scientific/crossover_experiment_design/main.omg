@@ -13,43 +13,63 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // One finite request: treatments,subjects,carryover-cap,forbidden-edge + LF.
 // Every result is an actual allocation or exhaustive bounded infeasibility.
 
-data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+data Main {}
+
+machine main(
+    main: @mutable Main
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    blocks?
+    terminates? {
     mutable input: [u8; 16];
     let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable input[..]);
     transition observed {
         |console|::LineReadResult::LineComplete { count } -> length(@input, count),
         _ -> invalid()
     }
-    machine length(input: @[u8; 16], count: u64) terminates? {
+
+    machine length(
+        input: @[u8; 16],
+        count: u64
+    )
+        terminates? {
         transition count == 8 {
             true -> syntax(input),
             false -> invalid()
         }
     }
-    machine syntax(input: @[u8; 16]) terminates? {
-        transition input[1] == 44 && input[3] == 44 && input[5] == 44 && input[7] == 10
-            && input[0] >= 48 && input[0] <= 57 && input[2] >= 48 && input[2] <= 57
-            && input[4] >= 48 && input[4] <= 57 && input[6] >= 48 && input[6] <= 57 {
+
+    machine syntax(
+        input: @[u8; 16]
+    )
+        terminates? {
+        transition input[1] == 44 && input[3] == 44 && input[5] == 44 && input[7] == 10 && input[0] >= 48 && input[0] <= 57 && input[2] >= 48
+                && input[2] <= 57 && input[4] >= 48 && input[4] <= 57 && input[6] >= 48 && input[6] <= 57 {
             true -> parse(input),
             false -> invalid()
         }
     }
-    machine parse(input: @[u8; 16]) terminates? {
+
+    machine parse(
+        input: @[u8; 16]
+    )
+        terminates? {
         mutable request: |model|::Request;
         request.treatments = (|numeric_conversion|::widen_u8_to_i32(input[0]) as i32 + |numeric_policy|::Wrapping) - 48;
         request.subjects = (|numeric_conversion|::widen_u8_to_i32(input[2]) as i32 + |numeric_policy|::Wrapping) - 48;
         request.cap = (|numeric_conversion|::widen_u8_to_i32(input[4]) as i32 + |numeric_policy|::Wrapping) - 48;
         request.forbidden = (|numeric_conversion|::widen_u8_to_i32(input[6]) as i32 + |numeric_policy|::Wrapping) - 48;
-        transition (request.treatments == 2 || request.treatments == 3)
-            && request.subjects >= 1 && request.subjects <= 6 && request.cap <= 6
-            && request.forbidden <= 6
-            && (request.treatments == 3 || request.forbidden == 0 || request.forbidden == 1 || request.forbidden == 3) {
+        transition (request.treatments == 2 || request.treatments == 3) && request.subjects >= 1 && request.subjects <= 6 && request.cap <= 6
+                && request.forbidden <= 6 && (request.treatments == 3 || request.forbidden == 0 || request.forbidden == 1 || request.forbidden == 3) {
             true -> search(@request),
             false -> invalid()
         }
     }
-    machine search(request: @|model|::Request) terminates? {
+
+    machine search(
+        request: @|model|::Request
+    )
+        terminates? {
         mutable allocation: |model|::Allocation;
         let found: bool = |search|::solve(request, @mutable allocation);
         transition found {
@@ -57,33 +77,52 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> infeasible()
         }
     }
-    machine verify(request: @|model|::Request, allocation: @mutable |model|::Allocation) terminates? {
+
+    machine verify(
+        request: @|model|::Request,
+        allocation: @mutable |model|::Allocation
+    )
+        terminates? {
         let verified: bool = |certificate|::certify(request, allocation);
         transition verified {
             true -> report(request, allocation),
             false -> defect()
         }
     }
-    machine report(request: @|model|::Request, allocation: @|model|::Allocation) terminates? {
+
+    machine report(
+        request: @|model|::Request,
+        allocation: @|model|::Allocation
+    )
+        terminates? {
         |output|::emit(request, allocation);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine infeasible() terminates? {
+
+    machine infeasible()
+        terminates? {
         |console|::Console::write_line("INFEASIBLE: all subject-sequence multisets exhausted");
         |process_exit|::ProcessExit::exit_process(2);
     }
-    machine invalid() terminates? {
+
+    machine invalid()
+        terminates? {
         |console|::Console::write_line("INVALID: expected T,N,C,F followed by LF; T=2..3 N=1..6 C=0..6 F=0..6");
         |process_exit|::ProcessExit::exit_process(64);
     }
-    machine defect() terminates? {
+
+    machine defect()
+        terminates? {
         |console|::Console::write_line("DEFECT: selected allocation failed recount");
         |process_exit|::ProcessExit::exit_process(70);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    blocks?
+    terminates? {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -12,28 +12,27 @@ machine evaluate(
     input: @[u8]
 ) -> |vm|::Captures
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tree: |parser|::Tree;
     let root: u64 = |parser|::parse(@mutable tree, pattern);
     transition root == 0 {
         true -> invalid(),
         _ -> execute(@tree, root, input)
     }
+
     machine invalid(
     ) -> |vm|::Captures
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
+
     machine execute(
         tree: @|parser|::Tree,
         root: u64,
         input: @[u8]
     ) -> |vm|::Captures
         terminates?
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable graph: |nfa|::Graph;
         mutable program: |bytecode|::Program;
         let entry: u64 = |nfa|::build(tree, root, @mutable graph);
@@ -46,8 +45,7 @@ machine rejected(
     pattern: @[u8]
 ) -> bool
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tree: |parser|::Tree;
     let root: u64 = |parser|::parse(@mutable tree, pattern);
     root == 0
@@ -64,8 +62,7 @@ machine span(
 machine entry_start()
     terminates?
     crashes? Trap
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let unicode: |vm|::Captures = evaluate("π(猫|ab)*(é)", "πab猫é");
     let greedy: |vm|::Captures = evaluate("(a*)(a*)", "aaa");
     let priority: |vm|::Captures = evaluate("(a|aa)(a*)", "aa");
@@ -88,14 +85,15 @@ machine entry_start()
         true -> report(),
         _ -> wrong()
     }
+
     machine report() {
         |console|::Console::write_line("PikeVM UTF-8 captures: [4,7) [7,9)");
         |console|::Console::write_line("PASS: greedy star, branch priority, capture isolation, empty cycles and rejection");
         |process_exit|::ProcessExit::exit_process(0);
     }
+
     machine wrong()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }

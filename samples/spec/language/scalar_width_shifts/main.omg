@@ -2,21 +2,27 @@
 // Expected exit: 0
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-machine shift_round_trip(val: u32 in |numeric_policy|::Wrapping, shift: u32) -> u32 in |numeric_policy|::Wrapping
-    requires shift < 4
-{
+
+machine shift_round_trip(
+    val: u32 in |numeric_policy|::Wrapping,
+    shift: u32
+) -> u32 in |numeric_policy|::Wrapping
+    requires shift < 4 {
     let shifted: u32 in |numeric_policy|::Wrapping = val << shift;
     shifted >> shift
 }
 
-data ShiftState requires shift < 4 {
+data ShiftState
+    requires shift < 4 {
     val: u32 in |numeric_policy|::Wrapping;
     shift: u32;
 }
 
-machine compute(val: u32 in |numeric_policy|::Wrapping, shift: u32) -> u32 in |numeric_policy|::Wrapping
-    requires shift < 4
-{
+machine compute(
+    val: u32 in |numeric_policy|::Wrapping,
+    shift: u32
+) -> u32 in |numeric_policy|::Wrapping
+    requires shift < 4 {
     let payload: ShiftState = ShiftState { val: val, shift: shift };
     let shifted: u32 in |numeric_policy|::Wrapping = payload.val << payload.shift;
     let recovered: u32 in |numeric_policy|::Wrapping = shift_round_trip(payload.val, payload.shift);
@@ -26,7 +32,8 @@ machine compute(val: u32 in |numeric_policy|::Wrapping, shift: u32) -> u32 in |n
     }
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     let val: u32 in |numeric_policy|::Wrapping = 21 as u32 + |numeric_policy|::Wrapping;
     let shift: u32 = 1;
     let result: u32 in |numeric_policy|::Wrapping = compute(val, shift);
@@ -34,6 +41,12 @@ machine main() crashes? Trap {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

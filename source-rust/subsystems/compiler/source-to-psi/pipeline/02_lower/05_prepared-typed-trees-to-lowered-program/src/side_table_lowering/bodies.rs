@@ -883,6 +883,11 @@ enum SumCaseExclusion {
     NamedDomain,
 }
 
+struct DomainSubstitution<'ctx> {
+    subject: Expression,
+    indices: Vec<(&'ctx str, Expression)>,
+}
+
 pub(super) struct BodyLowerer<'a, 'ctx> {
     pub(super) context: &'a mut SideTableContext<'ctx>,
     pub(super) signatures: &'a IdTable<MachineId, Signature>,
@@ -901,7 +906,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     pub(super) collected_calls: &'a mut Vec<SideTableCallSite>,
     pub(super) names: &'a mut crate::MachineNames,
-    self_substitution: Option<Expression>, // Active `self` value while expanding a domain predicate.
+    self_substitution: Option<DomainSubstitution<'ctx>>,
     active_domains: Vec<&'ctx str>, // Cycle guard (capped at depth 64) for domain membership expansion.
     borrowed_local_names: Vec<String>, // Locals whose address or borrow is taken in this state.
     active_dispatch_case: Option<usize>, // Enclosing sum case index inside a dispatch/match arm.

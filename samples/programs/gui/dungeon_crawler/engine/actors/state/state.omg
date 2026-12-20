@@ -1,19 +1,19 @@
 use configuration/configuration.omg;
 
 public data Position [copy]
-requires x >= 0 && x < |configuration|::ROOM_WIDTH, y >= 0 && y < |configuration|::ROOM_HEIGHT {
+    requires x >= 0 && x < |configuration|::ROOM_WIDTH, y >= 0 && y < |configuration|::ROOM_HEIGHT {
     x: i32;
     y: i32;
 }
 
 public data Vitality [copy]
-requires maximum >= 0, current >= 0 && current <= maximum {
+    requires maximum >= 0, current >= 0 && current <= maximum {
     current: i32;
     maximum: i32;
 }
 
 public data Countdown<const Duration: i32> [copy]
-requires Duration >= 1, remaining >= 0 && remaining <= Duration {
+    requires Duration >= 1, remaining >= 0 && remaining <= Duration {
     remaining: i32;
 }
 
@@ -28,8 +28,7 @@ public data Traversal [copy] {
 }
 
 public data Actor<const Rooms: u64> [copy]
-requires Rooms >= 1, room < Rooms, facing >= 0 && facing < 4,
-    speed >= 0 && speed <= |configuration|::MAX_MOVEMENT_STEP {
+    requires Rooms >= 1, room < Rooms, facing >= 0 && facing < 4, speed >= 0 && speed <= |configuration|::MAX_MOVEMENT_STEP {
     position: Position;
     vitality: Vitality;
     attack: Countdown<|configuration|::ATTACK_FRAMES>;
@@ -44,25 +43,41 @@ requires Rooms >= 1, room < Rooms, facing >= 0 && facing < 4,
 }
 
 public data ActorSet<const Capacity: u64, const Rooms: u64>
-requires Capacity >= 1, Rooms >= 1, count <= Capacity {
+    requires Capacity >= 1, Rooms >= 1, count <= Capacity {
     items: [Actor<Rooms>; Capacity];
     count: u64;
 }
 
-public machine elapse<const Duration: i32>(timer: Countdown<Duration>) -> Countdown<Duration>
-requires Duration >= 1 {
-    transition timer.remaining > 0 { true -> decrement(timer), _ -> (timer) }
-    machine decrement(timer: Countdown<Duration>) -> Countdown<Duration>
-    requires timer.remaining > 0 {
+public machine elapse<const Duration: i32>(
+    timer: Countdown<Duration>
+) -> Countdown<Duration>
+    requires Duration >= 1 {
+    transition timer.remaining > 0 {
+        true -> decrement(timer),
+        _ -> (timer)
+    }
+
+    machine decrement(
+        timer: Countdown<Duration>
+    ) -> Countdown<Duration>
+        requires timer.remaining > 0 {
         Countdown { remaining: timer.remaining - 1 }
     }
 }
 
-public machine damage(vitality: Vitality) -> Vitality
-{
-    transition vitality.current > 0 { true -> decrement(vitality.current, vitality.maximum), _ -> (vitality) }
-    machine decrement(current: i32, maximum: i32) -> Vitality
-    requires current > 0 && current <= maximum {
+public machine damage(
+    vitality: Vitality
+) -> Vitality {
+    transition vitality.current > 0 {
+        true -> decrement(vitality.current, vitality.maximum),
+        _ -> (vitality)
+    }
+
+    machine decrement(
+        current: i32,
+        maximum: i32
+    ) -> Vitality
+        requires current > 0 && current <= maximum {
         Vitality { current: current - 1, maximum: maximum }
     }
 }

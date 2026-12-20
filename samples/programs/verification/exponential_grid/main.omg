@@ -6,8 +6,7 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 
 machine main()
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition {
         _ -> emit(512)
     }
@@ -18,8 +17,7 @@ machine emit(
 )
     requires remaining <= 512
     terminates by remaining
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let index: u64 = 512 - remaining;
     let value: u64 = |exponential|::exp_q8_billionths(index);
     let valid: bool = |row_snapshot|::accepts(value, index);
@@ -28,6 +26,7 @@ machine emit(
         remaining == 0 -> done(),
         _ -> emit(remaining - 1)
     }
+
     machine done() {
     }
 }
@@ -36,15 +35,16 @@ machine present(
     value: u64,
     valid: bool
 )
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-{
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition valid {
         true -> write(value),
         _ -> fail()
     }
+
     machine fail() {
         |process_exit|::ProcessExit::exit_process(1);
     }
+
     machine write(
         value: u64
     ) {

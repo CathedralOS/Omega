@@ -34,8 +34,7 @@ public machine encode(
     sequence: @[u8],
     packed: @mutable Packed
 ) -> bool
-    terminates?
-{
+    terminates? {
     packed.bits = 0u64 as + |numeric_policy|::Wrapping;
     packed.length = 0;
     transition sequence.length <= 32 {
@@ -48,13 +47,13 @@ public machine encode(
         packed: @mutable Packed,
         index: u64
     ) -> bool
-        terminates?
-    {
+        terminates? {
         transition index < sequence.length {
             true -> append(sequence, packed, index, code(sequence[index])),
             _ -> finish(sequence, packed)
         }
     }
+
     machine append(
         sequence: @[u8],
         packed: @mutable Packed,
@@ -62,14 +61,14 @@ public machine encode(
         pair: u64
     ) -> bool
         terminates?
-        requires index < sequence.length
-    {
+        requires index < sequence.length {
         packed.bits = (packed.bits << 2) | (pair as + |numeric_policy|::Wrapping);
         transition pair < 4 {
             true -> scan(sequence, packed, index + 1),
             _ -> false
         }
     }
+
     machine finish(
         sequence: @[u8],
         packed: @mutable Packed
@@ -83,32 +82,31 @@ public machine decode(
     packed: @Packed,
     bases: @mutable [u8; 32]
 ) -> bool
-    terminates?
-{
+    terminates? {
     transition packed.length <= 32 {
         true -> extract(packed.bits, packed.length, bases),
         _ -> false
     }
+
     machine extract(
         bits: u64 in |numeric_policy|::Wrapping,
         count: u64,
         bases: @mutable [u8; 32]
     ) -> bool
-        terminates?
-    {
+        terminates? {
         transition count > 0 && count <= 32 {
             true -> store(bits, count - 1, bases),
             _ -> true
         }
     }
+
     machine store(
         bits: u64 in |numeric_policy|::Wrapping,
         index: u64,
         bases: @mutable [u8; 32]
     ) -> bool
         terminates?
-        requires index < 32
-    {
+        requires index < 32 {
         bases[index] = letter((bits & 3) as - |numeric_policy|::Wrapping);
         transition {
             _ -> extract(bits >> 2, index, bases)

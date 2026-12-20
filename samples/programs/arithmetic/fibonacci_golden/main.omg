@@ -14,23 +14,40 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // truncated back. Each iteration computes its next term locally and passes the
 // next pair to the loop head. Float intermediates exist only in the final state.
 
+data Main {}
 
-data Main { }
-machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(
+    main: @mutable Main
+)
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("fibonacci_golden: iterating fibonacci pairs to approximate the golden ratio");
 
     transition {
         _ -> blocks? step(1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
     }
 
-    machine step(left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping, iteration: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
+    machine step(
+        left: i32 in |numeric_policy|::Wrapping,
+        right: i32 in |numeric_policy|::Wrapping,
+        iteration: i32 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks? {
         transition iteration == 13 {
             true -> blocks? ratio_calc(left, right),
             _ -> blocks? advance(left, right, iteration)
         }
     }
 
-    machine advance(left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping, iteration: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
+    machine advance(
+        left: i32 in |numeric_policy|::Wrapping,
+        right: i32 in |numeric_policy|::Wrapping,
+        iteration: i32 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks? {
         let next: i32 in |numeric_policy|::Wrapping = left + right;
         let next_iteration: i32 in |numeric_policy|::Wrapping = iteration + 1;
         transition {
@@ -38,7 +55,12 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine ratio_calc(left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
+    machine ratio_calc(
+        left: i32 in |numeric_policy|::Wrapping,
+        right: i32 in |numeric_policy|::Wrapping
+    )
+        terminates?
+        blocks? {
         let left_float: f64 = |float_operations|::F64::from_i32(left as - |numeric_policy|::Wrapping);
         let right_float: f64 = |float_operations|::F64::from_i32(right as - |numeric_policy|::Wrapping);
         let ratio: f64 = right_float / left_float;
@@ -53,7 +75,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

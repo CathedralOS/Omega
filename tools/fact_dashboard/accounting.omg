@@ -173,8 +173,7 @@ public machine reset_table(
     table: @mutable AccountingTable
 )
     reaches none
-    terminates?
-{
+    terminates? {
     table.baseline_revision_length = 0;
     table.generated_date_length = 0;
     table.notes_length = 0;
@@ -187,8 +186,7 @@ public machine reset_rollups(
     rollups: @mutable RollupTable
 )
     reaches none
-    terminates?
-{
+    terminates? {
     rollups.rollup_count = 0;
 }
 
@@ -196,8 +194,7 @@ machine reset_scope_totals(
     totals: @mutable ScopeTotals
 )
     reaches none
-    terminates?
-{
+    terminates? {
     totals.row_count = 0;
     totals.inventoried_families_total = 0;
     totals.inventoried_families_accounted = 0;
@@ -228,8 +225,7 @@ public machine dispositions_balance(
     unexplained_loss: u64
 ) -> bool
     reaches none
-    terminates?
-{
+    terminates? {
     transition preserved <= facts_in {
         true -> subtract_translated(facts_in - preserved, translated, legitimately_invalidated, discharged, retained_as_provenance, unexplained_loss),
         false -> false
@@ -244,8 +240,7 @@ public machine dispositions_balance(
         unexplained_loss: u64
     ) -> bool
         reaches none
-        terminates?
-    {
+        terminates? {
         transition translated <= remaining {
             true -> subtract_invalidated(remaining - translated, legitimately_invalidated, discharged, retained_as_provenance, unexplained_loss),
             false -> false
@@ -260,8 +255,7 @@ public machine dispositions_balance(
         unexplained_loss: u64
     ) -> bool
         reaches none
-        terminates?
-    {
+        terminates? {
         transition legitimately_invalidated <= remaining {
             true -> subtract_discharged(remaining - legitimately_invalidated, discharged, retained_as_provenance, unexplained_loss),
             false -> false
@@ -275,8 +269,7 @@ public machine dispositions_balance(
         unexplained_loss: u64
     ) -> bool
         reaches none
-        terminates?
-    {
+        terminates? {
         transition discharged <= remaining {
             true -> subtract_provenance(remaining - discharged, retained_as_provenance, unexplained_loss),
             false -> false
@@ -289,8 +282,7 @@ public machine dispositions_balance(
         unexplained_loss: u64
     ) -> bool
         reaches none
-        terminates?
-    {
+        terminates? {
         transition retained_as_provenance <= remaining {
             true -> (remaining - retained_as_provenance) == unexplained_loss,
             false -> false
@@ -317,8 +309,7 @@ public machine evaluate_gate_status(
     inapplicable_cases: u64
 ) -> u8
     reaches none
-    terminates?
-{
+    terminates? {
     let has_strict_failure: bool = unexplained_loss > 0 || invalidated_reused_count > 0 || silent_substitution_count > 0 || undetected_mutations_count > 0;
     transition has_strict_failure {
         true -> GATE_FAIL,
@@ -348,8 +339,7 @@ public machine evaluate_gate_status(
         inapplicable_cases: u64
     ) -> u8
         reaches none
-        terminates?
-    {
+        terminates? {
         let has_open_gap: bool = unresolved_cases > 0 || unsupported_cases > 0 || avoidable_rediscovery_count > 0 || inventoried_families_accounted < inventoried_families_total
             || rust_omega_qualified_agreed < rust_omega_qualified_total || (facts_in == 0 && inapplicable_cases == 0);
         match has_open_gap {
@@ -363,8 +353,7 @@ public machine gate_label(
     gate_code: u8
 ) -> @[u8]
     reaches none
-    terminates?
-{
+    terminates? {
     match gate_code {
         1 -> "PASS",
         2 -> "OPEN",
@@ -376,8 +365,7 @@ public machine error_description(
     error_code: u32
 ) -> @[u8]
     reaches none
-    terminates?
-{
+    terminates? {
     match error_code {
         0 -> "ok",
         1 -> "missing required `# omega-fact-accounting/1` magic header on line 1",
@@ -404,8 +392,7 @@ machine is_valid_identifier(
     identifier: @[u8]
 ) -> bool
     reaches none
-    terminates?
-{
+    terminates? {
     transition identifier.length > 0 && identifier.length <= MAX_IDENTIFIER_LENGTH {
         true -> check_bytes(identifier, 0),
         false -> false
@@ -417,8 +404,7 @@ machine is_valid_identifier(
     ) -> bool
         requires byte_index <= identifier.length
         reaches none
-        terminates?
-    {
+        terminates? {
         transition byte_index < identifier.length {
             true -> check_step(identifier, byte_index),
             false -> true
@@ -431,8 +417,7 @@ machine is_valid_identifier(
     ) -> bool
         requires byte_index < identifier.length
         reaches none
-        terminates?
-    {
+        terminates? {
         let character: u8 = identifier[byte_index];
         // Printable ASCII `33..=126` excluding `|` (`124`) and `` ` `` (`96`) so
         // identifiers cannot break Markdown table cells or inline code spans.
@@ -449,8 +434,7 @@ machine split_tab_columns(
     split_out: @mutable SplitLine
 )
     reaches none
-    terminates?
-{
+    terminates? {
     split_out.column_count = 0;
     split_out.overflowed = false;
     walk_columns(line_bytes, 0, split_out);
@@ -462,8 +446,7 @@ machine split_tab_columns(
     )
         requires field_start <= line_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         let tab_offset: u64 = |text_buffer|::find_byte(line_bytes, field_start, 9);
         let current_column: u64 = split_out.column_count;
         transition current_column < EXPECTED_COLUMN_COUNT {
@@ -483,8 +466,7 @@ machine split_tab_columns(
     )
         requires field_start <= tab_offset && tab_offset <= line_bytes.length && current_column < EXPECTED_COLUMN_COUNT
         reaches none
-        terminates?
-    {
+        terminates? {
         split_out.spans[current_column] = ColumnSpan { start_offset: field_start, end_offset: tab_offset };
         split_out.column_count = current_column + 1;
         transition tab_offset < line_bytes.length {
@@ -500,8 +482,7 @@ machine expected_header_name(
     column_index: u64
 ) -> @[u8]
     reaches none
-    terminates?
-{
+    terminates? {
     match column_index {
         0 -> "compiler_impl",
         1 -> "stage_boundary",
@@ -538,8 +519,7 @@ machine validate_column_header(
     line_bytes: @[u8]
 ) -> bool
     reaches none
-    terminates?
-{
+    terminates? {
     mutable split_line: SplitLine;
     split_tab_columns(line_bytes, @mutable split_line);
     transition (!split_line.overflowed) && split_line.column_count == EXPECTED_COLUMN_COUNT {
@@ -554,8 +534,7 @@ machine validate_column_header(
     ) -> bool
         requires column_index <= EXPECTED_COLUMN_COUNT
         reaches none
-        terminates?
-    {
+        terminates? {
         transition column_index < EXPECTED_COLUMN_COUNT {
             true -> check_header_step(line_bytes, split_line, column_index),
             false -> true
@@ -569,8 +548,7 @@ machine validate_column_header(
     ) -> bool
         requires column_index < EXPECTED_COLUMN_COUNT
         reaches none
-        terminates?
-    {
+        terminates? {
         let span: ColumnSpan = split_line.spans[column_index];
         transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
             true -> compare_header_slice(line_bytes, split_line, column_index, span.start_offset, span.end_offset),
@@ -587,8 +565,7 @@ machine validate_column_header(
     ) -> bool
         requires column_index < EXPECTED_COLUMN_COUNT && start_offset <= end_offset && end_offset <= line_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         transition |text_buffer|::bytes_equal(@line_bytes[start_offset..end_offset], expected_header_name(column_index)) {
             true -> check_header_column(line_bytes, split_line, column_index + 1),
             false -> false
@@ -603,8 +580,7 @@ machine parse_column_u64(
 ) -> |text_buffer|::ParsedUnsigned
     requires column_index < EXPECTED_COLUMN_COUNT
     reaches none
-    terminates?
-{
+    terminates? {
     let span: ColumnSpan = split_line.spans[column_index];
     transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
         true -> parse_span(line_bytes, span.start_offset, span.end_offset),
@@ -618,8 +594,7 @@ machine parse_column_u64(
     ) -> |text_buffer|::ParsedUnsigned
         requires start_offset <= end_offset && end_offset <= line_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         |text_buffer|::parse_u64(@line_bytes[start_offset..end_offset])
     }
 }
@@ -629,8 +604,7 @@ machine parse_data_row(
     row: @mutable AccountingRow
 ) -> u32
     reaches none
-    terminates?
-{
+    terminates? {
     mutable split_line: SplitLine;
     split_tab_columns(line_bytes, @mutable split_line);
     transition (!split_line.overflowed) && split_line.column_count == EXPECTED_COLUMN_COUNT {
@@ -644,8 +618,7 @@ machine parse_data_row(
         row: @mutable AccountingRow
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         let span: ColumnSpan = split_line.spans[0];
         transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
             true -> check_compiler_name(line_bytes, split_line, row, span.start_offset, span.end_offset),
@@ -662,8 +635,7 @@ machine parse_data_row(
     ) -> u32
         requires start_offset <= end_offset && end_offset <= line_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         let slice: @[u8] = @line_bytes[start_offset..end_offset];
         transition |text_buffer|::bytes_equal(slice, "Rust") {
             true -> {
@@ -681,8 +653,7 @@ machine parse_data_row(
         slice: @[u8]
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         transition |text_buffer|::bytes_equal(slice, "Omega") {
             true -> {
                 row.compiler_impl = COMPILER_OMEGA;
@@ -698,8 +669,7 @@ machine parse_data_row(
         row: @mutable AccountingRow
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         let span: ColumnSpan = split_line.spans[1];
         transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
             true -> store_stage_boundary(line_bytes, split_line, row, span.start_offset, span.end_offset),
@@ -716,8 +686,7 @@ machine parse_data_row(
     ) -> u32
         requires start_offset <= end_offset && end_offset <= line_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         let slice: @[u8] = @line_bytes[start_offset..end_offset];
         transition is_valid_identifier(slice) {
             true -> {
@@ -734,8 +703,7 @@ machine parse_data_row(
         row: @mutable AccountingRow
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         let span: ColumnSpan = split_line.spans[2];
         transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
             true -> store_machine_identifier(line_bytes, split_line, row, span.start_offset, span.end_offset),
@@ -752,8 +720,7 @@ machine parse_data_row(
     ) -> u32
         requires start_offset <= end_offset && end_offset <= line_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         let slice: @[u8] = @line_bytes[start_offset..end_offset];
         transition is_valid_identifier(slice) {
             true -> {
@@ -770,8 +737,7 @@ machine parse_data_row(
         row: @mutable AccountingRow
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         let span: ColumnSpan = split_line.spans[3];
         transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
             true -> check_scope_name(line_bytes, split_line, row, span.start_offset, span.end_offset),
@@ -788,8 +754,7 @@ machine parse_data_row(
     ) -> u32
         requires start_offset <= end_offset && end_offset <= line_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         let slice: @[u8] = @line_bytes[start_offset..end_offset];
         transition |text_buffer|::bytes_equal(slice, "corpus") {
             true -> {
@@ -807,8 +772,7 @@ machine parse_data_row(
         slice: @[u8]
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         transition |text_buffer|::bytes_equal(slice, "architectural") {
             true -> {
                 row.coverage_scope = SCOPE_ARCHITECTURAL;
@@ -824,8 +788,7 @@ machine parse_data_row(
         row: @mutable AccountingRow
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         let families_total: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 4);
         let families_accounted: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 5);
         let facts_in: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 6);
@@ -894,8 +857,7 @@ machine parse_data_row(
         row: @mutable AccountingRow
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         transition row.inventoried_families_accounted <= row.inventoried_families_total {
             true -> check_parity_bound(row),
             false -> ERROR_FAMILY_BOUND
@@ -906,8 +868,7 @@ machine parse_data_row(
         row: @mutable AccountingRow
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         transition row.rust_omega_qualified_agreed <= row.rust_omega_qualified_total {
             true -> check_balance(row),
             false -> ERROR_PARITY_BOUND
@@ -918,8 +879,7 @@ machine parse_data_row(
         row: @mutable AccountingRow
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         let balanced: bool = dispositions_balance(
             row.facts_in,
             row.preserved,
@@ -941,8 +901,7 @@ machine capture_metadata_comment(
     table: @mutable AccountingTable
 )
     reaches none
-    terminates?
-{
+    terminates? {
     let revision_prefix: @[u8] = "# baseline_revision=";
     let date_prefix: @[u8] = "# generated_date=";
     let notes_prefix: @[u8] = "# notes=";
@@ -957,8 +916,7 @@ machine capture_metadata_comment(
         table: @mutable AccountingTable
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         transition prefix_length <= line_bytes.length {
             true -> {
                 table.baseline_revision_length = |text_buffer|::copy_slice_clamped(
@@ -977,8 +935,7 @@ machine capture_metadata_comment(
         table: @mutable AccountingTable
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         transition |text_buffer|::bytes_starts_with(line_bytes, date_prefix) {
             true -> store_date(line_bytes, date_prefix.length, table),
             false -> check_notes(line_bytes, notes_prefix, table)
@@ -991,8 +948,7 @@ machine capture_metadata_comment(
         table: @mutable AccountingTable
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         transition prefix_length <= line_bytes.length {
             true -> {
                 table.generated_date_length = |text_buffer|::copy_slice_clamped(
@@ -1010,8 +966,7 @@ machine capture_metadata_comment(
         table: @mutable AccountingTable
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         transition |text_buffer|::bytes_starts_with(line_bytes, notes_prefix) {
             true -> store_notes(line_bytes, notes_prefix.length, table),
             false -> {}
@@ -1024,8 +979,7 @@ machine capture_metadata_comment(
         table: @mutable AccountingTable
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         transition prefix_length <= line_bytes.length {
             true -> {
                 table.notes_length = |text_buffer|::copy_slice_clamped(@line_bytes[prefix_length..line_bytes.length], @mutable table.notes[..]);
@@ -1041,8 +995,7 @@ public machine parse_accounting_tsv(
     error_line_out: @mutable u64
 ) -> u32
     reaches none
-    terminates?
-{
+    terminates? {
     reset_table(table);
     $error_line_out = 1;
     transition input_bytes.length == 0 {
@@ -1058,8 +1011,7 @@ public machine parse_accounting_tsv(
         requires line_start <= line_end && line_end <= input_bytes.length
         ensures result >= line_start && result <= line_end
         reaches none
-        terminates?
-    {
+        terminates? {
         transition line_end > line_start {
             true -> check_last_byte(input_bytes, line_start, line_end),
             false -> line_end
@@ -1074,8 +1026,7 @@ public machine parse_accounting_tsv(
         requires line_start < line_end && line_end <= input_bytes.length
         ensures result >= line_start && result <= line_end
         reaches none
-        terminates?
-    {
+        terminates? {
         transition input_bytes[line_end - 1] == 13 {
             true -> line_end - 1,
             false -> line_end
@@ -1093,8 +1044,7 @@ public machine parse_accounting_tsv(
     ) -> u32
         requires offset <= input_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         transition offset < input_bytes.length {
             true -> handle_line(input_bytes, offset, line_number, seen_magic, seen_header, table, error_line_out),
             false -> finalize_parse(seen_magic, seen_header, table, line_number, error_line_out)
@@ -1109,8 +1059,7 @@ public machine parse_accounting_tsv(
         error_line_out: @mutable u64
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         transition !seen_magic {
             true -> {
                 $error_line_out = 1;
@@ -1127,8 +1076,7 @@ public machine parse_accounting_tsv(
         error_line_out: @mutable u64
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         transition !seen_header {
             true -> {
                 $error_line_out = line_number;
@@ -1144,8 +1092,7 @@ public machine parse_accounting_tsv(
         error_line_out: @mutable u64
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         transition table.row_count == 0 {
             true -> {
                 $error_line_out = line_number;
@@ -1166,8 +1113,7 @@ public machine parse_accounting_tsv(
     ) -> u32
         requires offset < input_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         let newline_offset: u64 = |text_buffer|::find_byte(input_bytes, offset, 10);
         let clean_end: u64 = strip_trailing_cr(input_bytes, offset, newline_offset);
         let next_offset: u64 = match newline_offset < input_bytes.length {
@@ -1191,8 +1137,7 @@ public machine parse_accounting_tsv(
     ) -> u32
         requires next_offset <= input_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         transition |text_buffer|::bytes_equal(line_slice, "# omega-fact-accounting/1") {
             true -> parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, false, table, error_line_out),
             false -> {
@@ -1213,8 +1158,7 @@ public machine parse_accounting_tsv(
     ) -> u32
         requires next_offset <= input_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         transition line_slice.length == 0 {
             true -> parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, seen_header, table, error_line_out),
             false -> check_comment_line(input_bytes, next_offset, line_number, seen_header, line_slice, table, error_line_out)
@@ -1232,8 +1176,7 @@ public machine parse_accounting_tsv(
     ) -> u32
         requires next_offset <= input_bytes.length && line_slice.length > 0
         reaches none
-        terminates?
-    {
+        terminates? {
         transition line_slice[0] == 35 {
             true -> {
                 capture_metadata_comment(line_slice, table);
@@ -1254,8 +1197,7 @@ public machine parse_accounting_tsv(
     ) -> u32
         requires next_offset <= input_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         transition !seen_header {
             true -> check_header_line(input_bytes, next_offset, line_number, line_slice, table, error_line_out),
             false -> append_data_row(input_bytes, next_offset, line_number, line_slice, table, error_line_out)
@@ -1272,8 +1214,7 @@ public machine parse_accounting_tsv(
     ) -> u32
         requires next_offset <= input_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         transition validate_column_header(line_slice) {
             true -> parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, true, table, error_line_out),
             false -> {
@@ -1293,8 +1234,7 @@ public machine parse_accounting_tsv(
     ) -> u32
         requires next_offset <= input_bytes.length
         reaches none
-        terminates?
-    {
+        terminates? {
         let row_index: u64 = table.row_count;
         transition row_index < MAX_ACCOUNTING_ROWS {
             true -> parse_into_slot(input_bytes, next_offset, line_number, line_slice, row_index, table, error_line_out),
@@ -1316,8 +1256,7 @@ public machine parse_accounting_tsv(
     ) -> u32
         requires next_offset <= input_bytes.length && row_index < MAX_ACCOUNTING_ROWS
         reaches none
-        terminates?
-    {
+        terminates? {
         let row_status: u32 = parse_data_row(line_slice, @mutable table.rows[row_index]);
         transition row_status == ERROR_NONE {
             true -> {
@@ -1346,8 +1285,7 @@ machine checked_accumulate(
     delta: u64
 ) -> bool
     reaches none
-    terminates?
-{
+    terminates? {
     let sum: |text_buffer|::CheckedUnsigned = |text_buffer|::checked_add_u64($target, delta);
     transition sum.valid {
         true -> {
@@ -1363,8 +1301,7 @@ machine rollup_matches_row(
     row: @AccountingRow
 ) -> bool
     reaches none
-    terminates?
-{
+    terminates? {
     transition rollup.compiler_impl == row.compiler_impl && rollup.stage_boundary_length == row.stage_boundary_length {
         true -> compare_boundary_bytes(rollup, row, rollup.stage_boundary_length),
         false -> false
@@ -1376,8 +1313,7 @@ machine rollup_matches_row(
         boundary_length: u64
     ) -> bool
         reaches none
-        terminates?
-    {
+        terminates? {
         transition boundary_length <= MAX_IDENTIFIER_LENGTH {
             true -> |text_buffer|::bytes_equal(@rollup.stage_boundary[0..boundary_length], @row.stage_boundary[0..boundary_length]),
             false -> false
@@ -1390,8 +1326,7 @@ machine copy_rollup_boundary(
     row: @AccountingRow
 )
     reaches none
-    terminates?
-{
+    terminates? {
     let boundary_length: u64 = row.stage_boundary_length;
     transition boundary_length <= MAX_IDENTIFIER_LENGTH {
         true -> {
@@ -1408,8 +1343,7 @@ machine initialize_rollup_from_row(
     row: @AccountingRow
 )
     reaches none
-    terminates?
-{
+    terminates? {
     rollup.compiler_impl = row.compiler_impl;
     rollup.has_corpus_rows = row.coverage_scope == SCOPE_CORPUS;
     rollup.has_architectural_rows = row.coverage_scope == SCOPE_ARCHITECTURAL;
@@ -1446,8 +1380,7 @@ machine merge_row_into_rollup(
     row: @AccountingRow
 ) -> bool
     reaches none
-    terminates?
-{
+    terminates? {
     match row.coverage_scope == SCOPE_CORPUS {
         true -> {
             rollup.has_corpus_rows = true;
@@ -1497,8 +1430,7 @@ public machine build_boundary_rollups(
     rollups: @mutable RollupTable
 ) -> u32
     reaches none
-    terminates?
-{
+    terminates? {
     reset_rollups(rollups);
     let total_rows: u64 = table.row_count;
     transition total_rows <= MAX_ACCOUNTING_ROWS {
@@ -1514,8 +1446,7 @@ public machine build_boundary_rollups(
     ) -> u32
         requires total_rows <= MAX_ACCOUNTING_ROWS && row_index <= total_rows
         reaches none
-        terminates?
-    {
+        terminates? {
         transition row_index < total_rows {
             true -> process_row(table, row_index, total_rows, rollups),
             false -> ERROR_NONE
@@ -1530,8 +1461,7 @@ public machine build_boundary_rollups(
     ) -> u32
         requires total_rows <= MAX_ACCOUNTING_ROWS && row_index < total_rows
         reaches none
-        terminates?
-    {
+        terminates? {
         let insert_status: u32 = upsert_row(@table.rows[row_index], rollups);
         transition insert_status == ERROR_NONE {
             true -> process_rows(table, row_index + 1, total_rows, rollups),
@@ -1544,8 +1474,7 @@ public machine build_boundary_rollups(
         rollups: @mutable RollupTable
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         let existing_count: u64 = rollups.rollup_count;
         transition existing_count <= MAX_BOUNDARY_ROLLUPS {
             true -> scan_rollups(row, 0, existing_count, rollups),
@@ -1561,8 +1490,7 @@ public machine build_boundary_rollups(
     ) -> u32
         requires existing_count <= MAX_BOUNDARY_ROLLUPS && rollup_index <= existing_count
         reaches none
-        terminates?
-    {
+        terminates? {
         transition rollup_index < existing_count {
             true -> check_existing(row, rollup_index, existing_count, rollups),
             false -> append_new_rollup(row, existing_count, rollups)
@@ -1577,8 +1505,7 @@ public machine build_boundary_rollups(
     ) -> u32
         requires existing_count <= MAX_BOUNDARY_ROLLUPS && rollup_index < existing_count
         reaches none
-        terminates?
-    {
+        terminates? {
         transition rollup_matches_row(@rollups.rollups[rollup_index], row) {
             true -> {
                 match merge_row_into_rollup(@mutable rollups.rollups[rollup_index], row) {
@@ -1597,8 +1524,7 @@ public machine build_boundary_rollups(
     ) -> u32
         requires existing_count <= MAX_BOUNDARY_ROLLUPS
         reaches none
-        terminates?
-    {
+        terminates? {
         transition existing_count < MAX_BOUNDARY_ROLLUPS {
             true -> {
                 initialize_rollup_from_row(@mutable rollups.rollups[existing_count], row);
@@ -1614,8 +1540,7 @@ public machine compute_strict_outcome(
     rollups: @RollupTable
 ) -> EvaluationOutcome
     reaches none
-    terminates?
-{
+    terminates? {
     mutable failed_boundaries: u64 = 0;
     mutable total_unexplained: u64 = 0;
     mutable total_invalidated_reused: u64 = 0;
@@ -1684,8 +1609,7 @@ public machine compute_strict_outcome(
     ) -> bool
         requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index <= total_rollups
         reaches none
-        terminates?
-    {
+        terminates? {
         transition rollup_index < total_rollups {
             true ->
                 sum_step(
@@ -1714,8 +1638,7 @@ public machine compute_strict_outcome(
     ) -> bool
         requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index < total_rollups
         reaches none
-        terminates?
-    {
+        terminates? {
         let unexplained: u64 = rollups.rollups[rollup_index].unexplained_loss;
         let invalidated_reused: u64 = rollups.rollups[rollup_index].invalidated_reused_count;
         let silent_substitution: u64 = rollups.rollups[rollup_index].silent_substitution_count;
@@ -1755,8 +1678,7 @@ machine accumulate_scope_totals(
     totals: @mutable ScopeTotals
 ) -> bool
     reaches none
-    terminates?
-{
+    terminates? {
     reset_scope_totals(totals);
     let total_rows: u64 = table.row_count;
     transition total_rows <= MAX_ACCOUNTING_ROWS {
@@ -1774,8 +1696,7 @@ machine accumulate_scope_totals(
     ) -> bool
         requires total_rows <= MAX_ACCOUNTING_ROWS && row_index <= total_rows
         reaches none
-        terminates?
-    {
+        terminates? {
         transition row_index < total_rows {
             true -> check_row(table, row_index, total_rows, filter_compiler, filter_scope, totals),
             false -> true
@@ -1792,8 +1713,7 @@ machine accumulate_scope_totals(
     ) -> bool
         requires total_rows <= MAX_ACCOUNTING_ROWS && row_index < total_rows
         reaches none
-        terminates?
-    {
+        terminates? {
         let compiler_matches: bool = filter_compiler == 0 || table.rows[row_index].compiler_impl == filter_compiler;
         let scope_matches: bool = filter_scope == 0 || table.rows[row_index].coverage_scope == filter_scope;
         transition compiler_matches && scope_matches {
@@ -1813,8 +1733,7 @@ machine accumulate_scope_totals(
     ) -> bool
         requires total_rows <= MAX_ACCOUNTING_ROWS && row_index < total_rows
         reaches none
-        terminates?
-    {
+        terminates? {
         let ok_first: bool = checked_accumulate(@mutable totals.row_count, 1) && checked_accumulate(
             @mutable totals.inventoried_families_total,
             row.inventoried_families_total
@@ -1850,8 +1769,7 @@ machine push_compiler_name(
     compiler_impl: u8
 )
     reaches none
-    terminates?
-{
+    terminates? {
     match compiler_impl {
         1 -> |text_buffer|::buffer_push_bytes(report_buffer, "Rust"),
         _ -> |text_buffer|::buffer_push_bytes(report_buffer, "Omega")
@@ -1863,8 +1781,7 @@ machine push_rollup_scope(
     rollup: @BoundaryRollup
 )
     reaches none
-    terminates?
-{
+    terminates? {
     transition rollup.has_corpus_rows && rollup.has_architectural_rows {
         true -> |text_buffer|::buffer_push_bytes(report_buffer, "corpus+arch"),
         false -> emit_single_scope(report_buffer, rollup.has_architectural_rows)
@@ -1875,8 +1792,7 @@ machine push_rollup_scope(
         is_architectural: bool
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         match is_architectural {
             true -> |text_buffer|::buffer_push_bytes(report_buffer, "architectural"),
             false -> |text_buffer|::buffer_push_bytes(report_buffer, "corpus")
@@ -1889,8 +1805,7 @@ machine push_boundary_name(
     rollup: @BoundaryRollup
 )
     reaches none
-    terminates?
-{
+    terminates? {
     let boundary_length: u64 = rollup.stage_boundary_length;
     transition boundary_length <= MAX_IDENTIFIER_LENGTH {
         true -> |text_buffer|::buffer_push_bytes(report_buffer, @rollup.stage_boundary[0..boundary_length]),
@@ -1904,8 +1819,7 @@ machine push_ratio_cell(
     denominator: u64
 )
     reaches none
-    terminates?
-{
+    terminates? {
     transition denominator == 0 {
         true -> |text_buffer|::buffer_push_bytes(report_buffer, "n/a"),
         false -> {
@@ -1925,8 +1839,7 @@ machine push_summary_row(
     totals: @ScopeTotals
 )
     reaches none
-    terminates?
-{
+    terminates? {
     |text_buffer|::buffer_push_bytes(report_buffer, "| ");
     |text_buffer|::buffer_push_bytes(report_buffer, label);
     |text_buffer|::buffer_push_bytes(report_buffer, " | ");
@@ -1986,8 +1899,7 @@ machine push_metadata_or_default(
     metadata_length: u64
 )
     reaches none
-    terminates?
-{
+    terminates? {
     transition metadata_length > 0 && metadata_length <= MAX_METADATA_LENGTH {
         true -> |text_buffer|::buffer_push_bytes(report_buffer, @metadata[0..metadata_length]),
         false -> |text_buffer|::buffer_push_bytes(report_buffer, "unspecified")
@@ -2000,8 +1912,7 @@ machine push_optional_notes(
     notes_length: u64
 )
     reaches none
-    terminates?
-{
+    terminates? {
     transition notes_length > 0 && notes_length <= MAX_METADATA_LENGTH {
         true -> {
             |text_buffer|::buffer_push_bytes(report_buffer, "- **Notes:** ");
@@ -2019,8 +1930,7 @@ public machine render_markdown_dashboard(
     report_buffer: @mutable |text_buffer|::ReportBuffer
 ) -> u32
     reaches none
-    terminates?
-{
+    terminates? {
     |text_buffer|::buffer_clear(report_buffer);
     |text_buffer|::buffer_push_bytes(report_buffer, "# Live Semantic Fact Transport Evidence Dashboard\n\n");
     |text_buffer|::buffer_push_bytes(report_buffer, "- **Schema:** `omega-fact-accounting/1` (generated deterministically by `tools/fact_dashboard/`)\n");
@@ -2095,8 +2005,7 @@ public machine render_markdown_dashboard(
     )
         requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index <= total_rollups
         reaches none
-        terminates?
-    {
+        terminates? {
         transition rollup_index < total_rollups {
             true -> emit_disposition_step(rollups, rollup_index, total_rollups, report_buffer),
             false -> {}
@@ -2111,8 +2020,7 @@ public machine render_markdown_dashboard(
     )
         requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index < total_rollups
         reaches none
-        terminates?
-    {
+        terminates? {
         emit_single_disposition(@rollups.rollups[rollup_index], report_buffer);
         transition {
             _ -> emit_disposition_rows(rollups, rollup_index + 1, total_rollups, report_buffer)
@@ -2124,8 +2032,7 @@ public machine render_markdown_dashboard(
         report_buffer: @mutable |text_buffer|::ReportBuffer
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         let gate_code: u8 = evaluate_gate_status(
             rollup.facts_in,
             rollup.unexplained_loss,
@@ -2184,8 +2091,7 @@ public machine render_markdown_dashboard(
     )
         requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index <= total_rollups
         reaches none
-        terminates?
-    {
+        terminates? {
         transition rollup_index < total_rollups {
             true -> emit_denominator_step(rollups, rollup_index, total_rollups, report_buffer),
             false -> {}
@@ -2200,8 +2106,7 @@ public machine render_markdown_dashboard(
     )
         requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index < total_rollups
         reaches none
-        terminates?
-    {
+        terminates? {
         emit_single_denominator(@rollups.rollups[rollup_index], report_buffer);
         transition {
             _ -> emit_denominator_rows(rollups, rollup_index + 1, total_rollups, report_buffer)
@@ -2213,8 +2118,7 @@ public machine render_markdown_dashboard(
         report_buffer: @mutable |text_buffer|::ReportBuffer
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         |text_buffer|::buffer_push_bytes(report_buffer, "| ");
         push_compiler_name(report_buffer, rollup.compiler_impl);
         |text_buffer|::buffer_push_bytes(report_buffer, " | `");
@@ -2247,8 +2151,7 @@ public machine render_markdown_dashboard(
         report_buffer: @mutable |text_buffer|::ReportBuffer
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         mutable rust_corpus: ScopeTotals;
         mutable rust_architectural: ScopeTotals;
         mutable omega_corpus: ScopeTotals;
@@ -2320,8 +2223,7 @@ public machine process_accounting_input(
     state: @mutable DashboardState
 )
     reaches none
-    terminates?
-{
+    terminates? {
     mutable error_line: u64 = 1;
     let parse_status: u32 = parse_accounting_tsv(input_bytes, @mutable state.table, @mutable error_line);
     transition parse_status == ERROR_NONE {
@@ -2345,8 +2247,7 @@ public machine process_accounting_input(
         state: @mutable DashboardState
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         let rollup_status: u32 = build_boundary_rollups(@state.table, @mutable state.rollups);
         transition rollup_status == ERROR_NONE {
             true -> evaluate_and_maybe_render(render_report, state),
@@ -2370,8 +2271,7 @@ public machine process_accounting_input(
         state: @mutable DashboardState
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         let outcome: EvaluationOutcome = compute_strict_outcome(@state.rollups);
         state.outcome = outcome;
         transition outcome.error_code == ERROR_NONE {
@@ -2387,8 +2287,7 @@ public machine process_accounting_input(
         state: @mutable DashboardState
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         transition validate_scope_totals(@state.table) {
             true -> maybe_render_dashboard(render_report, state),
             false -> {
@@ -2403,8 +2302,7 @@ public machine process_accounting_input(
         table: @AccountingTable
     ) -> bool
         reaches none
-        terminates?
-    {
+        terminates? {
         mutable rust_corpus: ScopeTotals;
         mutable rust_architectural: ScopeTotals;
         mutable omega_corpus: ScopeTotals;
@@ -2429,8 +2327,7 @@ public machine process_accounting_input(
         state: @mutable DashboardState
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         transition render_report {
             true -> {
                 let render_status: u32 = render_markdown_dashboard(@state.table, @state.rollups, @state.outcome, @mutable state.report);

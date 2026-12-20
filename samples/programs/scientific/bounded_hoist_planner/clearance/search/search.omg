@@ -7,30 +7,58 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Each extracted digit is below ten; the guard before the Exact narrowing to
 // i32 authorizes the conversion, matching the route-event convention.
-machine digit(code: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Saturating {
+machine digit(
+    code: u64 in |numeric_policy|::Wrapping,
+    divisor: u64 in |numeric_policy|::Wrapping
+) -> i32 in |numeric_policy|::Saturating {
     transition divisor > 0 {
         true -> divide(code, divisor),
         false -> undefined()
     }
-    machine divide(code: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Saturating
-    requires (divisor as - |numeric_policy|::Wrapping) > 0
-    {
+
+    machine divide(
+        code: u64 in |numeric_policy|::Wrapping,
+        divisor: u64 in |numeric_policy|::Wrapping
+    ) -> i32 in |numeric_policy|::Saturating
+        requires (divisor as - |numeric_policy|::Wrapping) > 0 {
         ((code / divisor) % 10) as - |numeric_policy|::Wrapping as i32 + |numeric_policy|::Saturating
     }
-    machine undefined() -> i32 in |numeric_policy|::Saturating { 0 as + |numeric_policy|::Saturating }
+
+    machine undefined(
+    ) -> i32 in |numeric_policy|::Saturating {
+        0 as + |numeric_policy|::Saturating
+    }
 }
 
-public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certificate) terminates? {
+public machine solve(
+    plan: @|model|::Plan,
+    certificate: @mutable |model|::Certificate
+)
+    terminates? {
     certificate.feasible = 0 as + |numeric_policy|::Saturating;
     certificate.ties = 0 as + |numeric_policy|::Saturating;
-    transition { _ -> enumerate(plan, certificate, 0) }
-    machine enumerate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
+    transition {
+        _ -> enumerate(plan, certificate, 0)
+    }
+
+    machine enumerate(
+        plan: @|model|::Plan,
+        certificate: @mutable |model|::Certificate,
+        code: u64
+    )
+        terminates? {
         transition code < 10000 {
             true -> candidate(plan, certificate, code),
             false -> done()
         }
     }
-    machine candidate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
+
+    machine candidate(
+        plan: @|model|::Plan,
+        certificate: @mutable |model|::Certificate,
+        code: u64
+    )
+        terminates? {
         mutable travel: |model|::Travel;
         travel.heights[0] = digit(code as + |numeric_policy|::Wrapping, 1000 as + |numeric_policy|::Wrapping);
         travel.heights[1] = digit(code as + |numeric_policy|::Wrapping, 100 as + |numeric_policy|::Wrapping);
@@ -42,14 +70,28 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
             false -> next(plan, certificate, code)
         }
     }
-    machine feasible(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, travel: |model|::Travel) terminates? {
+
+    machine feasible(
+        plan: @|model|::Plan,
+        certificate: @mutable |model|::Certificate,
+        code: u64,
+        travel: |model|::Travel
+    )
+        terminates? {
         certificate.feasible = certificate.feasible + 1;
         transition certificate.ties == 0 || travel.cost < certificate.best.cost {
             true -> better(plan, certificate, code, travel),
             false -> compare(plan, certificate, code, travel)
         }
     }
-    machine better(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, travel: |model|::Travel) terminates? {
+
+    machine better(
+        plan: @|model|::Plan,
+        certificate: @mutable |model|::Certificate,
+        code: u64,
+        travel: |model|::Travel
+    )
+        terminates? {
         certificate.ties = 1 as + |numeric_policy|::Saturating;
         certificate.code = code;
         certificate.best.cost = travel.cost;
@@ -57,38 +99,84 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
         certificate.best.heights[1] = travel.heights[1];
         certificate.best.heights[2] = travel.heights[2];
         certificate.best.heights[3] = travel.heights[3];
-        transition { _ -> next(plan, certificate, code) }
+        transition {
+            _ -> next(plan, certificate, code)
+        }
     }
-    machine compare(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, travel: |model|::Travel) terminates? {
+
+    machine compare(
+        plan: @|model|::Plan,
+        certificate: @mutable |model|::Certificate,
+        code: u64,
+        travel: |model|::Travel
+    )
+        terminates? {
         transition travel.cost == certificate.best.cost {
             true -> tied(plan, certificate, code),
             false -> next(plan, certificate, code)
         }
     }
-    machine tied(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
+
+    machine tied(
+        plan: @|model|::Plan,
+        certificate: @mutable |model|::Certificate,
+        code: u64
+    )
+        terminates? {
         certificate.ties = certificate.ties + 1;
-        transition { _ -> next(plan, certificate, code) }
+        transition {
+            _ -> next(plan, certificate, code)
+        }
     }
-    machine next(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
+
+    machine next(
+        plan: @|model|::Plan,
+        certificate: @mutable |model|::Certificate,
+        code: u64
+    )
+        terminates? {
         transition code < 10000 {
             true -> enumerate(plan, certificate, code + 1),
             false -> done()
         }
     }
-    machine done() { }
+
+    machine done() {
+    }
 }
 
-machine evaluate(plan: @|model|::Plan, travel: @mutable |model|::Travel) -> bool terminates? {
-    transition { _ -> admit(plan, travel, 0, plan.start, 0 as + |numeric_policy|::Saturating) }
-    machine admit(plan: @|model|::Plan, travel: @mutable |model|::Travel, index: u64, previous: i32 in |numeric_policy|::Saturating, cost: i32 in |numeric_policy|::Saturating) -> bool terminates? {
+machine evaluate(
+    plan: @|model|::Plan,
+    travel: @mutable |model|::Travel
+) -> bool
+    terminates? {
+    transition {
+        _ -> admit(plan, travel, 0, plan.start, 0 as + |numeric_policy|::Saturating)
+    }
+
+    machine admit(
+        plan: @|model|::Plan,
+        travel: @mutable |model|::Travel,
+        index: u64,
+        previous: i32 in |numeric_policy|::Saturating,
+        cost: i32 in |numeric_policy|::Saturating
+    ) -> bool
+        terminates? {
         transition index < 4 {
             true -> span(plan, travel, index, previous, cost),
             false -> finish(plan, travel, cost)
         }
     }
-    machine span(plan: @|model|::Plan, travel: @mutable |model|::Travel, index: u64, previous: i32 in |numeric_policy|::Saturating, cost: i32 in |numeric_policy|::Saturating) -> bool
-    requires index < 4
-    terminates? {
+
+    machine span(
+        plan: @|model|::Plan,
+        travel: @mutable |model|::Travel,
+        index: u64,
+        previous: i32 in |numeric_policy|::Saturating,
+        cost: i32 in |numeric_policy|::Saturating
+    ) -> bool
+        requires index < 4
+        terminates? {
         let height: i32 in |numeric_policy|::Saturating = travel.heights[index];
         let inside: bool = plan.floors[index] <= height && height <= plan.ceilings[index];
         let step: i32 in |numeric_policy|::Saturating = difference(height, previous);
@@ -97,16 +185,29 @@ machine evaluate(plan: @|model|::Plan, travel: @mutable |model|::Travel) -> bool
             false -> false
         }
     }
-    machine finish(plan: @|model|::Plan, travel: @mutable |model|::Travel, cost: i32 in |numeric_policy|::Saturating) -> bool {
+
+    machine finish(
+        plan: @|model|::Plan,
+        travel: @mutable |model|::Travel,
+        cost: i32 in |numeric_policy|::Saturating
+    ) -> bool {
         travel.cost = cost;
         travel.heights[3] == plan.end
     }
 }
 
-machine difference(a: i32 in |numeric_policy|::Saturating, b: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+machine difference(
+    a: i32 in |numeric_policy|::Saturating,
+    b: i32 in |numeric_policy|::Saturating
+) -> i32 in |numeric_policy|::Saturating {
     transition a > b {
         true -> result(a - b),
         false -> result(b - a)
     }
-    machine result(value: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating { value }
+
+    machine result(
+        value: i32 in |numeric_policy|::Saturating
+    ) -> i32 in |numeric_policy|::Saturating {
+        value
+    }
 }

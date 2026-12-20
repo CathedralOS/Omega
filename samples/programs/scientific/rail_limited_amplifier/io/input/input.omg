@@ -11,44 +11,90 @@ public data Inputs {
     digits: bool;
     valid: bool;
 }
-public machine parse(bytes: @[u8]) -> Inputs terminates? {
+
+public machine parse(
+    bytes: @[u8]
+) -> Inputs
+    terminates? {
     mutable input: Inputs;
     input.valid = true;
-    transition { _ -> scan(bytes, 0, input) }
-    machine scan(bytes: @[u8], index: u64, input: Inputs) -> Inputs terminates? {
+    transition {
+        _ -> scan(bytes, 0, input)
+    }
+
+    machine scan(
+        bytes: @[u8],
+        index: u64,
+        input: Inputs
+    ) -> Inputs
+        terminates? {
         transition index < bytes.length {
             true -> character(bytes, index, input),
             false -> finish(input)
         }
     }
-    machine character(bytes: @[u8], index: u64, input: Inputs) -> Inputs
-    requires index < bytes.length
-    terminates? {
+
+    machine character(
+        bytes: @[u8],
+        index: u64,
+        input: Inputs
+    ) -> Inputs
+        requires index < bytes.length
+        terminates? {
         let byte: i32 = |numeric_conversion|::widen_u8_to_i32(bytes[index]);
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
             true -> separator(bytes, index, input),
             false -> nonspace(bytes, index, input, byte)
         }
     }
-    machine nonspace(bytes: @[u8], index: u64, input: Inputs, byte: i32) -> Inputs terminates? {
+
+    machine nonspace(
+        bytes: @[u8],
+        index: u64,
+        input: Inputs,
+        byte: i32
+    ) -> Inputs
+        terminates? {
         transition byte == 45 && !input.started {
             true -> sign(bytes, index, input),
             false -> digit(bytes, index, input, byte)
         }
     }
-    machine sign(bytes: @[u8], index: u64, input: Inputs) -> Inputs terminates? {
+
+    machine sign(
+        bytes: @[u8],
+        index: u64,
+        input: Inputs
+    ) -> Inputs
+        terminates? {
         mutable changed: Inputs = input;
         changed.negative = true;
         changed.started = true;
-        transition { _ -> next(bytes, index, changed) }
+        transition {
+            _ -> next(bytes, index, changed)
+        }
     }
-    machine digit(bytes: @[u8], index: u64, input: Inputs, byte: i32) -> Inputs terminates? {
+
+    machine digit(
+        bytes: @[u8],
+        index: u64,
+        input: Inputs,
+        byte: i32
+    ) -> Inputs
+        terminates? {
         transition byte >= 48 && byte <= 57 {
             true -> accumulate(bytes, index, input, byte),
             false -> invalid(input)
         }
     }
-    machine accumulate(bytes: @[u8], index: u64, input: Inputs, byte: i32) -> Inputs terminates? {
+
+    machine accumulate(
+        bytes: @[u8],
+        index: u64,
+        input: Inputs,
+        byte: i32
+    ) -> Inputs
+        terminates? {
         mutable changed: Inputs = input;
         changed.magnitude = changed.magnitude * 10 + ((byte as + |numeric_policy|::Wrapping) - 48);
         changed.started = true;
@@ -58,44 +104,70 @@ public machine parse(bytes: @[u8]) -> Inputs terminates? {
             false -> invalid(changed)
         }
     }
-    machine separator(bytes: @[u8], index: u64, input: Inputs) -> Inputs terminates? {
+
+    machine separator(
+        bytes: @[u8],
+        index: u64,
+        input: Inputs
+    ) -> Inputs
+        terminates? {
         let changed: Inputs = commit(input);
         transition changed.valid {
             true -> next(bytes, index, changed),
             false -> (changed)
         }
     }
-    machine next(bytes: @[u8], index: u64, input: Inputs) -> Inputs terminates? {
+
+    machine next(
+        bytes: @[u8],
+        index: u64,
+        input: Inputs
+    ) -> Inputs
+        terminates? {
         transition index < bytes.length {
             true -> scan(bytes, index + 1, input),
             false -> finish(input)
         }
     }
-    machine finish(input: Inputs) -> Inputs {
+
+    machine finish(
+        input: Inputs
+    ) -> Inputs {
         mutable changed: Inputs = commit(input);
         changed.valid = changed.valid && changed.count == 10;
         changed
     }
-    machine invalid(input: Inputs) -> Inputs {
+
+    machine invalid(
+        input: Inputs
+    ) -> Inputs {
         mutable changed: Inputs = input;
         changed.valid = false;
         changed
     }
 }
-machine commit(input: Inputs) -> Inputs {
+
+machine commit(
+    input: Inputs
+) -> Inputs {
     transition input.started {
         false -> (input),
         true -> check(input)
     }
-    machine check(input: Inputs) -> Inputs {
+
+    machine check(
+        input: Inputs
+    ) -> Inputs {
         transition input.digits && input.count >= 0 && input.count < 10 {
             true -> store(input),
             false -> invalid(input)
         }
     }
-    machine store(input: Inputs) -> Inputs
-    requires (input.count as - |numeric_policy|::Wrapping) >= 0 && (input.count as - |numeric_policy|::Wrapping) < 10
-    {
+
+    machine store(
+        input: Inputs
+    ) -> Inputs
+        requires (input.count as - |numeric_policy|::Wrapping) >= 0 && (input.count as - |numeric_policy|::Wrapping) < 10 {
         mutable changed: Inputs = input;
         let slot: i32 = changed.count as - |numeric_policy|::Wrapping;
         let value: i32 in |numeric_policy|::Wrapping = match changed.negative {
@@ -110,7 +182,10 @@ machine commit(input: Inputs) -> Inputs {
         changed.digits = false;
         changed
     }
-    machine invalid(input: Inputs) -> Inputs {
+
+    machine invalid(
+        input: Inputs
+    ) -> Inputs {
         mutable changed: Inputs = input;
         changed.valid = false;
         changed

@@ -4,108 +4,229 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 
 // Render actual computed integers through the existing byte provider.
-public machine number(value: i32) terminates? reaches |process_authority|::StandardOutput
-invokes |console|::Console
-requires value >= 0 && value <= 99999 {
-    transition { _ -> digit(value, 10000, false) }
-    machine digit(value: i32, divisor: i32, started: bool) terminates? {
+public machine number(
+    value: i32
+)
+    terminates?
+    reaches |process_authority|::StandardOutput
+    invokes |console|::Console
+    requires value >= 0 && value <= 99999 {
+    transition {
+        _ -> digit(value, 10000, false)
+    }
+
+    machine digit(
+        value: i32,
+        divisor: i32,
+        started: bool
+    )
+        terminates? {
         transition divisor >= 1 && divisor <= 10000 && value >= 0 && value <= 99999 {
             true -> decide(value, divisor, started),
             _ -> done()
         }
     }
-    machine decide(value: i32, divisor: i32, started: bool)
-    requires divisor >= 1 && divisor <= 10000 && value >= 0 && value <= 99999  terminates? {
+
+    machine decide(
+        value: i32,
+        divisor: i32,
+        started: bool
+    )
+        requires divisor >= 1 && divisor <= 10000 && value >= 0 && value <= 99999
+        terminates? {
         transition started || value >= divisor || divisor == 1 {
             true -> emit(value, divisor),
             _ -> next(value, divisor, started)
         }
     }
-    machine emit(value: i32, divisor: i32)
-    requires divisor >= 1 && divisor <= 10000 && value >= 0 && value <= 99999  terminates? {
+
+    machine emit(
+        value: i32,
+        divisor: i32
+    )
+        requires divisor >= 1 && divisor <= 10000 && value >= 0 && value <= 99999
+        terminates? {
         |console|::Console::write_byte(48 + value / divisor);
-        transition { _ -> next(value % divisor, divisor, true) }
+        transition {
+            _ -> next(value % divisor, divisor, true)
+        }
     }
-    machine next(value: i32, divisor: i32, started: bool)
-    requires divisor >= 1 && divisor <= 10000  terminates? {
+
+    machine next(
+        value: i32,
+        divisor: i32,
+        started: bool
+    )
+        requires divisor >= 1 && divisor <= 10000
+        terminates? {
         transition divisor > 1 {
             true -> digit(value, divisor / 10, started),
             _ -> done()
         }
     }
-    machine done() terminates? { }
+
+    machine done()
+        terminates? {
+    }
 }
 
-public machine report(stream: @|model|::SensorStream, records: @|model|::SensorBlock, maximum: i32) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
-invokes |console|::Console
-{
+public machine report(
+    stream: @|model|::SensorStream,
+    records: @|model|::SensorBlock,
+    maximum: i32
+)
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+    invokes |console|::Console {
     |console|::Console::write("bytes:");
-    transition { _ -> bytes(stream, records, maximum, 0) }
-    machine bytes(stream: @|model|::SensorStream, records: @|model|::SensorBlock, maximum: i32, index: i32) terminates? {
+    transition {
+        _ -> bytes(stream, records, maximum, 0)
+    }
+
+    machine bytes(
+        stream: @|model|::SensorStream,
+        records: @|model|::SensorBlock,
+        maximum: i32,
+        index: i32
+    )
+        terminates? {
         transition index >= 0 && index < stream.length && index < 53 {
             true -> byte(stream, records, maximum, index),
             _ -> reconstructed(stream, records, maximum)
         }
     }
-    machine byte(stream: @|model|::SensorStream, records: @|model|::SensorBlock, maximum: i32, index: i32)
-    requires index >= 0 && index < 53  terminates? {
+
+    machine byte(
+        stream: @|model|::SensorStream,
+        records: @|model|::SensorBlock,
+        maximum: i32,
+        index: i32
+    )
+        requires index >= 0 && index < 53
+        terminates? {
         |console|::Console::write_byte(32);
         number(stream.bytes[index] as i32);
-        transition { _ -> bytes(stream, records, maximum, index + 1) }
+        transition {
+            _ -> bytes(stream, records, maximum, index + 1)
+        }
     }
-    machine reconstructed(stream: @|model|::SensorStream, records: @|model|::SensorBlock, maximum: i32) terminates? {
+
+    machine reconstructed(
+        stream: @|model|::SensorStream,
+        records: @|model|::SensorBlock,
+        maximum: i32
+    )
+        terminates? {
         |console|::Console::write_byte(10);
         |console|::Console::write("reconstruction:");
-        transition { _ -> values(stream, records, maximum, 0) }
+        transition {
+            _ -> values(stream, records, maximum, 0)
+        }
     }
-    machine values(stream: @|model|::SensorStream, records: @|model|::SensorBlock, maximum: i32, index: i32) terminates? {
+
+    machine values(
+        stream: @|model|::SensorStream,
+        records: @|model|::SensorBlock,
+        maximum: i32,
+        index: i32
+    )
+        terminates? {
         transition index >= 0 && index < records.count && index < 16 {
             true -> value(stream, records, maximum, index),
             _ -> sizes(stream, records, maximum)
         }
     }
-    machine value(stream: @|model|::SensorStream, records: @|model|::SensorBlock, maximum: i32, index: i32)
-    requires index >= 0 && index < 16  terminates? {
+
+    machine value(
+        stream: @|model|::SensorStream,
+        records: @|model|::SensorBlock,
+        maximum: i32,
+        index: i32
+    )
+        requires index >= 0 && index < 16
+        terminates? {
         let value: i32 = records.values[index];
         transition value >= 0 && value <= 4095 {
             true -> emit_value(stream, records, maximum, index, value),
             _ -> failure()
         }
     }
-    machine emit_value(stream: @|model|::SensorStream, records: @|model|::SensorBlock, maximum: i32, index: i32, value: i32)
-    requires index >= 0 && index < 16 && value >= 0 && value <= 4095  terminates? {
+
+    machine emit_value(
+        stream: @|model|::SensorStream,
+        records: @|model|::SensorBlock,
+        maximum: i32,
+        index: i32,
+        value: i32
+    )
+        requires index >= 0 && index < 16 && value >= 0 && value <= 4095
+        terminates? {
         |console|::Console::write_byte(32);
         number(value);
-        transition { _ -> values(stream, records, maximum, index + 1) }
+        transition {
+            _ -> values(stream, records, maximum, index + 1)
+        }
     }
-    machine sizes(stream: @|model|::SensorStream, records: @|model|::SensorBlock, maximum: i32) terminates? {
+
+    machine sizes(
+        stream: @|model|::SensorStream,
+        records: @|model|::SensorBlock,
+        maximum: i32
+    )
+        terminates? {
         |console|::Console::write_byte(10);
         transition records.count >= 1 && records.count <= 16 && stream.length >= 6 && stream.length <= 53 && records.tolerance >= 0 && records.tolerance <= 7 {
             true -> metrics(stream, records, maximum),
             _ -> failure()
         }
     }
-    machine metrics(stream: @|model|::SensorStream, records: @|model|::SensorBlock, maximum: i32)
-    requires records.count >= 1 && records.count <= 16 && stream.length >= 6 && stream.length <= 53 && records.tolerance >= 0 && records.tolerance <= 7  terminates? {
-        |console|::Console::write("raw_bytes: "); number(records.count * 2); |console|::Console::write_byte(10);
-        |console|::Console::write("encoded_bytes: "); number(stream.length); |console|::Console::write_byte(10);
-        |console|::Console::write("worst_bytes: "); number(5 + records.count * 3); |console|::Console::write_byte(10);
-        |console|::Console::write("tolerance_units: "); number(records.tolerance); |console|::Console::write_byte(10);
+
+    machine metrics(
+        stream: @|model|::SensorStream,
+        records: @|model|::SensorBlock,
+        maximum: i32
+    )
+        requires records.count >= 1 && records.count <= 16 && stream.length >= 6 && stream.length <= 53 && records.tolerance >= 0 && records.tolerance <= 7
+        terminates? {
+        |console|::Console::write("raw_bytes: ");
+        number(records.count * 2);
+        |console|::Console::write_byte(10);
+        |console|::Console::write("encoded_bytes: ");
+        number(stream.length);
+        |console|::Console::write_byte(10);
+        |console|::Console::write("worst_bytes: ");
+        number(5 + records.count * 3);
+        |console|::Console::write_byte(10);
+        |console|::Console::write("tolerance_units: ");
+        number(records.tolerance);
+        |console|::Console::write_byte(10);
         transition maximum >= 0 && maximum <= records.tolerance && maximum <= 99999 {
             true -> certified(maximum),
             _ -> unverified()
         }
     }
-    machine certified(maximum: i32)
-    requires maximum >= 0 && maximum <= 99999  terminates? {
-        |console|::Console::write("max_error_units: "); number(maximum); |console|::Console::write_byte(10);
+
+    machine certified(
+        maximum: i32
+    )
+        requires maximum >= 0 && maximum <= 99999
+        terminates? {
+        |console|::Console::write("max_error_units: ");
+        number(maximum);
+        |console|::Console::write_byte(10);
         |console|::Console::write_line("certificate: verified against original records");
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine unverified() terminates? {
-        |console|::Console::write_line("certificate: decode only; originals unavailable"); |process_exit|::ProcessExit::exit_process(0);
+
+    machine unverified()
+        terminates? {
+        |console|::Console::write_line("certificate: decode only; originals unavailable");
+        |process_exit|::ProcessExit::exit_process(0);
     }
-    machine failure() terminates? {
-        |console|::Console::write_line("error: internal report bounds"); |process_exit|::ProcessExit::exit_process(13);
+
+    machine failure()
+        terminates? {
+        |console|::Console::write_line("error: internal report bounds");
+        |process_exit|::ProcessExit::exit_process(13);
     }
 }

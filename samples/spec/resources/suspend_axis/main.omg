@@ -13,7 +13,6 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
-
 use {omega}/language/core/numeric/numeric_policy.omg;
 data Cell {
     value: i32;
@@ -24,11 +23,15 @@ data Message<'view> {
 }
 
 public boundary trait Scheduler {
-    machine park() reaches none suspends?;
+    machine park()
+        reaches none
+        suspends?;
 }
 
 InlineScheduler satisfies Scheduler {
-    machine park() reaches none { }
+    machine park()
+        reaches none {
+    }
 }
 
 data Main {
@@ -36,11 +39,19 @@ data Main {
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine read(cell: @Cell) -> i32 {
-    transition { _ -> cell.value }
+machine read(
+    cell: @Cell
+) -> i32 {
+    transition {
+        _ -> cell.value
+    }
 }
 
-machine main(main: @mutable Main) suspends? reaches Scheduler {
+machine main(
+    main: @mutable Main
+)
+    suspends?
+    reaches Scheduler {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.cell.value = 5;
     let message: Message = Message { body: @main.cell };
@@ -49,14 +60,26 @@ machine main(main: @mutable Main) suspends? reaches Scheduler {
         true -> suspends? park_last(main),
         _ -> fail(main)
     }
-    machine park_last(main: @mutable Main) suspends? reaches Scheduler {
+
+    machine park_last(
+        main: @mutable Main
+    )
+        suspends?
+        reaches Scheduler {
         suspends? Scheduler::park();
     }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
+
+    machine fail(
+        main: @mutable Main
+    ) {
+        main.hits = (-1i32) as + |numeric_policy|::Wrapping;
+    }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() suspends? reaches Scheduler {
+machine entry_start()
+    suspends?
+    reaches Scheduler {
     mutable entry_storage: Main;
     suspends? main(@mutable entry_storage);
 }

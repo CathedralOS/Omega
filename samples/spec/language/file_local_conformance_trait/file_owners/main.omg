@@ -1,18 +1,19 @@
 // Expected exit: 0
 use left.omg;
 use right.omg;
+
 machine main()
-    crashes? Trap
-{
+    crashes? Trap {
     transition |left|::read() == 17u64 && |right|::read() == 23u64 {
         true -> done(),
         _ -> bad()
     }
+
     machine done() {
     }
+
     machine bad()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }

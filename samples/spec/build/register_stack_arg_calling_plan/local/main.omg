@@ -11,20 +11,15 @@ machine calling_plan_seven(
     a6: u64,
     a7: u64
 ) -> u64
-requires
-    a1 == 10u64 && a2 == 20u64 && a3 == 30u64 && a4 == 40u64 && a5 == 50u64 &&
-    a6 == 60u64 && a7 <= 85u64
-ensures
-    result <= 85u64 && result == a7
-{
+    requires a1 == 10u64 && a2 == 20u64 && a3 == 30u64 && a4 == 40u64 && a5 == 50u64 && a6 == 60u64 && a7 <= 85u64
+    ensures result <= 85u64 && result == a7 {
     let prefix: u64 = a1 + a2 + a3 + a4 + a5 + a6;
     (prefix - 210) + a7
 }
 
-machine probe() -> u64
-ensures
-    result == 0u64
-{
+machine probe(
+) -> u64
+    ensures result == 0u64 {
     let v1: u64 = 10;
     let v2: u64 = 20;
     let v3: u64 = 30;
@@ -36,11 +31,18 @@ ensures
     85u64 - val
 }
 
-machine main() crashes? Trap {
+machine main()
+    crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()
     }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

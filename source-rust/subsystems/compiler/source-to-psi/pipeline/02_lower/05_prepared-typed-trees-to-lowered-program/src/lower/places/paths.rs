@@ -782,6 +782,7 @@ impl<'a> Lowering<'a> {
                     shape,
                     StorageShape::FixedArray { .. }
                         | StorageShape::Record(_)
+                        | StorageShape::Sum(_)
                         | StorageShape::Reference { .. }
                         | StorageShape::ByteSequence(_)
                 );

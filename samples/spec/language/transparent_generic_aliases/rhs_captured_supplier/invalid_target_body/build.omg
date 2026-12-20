@@ -1,7 +1,9 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     Build::select_provider::<|app|::SelectedForward, |app|::ArrayForward>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedForward, |app|::ArrayForward>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedForward, |app|::ArrayForward>(builder, macos_arm64);
