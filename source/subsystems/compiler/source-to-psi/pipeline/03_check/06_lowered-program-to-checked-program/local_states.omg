@@ -38,7 +38,8 @@ machine init_local_states(
                     let ty: u32 = program.locals[slot].type_id;
                     let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(typed, ty));
                     let range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
-                    let is_slice: bool = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, ty)) == |tside|::TY_KIND_SLICE;
+                    let inner_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, ty));
+                    let is_collection: bool = inner_kind == |tside|::TY_KIND_SLICE || inner_kind == |tside|::TY_KIND_ARRAY;
                     let is_bool: bool = |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_BOOL;
                     let float_carrier: |cverdict|::Interval = |scalar_facts|::float_carrier_interval(ty);
                     let ref_access: u32 = |tside|::type_data_b(@typed.pool, ty);
@@ -57,7 +58,7 @@ machine init_local_states(
                         0i128,
                         1i128
                     )) || (float_carrier.known && |integer_bounds|::within(range, float_carrier.minimum, float_carrier.maximum)) || is_scalar_ref_ok
-                        || (is_slice && |integer_bounds|::within(range, 0i128, 18446744073709551615i128)));
+                        || (is_collection && |integer_bounds|::within(range, 0i128, 18446744073709551615i128)));
                     match valid_entry_range {
                         true -> {
                             states.ranges[slot] = range;

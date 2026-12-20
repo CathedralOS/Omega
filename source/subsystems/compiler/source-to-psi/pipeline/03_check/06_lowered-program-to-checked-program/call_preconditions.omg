@@ -395,7 +395,7 @@ machine check_preconditions(
             id <= start || id > start + (target.param_count as u64) || id > program.locals.length || id >(program.local_count as u64) -> |lpir|::VALUE_NONE,
             id == 0 || !program.locals[id - 1].is_param -> |lpir|::VALUE_NONE,
             !is_length && program.locals[id - 1].type_id != carrier -> |lpir|::VALUE_NONE,
-            is_length && |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[id - 1].type_id)) != |tside|::TY_KIND_SLICE ->
+            is_length && |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[id - 1].type_id)) != |tside|::TY_KIND_SLICE && |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[id - 1].type_id)) != |tside|::TY_KIND_ARRAY ->
                 |lpir|::VALUE_NONE,
             _ -> {
                 let argument: u64 = (base as u64) + (id - 1 - start);
@@ -427,11 +427,13 @@ machine check_preconditions(
                                     true -> value,
                                     false -> |lpir|::VALUE_NONE
                                 },
-                            true ->
-                                match |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.insts[slot].type_id)) == |tside|::TY_KIND_SLICE {
+                            true -> {
+                                let collection_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.insts[slot].type_id));
+                                match collection_kind == |tside|::TY_KIND_SLICE || collection_kind == |tside|::TY_KIND_ARRAY {
                                     true -> value,
                                     false -> |lpir|::VALUE_NONE
                                 }
+                            }
                         }
                 }
             }
@@ -935,8 +937,9 @@ machine check_preconditions(
                 match program.locals[parameter].entry_range {
                     |lpir|::EntryRange::Unrestricted -> {},
                     |lpir|::EntryRange::Bounded { minimum, maximum } -> {
-                        let param_is_slice: bool = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[parameter].type_id)) == |tside|::TY_KIND_SLICE;
-                        let proved: bool = match param_is_slice {
+                        let param_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[parameter].type_id));
+                        let param_is_collection: bool = param_kind == |tside|::TY_KIND_SLICE || param_kind == |tside|::TY_KIND_ARRAY;
+                        let proved: bool = match param_is_collection {
                             true -> slot < |lpir|::MAX_LOWERED_INSTS && |integer_bounds|::within(workspace.collection_lengths[slot], minimum, maximum),
                             false -> slot < |cverdict|::MAX_CHECKED_VALUES && |integer_bounds|::within(verdict.ranges[slot], minimum, maximum)
                         };

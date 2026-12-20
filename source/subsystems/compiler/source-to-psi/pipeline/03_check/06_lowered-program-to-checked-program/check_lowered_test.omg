@@ -10005,3 +10005,190 @@ machine run_window_over_borrow_test(
         false -> require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT)
     };
 }
+
+public trait ArrayLengthRequiresTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_array_length_parameter_comparison_twins()
+    satisfies ArrayLengthRequiresTests::run
+    crashes? Trap {
+    run_array_length_comparison_case(false, |lpir|::OP_LT, true);
+    run_array_length_comparison_case(true, |lpir|::OP_LT, true);
+    run_array_length_comparison_case(false, |lpir|::OP_LE, false);
+}
+
+public machine test_array_length_entry_range_twins()
+    satisfies ArrayLengthRequiresTests::run
+    crashes? Trap {
+    run_array_length_entry_range_case(4, 4, true);
+    run_array_length_entry_range_case(5, 5, false);
+}
+
+machine run_array_length_comparison_case(
+    use_mutable_ref: bool,
+    guard_op: u8,
+    expect_admitted: bool
+)
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4u64 });
+    let access: u32 = match use_mutable_ref {
+        true -> |tside|::REF_ACCESS_MUTABLE,
+        false -> |tside|::REF_ACCESS_SHARED
+    };
+    let arr_ref: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr_ty, access, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Machine 1 (callee): consume(bytes: @[u8; 4] or @mutable [u8; 4], index: u64) -> u8
+    // requires index < bytes.length
+    let c_bytes: u32 = |lpir|::append_local(@mutable program, 10u32, arr_ref, true, use_mutable_ref);
+    let c_index: u32 = |lpir|::append_local(@mutable program, 11u32, |tside|::TYPE_U64, true, false);
+    let c_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, c_blk);
+    let c_arr: u32 = |lpir|::append_inst(@mutable program, c_blk, |lpir|::OP_LOAD_LOCAL, arr_ref, c_bytes, 0u32, 0u64);
+    let c_idx: u32 = |lpir|::append_inst(@mutable program, c_blk, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, c_index, 0u32, 0u64);
+    let c_val: u32 = |lpir|::append_inst(@mutable program, c_blk, |lpir|::OP_INDEX_READ, |tside|::TYPE_U8, c_arr, c_idx, 0u64);
+    |lpir|::set_block_terminator(@mutable program, c_blk, |lpir|::TERM_RETURN, c_val, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: |tside|::TYPE_U8,
+        entry_block: c_blk,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+
+    // Machine 2 (caller): scan(bytes: @[u8; 4] or @mutable [u8; 4], index: u64) -> u8
+    // transition index < bytes.length { true -> consume(bytes, index), _ -> 0u8 }
+    let s_bytes: u32 = |lpir|::append_local(@mutable program, 20u32, arr_ref, true, use_mutable_ref);
+    let s_index: u32 = |lpir|::append_local(@mutable program, 21u32, |tside|::TYPE_U64, true, false);
+    let s_entry: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, s_entry);
+    let s_arr_g: u32 = |lpir|::append_inst(@mutable program, s_entry, |lpir|::OP_LOAD_LOCAL, arr_ref, s_bytes, 0u32, 0u64);
+    let s_len: u32 = |lpir|::append_inst(@mutable program, s_entry, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, s_arr_g, 0u32, 0u64);
+    let s_idx_g: u32 = |lpir|::append_inst(@mutable program, s_entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, s_index, 0u32, 0u64);
+    let s_cond: u32 = |lpir|::append_inst(@mutable program, s_entry, guard_op, |tside|::TYPE_BOOL, s_idx_g, s_len, 0u64);
+
+    let s_then: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, s_then);
+    let s_arr_c: u32 = |lpir|::append_inst(@mutable program, s_then, |lpir|::OP_LOAD_LOCAL, arr_ref, s_bytes, 0u32, 0u64);
+    let s_idx_c: u32 = |lpir|::append_inst(@mutable program, s_then, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, s_index, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, s_arr_c) && |lpir|::append_arg(@mutable program, s_idx_c));
+    let s_res: u32 = |lpir|::append_inst(@mutable program, s_then, |lpir|::OP_CALL, |tside|::TYPE_U8, 1u32, 0u32, 2u64);
+    |lpir|::set_block_terminator(@mutable program, s_then, |lpir|::TERM_RETURN, s_res, 0u32, 0u32, 0u32);
+
+    let s_else: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, s_else);
+    let s_zero: u32 = |lpir|::append_inst(@mutable program, s_else, |lpir|::OP_CONST_UINT, |tside|::TYPE_U8, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, s_else, |lpir|::TERM_RETURN, s_zero, 0u32, 0u32, 0u32);
+
+    |lpir|::set_block_terminator(@mutable program, s_entry, |lpir|::TERM_BRANCH, s_cond, 0u32, s_then, s_else);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 2u32,
+        param_count: 2u32,
+        local_start: 2u32,
+        local_count: 2u32,
+        return_type: |tside|::TYPE_U8,
+        entry_block: s_entry,
+        block_start: 1u32,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 2u32;
+    program.comparisons[0] = |lpir|::ParameterComparison {
+        relation: |lpir|::ParameterRelation::Less,
+        owner: 0u64,
+        left: c_index,
+        right: c_bytes,
+        left_length: false,
+        right_length: true,
+        carrier: |tside|::TYPE_U64
+    };
+    program.comparison_count = 1u64;
+    |lpir|::rebuild_comparison_index(@mutable program);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    match expect_admitted {
+        true -> require_ok(|checker|::is_admitted(@verdict)),
+        false -> require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION)
+    };
+}
+
+machine run_array_length_entry_range_case(
+    required_min: i128,
+    required_max: i128,
+    expect_admitted: bool
+)
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4u64 });
+    let arr_ref: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    let c_bytes: u32 = |lpir|::append_local(@mutable program, 10u32, arr_ref, true, false);
+    require_ok(c_bytes == 1u32);
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: required_min, maximum: required_max };
+    let c_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, c_blk);
+    let c_arr: u32 = |lpir|::append_inst(@mutable program, c_blk, |lpir|::OP_LOAD_LOCAL, arr_ref, c_bytes, 0u32, 0u64);
+    let c_len: u32 = |lpir|::append_inst(@mutable program, c_blk, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, c_arr, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, c_blk, |lpir|::TERM_RETURN, c_len, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: c_blk,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+
+    let s_bytes: u32 = |lpir|::append_local(@mutable program, 20u32, arr_ref, true, false);
+    let s_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, s_blk);
+    let s_arr: u32 = |lpir|::append_inst(@mutable program, s_blk, |lpir|::OP_LOAD_LOCAL, arr_ref, s_bytes, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, s_arr));
+    let s_res: u32 = |lpir|::append_inst(@mutable program, s_blk, |lpir|::OP_CALL, |tside|::TYPE_U64, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, s_blk, |lpir|::TERM_RETURN, s_res, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 1u32,
+        param_count: 1u32,
+        local_start: 1u32,
+        local_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: s_blk,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    match expect_admitted {
+        true -> require_ok(|checker|::is_admitted(@verdict)),
+        false -> require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION)
+    };
+}

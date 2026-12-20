@@ -300,7 +300,7 @@ public machine stable_collection_local(
             let row: |ir|::LoweredLocal = program.locals[slot - 1];
             match {
                 !row.is_mutable -> canonical_immutable_local(program, local, 4u64),
-                row.is_param && |types|::type_kind(@typed.pool, row.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, row.type_id)) == |types|::TY_KIND_SLICE ->
+                row.is_param && |types|::type_kind(@typed.pool, row.type_id) == |types|::TY_KIND_REFERENCE && (|types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, row.type_id)) == |types|::TY_KIND_SLICE || |types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, row.type_id)) == |types|::TY_KIND_ARRAY) ->
                     local,
                 _ -> 0u32
             }
