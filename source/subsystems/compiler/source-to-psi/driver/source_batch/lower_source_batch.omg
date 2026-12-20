@@ -919,6 +919,19 @@ public data ModuleResult [copy] {
     case Capacity;
     case InvalidPage(source_id: u64);
     case Refused(source_id: u64, refusal: |lpir|::LowerRefusal);
+    case ProgramRefused(refusal: |lpir|::LowerRefusal);
+}
+
+// Finalization checks the complete call graph. No individual page owns the
+// failure, and cleanup will discard the partially lowered program.
+public machine finalization_result(
+    refusal: |lpir|::LowerRefusal
+) -> ModuleResult {
+    match refusal.kind {
+        |lpir|::LOWER_REFUSAL_NONE -> ModuleResult::Complete,
+        |lpir|::LOWER_REFUSAL_CAPACITY -> ModuleResult::Capacity,
+        _ -> ModuleResult::ProgramRefused { refusal: refusal }
+    }
 }
 
 machine visit(
@@ -1003,10 +1016,7 @@ public machine lower_with_entry(
                 false -> lowered,
                 true -> {
                     |stage05|::finish_lowered_program(resolved, typed, program);
-                    match |lpir|::is_ok(program) {
-                        true -> lowered,
-                        false -> ModuleResult::Capacity
-                    }
+                    finalization_result(program.refusal)
                 }
             };
             |typing|::load_binding(@saved, resolved);

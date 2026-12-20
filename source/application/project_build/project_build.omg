@@ -2117,6 +2117,25 @@ machine report_activation(
     }
 }
 
+machine build_lowering_error(
+    kind: u8
+) -> @[u8] {
+    match kind {
+        |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR -> "unsupported expression in Build lowering",
+        |ir|::LOWER_REFUSAL_UNRESOLVED_LOCAL -> "unresolved local in Build lowering",
+        |ir|::LOWER_REFUSAL_UNRESOLVED_CALL -> "unresolved call in Build lowering",
+        |ir|::LOWER_REFUSAL_CAPACITY -> "Build lowering exceeds hosted storage",
+        |ir|::LOWER_REFUSAL_INVALID_HANDLE -> "invalid reference during Build lowering",
+        |ir|::LOWER_REFUSAL_IMMUTABLE_WRITE -> "cannot write to immutable storage in Build",
+        |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "invalid transition in Build",
+        |ir|::LOWER_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
+        |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "unsupported machine supply in Build",
+        |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
+            "a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
+        _ -> "could not lower the selected Build program"
+    }
+}
+
 machine build_input_error(
     outcome: BuildInputResult,
     installed: bool
@@ -2198,21 +2217,8 @@ machine build_input_error(
             },
         BuildInputResult::Lowering { result } ->
             match result {
-                |lowering|::ModuleResult::Refused { refusal,.. } ->
-                    match refusal.kind {
-                        |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR -> "unsupported expression in Build lowering",
-                        |ir|::LOWER_REFUSAL_UNRESOLVED_LOCAL -> "unresolved local in Build lowering",
-                        |ir|::LOWER_REFUSAL_UNRESOLVED_CALL -> "unresolved call in Build lowering",
-                        |ir|::LOWER_REFUSAL_CAPACITY -> "Build lowering exceeds hosted storage",
-                        |ir|::LOWER_REFUSAL_INVALID_HANDLE -> "invalid reference during Build lowering",
-                        |ir|::LOWER_REFUSAL_IMMUTABLE_WRITE -> "cannot write to immutable storage in Build",
-                        |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "invalid transition in Build",
-                        |ir|::LOWER_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
-                        |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "unsupported machine supply in Build",
-                        |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
-                            "a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
-                        _ -> "could not lower the selected Build program"
-                    },
+                |lowering|::ModuleResult::Refused { refusal,.. } -> build_lowering_error(refusal.kind),
+                |lowering|::ModuleResult::ProgramRefused { refusal } -> build_lowering_error(refusal.kind),
                 |lowering|::ModuleResult::Capacity -> "Build lowering exceeds hosted storage",
                 _ -> "invalid Build lowering inputs"
             },

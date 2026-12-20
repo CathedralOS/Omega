@@ -1,7 +1,28 @@
 # Lowering prepared typed trees
 
-[Start at lower_syntax.omg](lower/lower_syntax.omg) to follow the hosted
-[batch caller](../../../driver/source_batch/lower_source_batch.omg).
+## Stage 05 entry and result
+
+Start at `lower_with_entry` in the [batch driver](../../../driver/source_batch/lower_source_batch.omg).
+It pairs each parsed file with its resolved, typed and prepared pages.
+The driver loads each page for the record pass and again for the machine
+pass, then restores the caller's active pages.
+
+The [lowerer](lower/lower_syntax.omg) starts a shared
+[`LoweredProgram`](../../../representations/lowered-program/lowered_program_ir.omg).
+After the last machine, `finish_lowered_program` checks the
+[call graph and service ceilings](service_ceilings.omg). Only
+`ModuleResult::Complete` hands the program to Stage 06.
+
+A page refusal identifies its file. A program refusal carries the
+finalization error without attributing it to the last file visited.
+`Capacity` reports a storage limit. The driver discards any partially
+lowered rows before returning a failed pass to the caller.
+
+See the [Rust Stage 05 entry](../../../../../../../source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/README.md#entry-and-result)
+for the corresponding side tables and return type.
+
+## Storage readers
+
 The [array storage reader](read/storage/array_storage/argument_types.omg)
 checks forwarded extents. [Calls and places](lower/calls_and_places)
 handles arguments and reads. Links marked Mark 3 document the original
