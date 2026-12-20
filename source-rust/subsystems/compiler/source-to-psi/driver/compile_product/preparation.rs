@@ -24,18 +24,75 @@ pub struct SideTablePreparedProduct {
     pub roster: SideTablePreparedProductRoster,
 }
 
-/// End-to-end zero-`TypedTrees` Product preparation pipeline composing policy
-/// admission, provider selection & defaults rejoining, native supply resolution,
-/// root & callback binding partitioning, entry shape projection, and layout
-/// target scope planning directly over frozen `SyntaxTrees` + `ResolvedSideTable`.
+/// Rejoin the Build machine only after Stage 02 has assigned this Product's
+/// symbols. A symbol from another compilation has no authority in this one.
+fn build_activation(
+    syntax: &syntax_trees::SyntaxTrees,
+    dense_index: &syntax_trees::DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    inputs: &ProductSourceInputs<'_>,
+) -> Result<Option<symbol_resolved_trees::side_table::SymbolId>, Vec<Diagnostic>> {
+    let Some(retained) = inputs.policy.activation else {
+        return Ok(None);
+    };
+    let missing = || {
+        vec![Diagnostic::error(
+            "retained declaration is absent or changed in the admitted source context",
+        )]
+    };
+    if retained.kind() != symbols::SymbolKind::Machine {
+        return Err(missing());
+    }
+    // Acquisition can assign a package owner and reindex an anonymous Build.
+    let expected_owner = inputs.policy.activation_owner.or(inputs.subject);
+    let source_id = sources
+        .rejoined_source_id(retained.source())
+        .or_else(|| {
+            let mut captures = sources.selected_files().filter(|file| {
+                (file.package_identity == expected_owner
+                    && file.continues_capture_of(retained.source()))
+                    || (expected_owner.is_none()
+                        && file.origin == source_admission::SourceOrigin::User
+                        && (file.continues_capture_of(retained.source())
+                            || retained.source().continues_capture_of(file)))
+            });
+            let candidate = captures.next()?;
+            captures.next().is_none().then_some(candidate.source_id)
+        })
+        .ok_or_else(missing)?;
+    let occurrence = source_text::SourceSpan::new(source_id, retained.span());
+    let mut matches = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let syntax_trees::item::Item::Machine(machine) = syntax.root_item(handle) else {
+                return None;
+            };
+            if machine.name.source_span() != occurrence {
+                return None;
+            }
+            resolved.item_symbol(dense_index, handle)
+        });
+    let symbol = matches.next().ok_or_else(missing)?;
+    if matches.next().is_some() {
+        return Err(vec![Diagnostic::error(
+            "retained declaration is ambiguous in the admitted source context",
+        )]);
+    }
+    Ok(Some(symbol))
+}
+
+/// Admit Product policy, providers, native supplies and roots from this resolution.
 pub fn prepare_product_from_side_tables(
     syntax: &syntax_trees::SyntaxTrees,
     dense_index: &syntax_trees::DenseSyntaxIndex,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
-    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
     inputs: &ProductSourceInputs<'_>,
 ) -> Result<SideTablePreparedProduct, Vec<Diagnostic>> {
+    let activation = build_activation(syntax, dense_index, resolved, sources, inputs)?;
     let names = ProductNames { sources, resolved };
     let mut services =
         native_binding_declarations::BoundaryServices::new(syntax, dense_index, resolved, sources);

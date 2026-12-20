@@ -216,8 +216,7 @@ fn both_streaming_stores_publish_checked_replacements() {
     let stage = product.product_stage(&profiles).unwrap();
     let mut timings = source_compiler::CompileTimings::default();
     let compiled =
-        compiler::compile_product_via_side_tables(&stage.source(), None, None, &mut timings)
-            .unwrap();
+        compiler::compile_product_via_side_tables(&stage.source(), None, &mut timings).unwrap();
     let stores = compiled
         .psi
         .view()

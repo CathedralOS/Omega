@@ -118,7 +118,7 @@ pub fn check_with_declaration_usage(
     timings: &mut CompileTimings,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
     let compiled =
-        SideTablePipelineRequest::compile_stage_product(&source, None, declaration_usage, timings)?;
+        compile_product::compile_product_via_side_tables(&source, declaration_usage, timings)?;
     Ok(compiled.advisories)
 }
 
@@ -286,8 +286,7 @@ impl StageSource<'_> {
                 ..self.product
             },
         };
-        let compiled =
-            SideTablePipelineRequest::compile_stage_product(&source, None, usage, timings)?;
+        let compiled = compile_product::compile_product_via_side_tables(&source, usage, timings)?;
         // Compilation settles demanded layouts in each target scope. A default
         // on another row need not participate in this row's constant evaluation.
         let admissions = targets

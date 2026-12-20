@@ -24,7 +24,6 @@ use super::{
 
 pub(super) fn compile_product_for_extent_target(
     source: &crate::StageSource<'_>,
-    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
     explicit_entry_machine: Option<&str>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
@@ -57,66 +56,6 @@ pub(super) fn compile_product_for_extent_target(
         timings,
         &mut stats,
     )?;
-    let activation = match (activation, source.product.policy.activation) {
-        (Some(symbol), _) => Some(symbol),
-        (None, None) => None,
-        (None, Some(retained)) => {
-            let files = &source.parsed.files;
-            // Acquisition can assign a package owner and reindex an anonymous
-            // Build. Require the same capture and a unique selected owner.
-            let expected_owner = source
-                .product
-                .policy
-                .activation_owner
-                .or(source.product.subject);
-            let rejoined = files.rejoined_source_id(retained.source()).or_else(|| {
-                let mut captures = files.selected_files().filter(|file| {
-                    (file.package_identity == expected_owner
-                        && file.continues_capture_of(retained.source()))
-                        || (expected_owner.is_none()
-                            && file.origin == source_admission::SourceOrigin::User
-                            && (file.continues_capture_of(retained.source())
-                                || retained.source().continues_capture_of(file)))
-                });
-                let candidate = captures.next()?;
-                captures.next().is_none().then_some(candidate.source_id)
-            });
-            let Some(source_id) = rejoined else {
-                return Err(vec![Diagnostic::error(
-                    "retained declaration is absent or changed in the admitted source context",
-                )]);
-            };
-            let target_span = retained.span();
-            let found = resolved
-                .ast
-                .root_item_handles()
-                .iter()
-                .copied()
-                .find_map(|handle| {
-                    let syntax_trees::item::Item::Machine(machine) = resolved.ast.root_item(handle)
-                    else {
-                        return None;
-                    };
-                    let span = machine.name.source_span();
-                    if span.source_id == source_id
-                        && span.span.start == target_span.start
-                        && span.span.end == target_span.end
-                    {
-                        resolved
-                            .side_table
-                            .item_symbol(&resolved.dense_index, handle)
-                    } else {
-                        None
-                    }
-                });
-            if found.is_none() {
-                return Err(vec![Diagnostic::error(
-                    "retained declaration is absent or changed in the admitted source context",
-                )]);
-            }
-            found
-        }
-    };
 
     let mut prepared_product = timings.record_scope(stages::ADMIT_POLICY, |_| {
         prepare_product_from_side_tables(
@@ -124,7 +63,6 @@ pub(super) fn compile_product_for_extent_target(
             &resolved.dense_index,
             &resolved.side_table,
             &source.parsed.files,
-            activation,
             &source.product,
         )
     })?;
@@ -346,7 +284,6 @@ pub(super) fn compile_product_for_extent_target(
             for (cohort_index, &cohort_target) in cohort_targets.iter().enumerate() {
                 let compiled = compile_product_for_extent_target(
                     source,
-                    activation,
                     explicit_entry_machine,
                     if cohort_index == last_index {
                         declaration_usage.take()

@@ -9152,7 +9152,7 @@ fn declaration_only_product_checks_as_inventory_and_stays_non_executable() {
     };
     let mut timings = artifacts::compile_timings::CompileTimings::default();
     let compiled =
-        crate::compile_product::compile_product_via_side_tables(&stage, None, None, &mut timings)
+        crate::compile_product::compile_product_via_side_tables(&stage, None, &mut timings)
             .expect("declaration-only product must pass inventory review");
     let module = compiled.psi.semantic_module();
     assert!(module.entry.is_none());
