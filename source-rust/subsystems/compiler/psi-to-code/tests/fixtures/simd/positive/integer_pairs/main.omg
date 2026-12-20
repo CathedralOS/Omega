@@ -1,0 +1,56 @@
+use {hardware}/simd/i16x32.omg;
+use {hardware}/simd/i32x8.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u8x64.omg;
+
+public trait Checks {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine main()
+    satisfies Checks::compare
+    crashes? Trap {
+    check_permutation();
+
+    let mask: |simd|::Lanes<i16, 32> = |i16x32|::splat(15i16);
+    let bits: |simd|::Lanes<i16, 32> = |i16x32|::splat(85i16);
+    let cleared: |simd|::Lanes<i16, 32> = |i16x32|::bit_and_not(@mask, @bits);
+    let left: |simd|::Lanes<u8, 64> = |u8x64|::splat(254u8);
+    let right: |simd|::Lanes<u8, 64> = |u8x64|::splat(5u8);
+    let mean: |simd|::Lanes<u8, 64> = |u8x64|::avg(@left, @right);
+    let sum: |simd|::Lanes<u8, 64> = |u8x64|::wrapping_add(@left, @right);
+    let difference: |simd|::Lanes<u8, 64> = |u8x64|::wrapping_sub(@right, @left);
+    transition cleared.values[0] == 80i16 && cleared.values[31] == 80i16 && mean.values[0] == 130u8 && mean.values[17] == 130u8 && mean.values[32] == 130u8
+            && mean.values[63] == 130u8 && sum.values[0] == 3u8 && sum.values[63] == 3u8 && difference.values[1] == 7u8 && difference.values[32] == 7u8 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_permutation()
+    crashes? Trap {
+    let values: |simd|::Lanes<i32, 8> = |simd|::Lanes {
+        values: [
+            16909060i32,
+            -12345678i32,
+            222i32,
+            333i32,
+            -444i32,
+            555i32,
+            666i32,
+            2147483647i32
+        ]
+    };
+    let indices: |simd|::Lanes<i32, 8> = |simd|::Lanes { values: [-1i32, 8i32, 13i32, 2i32, 3i32, -4i32, 1i32, 6i32] };
+    let permuted: |simd|::Lanes<i32, 8> = |i32x8|::permute_var(@values, @indices);
+    transition permuted.values[0] == 2147483647i32 && permuted.values[1] == 16909060i32 && permuted.values[2] == 555i32 && permuted.values[3] == 222i32
+            && permuted.values[4] == 333i32 && permuted.values[5] == -444i32 && permuted.values[6] == -12345678i32 && permuted.values[7] == 666i32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

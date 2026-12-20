@@ -365,3 +365,18 @@ fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
         );
     }
 }
+
+#[test]
+fn vec256_classifies_sad_absolute_and_unsigned_extrema() {
+    for kind in [
+        Kind::PackedSadU8x32Reg,
+        Kind::PackedAbsI16x16Reg,
+        Kind::PackedAbsI32x8Reg,
+        Kind::PackedMinU16x16Reg,
+        Kind::PackedMaxU16x16Reg,
+        Kind::PackedMinU32x8Reg,
+        Kind::PackedMaxU32x8Reg,
+    ] {
+        assert!(vec256_promotion::is_vec256_instruction(&kind), "{kind:?}");
+    }
+}

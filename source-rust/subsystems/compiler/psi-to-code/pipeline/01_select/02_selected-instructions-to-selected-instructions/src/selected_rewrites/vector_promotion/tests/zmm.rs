@@ -278,12 +278,14 @@ fn binary_pair(kind: Kind, wide: bool) -> SelectedFunction {
 }
 
 #[test]
-fn only_wide_byte_word_operations_with_bw_use_zmm() {
+fn byte_word_pairs_require_bw_even_without_prior_zmm() {
     for (kind, operation) in [
         (Kind::PackedMinU8x32Reg, Binary::MinUnsignedByte),
         (Kind::PackedMaxU8x32Reg, Binary::MaxUnsignedByte),
         (Kind::PackedMinI16x16Reg, Binary::MinSignedWord),
         (Kind::PackedMaxI16x16Reg, Binary::MaxSignedWord),
+        (Kind::PackedAddI16x16Reg, Binary::AddWord),
+        (Kind::PackedSubI16x16Reg, Binary::SubWord),
         (Kind::PackedAddU8x32Reg, Binary::AddByte),
         (Kind::PackedSubU8x32Reg, Binary::SubByte),
         (
@@ -297,6 +299,8 @@ fn only_wide_byte_word_operations_with_bw_use_zmm() {
         (Kind::PackedAvgU8x16Reg, Binary::AverageUnsignedByte),
     ] {
         for (feature, wide) in [
+            (Feature::Avx2, false),
+            (Feature::Avx512f, false),
             (Feature::Avx512f, true),
             (Feature::Avx512bw, false),
             (Feature::Avx512bw, true),
@@ -304,7 +308,7 @@ fn only_wide_byte_word_operations_with_bw_use_zmm() {
             let mut function = binary_pair(kind, wide);
             let original = function.clone();
             promote(&mut function, feature);
-            if !wide || feature != Feature::Avx512bw {
+            if feature != Feature::Avx512bw {
                 assert_eq!(function, original);
                 continue;
             }
@@ -354,7 +358,7 @@ fn runtime_bw_probe_only_widens_the_true_edge() {
         register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
             .unwrap();
     let keys = environment.selected_keys();
-    let mut function = binary_pair(Kind::PackedMinU8x32Reg, true);
+    let mut function = binary_pair(Kind::PackedMinU8x32Reg, false);
     let probe = VirtualRegisterId(function.virtual_registers.len() as u32);
     let row = |index, kind, key, operands: &[VirtualRegisterId]| {
         instruction(
@@ -429,4 +433,70 @@ fn runtime_bw_probe_only_widens_the_true_edge() {
     assert!(has_min(1, wide));
     assert!(!has_min(2, wide));
     assert!(has_min(2, Kind::PackedMinU8x32Reg));
+}
+
+#[test]
+fn foundation_pairs_need_no_byte_word_or_existing_zmm() {
+    for (kind, operation) in [
+        (Kind::PackedAddI32x8Reg, Binary::AddDword),
+        (Kind::PackedSubI32x8Reg, Binary::SubDword),
+        (Kind::PackedAndNotU8x32Reg, Binary::AndNot),
+        (Kind::PackedAndU8x32Reg, Binary::And),
+        (Kind::PackedOrU8x32Reg, Binary::Or),
+        (Kind::PackedXorU8x32Reg, Binary::Xor),
+    ] {
+        let original = binary_pair(kind, false);
+        let mut function = original.clone();
+        promote(&mut function, Feature::Avx2);
+        assert_eq!(function, original);
+        promote(&mut function, Feature::Avx512f);
+        assert_eq!(
+            function
+                .instructions()
+                .filter(|row| row.kind == Kind::PackedIntegerBinary512 { operation })
+                .count(),
+            1,
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn independent_average_quarters_preserve_all_four_results() {
+    let mut function = binary_pair(Kind::PackedAvgU8x16Reg, false);
+    // Schedule all input extractions before the arithmetic. There is no
+    // contiguous extract/average/join pattern left to fold as a YMM pair.
+    let rows = &mut function.blocks[0].instructions;
+    rows.sort_by_key(|row| {
+        matches!(
+            row.kind,
+            Kind::PackedAvgU8x16Reg
+                | Kind::PackedInsertHigh128Of256Reg
+                | Kind::PackedStore256 { .. }
+        )
+    });
+    renumber_function(&mut function);
+    let results: Vec<_> = function
+        .instructions()
+        .filter(|row| row.kind == Kind::PackedAvgU8x16Reg)
+        .flat_map(|row| row.vreg_defs())
+        .collect();
+    assert_eq!(results.len(), 4);
+    promote(&mut function, Feature::Avx512bw);
+    assert_eq!(
+        function
+            .instructions()
+            .filter(|row| row.kind
+                == Kind::PackedIntegerBinary512 {
+                    operation: Binary::AverageUnsignedByte
+                })
+            .count(),
+        1
+    );
+    for result in results {
+        assert!(function.instructions().any(|row| matches!(
+            row.kind,
+            Kind::PackedExtractLow128Of256Reg | Kind::PackedExtractHigh128Of256Reg
+        ) && row.vreg_defs().next() == Some(result)));
+    }
 }

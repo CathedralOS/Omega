@@ -1163,6 +1163,40 @@ pub(super) fn emit_int256(
     Ok(())
 }
 
+fn broadcast_u32(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    value: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let scalar = push_typed_scratch(
+        builder,
+        builder.constraints.keys.materialize_i64,
+        0,
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type")),
+    )?;
+    builder.emit_materialize_i64(
+        IntegerValue::Unsigned(u128::from(value)),
+        scalar,
+        provenance(row),
+    )?;
+    let key = builder
+        .constraints
+        .keys
+        .for_semantic(MachineSemanticKind::PackedBroadcastGpr)
+        .ok_or_else(invalid)?;
+    let vector = push_typed_scratch(builder, key, 1, vec_u128_scalar_type())?;
+    builder.emit(
+        SelectedInstructionKind::PackedBroadcastGpr {
+            lane_bytes: 4,
+            half_width: false,
+        },
+        key,
+        &[scalar, vector],
+        provenance(row),
+    )?;
+    Ok(vector)
+}
+
 fn emit_integer_chunks_128(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
@@ -1715,6 +1749,60 @@ fn emit_integer_chunks_128(
                     };
                     emit_store128(builder, v, dst_off)?;
                 }
+            }
+            Bin::PermuteVarI32x8
+                if builder.environment.target().architecture == target::Architecture::Aarch64 =>
+            {
+                use MachineSemanticKind as Semantic;
+                use SelectedInstructionKind as Kind;
+                let low = emit_load128(builder, input_ptrs[0], 0)?;
+                let high = emit_load128(builder, input_ptrs[0], 16)?;
+                let indices = [
+                    emit_load128(builder, input_ptrs[1], 0)?,
+                    emit_load128(builder, input_ptrs[1], 16)?,
+                ];
+                let mask = broadcast_u32(builder, row, 7)?;
+                let scale = broadcast_u32(builder, row, 0x0404_0404)?;
+                let offsets = broadcast_u32(builder, row, 0x0302_0100)?;
+                let mut vector = |semantic, kind, inputs: &[VirtualRegisterId]| {
+                    let key = builder
+                        .constraints
+                        .keys
+                        .for_semantic(semantic)
+                        .ok_or_else(invalid)?;
+                    let output = push_typed_scratch(builder, key, inputs.len(), vec_ty)?;
+                    let mut operands = [output; 4];
+                    operands[..inputs.len()].copy_from_slice(inputs);
+                    builder.emit(kind, key, &operands[..=inputs.len()], provenance(row))?;
+                    Ok::<_, SelectedInstructionError>(output)
+                };
+                // For lane k, TBL needs bytes [4k, 4k+1, 4k+2, 4k+3].
+                // Mask before multiplication so no byte carries into its neighbor.
+                let mut outputs = indices;
+                for output in &mut outputs {
+                    let lane = vector(
+                        Semantic::PackedBitAndU32x4Reg,
+                        Kind::PackedBitAndU32x4Reg,
+                        &[*output, mask],
+                    )?;
+                    let bases = vector(
+                        Semantic::PackedMulI32x4Reg,
+                        Kind::PackedMulI32x4Reg,
+                        &[lane, scale],
+                    )?;
+                    let bytes = vector(
+                        Semantic::PackedAddU32x4Reg,
+                        Kind::PackedAddU32x4Reg,
+                        &[bases, offsets],
+                    )?;
+                    *output = vector(
+                        Semantic::PackedTableLookup2U8x16Reg,
+                        Kind::PackedTableLookup2U8x16Reg,
+                        &[low, high, bytes],
+                    )?;
+                }
+                emit_store128(builder, outputs[0], 0)?;
+                emit_store128(builder, outputs[1], 16)?;
             }
             Bin::PermuteVarI32x8 => {
                 // Without 256-bit `vpermd`, we gather each of the 8 lanes in GPRs,

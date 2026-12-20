@@ -271,7 +271,21 @@ impl Instruction {
                 right_zmm,
             } => {
                 let (map, opcode) = operation.encoding();
-                (destination_zmm, left_zmm, right_zmm, map, 1, opcode, false)
+                // EVEX.W selects VPANDNQ over VPANDND.
+                let prefix = if matches!(operation, ZmmBinary::AndNot) {
+                    0x81
+                } else {
+                    1
+                };
+                (
+                    destination_zmm,
+                    left_zmm,
+                    right_zmm,
+                    map,
+                    prefix,
+                    opcode,
+                    false,
+                )
             }
             Self::UnaryZmm {
                 operation,
