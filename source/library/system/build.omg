@@ -1,3 +1,4 @@
+use window/desktop_bindings.omg as desktop_services;
 use loader/bindings.omg as image_loader;
 use filesystem/mapping_bindings.omg as file_mappings;
 use filesystem/watch_bindings.omg as directory_changes;
@@ -74,6 +75,7 @@ machine build<'selection>(
 
     |os_random|::configure(builder);
     |socket_poll|::configure(builder);
+    |desktop_services|::configure(builder);
     |image_loader|::configure(builder);
     |file_mappings|::configure(builder);
     |directory_changes|::configure(builder);

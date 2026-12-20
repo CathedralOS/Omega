@@ -1,0 +1,509 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use window/desktop.omg;
+use window/platforms/windows/desktop.omg as win;
+use window/platforms/darwin/desktop.omg as mac;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|desktop|::Desktop, |mac|::Provider>(builder, macos_x86_64);
+    Build::bind_native::<|mac|::Native::main_display>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+                symbol: "_CGMainDisplayID"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::width>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+                symbol: "_CGDisplayPixelsWide"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::height>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+                symbol: "_CGDisplayPixelsHigh"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::string>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFStringCreateWithCString"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::release>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFRelease"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::data>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFDataCreate"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::length>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFDataGetLength"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::bytes>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFDataGetBytePtr"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::copy>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::create>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardCreate"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::synchronize>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardSynchronize"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::item>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardGetItemIdentifier"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::get>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardCopyItemFlavorData"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::clear>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardClear"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::set>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardPutItemFlavor"
+            }
+        }
+    );
+    Build::select_provider::<|desktop|::Desktop, |mac|::Provider>(builder, macos_arm64);
+    Build::bind_native::<|mac|::Native::main_display>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+                symbol: "_CGMainDisplayID"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::width>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+                symbol: "_CGDisplayPixelsWide"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::height>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+                symbol: "_CGDisplayPixelsHigh"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::string>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFStringCreateWithCString"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::release>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFRelease"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::data>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFDataCreate"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::length>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFDataGetLength"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::bytes>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                symbol: "_CFDataGetBytePtr"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::copy>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::create>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardCreate"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::synchronize>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardSynchronize"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::item>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardGetItemIdentifier"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::get>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardCopyItemFlavorData"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::clear>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardClear"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::Native::set>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                symbol: "_PasteboardPutItemFlavor"
+            }
+        }
+    );
+    Build::select_provider::<|desktop|::Desktop, |win|::Provider>(builder, windows_x86_64);
+    Build::bind_native::<|win|::Native::metric>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetSystemMetrics" }
+        }
+    );
+    Build::bind_native::<|win|::Native::open>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "OpenClipboard" }
+        }
+    );
+    Build::bind_native::<|win|::Native::close>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "CloseClipboard" }
+        }
+    );
+    Build::bind_native::<|win|::Native::empty>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "EmptyClipboard" }
+        }
+    );
+    Build::bind_native::<|win|::Native::get>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetClipboardData" }
+        }
+    );
+    Build::bind_native::<|win|::Native::set>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetClipboardData" }
+        }
+    );
+    Build::bind_native::<|win|::Native::lock>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalLock" }
+        }
+    );
+    Build::bind_native::<|win|::Native::unlock>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalUnlock" }
+        }
+    );
+    Build::bind_native::<|win|::Native::size>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalSize" }
+        }
+    );
+    Build::bind_native::<|win|::Native::allocate>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalAlloc" }
+        }
+    );
+    Build::bind_native::<|win|::Native::free>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalFree" }
+        }
+    );
+    Build::bind_native::<|win|::Native::length>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ucrtbase.dll", export: "wcsnlen" }
+        }
+    );
+    Build::bind_native::<|win|::Native::encode>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
+        }
+    );
+    Build::bind_native::<|win|::Native::decode>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MultiByteToWideChar" }
+        }
+    );
+    Build::select_provider::<|desktop|::Desktop, |win|::Provider>(builder, windows_arm64);
+    Build::bind_native::<|win|::Native::metric>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetSystemMetrics" }
+        }
+    );
+    Build::bind_native::<|win|::Native::open>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "OpenClipboard" }
+        }
+    );
+    Build::bind_native::<|win|::Native::close>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "CloseClipboard" }
+        }
+    );
+    Build::bind_native::<|win|::Native::empty>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "EmptyClipboard" }
+        }
+    );
+    Build::bind_native::<|win|::Native::get>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetClipboardData" }
+        }
+    );
+    Build::bind_native::<|win|::Native::set>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetClipboardData" }
+        }
+    );
+    Build::bind_native::<|win|::Native::lock>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalLock" }
+        }
+    );
+    Build::bind_native::<|win|::Native::unlock>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalUnlock" }
+        }
+    );
+    Build::bind_native::<|win|::Native::size>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalSize" }
+        }
+    );
+    Build::bind_native::<|win|::Native::allocate>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalAlloc" }
+        }
+    );
+    Build::bind_native::<|win|::Native::free>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalFree" }
+        }
+    );
+    Build::bind_native::<|win|::Native::length>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ucrtbase.dll", export: "wcsnlen" }
+        }
+    );
+    Build::bind_native::<|win|::Native::encode>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
+        }
+    );
+    Build::bind_native::<|win|::Native::decode>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MultiByteToWideChar" }
+        }
+    );
+}

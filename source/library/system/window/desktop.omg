@@ -1,0 +1,40 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public boundary trait ClipboardRead {}
+public boundary trait ClipboardWrite {}
+
+public data Size [copy] {
+    width: u64;
+    height: u64;
+}
+
+// The native main display, not the client area of any particular window.
+// Zero dimensions indicate no available display.
+public boundary trait Desktop {
+    machine primary_display(
+    ) -> Size
+        reaches |presentation|::WindowManagement;
+
+    // Fill caller storage without a terminator. A negative result indicates
+    // absent, malformed or oversized text. Ignore the buffer on failure.
+    machine read_text(
+        output: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches ClipboardRead;
+
+    // The owner is the live HWND on Windows, unused on macOS.
+    machine write_text(
+        owner: u64,
+        text: @[u8]
+    ) -> bool
+        blocks?
+        reaches ClipboardWrite;
+}
+
+machine valid_text(
+    text: @[u8]
+) -> bool {
+    |bytes|::no_nul(text) && |bytes|::valid_utf8(text)
+}
