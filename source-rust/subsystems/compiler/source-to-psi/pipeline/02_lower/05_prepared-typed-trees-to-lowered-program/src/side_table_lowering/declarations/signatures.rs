@@ -500,7 +500,7 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     Ok(boundary_id)
 }
 
-pub(super) fn lower_machine_signature(
+pub(in super::super) fn lower_machine_signature(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
     plan: Option<LoweredMachinePlan>,
@@ -855,38 +855,12 @@ pub(super) fn lower_machine_signature_with_args(
 
     check_static_callback_reach_bounds(context, machine_id, machine_decl, &spec_type_args);
 
-    let mut has_callback_machines = false;
-    let mut all_callbacks_terminate = true;
-    let mut any_callback_crashes = false;
-    for callback in spec_type_args
-        .iter()
-        .filter_map(|&argument| super::super::contracts::static_callback(context, argument))
-    {
-        has_callback_machines = true;
-        all_callbacks_terminate &= callback.terminates_guarantee;
-        any_callback_crashes |= context
-            .syntax
-            .items
-            .capability_contracts(callback.contracts)
-            .iter()
-            .any(|contract| {
-                matches!(
-                    contract.kind,
-                    syntax_trees::item::CapabilityContractKind::Crashes { .. }
-                )
-            });
-    }
-
-    let is_nested_spec = spec_id
-        .and_then(|spec| context.prepared.specialization(spec))
-        .is_some_and(|entry| entry.is_nested);
-    let termination = if machine_decl.terminates_guarantee
-        || !machine_decl.ranking_subjects.is_empty()
-        || (!is_nested_spec
-            && machine_decl.nested_machines.is_empty()
-            && has_callback_machines
-            && all_callbacks_terminate)
-    {
+    let base_terminates =
+        machine_decl.terminates_guarantee || !machine_decl.ranking_subjects.is_empty();
+    let has_unmet_callback_term_premise = context
+        .callback_dependencies
+        .has_unmet_termination_premise(context, spec_id);
+    let termination = if base_terminates && !has_unmet_callback_term_premise {
         Termination::Promised
     } else {
         Termination::Silent
@@ -988,18 +962,6 @@ pub(super) fn lower_machine_signature_with_args(
         state,
         &mut signature,
     )?;
-    // When a private generic machine specializes `const Callback` parameter(s) and only
-    // declares optional crash routes (`crashes? Abort`, not `must_crash`), narrow to
-    // `CrashCeiling::Inferred` if none of the supplied callbacks declare crash routes.
-    // Stage 06 still proves the specialized body's actual crash routes fail-closed.
-    if !machine_decl.is_public
-        && !signature.operational.must_crash
-        && has_callback_machines
-        && !any_callback_crashes
-        && matches!(signature.crashes, CrashCeiling::Authored(ref routes) if !routes.is_empty())
-    {
-        signature.crashes = CrashCeiling::Inferred;
-    }
     Ok(signature)
 }
 

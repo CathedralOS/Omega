@@ -71,10 +71,15 @@ pub(crate) use self::signatures::{
 
 use self::boundary_methods::*;
 use self::boundary_specializations::*;
+pub(super) use self::boundary_specializations::{
+    resolve_callback_bound_signature, resolve_callback_bound_signature_handle,
+};
 pub(super) use self::callback_dependencies::CallbackDependencies;
 use self::data_and_indexing::*;
+pub(super) use self::data_and_indexing::{index_item_tree, lower_monomorphic_data_topological};
 use self::providers_and_policies::*;
 use self::reachability::*;
+pub(super) use self::signatures::lower_machine_signature;
 use self::signatures::*;
 
 /// Indexes all top-level, nested, and conformance items by their Stage 02 `SymbolId`,
@@ -970,15 +975,40 @@ pub(crate) fn lower_declarations_and_signatures(
     }
     if context.prepared.specialization_count() > 0 {
         let reachable_sources = reachable_info.as_ref().map(|info| &info.sources);
-        // A selected entry owns the first machine ID in the published module.
-        // Keep every peer in preparation order and use the original SpecIds
-        // for reachability, state plans and calls.
+        // A selected entry owns the first machine ID in the published module,
+        // followed by non-toolchain peers before toolchain peers (such as entry
+        // calling policies), preserving preparation order within each group and
+        // using original SpecIds for reachability, state plans and calls.
         let count = context.prepared.specialization_count();
         let selected = entry_specialization
             .map(SpecId::zero_based_index)
             .filter(|&slot| slot < count);
-        let peers = (0..count).filter(|&slot| Some(slot) != selected);
-        for spec_slot in selected.into_iter().chain(peers) {
+        let is_toolchain_slot = |slot: usize| -> bool {
+            let Some(sources) = context.sources else {
+                return false;
+            };
+            let entry = context.prepared.specs[slot];
+            context
+                .machine_source_for_symbol(entry.declaration_symbol_id)
+                .and_then(|source| context.machine_decl(source))
+                .and_then(|decl| sources.get(decl.name.source_span().source_id))
+                .is_some_and(|file| file.origin.is_toolchain())
+        };
+        let mut ordered_slots = Vec::with_capacity(count);
+        if let Some(slot) = selected {
+            ordered_slots.push(slot);
+        }
+        for slot in 0..count {
+            if Some(slot) != selected && !is_toolchain_slot(slot) {
+                ordered_slots.push(slot);
+            }
+        }
+        for slot in 0..count {
+            if Some(slot) != selected && is_toolchain_slot(slot) {
+                ordered_slots.push(slot);
+            }
+        }
+        for spec_slot in ordered_slots {
             let spec_id = SpecId::from_zero_based(spec_slot);
             let entry = context.prepared.specs[spec_slot];
             let Some(source) = context.machine_source_for_symbol(entry.declaration_symbol_id)

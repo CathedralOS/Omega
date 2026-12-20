@@ -41,7 +41,9 @@ pub(crate) use machine_contracts::{
     format_domain_membership_statement, format_scalar_carrier_name, lower_machine_contracts,
     lower_state_signature_contracts,
 };
-pub(super) use math_and_types::static_callback;
+pub(super) use math_and_types::{
+    callback_result_relation_declaration, callback_subject_record_type, static_callback,
+};
 pub(super) use propositions::{is_identity, lookup_record_or_sum_field, scalar_type_from_type_id};
 
 use domains::*;
