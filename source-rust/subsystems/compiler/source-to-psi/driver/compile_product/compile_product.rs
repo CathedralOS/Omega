@@ -5112,7 +5112,13 @@ fn resolve_provider_operand_type(
             (ty.raw(), invalid)
         }
         ProductOperandType::CanonicalConst(value) => {
-            if let Ok(parsed) = value.encoding.parse::<u64>() {
+            if let Some(application_identity::const_value::DecodedCanonicalConstValue::Integer {
+                value: integer,
+                integer_type,
+            }) = value.decode_encoding()
+                && integer_type.name() == value.type_name
+                && let Some(parsed) = integer.to_u64()
+            {
                 (
                     typed.typed.type_pool.intern_const_u64(parsed).raw(),
                     invalid,
