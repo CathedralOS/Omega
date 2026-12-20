@@ -17,6 +17,9 @@ pub(crate) const WEIGHT_COLD: u64 = 1;
 /// Environment variable pointing to an optional empirical PGO edge-count file.
 pub(crate) const PGO_PROFILE_ENV_VAR: &str = "OMEGA_PGO_PROFILE";
 
+/// Maximum empirical PGO profile file size accepted from `OMEGA_PGO_PROFILE` (64 MiB).
+const MAX_PGO_PROFILE_BYTES: u64 = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PgoProfileParseError {
     pub line: usize,
@@ -126,7 +129,7 @@ impl PgoBlockProfile {
     /// Load an empirical PGO profile from `OMEGA_PGO_PROFILE` when set.
     ///
     /// Returns an empty profile when the variable is unset or empty, or if the
-    /// path cannot be read or parsed.
+    /// path is not a regular file within the size limit or cannot be parsed.
     pub(crate) fn from_env() -> Self {
         let Some(path) = std::env::var_os(PGO_PROFILE_ENV_VAR) else {
             return Self::empty();
@@ -134,7 +137,9 @@ impl PgoBlockProfile {
         if path.is_empty() {
             return Self::empty();
         }
-        let Ok(contents) = std::fs::read_to_string(path) else {
+        let Some(contents) =
+            read_bounded_profile_file(std::path::Path::new(&path), MAX_PGO_PROFILE_BYTES)
+        else {
             return Self::empty();
         };
         Self::parse(&contents).unwrap_or_else(|_| Self::empty())
@@ -171,6 +176,40 @@ impl PgoBlockProfile {
         finalize_sorted_last_wins(&mut profile.edges);
         Ok(profile)
     }
+}
+
+fn read_bounded_profile_file(path: &std::path::Path, max_bytes: u64) -> Option<String> {
+    use std::io::Read;
+
+    // Stat before opening so special files (FIFOs, devices, sockets, directories)
+    // are rejected without blocking in `open`.
+    let pre_meta = std::fs::metadata(path).ok()?;
+    if !pre_meta.is_file() || pre_meta.len() > max_bytes {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let open_meta = file.metadata().ok()?;
+    if !open_meta.is_file() || open_meta.len() > max_bytes {
+        return None;
+    }
+    let cap = usize::try_from(open_meta.len().min(max_bytes)).ok()?;
+    let mut bytes = Vec::with_capacity(cap);
+    let mut reader = file.take(max_bytes.saturating_add(1));
+    let mut chunk = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => {
+                if bytes.len().saturating_add(count) as u64 > max_bytes {
+                    return None;
+                }
+                bytes.extend_from_slice(&chunk[..count]);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    String::from_utf8(bytes).ok()
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -913,5 +952,43 @@ mod cold_worklist_tests {
         );
         assert!(super::PgoBlockProfile::parse("10 0 2\n").is_err());
         assert!(super::PgoBlockProfile::parse("10 0 2 500 999\n").is_err());
+    }
+
+    #[test]
+    fn bounded_profile_file_reader_enforces_regular_file_and_size_limit() {
+        let dir = std::env::temp_dir().join(format!(
+            "omega-pgo-profile-read-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Directory is rejected.
+        assert_eq!(super::read_bounded_profile_file(&dir, 64), None);
+
+        // Regular file within limit succeeds.
+        let regular = dir.join("profile.txt");
+        std::fs::write(&regular, "10 0 2 500\n").unwrap();
+        assert_eq!(
+            super::read_bounded_profile_file(&regular, 64).as_deref(),
+            Some("10 0 2 500\n")
+        );
+
+        // Regular file exceeding limit is rejected.
+        assert_eq!(super::read_bounded_profile_file(&regular, 4), None);
+
+        // On Unix, a FIFO must be rejected without blocking.
+        #[cfg(unix)]
+        {
+            let fifo = dir.join("profile.fifo");
+            let status = std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .expect("spawn mkfifo");
+            assert!(status.success());
+            assert_eq!(super::read_bounded_profile_file(&fifo, 64), None);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

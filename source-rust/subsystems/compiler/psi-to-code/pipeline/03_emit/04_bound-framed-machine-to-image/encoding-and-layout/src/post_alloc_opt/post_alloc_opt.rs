@@ -161,7 +161,7 @@ pub(crate) fn optimize_function_fragment(
 
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "framed");
-    let Some(successors) = spill_reload::build_successors(fragment) else {
+    let Some(mut successors) = spill_reload::build_successors(fragment) else {
         return Ok(());
     };
     let (writable_gprs, writable_vectors) = if architecture == Architecture::Aarch64
@@ -236,7 +236,29 @@ pub(crate) fn optimize_function_fragment(
             writable_vectors,
         );
 
-        changed |= aarch64_control::fold_tests(fragment, &successors);
+        if aarch64_control::fold_tests(fragment, &successors) {
+            changed = true;
+            if let Some(rebuilt) = spill_reload::build_successors(fragment) {
+                successors = rebuilt;
+            } else {
+                if let Some(context) = placement.as_mut()
+                    && let Some(contracts) = context.contracts
+                {
+                    changed |= aarch64_arguments::shorten_tail_copies(fragment, contracts);
+                }
+                if changed {
+                    rebuild_fragment_layout(fragment, epilogues)?;
+                }
+                if let Some(context) = placement {
+                    crate::text_placement::elide_adjacent_tail(
+                        fragment,
+                        architecture,
+                        context.next_machine,
+                    );
+                }
+                return Ok(());
+            }
+        }
         if let Some(context) = placement.as_mut() {
             if let Some(abi) = context
                 .contracts

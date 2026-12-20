@@ -137,6 +137,9 @@ fn entry_bound(blocks: &[Block]) -> Option<(u32, u64, usize)> {
     } else {
         (condition.when_fallthrough_block, condition.when_taken_block)
     };
+    if accepted == rejected {
+        return None;
+    }
     let rejected = blocks.iter().find(|block| block.block == rejected)?;
     if !matches!(
         rejected.instructions.last()?.control,
@@ -241,5 +244,76 @@ mod tests {
         };
         assert_eq!(single_use_registers(&make_blocks(false), 0), Some(1 << 9));
         assert_eq!(single_use_registers(&make_blocks(true), 0), None);
+    }
+
+    #[test]
+    fn entry_bound_rejects_degenerate_same_target_branch() {
+        use super::entry_bound;
+        use machine_code::{
+            FunctionFragmentBranchEvidence as Branch,
+            FunctionFragmentConditionalBranchEvidence as Conditional,
+            FunctionFragmentConditionalBranchPredicate as Predicate,
+        };
+        use selected_instructions::MachineEncodedEffects;
+        use semantic_vocabulary::EdgeId;
+
+        let cmp_x0_8 = 0xf100_201fu32.to_le_bytes().to_vec(); // cmp x0, #8
+        let b_lo = 0x5400_0003u32.to_le_bytes().to_vec(); // b.lo #0
+        let ret = 0xd65f_03c0u32.to_le_bytes().to_vec();
+        let make_branch = |taken: u32, fall: u32| {
+            let mut row = make_row(1, 4, b_lo.clone(), Control::None);
+            row.branch = Some(Box::new(Branch::Conditional(Conditional {
+                predicate: Predicate::U64LessThanV1,
+                source_block: SelectedBlockId(0),
+                when_taken_edge: EdgeId::new(1),
+                when_taken_block: SelectedBlockId(taken),
+                when_taken_offset: 0,
+                when_fallthrough_edge: EdgeId::new(2),
+                when_fallthrough_block: SelectedBlockId(fall),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: Vec::new(),
+                decoded_effects: MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
+            })));
+            row
+        };
+        let ret_block = |id: u32| Block {
+            block: SelectedBlockId(id),
+            offset: 0,
+            byte_count: 4,
+            instructions: vec![make_row(
+                10 + id,
+                0,
+                ret.clone(),
+                Control::Return {
+                    psi_return_edge: EdgeId::new(3).unwrap(),
+                },
+            )],
+        };
+        let distinct = vec![
+            Block {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: 8,
+                instructions: vec![
+                    make_row(0, 0, cmp_x0_8.clone(), Control::None),
+                    make_branch(2, 1),
+                ],
+            },
+            ret_block(1),
+            ret_block(2),
+        ];
+        assert_eq!(entry_bound(&distinct), Some((0, 7, 2)));
+
+        let degenerate = vec![
+            Block {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: 8,
+                instructions: vec![make_row(0, 0, cmp_x0_8, Control::None), make_branch(1, 1)],
+            },
+            ret_block(1),
+        ];
+        assert_eq!(entry_bound(&degenerate), None);
     }
 }
